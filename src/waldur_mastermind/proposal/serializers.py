@@ -84,6 +84,7 @@ from waldur_mastermind.proposal import (
     call_templates,
     change_requests,
     coi_declarations,
+    contribution_deadlines,
     my_tasks,
     notification_overrides,
     offering_demand,
@@ -6751,6 +6752,78 @@ class ReopenContributionSerializer(serializers.Serializer):
     )
 
 
+class ExtendContributionSerializer(serializers.Serializer):
+    contribution_uuid = serializers.UUIDField(
+        help_text="The open contribution of the proposal to give more time."
+    )
+    due_at = serializers.DateTimeField(
+        help_text=(
+            "Its new due date: in the future, and later than its step's deadline."
+        ),
+    )
+
+    def validate_due_at(self, value):
+        if value <= timezone.now():
+            raise serializers.ValidationError(_("The due date must be in the future."))
+        return value
+
+
+class ExtendContributionsSerializer(serializers.Serializer):
+    contribution_uuids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=contribution_deadlines.MAX_CONTRIBUTIONS,
+        help_text="The open contributions of the call's proposals to give more time.",
+    )
+    due_at = serializers.DateTimeField(
+        help_text=(
+            "Their new due date: in the future, and later than the deadline "
+            "of each one's step."
+        ),
+    )
+
+    def validate_due_at(self, value):
+        if value <= timezone.now():
+            raise serializers.ValidationError(_("The due date must be in the future."))
+        return value
+
+
+class ExtendedContributionSerializer(serializers.Serializer):
+    contribution_uuid = serializers.CharField(
+        help_text="The contribution named, as hex."
+    )
+    status = serializers.ChoiceField(choices=contribution_deadlines.BulkResults.CHOICES)
+    detail = serializers.CharField(help_text="Why it was refused, when it was.")
+    proposal_uuid = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "Empty for a contribution not found in the call, or one the caller "
+            "may not act on: of those only the id and the reason are told."
+        ),
+    )
+    proposal_name = serializers.CharField(allow_blank=True)
+    step_name = serializers.CharField(allow_blank=True)
+    contributor_name = serializers.CharField(
+        allow_blank=True,
+        help_text="Its contributor, or the offering a per-offering slot assesses.",
+    )
+    previous_due_at = serializers.DateTimeField(
+        allow_null=True, help_text="When it was due before, once extended."
+    )
+    due_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When it is due now: the new date once extended.",
+    )
+
+
+class ExtendContributionsResponseSerializer(serializers.Serializer):
+    extended_count = serializers.IntegerField()
+    refused_count = serializers.IntegerField()
+    results = ExtendedContributionSerializer(
+        many=True, help_text="One per contribution, in the order named."
+    )
+
+
 class UnlockablePartsSerializer(serializers.Serializer):
     parts = serializers.ListField(child=serializers.CharField())
 
@@ -8360,7 +8433,18 @@ class StepContributionSerializer(serializers.Serializer):
     )
     comment = serializers.CharField(allow_blank=True)
     review_uuid = serializers.SerializerMethodField()
-    due_at = serializers.DateTimeField(allow_null=True)
+    due_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "When the contribution is due: its step's deadline, or a later "
+            "date of its own the call's managers gave it."
+        ),
+    )
+    step_deadline = serializers.DateTimeField(
+        source="proposal_step.deadline",
+        allow_null=True,
+        help_text="The deadline of its step; due_at later than it is an extension.",
+    )
     submitted_at = serializers.DateTimeField(allow_null=True)
     can_fill = serializers.SerializerMethodField()
     checklist_completed = serializers.SerializerMethodField()

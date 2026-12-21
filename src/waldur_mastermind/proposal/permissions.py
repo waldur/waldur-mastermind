@@ -2029,6 +2029,59 @@ def can_run_administrative_checks(request, view, obj=None):
         )
 
 
+@access.describes(
+    access.any_of(
+        access.staff(),
+        access.custom(
+            "The call's managers and the organisers of its managing "
+            "organisation who drive its proposals through the workflow "
+            "(manages_call_workflow), never from the proposal's applicant team "
+            "(user_oversees_contributions)."
+        ),
+    ),
+    needs_object=True,
+)
+def can_extend_contributions(request, view, obj=None):
+    """Give a contribution to the proposal more time than its step: staff
+    and the call's managers and organisers driving its workflow, not from
+    its applicant team. Neither the applicant nor an evaluator may."""
+    if obj is None:
+        return
+    if has_staff_access(request):
+        return
+    if not user_oversees_contributions(request.user, obj):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers give a contribution more time."
+        )
+
+
+@access.describes(
+    access.any_of(
+        access.staff(),
+        access.custom(
+            "The call's managers and the organisers of its managing "
+            "organisation who drive its proposals through the workflow "
+            "(manages_call_workflow); each contribution is checked again on "
+            "its proposal, where one on its applicant team is refused."
+        ),
+    ),
+    needs_object=True,
+)
+def can_extend_contributions_in_bulk(request, view, obj=None):
+    """Give several contributions to the call's proposals more time at once:
+    staff and the call's managers and organisers driving its workflow. Each
+    contribution is then checked as on its proposal
+    (``user_oversees_contributions``)."""
+    if obj is None:
+        return
+    if has_staff_access(request):
+        return
+    if not manages_call_workflow(request.user, obj):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers give contributions more time."
+        )
+
+
 def user_reads_administrative_checks(user, proposal) -> bool:
     """Whether ``user`` reads ``proposal``'s administrative check results:
     staff and support, and those who configure its call (UPDATE_CALL on the

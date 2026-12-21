@@ -3,12 +3,14 @@ from datetime import timedelta
 from django.contrib.contenttypes.models import ContentType
 from django.db import models as django_models
 from django.db.models import (
+    Case,
     DateTimeField,
     Exists,
     ExpressionWrapper,
     F,
     OuterRef,
     Q,
+    When,
 )
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
@@ -135,7 +137,20 @@ class ReviewQuerySet(django_models.QuerySet):
         that ends later. Evaluated in SQL so callers can filter and order on
         it.
         """
-        step_deadline = F("contribution__proposal_step__deadline")
+        # The review's own later date, when its contribution was given more
+        # time (``Review.step_deadline``); GREATEST skips a NULL due date.
+        step_deadline = Case(
+            When(
+                contribution__proposal_step__deadline__isnull=False,
+                contribution__extended_at__isnull=False,
+                then=Greatest(
+                    F("contribution__proposal_step__deadline"),
+                    F("contribution__due_at"),
+                ),
+            ),
+            default=F("contribution__proposal_step__deadline"),
+            output_field=DateTimeField(),
+        )
         round_deadline = ExpressionWrapper(
             F("created")
             + timedelta(days=1) * F("proposal__round__review_duration_in_days"),

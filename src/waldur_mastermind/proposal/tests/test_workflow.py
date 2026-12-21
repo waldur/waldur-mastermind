@@ -10,14 +10,16 @@ from rest_framework import status, test
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.proposal import workflow_service
+from waldur_mastermind.proposal import contributions, round_steps, workflow_service
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS,
     CallStates,
+    OutcomeSets,
     ProposalStates,
     RequestedOfferingStates,
     ResponsibleRoles,
     ReviewerPoolInvitationStatuses,
+    StepContributionStatuses,
     TransitionModes,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
@@ -27,10 +29,14 @@ from waldur_mastermind.proposal.models import (
     Proposal,
     ProposalWorkflowStepInstance,
     Review,
+    StepContribution,
     WorkflowCriterion,
 )
 from waldur_mastermind.proposal.tasks import mark_expired_workflow_steps
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.test_step_contributions import (
+    ExtendedContributionMixin,
+)
 
 
 class WorkflowStepCreateTest(test.APITestCase):
@@ -1030,6 +1036,216 @@ class MarkExpiredWorkflowStepsTaskTest(test.APITestCase):
         completed.refresh_from_db()
         self.assertEqual(future.status, WorkflowStepInstanceStatuses.ACTIVE)
         self.assertEqual(completed.status, WorkflowStepInstanceStatuses.COMPLETED)
+
+
+class ExtendedExpiryMixin(ExtendedContributionMixin):
+    """The first evaluator given more time, past the step's deadline."""
+
+    def setUp(self):
+        super().setUp()
+        response = self.extend(self.slot_of(self.first))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def pass_step_deadline(self, extended_left=timedelta(days=2)):
+        """The step's deadline two hours ago, the second's with it; the
+        first due ``extended_left`` from now."""
+        now = timezone.now()
+        ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            deadline=now - timedelta(hours=2)
+        )
+        StepContribution.objects.filter(pk=self.slot_of(self.second).pk).update(
+            due_at=now - timedelta(hours=2)
+        )
+        self.due_in(self.first, extended_left)
+
+    def due_in(self, user, left):
+        StepContribution.objects.filter(pk=self.slot_of(user).pk).update(
+            due_at=timezone.now() + left, extended_at=timezone.now()
+        )
+
+    def step_status(self):
+        self.instance.refresh_from_db()
+        return self.instance.status
+
+
+class ExtendedContributionExpiryTest(ExtendedExpiryMixin, test.APITestCase):
+    """At its step's deadline a contribution given more time stays open, and
+    the step waits for it; it lapses at its own date."""
+
+    def test_the_extended_contribution_stays_open_and_the_step_waits(self):
+        self.pass_step_deadline()
+
+        self.assertEqual(mark_expired_workflow_steps(), 0)
+
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.ACTIVE)
+        self.assertEqual(
+            self.slot_of(self.first).status, StepContributionStatuses.PENDING
+        )
+        # The other evaluator's lapsed at the step's deadline, its own.
+        second = self.slot_of(self.second)
+        self.assertEqual(second.status, StepContributionStatuses.EXPIRED)
+        self.assertIsNotNone(second.lapsed_at)
+        # Asked again, nothing changes.
+        self.assertEqual(mark_expired_workflow_steps(), 0)
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.ACTIVE)
+
+    def test_it_lapses_at_its_own_date_and_the_step_expires_with_it(self):
+        self.pass_step_deadline()
+        mark_expired_workflow_steps()
+
+        self.due_in(self.first, -timedelta(minutes=1))
+        self.assertEqual(mark_expired_workflow_steps(), 1)
+
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.EXPIRED)
+        self.assertEqual(
+            self.slot_of(self.first).status, StepContributionStatuses.EXPIRED
+        )
+
+    def test_without_an_extension_the_step_expires_at_its_deadline(self):
+        self.pass_step_deadline(extended_left=-timedelta(hours=2))
+
+        self.assertEqual(mark_expired_workflow_steps(), 1)
+
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.EXPIRED)
+        for user in (self.first, self.second):
+            self.assertEqual(
+                self.slot_of(user).status, StepContributionStatuses.EXPIRED
+            )
+
+    def test_submitted_within_its_date_it_completes_the_step(self):
+        self.pass_step_deadline()
+        mark_expired_workflow_steps()
+
+        response = self.submit_contribution(self.first)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(response.data["step_completed"], response.data)
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.COMPLETED)
+
+    def test_short_of_the_steps_minimum_it_waits_out_the_extended_date(self):
+        CallWorkflowStep.objects.filter(pk=self.assessment.pk).update(
+            min_contributions=2
+        )
+        self.pass_step_deadline()
+        mark_expired_workflow_steps()
+
+        response = self.submit_contribution(self.first)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(response.data["step_completed"])
+        # The step's completer has until the extended date.
+        self.assertEqual(mark_expired_workflow_steps(), 0)
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.ACTIVE)
+        self.due_in(self.first, -timedelta(minutes=1))
+        self.assertEqual(mark_expired_workflow_steps(), 1)
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.EXPIRED)
+        self.assertEqual(
+            self.slot_of(self.first).status, StepContributionStatuses.SUBMITTED
+        )
+
+    def test_a_slot_lapsed_at_its_date_does_not_come_back(self):
+        self.pass_step_deadline()
+        mark_expired_workflow_steps()
+
+        contributions.sync_role_slots(self.second, self.proposal)
+
+        self.assertEqual(
+            self.slot_of(self.second).status, StepContributionStatuses.EXPIRED
+        )
+
+    def test_a_slot_on_a_step_past_its_deadline_otherwise_comes_back(self):
+        # Past its deadline, not yet swept, and nothing given more time: a
+        # slot lapsed with its contributor's standing comes back with it.
+        StepContribution.objects.filter(pk=self.slot_of(self.first).pk).update(
+            due_at=self.deadline, extended_at=None
+        )
+        ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            deadline=timezone.now() - timedelta(hours=2)
+        )
+        # Lapsed at its date once, while the step waited for the first.
+        StepContribution.objects.filter(pk=self.slot_of(self.second).pk).update(
+            status=StepContributionStatuses.EXPIRED, lapsed_at=timezone.now()
+        )
+
+        contributions.sync_role_slots(self.second, self.proposal)
+
+        second = self.slot_of(self.second)
+        self.assertEqual(second.status, StepContributionStatuses.PENDING)
+        # Back, it no longer waits on a later deadline to reopen.
+        self.assertIsNone(second.lapsed_at)
+
+    def test_a_later_deadline_brings_back_the_slots_lapsed_at_the_old_one(self):
+        self.pass_step_deadline()
+        mark_expired_workflow_steps()
+        due = timezone.now() + timedelta(days=10)
+
+        round_steps.set_due_date(self.proposal.round, self.assessment, due)
+
+        second = self.slot_of(self.second)
+        self.assertEqual(second.status, StepContributionStatuses.PENDING)
+        self.assertIsNone(second.lapsed_at)
+        self.assertEqual(second.due_at, due)
+        # The first's date, overtaken, moves with the step's.
+        self.assertEqual(self.slot_of(self.first).due_at, due)
+
+    def test_but_not_to_someone_who_may_no_longer_fill_it(self):
+        self.pass_step_deadline()
+        mark_expired_workflow_steps()
+        self.proposal.add_user(self.second, ProposalRole.MEMBER)
+
+        round_steps.set_due_date(
+            self.proposal.round, self.assessment, timezone.now() + timedelta(days=10)
+        )
+
+        self.assertEqual(
+            self.slot_of(self.second).status, StepContributionStatuses.EXPIRED
+        )
+
+
+class ExtendedReportExpiryTest(ExtendedExpiryMixin, test.APITestCase):
+    """On a step whose completer decides its outcome, a report given more
+    time holds the step to its date, submitted or not: the completer has
+    until then to complete it."""
+
+    assessment_outcome_set = OutcomeSets.DONE
+
+    def test_a_submitted_report_holds_the_step_for_its_completer(self):
+        self.pass_step_deadline()
+        mark_expired_workflow_steps()
+
+        response = self.submit_contribution(self.first)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(response.data["step_completed"])
+        self.assertEqual(mark_expired_workflow_steps(), 0)
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.ACTIVE)
+
+        response = self.complete(WorkflowStepOutcomes.DONE, user=self.manager)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.COMPLETED)
+        self.assertNotEqual(self.proposal.current_step.pk, self.instance.pk)
+
+    def test_uncompleted_it_expires_at_the_latest_extended_date(self):
+        self.pass_step_deadline()
+        self.due_in(self.second, timedelta(days=4))
+        self.submit_contribution(self.first)
+
+        self.due_in(self.first, -timedelta(minutes=1))
+        # The second's date still ahead holds it.
+        self.assertEqual(mark_expired_workflow_steps(), 0)
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.ACTIVE)
+
+        self.due_in(self.second, -timedelta(minutes=1))
+        self.assertEqual(mark_expired_workflow_steps(), 1)
+
+        self.assertEqual(self.step_status(), WorkflowStepInstanceStatuses.EXPIRED)
+        self.assertEqual(
+            self.slot_of(self.first).status, StepContributionStatuses.SUBMITTED
+        )
+        self.assertEqual(
+            self.slot_of(self.second).status, StepContributionStatuses.EXPIRED
+        )
 
 
 class WorkflowStepResponsibleRolePermissionTest(test.APITestCase):

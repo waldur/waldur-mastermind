@@ -11,7 +11,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
-from waldur_core.permissions.fixtures import OfferingRole
+from waldur_core.permissions.fixtures import CallRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.proposal import (
@@ -27,14 +27,20 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     RequestedOfferingStates,
     ResponsibleRoles,
+    StepContributionStatuses,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
 )
 from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     CallWorkflowStepNotificationRule,
+    ProposalWorkflowStepInstance,
+    StepContribution,
 )
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.test_step_contributions import (
+    ExtendedContributionMixin,
+)
 
 LIST_URL = "/api/call-workflow-step-notification-rules/"
 
@@ -549,4 +555,167 @@ class OfferingManagerRecipientTest(NotificationRuleDeliveryTestBase):
     def test_resolves_to_nobody_without_a_proposal(self):
         self.assertFalse(
             notification_rules._responsible_role_users(self.tech_step).exists()
+        )
+
+
+class ExtendedContributionReminderTest(ExtendedContributionMixin, test.APITestCase):
+    """While one contribution of a step was given more time, each open
+    contribution is reminded of its own date, to those who hold it; the
+    step's other audiences of the step's later date."""
+
+    def setUp(self):
+        super().setUp()
+        Notification.objects.update_or_create(
+            key="proposal.workflow_step_event", defaults={"enabled": True}
+        )
+        CallWorkflowStepNotificationRule.objects.filter(
+            workflow_step=self.assessment
+        ).delete()
+        for recipient, values in (
+            (
+                NotificationRuleRecipients.PROPOSAL_ROLE,
+                {"proposal_role": self.external},
+            ),
+            (NotificationRuleRecipients.CALL_MANAGERS, {}),
+        ):
+            CallWorkflowStepNotificationRule.objects.create(
+                workflow_step=self.assessment,
+                trigger=NotificationRuleTriggers.DEADLINE_APPROACHING,
+                recipient=recipient,
+                days_before=3,
+                **values,
+            )
+        self.extend(self.slot_of(self.first))
+        mail.outbox = []
+
+    def due(self, step_in, first_in):
+        """The step due in ``step_in``, the first evaluator in ``first_in``."""
+        now = timezone.now()
+        ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            deadline=now + step_in
+        )
+        StepContribution.objects.filter(pk=self.slot_of(self.second).pk).update(
+            due_at=now + step_in
+        )
+        StepContribution.objects.filter(pk=self.slot_of(self.first).pk).update(
+            due_at=now + first_in
+        )
+
+    def recipients(self):
+        return sorted(email for message in mail.outbox for email in message.to)
+
+    def mails(self):
+        """The mails a reminder run builds, without sending them."""
+        with mock.patch.object(tasks, "deliver_all") as deliver_all:
+            tasks.send_workflow_step_deadline_reminders()
+        return [built for call in deliver_all.call_args_list for built in call.args[0]]
+
+    def test_on_the_steps_date_only_its_evaluators_due_then_are_reminded(self):
+        self.due(timedelta(days=3), timedelta(days=8))
+
+        tasks.send_workflow_step_deadline_reminders()
+
+        # The call's manager is reminded of the step's later date, the first
+        # evaluator of theirs.
+        self.assertEqual(self.recipients(), [self.second.email])
+
+    def test_a_holder_completing_the_step_is_told_its_later_date(self):
+        # The second evaluator manages the call too: due at the step's own
+        # date as an evaluator, they complete the step by its later one.
+        self.call.add_user(self.second, CallRole.MANAGER)
+        self.due(timedelta(days=1), timedelta(days=3))
+        first_due = self.slot_of(self.first).due_at
+
+        told = {}
+        for built in self.mails():
+            for user in built.recipients:
+                told.setdefault(user, []).append(
+                    (built.audience, built.context["deadline"])
+                )
+
+        # Left out of the rule addressing the role's holders, not of the one
+        # addressing the call's managers.
+        self.assertEqual(
+            told[self.second],
+            [(NotificationRuleRecipients.CALL_MANAGERS, first_due)],
+        )
+        self.assertEqual(
+            told[self.manager],
+            [(NotificationRuleRecipients.CALL_MANAGERS, first_due)],
+        )
+
+    def test_the_steps_completer_is_reminded_of_its_later_date(self):
+        self.due(timedelta(days=1), timedelta(days=3))
+        first_due = self.slot_of(self.first).due_at
+
+        mails = {tuple(mail.recipients): mail for mail in self.mails()}
+
+        self.assertEqual(set(mails), {(self.first,), (self.manager,)})
+        self.assertEqual(mails[(self.manager,)].context["deadline"], first_due)
+        self.assertEqual(mails[(self.manager,)].context["days_before"], 3)
+        self.instance.refresh_from_db()
+        self.assertIn("deadline_approaching:3", self.instance.sent_notifications)
+
+    def test_the_extended_evaluator_is_reminded_of_their_own_date_alone(self):
+        self.due(timedelta(days=1), timedelta(days=3))
+        first_due = self.slot_of(self.first).due_at
+
+        mails = {tuple(mail.recipients): mail for mail in self.mails()}
+
+        reminder = mails[(self.first,)]
+        self.assertEqual(reminder.context["deadline"], first_due)
+        self.assertEqual(reminder.context["days_before"], 3)
+        self.assertIn(
+            "deadline_approaching:3", self.slot_of(self.first).sent_notifications
+        )
+
+    def test_each_is_reminded_once(self):
+        self.due(timedelta(days=1), timedelta(days=3))
+
+        tasks.send_workflow_step_deadline_reminders()
+        tasks.send_workflow_step_deadline_reminders()
+
+        self.assertEqual(
+            self.recipients(), sorted([self.first.email, self.manager.email])
+        )
+        self.assertIn("due in 3 days", mail.outbox[0].subject)
+
+    def test_a_submitted_extension_still_holds_the_steps_date(self):
+        self.due(timedelta(days=1), timedelta(days=3))
+        StepContribution.objects.filter(pk=self.slot_of(self.first).pk).update(
+            status=StepContributionStatuses.SUBMITTED
+        )
+
+        mails = self.mails()
+
+        # The step's later date, to its audiences: the first, done, is one
+        # of the role's holders as ever.
+        self.assertEqual(
+            sorted(user.pk for built in mails for user in built.recipients),
+            sorted([self.first.pk, self.manager.pk]),
+        )
+        first_due = self.slot_of(self.first).due_at
+        for built in mails:
+            self.assertEqual(built.context["deadline"], first_due)
+
+    def test_past_its_own_deadline_the_held_step_is_still_reminded(self):
+        self.due(-timedelta(hours=2), timedelta(days=3))
+
+        tasks.send_workflow_step_deadline_reminders()
+
+        self.assertEqual(
+            self.recipients(), sorted([self.first.email, self.manager.email])
+        )
+
+    def test_without_an_extension_the_step_is_reminded_as_ever(self):
+        self.due(timedelta(days=3), timedelta(days=3))
+        StepContribution.objects.filter(pk=self.slot_of(self.first).pk).update(
+            extended_at=None
+        )
+
+        tasks.send_workflow_step_deadline_reminders()
+
+        self.assertEqual(
+            self.recipients(),
+            sorted([self.first.email, self.second.email, self.manager.email]),
         )

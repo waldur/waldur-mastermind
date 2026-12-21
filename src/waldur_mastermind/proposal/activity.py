@@ -469,6 +469,40 @@ def log_contribution_submitted(contribution):
     )
 
 
+def contribution_holder(contribution) -> str:
+    """Who a contribution is, for the call team's feed: its contributor, or
+    the offering a per-offering slot assesses."""
+    if contribution.contributor_id:
+        user = contribution.contributor
+        return user.full_name or user.username
+    if contribution.requested_offering_id:
+        return contribution.requested_offering.offering.name
+    return ""
+
+
+def log_contribution_deadline_extended(contribution, user, previous_due_at):
+    """Log the call's manager giving one contribution a later due date than
+    its step's: who, which contribution, from and to which date. The
+    applicant team does not read it (``APPLICANT_EVENT_TYPES``)."""
+    instance = contribution.proposal_step
+    _emit(
+        "{actor_name} extended the due date of the contribution of "
+        "{contributor_name} to step {step_name} of proposal {proposal_name} "
+        "from {previous_due_at} to {due_at}.",
+        EventType.PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED,
+        instance.proposal,
+        step_name=_step_name(instance),
+        contribution_uuid=contribution.uuid.hex,
+        contributor_name=contribution_holder(contribution),
+        affected_user_uuid=(
+            contribution.contributor.uuid.hex if contribution.contributor_id else ""
+        ),
+        actor_name=user.full_name or user.username,
+        previous_due_at=previous_due_at.isoformat() if previous_due_at else "",
+        due_at=contribution.due_at.isoformat(),
+    )
+
+
 def _assignment_context(assignment):
     user = assignment.user
     return {

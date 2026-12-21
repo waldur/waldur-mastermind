@@ -7014,14 +7014,25 @@ class Review(
     def step_deadline(self) -> datetime | None:
         """The deadline of the workflow step the review contributes to: the
         round's due date for the step when one is set, else the step's
-        duration from when it started. None before the step has one."""
+        duration from when it started -- or the review's own later date, when
+        the call's managers gave its contribution more time. None before the
+        step has one."""
         try:
             contribution = self.contribution
         except ObjectDoesNotExist:
             return None
         if contribution is None or contribution.proposal_step_id is None:
             return None
-        return contribution.proposal_step.deadline
+        deadline = contribution.proposal_step.deadline
+        if deadline is None:
+            return None
+        if (
+            contribution.extended_at is not None
+            and contribution.due_at is not None
+            and contribution.due_at > deadline
+        ):
+            return contribution.due_at
+        return deadline
 
     @property
     def review_end_date(self) -> datetime | None:
@@ -9292,7 +9303,38 @@ class StepContribution(
     due_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="When the contribution is due; the step's deadline by default.",
+        help_text=(
+            "When the contribution is due; the step's deadline by default. "
+            "The call's managers may give it a later date than the step's "
+            "(contribution_deadlines.extend): it then stays open past the "
+            "step's deadline, and the step waits for it."
+        ),
+    )
+    extended_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the call's managers last gave the contribution a due date "
+            "of its own; due_at counts past the step's deadline only then."
+        ),
+    )
+    lapsed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the contribution lapsed at its own date while its step "
+            "waited past its deadline for one given more time; it reopens "
+            "should the step's deadline move ahead again."
+        ),
+    )
+    sent_notifications = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Ledger of the reminders of the contribution's own due date "
+            'already sent ("deadline_approaching:<days>"), so that none is '
+            "sent twice; emptied when the date moves."
+        ),
     )
     submitted_at = models.DateTimeField(null=True, blank=True)
     delegate = models.ForeignKey(
