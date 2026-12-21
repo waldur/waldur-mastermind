@@ -14,7 +14,7 @@ from waldur_core.configuration import config
 from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
-from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.utils import (
     build_role_index,
@@ -1929,6 +1929,130 @@ CUSTOMER_CREDIT = contributions.Contribution(
             CREDIT_FIELD, get=attrgetter("unallocated")
         ),
     },
+)
+
+
+def load_project_policy_project_credits(policies, ctx):
+    """Each project-scoped policy's project credit (``None`` when unallocated)."""
+    project_ids = {policy.scope_id for policy in policies if policy.scope_id}
+    if not project_ids:
+        return {}
+    by_project = dict(
+        models.ProjectCredit.objects.filter(project_id__in=project_ids).values_list(
+            "project_id", "value"
+        )
+    )
+    return {
+        policy.pk: by_project[policy.scope_id]
+        for policy in policies
+        if policy.scope_id in by_project
+    }
+
+
+def _customers_allowing_credit_view(customers, ctx) -> set[int]:
+    """Customer IDs whose organization-wide credit ``ctx.user`` may see.
+
+    Staff, support, and contextless serializer calls see every customer's
+    credit; otherwise the caller needs owner access (within PAT bindings) or
+    ``PermissionEnum.VIEW_CUSTOMER_ACCOUNTING`` on the customer.
+    """
+    user = ctx.user
+    if user is None or user.is_staff or user.is_support:
+        return set(customers)
+    if not user.is_authenticated:
+        return set()
+    owner_customer_ids = set(get_connected_customers(user, RoleEnum.CUSTOMER_OWNER))
+    role_index = build_role_index(
+        user,
+        [
+            (PermissionEnum.VIEW_CUSTOMER_ACCOUNTING, customer)
+            for customer in customers.values()
+        ],
+    )
+    request = ctx.request
+    return {
+        customer_id
+        for customer_id, customer in customers.items()
+        if (customer_id in owner_customer_ids and check_pat_binding(request, customer))
+        or has_permission(
+            request,
+            PermissionEnum.VIEW_CUSTOMER_ACCOUNTING,
+            customer,
+            role_index=role_index,
+        )
+    }
+
+
+def load_project_policy_customer_credits(policies, ctx):
+    """Each project-scoped policy's organization credit.
+
+    Project roles can list project policies, but the organization's credit
+    describes the whole organization, so it stays with owners (within PAT
+    bindings) and with roles that may view its accounting, matching
+    ``ProjectCreditSerializer``.
+    """
+    customers = {
+        policy.scope.customer_id: policy.scope.customer
+        for policy in policies
+        if policy.scope_id
+    }
+    if not customers:
+        return {}
+    allowed_customer_ids = _customers_allowing_credit_view(customers, ctx)
+    by_customer = (
+        dict(
+            models.CustomerCredit.objects.filter(
+                customer_id__in=allowed_customer_ids
+            ).values_list("customer_id", "value")
+        )
+        if allowed_customer_ids
+        else {}
+    )
+    result = {}
+    for policy in policies:
+        if not policy.scope_id:
+            continue
+        customer_id = policy.scope.customer_id
+        if customer_id not in allowed_customer_ids:
+            result[policy.pk] = contributions.OMIT
+        elif customer_id in by_customer:
+            result[policy.pk] = by_customer[customer_id]
+    return result
+
+
+def load_customer_policy_credits(policies, ctx):
+    """Each customer-scoped policy's organization credit (``None`` when absent)."""
+    customer_ids = {policy.scope_id for policy in policies if policy.scope_id}
+    if not customer_ids:
+        return {}
+    by_customer = dict(
+        models.CustomerCredit.objects.filter(customer_id__in=customer_ids).values_list(
+            "customer_id", "value"
+        )
+    )
+    return {
+        policy.pk: by_customer[policy.scope_id]
+        for policy in policies
+        if policy.scope_id in by_customer
+    }
+
+
+PROJECT_POLICY_PROJECT_CREDIT = contributions.Contribution(
+    key="invoices.project_policy_project_credit",
+    load=load_project_policy_project_credits,
+    fields={"project_credit": contributions.Projection(CREDIT_FIELD)},
+)
+
+PROJECT_POLICY_CUSTOMER_CREDIT = contributions.Contribution(
+    key="invoices.project_policy_customer_credit",
+    load=load_project_policy_customer_credits,
+    fields={"customer_credit": contributions.Projection(CREDIT_FIELD)},
+)
+
+CUSTOMER_POLICY_CREDIT = contributions.Contribution(
+    key="invoices.customer_policy_credit",
+    load=load_customer_policy_credits,
+    fields={"customer_credit": contributions.Projection(CREDIT_FIELD)},
 )
 
 # The affiliate earnings view is only relevant to an organization that is

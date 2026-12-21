@@ -74,13 +74,16 @@ class PolicyConfig(AppConfig):
     def ready(self):
         from django.db.models import signals
 
+        from waldur_core.core import contributions
         from waldur_core.core import events as domain_events
         from waldur_core.core.utils import camel_case_to_underscore
         from waldur_core.structure import models as structure_models
         from waldur_mastermind.invoices import models as invoices_models
+        from waldur_mastermind.invoices import serializers as invoices_serializers
         from waldur_mastermind.marketplace.resources import utils as resources_utils
         from waldur_mastermind.marketplace.usage import models as usage_models
         from waldur_mastermind.policy import handlers, policy_actions
+        from waldur_mastermind.policy import serializers as policy_serializers
 
         from . import models
 
@@ -217,4 +220,13 @@ class PolicyConfig(AppConfig):
                 get_policy_scope_label=_get_policy_scope_label,
                 preview_policy_action_resources=_preview_policy_action_resources,
             )
+        )
+        contributions.register(
+            policy_serializers.ProjectEstimatedCostPolicySerializer,
+            invoices_serializers.PROJECT_POLICY_PROJECT_CREDIT,
+            invoices_serializers.PROJECT_POLICY_CUSTOMER_CREDIT,
+        )
+        contributions.register(
+            policy_serializers.CustomerEstimatedCostPolicySerializer,
+            invoices_serializers.CUSTOMER_POLICY_CREDIT,
         )
