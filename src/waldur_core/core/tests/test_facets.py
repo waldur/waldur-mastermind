@@ -118,3 +118,16 @@ class FacetsEndpointsTest(test.APITestCase):
                         [facet["name"] for facet in response.data],
                         [facet.name for facet in cls.facet_fields],
                     )
+
+    def test_every_facets_route_answers_a_user_with_no_roles(self):
+        # Such a user's rows are often an empty id list, for which Django
+        # builds no SQL; a facet must still answer, with no values.
+        self.client.force_authenticate(structure_factories.UserFactory())
+        for cls, url in facet_urls():
+            with self.subTest(view=cls.__name__, url=url):
+                response = self.client.get(url)
+                self.assertLess(
+                    response.status_code,
+                    status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    getattr(response, "data", response.content),
+                )
