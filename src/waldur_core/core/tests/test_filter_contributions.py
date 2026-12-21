@@ -374,3 +374,67 @@ class FilterContributionExecutionTest(TestCase):
             )
             result_bad = list(backend.filter_queryset(req_bad, qs, _FakeView()))
             self.assertEqual(len(result_bad), 3)
+
+    def test_annotated_ordering_filter_survives_override_and_composes_with_contributions(
+        self,
+    ):
+        def annotate_domain_len(qs, ctx):
+            return qs.annotate(
+                domain_len=Case(
+                    When(domain="", then=Value(None)),
+                    default=Length("name"),
+                    output_field=IntegerField(),
+                )
+            )
+
+        def annotate_name_len(qs, ctx):
+            return qs.annotate(name_len=Length("name"))
+
+        class _AnnotatedCustomerFilter(ContributedFilterSet):
+            o = filter_contributions.AnnotatedOrderingFilter(
+                fields=("name",),
+                orderings={
+                    "domain_len": OrderContribution(
+                        annotate=annotate_domain_len,
+                        null_order="smallest",
+                        label="Domain length",
+                    ),
+                },
+            )
+
+            class Meta:
+                model = structure_models.Customer
+                fields = []
+
+        qs = structure_models.Customer.objects.all()
+
+        # Works inside registry.override() without any registered contributions.
+        with filter_contributions.registry.override():
+            fs_asc = _AnnotatedCustomerFilter(data={"o": "domain_len"}, queryset=qs)
+            self.assertTrue(fs_asc.is_valid(), fs_asc.errors)
+            self.assertEqual([c.name for c in fs_asc.qs], ["Charlie", "Al", "Beta"])
+
+            # Clashes with own annotated ordering keys fail at registration.
+            clashing = FilterContribution(
+                key="test.clash",
+                orderings={
+                    "domain_len": OrderContribution(annotate=annotate_domain_len)
+                },
+            )
+            with self.assertRaises(ImproperlyConfigured):
+                filter_contributions.register(_AnnotatedCustomerFilter, clashing)
+
+            # Composes seamlessly with additional contributed orderings.
+            extra = FilterContribution(
+                key="test.name_len",
+                orderings={"name_len": OrderContribution(annotate=annotate_name_len)},
+            )
+            filter_contributions.register(_AnnotatedCustomerFilter, extra)
+
+            fs_own = _AnnotatedCustomerFilter(data={"o": "-domain_len"}, queryset=qs)
+            self.assertTrue(fs_own.is_valid(), fs_own.errors)
+            self.assertEqual([c.name for c in fs_own.qs], ["Beta", "Al", "Charlie"])
+
+            fs_extra = _AnnotatedCustomerFilter(data={"o": "name_len"}, queryset=qs)
+            self.assertTrue(fs_extra.is_valid(), fs_extra.errors)
+            self.assertEqual([c.name for c in fs_extra.qs], ["Al", "Beta", "Charlie"])

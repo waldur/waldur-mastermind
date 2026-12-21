@@ -1,11 +1,10 @@
+import django_filters
+from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Case, FloatField, OuterRef, Subquery, Value, When
-from drf_spectacular.plumbing import build_parameter_type
-from drf_spectacular.utils import OpenApiParameter
-from rest_framework.filters import BaseFilterBackend
+from drf_spectacular.utils import extend_schema_field
 
 from waldur_core.core import filter_contributions
-from waldur_core.core.utils import get_ordering, order_with_nulls
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_read_only_only_project_ids
@@ -53,75 +52,68 @@ PROJECT_ESTIMATED_COST_ORDERING = filter_contributions.FilterContribution(
 )
 
 
-class CustomerEstimatedCostFilter(BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        order_by = get_ordering(request)
-        if order_by not in ("estimated_cost", "-estimated_cost"):
-            return queryset
-
-        ct = ContentType.objects.get_for_model(structure_models.Customer)
-        estimates = models.PriceEstimate.objects.filter(
-            content_type=ct, object_id=OuterRef("pk")
-        )
-        queryset = queryset.annotate(
-            estimated_cost=Subquery(estimates.values("total")[:1])
-        )
-        return order_with_nulls(queryset, order_by)
-
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="o",
-                schema={
-                    "type": "string",
-                    "enum": ["estimated_cost", "-estimated_cost"],
-                },
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Ordering. Sort by estimated cost.",
-            )
-        ]
+def annotate_customer_estimated_cost(queryset, ctx: filter_contributions.FilterContext):
+    """Annotate each Customer with its PriceEstimate.total for ordering."""
+    ct = ContentType.objects.get_for_model(structure_models.Customer)
+    estimates = models.PriceEstimate.objects.filter(
+        content_type=ct, object_id=OuterRef("pk")
+    )
+    return queryset.annotate(estimated_cost=Subquery(estimates.values("total")[:1]))
 
 
-class CustomerTotalCostFilter(BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        order_by = get_ordering(request)
-        if order_by not in ("total_cost", "-total_cost"):
-            return queryset
+def annotate_customer_total_cost(queryset, ctx: filter_contributions.FilterContext):
+    """Annotate each Customer with its invoice total_cost for the requested period."""
+    params = (
+        ctx.request.query_params
+        if ctx.request is not None
+        else (ctx.filterset.data if ctx.filterset is not None else {})
+    )
+    year, month = invoice_utils.parse_period(params)
+    invoices = invoice_models.Invoice.objects.filter(
+        year=year, month=month, customer=OuterRef("pk")
+    )
+    return queryset.annotate(total_cost=Subquery(invoices.values("total_cost")[:1]))
 
-        year, month = invoice_utils.parse_period(request.query_params)
-        invoices = invoice_models.Invoice.objects.filter(
-            year=year, month=month, customer=OuterRef("pk")
-        )
-        queryset = queryset.annotate(
-            total_cost=Subquery(invoices.values("total_cost")[:1])
-        )
-        return order_with_nulls(queryset, order_by)
 
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="o",
-                schema={
-                    "type": "string",
-                    "enum": ["total_cost", "-total_cost"],
-                },
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Ordering. Sort by total cost.",
+class _IntegerFilter(django_filters.NumberFilter):
+    field_class = forms.IntegerField
+
+
+class FinancialReportFilter(structure_filters.CustomerFilter):
+    year = _IntegerFilter(
+        method="filter_noop",
+        label="Filter by year.",
+    )
+    month = _IntegerFilter(
+        method="filter_noop",
+        label="Filter by month.",
+    )
+    o = filter_contributions.AnnotatedOrderingFilter(
+        fields=(
+            "abbreviation",
+            "accounting_start_date",
+            "agreement_number",
+            "created",
+            "name",
+            "native_name",
+            "registration_code",
+        ),
+        orderings={
+            "estimated_cost": filter_contributions.OrderContribution(
+                annotate=annotate_customer_estimated_cost,
+                null_order="smallest",
+                label="Estimated cost",
             ),
-            build_parameter_type(
-                name="year",
-                schema={"type": "integer"},
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Filter by year.",
+            "total_cost": filter_contributions.OrderContribution(
+                annotate=annotate_customer_total_cost,
+                null_order="smallest",
+                label="Total cost",
             ),
-            build_parameter_type(
-                name="month",
-                schema={"type": "integer"},
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Filter by month.",
-            ),
-        ]
+        },
+    )
+
+    @extend_schema_field(int)
+    def filter_noop(self, queryset, name, value):
+        # Period parameters are read by FinancialReportSerializer and
+        # annotate_customer_total_cost from request.query_params.
+        return queryset

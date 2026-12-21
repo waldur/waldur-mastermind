@@ -830,7 +830,13 @@ class UserFilterBackend(BaseFilterBackend):
         return result
 
 
-class BaseUserFilter(django_filters.FilterSet):
+def annotate_user_concatenated_name(queryset, ctx: filter_contributions.FilterContext):
+    return queryset.annotate(
+        concatenated_name=Concat("first_name", "last_name", "username")
+    )
+
+
+class BaseUserFilter(filter_contributions.ContributedFilterSet):
     full_name = django_filters.CharFilter(
         method="filter_by_full_name", label="Full name"
     )
@@ -855,6 +861,16 @@ class BaseUserFilter(django_filters.FilterSet):
     )
     agreement_date = django_filters.DateTimeFilter(
         lookup_expr="gte", label="Agreement date after"
+    )
+    o = filter_contributions.AnnotatedOrderingFilter(
+        fields=(),
+        orderings={
+            "concatenated_name": filter_contributions.OrderContribution(
+                annotate=annotate_user_concatenated_name,
+                label="Concatenated name",
+            ),
+        },
+        label="Ordering",
     )
 
     def filter_by_full_name(self, queryset, name, value):
@@ -1075,38 +1091,6 @@ class UserFilter(BaseUserFilter):
             return queryset.none()
 
         return queryset.filter(username__in=usernames).distinct()
-
-
-class ConcatenatedNameOrderingBackend(BaseFilterBackend):
-    """
-    Provides ordering by a concatenated field of first_name, last_name, and username.
-    Use the query parameter `o=concatenated_name` or `o=-concatenated_name`.
-    """
-
-    def filter_queryset(self, request, queryset, view):
-        order_param = request.query_params.get("o")
-
-        if order_param in ("concatenated_name", "-concatenated_name"):
-            return queryset.annotate(
-                concatenated_name=Concat("first_name", "last_name", "username")
-            ).order_by(order_param)
-
-        return queryset
-
-    def get_schema_operation_parameters(self, view):
-        """Declare the 'o' parameter for OpenAPI schema."""
-        return [
-            build_parameter_type(
-                name="o",
-                schema={
-                    "type": "string",
-                    "enum": ["concatenated_name", "-concatenated_name"],
-                },
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Ordering. Sort by a combination of first name, last name, and username.",
-            )
-        ]
 
 
 class PermissionReviewFilter(django_filters.FilterSet):
