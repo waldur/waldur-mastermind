@@ -8663,6 +8663,30 @@ class QuestionSettingsImportTest(TestCase):
         self.assertEqual(imported.required_when_operator, "in")
         self.assertEqual(imported.required_when_value, expected)
 
+    def test_a_sum_round_trips(self):
+        total, first, second = (
+            checklist_factories.QuestionFactory(
+                checklist=self.checklist,
+                description=description,
+                question_type="number",
+                operator="",
+                order=order,
+            )
+            for order, description in enumerate(("Total", "First", "Second"))
+        )
+        total.sum_of.set([first, second])
+        call_command("export_structure", "-o", self.path, stdout=StringIO())
+        self.checklist.questions.all().delete()
+        with open(self.path, encoding="utf-8") as f:
+            self._import(*json.load(f)["questions"])
+
+        imported = Question.objects.get(uuid=total.uuid)
+        self.assertEqual(
+            set(imported.sum_of.values_list("uuid", flat=True)),
+            {first.uuid, second.uuid},
+        )
+        self.assertFalse(Question.objects.get(uuid=first.uuid).sum_of.exists())
+
     def test_update_keeps_the_condition_a_file_leaves_out_and_clears_one_it_empties(
         self,
     ):

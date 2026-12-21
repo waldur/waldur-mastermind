@@ -2,7 +2,8 @@
 
 A question refers to other questions and to options in several ways: its
 repeating group (``parent``), its ``section``, the question whose answer makes
-it required (``required_when_question``), its conditions, the options
+it required (``required_when_question``), the questions it adds up
+(``sum_of``), its conditions, the options
 named in its answer values and conditions, and a group's rules across rows,
 which name the group's questions by UUID. A copy points each reference at the
 copied question or option when that was copied too, and leaves it as it is
@@ -189,6 +190,16 @@ def _copy_questions(questions, checklist, orders=None):
                 *_ANSWER_VALUE_FIELDS,
             ]
         )
+
+    through = models.QuestionSumInput
+    inputs = through.objects.filter(sum_question_id__in=question_map)
+    through.objects.bulk_create(
+        through(
+            sum_question_id=question_map[link.sum_question_id][1].pk,
+            input_question_id=mapped_pk(link.input_question_id),
+        )
+        for link in inputs
+    )
 
     dependencies = models.QuestionDependency.objects.filter(
         question_id__in=question_map

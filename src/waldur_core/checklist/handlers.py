@@ -1,6 +1,6 @@
 from django.db import transaction
 
-from . import locks, models, tasks
+from . import locks, models, sums, tasks
 
 
 def recompute_completions(checklist_id):
@@ -102,3 +102,25 @@ def lock_checklist_on_delete(sender, instance, **kwargs):
     # Sent inside the delete's transaction before any row goes: the form is
     # locked before its questions are deleted, as every change to it does.
     locks.lock_checklists([instance])
+
+
+def recalculate_sums_on_answer_save(sender, instance, created=False, **kwargs):
+    """Work out again the sums that take the saved answer's question as an
+    input."""
+    if kwargs.get("raw") or instance.completion_id is None:
+        return
+    sums.recalculate(instance.completion, instance.question_id, instance.user)
+
+
+def recalculate_sums_on_answer_delete(sender, instance, origin=None, **kwargs):
+    """Work out again the sums that take the cleared answer's question as an
+    input. Only when the answer itself was deleted: one deleted with its
+    completion, question or user leaves nothing to sum into."""
+    if instance.completion_id is None:
+        return
+    deleted = origin.model if hasattr(origin, "model") else type(origin)
+    if deleted is not models.Answer:
+        return
+    sums.recalculate(
+        instance.completion, instance.question_id, instance.user, saved=False
+    )

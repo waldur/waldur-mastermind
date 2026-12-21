@@ -315,6 +315,7 @@ class Checklist(
             .select_related("section", "required_when_question")
             .prefetch_related(
                 "question_options",
+                "sum_of",
                 "dependencies__depends_on_question",
                 "children__question_options",
                 "children__dependencies__depends_on_question",
@@ -462,6 +463,19 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         help_text=_(
             "Answer value(s) to required_when_question that make this question "
             "required. Not used by the not_empty operator."
+        ),
+    )
+    sum_of = models.ManyToManyField(
+        to="self",
+        through="QuestionSumInput",
+        through_fields=("sum_question", "input_question"),
+        symmetrical=False,
+        blank=True,
+        related_name="sums",
+        help_text=_(
+            "Questions of the same checklist whose answers this NUMBER "
+            "question adds up. Its answer is worked out whenever one of them "
+            "is saved and cannot be given directly."
         ),
     )
     parent = models.ForeignKey(
@@ -2020,6 +2034,28 @@ class QuestionOption(core_models.UuidMixin):
 
     def __str__(self):
         return f"{self.question.description[:30]}... - {self.label}"
+
+
+class QuestionSumInput(models.Model):
+    """A question a sum adds up (``Question.sum_of``)."""
+
+    # Explicit, so that a database migrated to it and one built from the
+    # models agree on the key's type.
+    id = models.BigAutoField(primary_key=True)
+    sum_question = models.ForeignKey(
+        Question, on_delete=models.CASCADE, related_name="+"
+    )
+    input_question = models.ForeignKey(
+        Question, on_delete=models.CASCADE, related_name="+"
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sum_question", "input_question"],
+                name="checklist_question_sum_input_unique",
+            )
+        ]
 
 
 class QuestionDependency(core_models.UuidMixin, TimeStampedModel):

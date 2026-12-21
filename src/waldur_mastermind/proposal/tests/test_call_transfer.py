@@ -1209,6 +1209,79 @@ class CallTransferFormsTest(test.APITestCase):
                     response.status_code, status.HTTP_400_BAD_REQUEST, response.data
                 )
 
+    def _add_sum(self):
+        """An overall score that adds up two criterion scores, listed after
+        it, one of them a select whose options are numbers."""
+        total = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=20,
+            description="Overall score",
+            question_type=QuestionTypes.NUMBER,
+            operator="",
+        )
+        excellence = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=21,
+            description="Excellence",
+            question_type=QuestionTypes.SINGLE_SELECT,
+            operator="",
+        )
+        for label in ("0", "2.5", "5"):
+            checklist_factories.QuestionOptionFactory(question=excellence, label=label)
+        impact = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=22,
+            description="Impact",
+            question_type=QuestionTypes.RATING,
+            operator="",
+            min_value=0,
+            max_value=5,
+        )
+        total.sum_of.set([excellence, impact])
+        return total
+
+    def test_a_sum_travels_by_position(self):
+        self._add_sum()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        entry = questions[self._position(exported, "Overall score")]
+        self.assertEqual(
+            entry["sum_of"],
+            sorted(
+                [
+                    self._position(exported, "Excellence"),
+                    self._position(exported, "Impact"),
+                ]
+            ),
+        )
+        # Only a sum carries it.
+        self.assertNotIn("sum_of", questions[self._position(exported, "Impact")])
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        imported = form.questions.get(description="Overall score")
+        self.assertEqual(
+            set(imported.sum_of.values_list("description", flat=True)),
+            {"Excellence", "Impact"},
+        )
+
+    def test_a_sum_the_administration_refuses_is_refused(self):
+        self._add_sum()
+        for case in ("no such question", "not a position", "itself"):
+            with self.subTest(case=case):
+                document = self.export()
+                position = self._position(document, "Overall score")
+                entry = document["checklists"][0]["questions"][position]
+                entry["sum_of"] = {
+                    "no such question": [99],
+                    "not a position": [True],
+                    "itself": [position],
+                }[case]
+                response = self.import_(document)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+
     def test_a_minimum_count_travels_with_the_condition(self):
         group = self._add_repeating_group()
         kind = group.get_children()[1]
