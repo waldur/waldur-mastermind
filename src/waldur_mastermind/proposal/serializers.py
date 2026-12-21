@@ -114,6 +114,7 @@ from waldur_mastermind.proposal.enums import (
     CheckRunStatuses,
     COISeverityLevels,
     COITypes,
+    ContractStates,
     ContributionOutcomes,
     ContributorSources,
     DelegationTargets,
@@ -131,6 +132,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalFieldStates,
     ProposalRunStates,
     ProposalStates,
+    ReportStates,
     RequestedOfferingStates,
     ResourceTemplateSelectionModes,
     ResponsibleRoles,
@@ -12770,8 +12772,12 @@ class ProposalRoleCandidateSerializer(serializers.Serializer):
         allow_null=True,
         help_text=(
             "A conflict of interest is recorded for the user and the "
-            "proposal; they cannot be assigned. Shown to staff and those "
-            "overseeing the call only, null for anyone else."
+            "proposal, not dismissed or waived; they cannot be assigned. "
+            "Shown to whoever may assign the role -- a panel's chair "
+            "included, without the conflict's type or evidence. For a role "
+            "any user may hold, null for anyone but staff and those "
+            "overseeing the call. Recorded conflicts only: detection runs "
+            "again when the user is assigned."
         ),
     )
     conflict_type = serializers.ChoiceField(
@@ -12918,6 +12924,24 @@ class PanelAssignmentSummaryHoldingSerializer(serializers.Serializer):
     role_name = serializers.CharField()
     is_lead = serializers.BooleanField()
     approval_state = serializers.ChoiceField(choices=PickApprovalStates.CHOICES)
+    report_state = serializers.ChoiceField(
+        choices=ReportStates.CHOICES,
+        allow_null=True,
+        help_text=(
+            "The holder's report on the proposal, through this role since it "
+            "was given to them: due while a contribution of theirs is open, "
+            "submitted once one is in and none is open. Null before a step of "
+            "the role starts, and for a holder with no contribution of their "
+            "own on it (a second, on a step for the lead alone)."
+        ),
+    )
+    report_due_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "When the report is due: the open contribution's due date, else "
+            "its step's deadline. Null unless the report is due."
+        ),
+    )
 
 
 class PanelAssignmentSummaryExpertSerializer(serializers.Serializer):
@@ -12930,6 +12954,14 @@ class PanelAssignmentSummaryExpertSerializer(serializers.Serializer):
         choices=ExpertAvailabilityAnswers.CHOICES, allow_null=True
     )
     availability_set_by_office = serializers.BooleanField()
+    contract_state = serializers.ChoiceField(
+        choices=ContractStates.CHOICES,
+        help_text=(
+            "The expert's contract for the round, a contract for the whole "
+            "call included: not_required on a call that requires none, else "
+            "none, sent (recorded, not signed) or signed."
+        ),
+    )
     round_count = serializers.IntegerField()
     round_lead_count = serializers.IntegerField()
     round_second_count = serializers.IntegerField()

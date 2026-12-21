@@ -1391,7 +1391,7 @@ class CandidateSearchTest(EvaluatorRoleTestMixin, test.APITestCase):
         rows = self.candidates(role, by=staff, query="hidden.pers")
         self.assertEqual([row["uuid"] for row in rows], [outsider.uuid.hex])
 
-    def test_recorded_conflicts_are_for_those_overseeing_the_call(self):
+    def test_recorded_conflicts_are_flagged_to_whoever_assigns_the_role(self):
         profile = factories.ReviewerProfileFactory(user=self.panel_3)
         factories.ConflictOfInterestFactory(
             reviewer=profile, proposal=self.proposal, call=self.call
@@ -1399,9 +1399,47 @@ class CandidateSearchTest(EvaluatorRoleTestMixin, test.APITestCase):
         rows = {row["uuid"]: row for row in self.candidates(self.role)}
         self.assertTrue(rows[self.panel_3.uuid.hex]["has_recorded_conflict"])
         self.assertFalse(rows[self.panel_2.uuid.hex]["has_recorded_conflict"])
-        rows = self.candidates(self.role, by=self.panel_1)
-        self.assertTrue(rows)
-        self.assertTrue(all(row["has_recorded_conflict"] is None for row in rows))
+        # A completer picking from the panel learns it rules them out -- what
+        # assigning them would answer -- before the pick.
+        rows = {row["uuid"]: row for row in self.candidates(self.role, by=self.panel_1)}
+        self.assertTrue(rows[self.panel_3.uuid.hex]["has_recorded_conflict"])
+        self.assertFalse(rows[self.panel_2.uuid.hex]["has_recorded_conflict"])
+
+    def test_a_settled_conflict_flags_nobody(self):
+        profile = factories.ReviewerProfileFactory(user=self.panel_3)
+        for coi_status in (COIStatuses.DISMISSED, COIStatuses.WAIVED):
+            factories.ConflictOfInterestFactory(
+                reviewer=profile,
+                proposal=self.proposal,
+                call=self.call,
+                status=coi_status,
+            )
+        rows = {row["uuid"]: row for row in self.candidates(self.role, by=self.panel_1)}
+        self.assertFalse(rows[self.panel_3.uuid.hex]["has_recorded_conflict"])
+
+    def test_a_conflict_with_another_proposal_flags_nobody(self):
+        profile = factories.ReviewerProfileFactory(user=self.panel_3)
+        other = factories.ProposalFactory(round=self.proposal.round)
+        factories.ConflictOfInterestFactory(
+            reviewer=profile, proposal=other, call=self.call
+        )
+        rows = {row["uuid"]: row for row in self.candidates(self.role, by=self.panel_1)}
+        self.assertFalse(rows[self.panel_3.uuid.hex]["has_recorded_conflict"])
+
+    def test_any_user_role_flags_conflicts_to_those_overseeing_the_call_only(self):
+        role = self.any_user_role()
+        self.step.assigns_roles.add(role)
+        outsider = structure_factories.UserFactory(first_name="Quentinella")
+        profile = factories.ReviewerProfileFactory(user=outsider)
+        factories.ConflictOfInterestFactory(
+            reviewer=profile, proposal=self.proposal, call=self.call
+        )
+        rows = self.candidates(role, query="quentinella")
+        self.assertTrue(rows[0]["has_recorded_conflict"])
+        rows = self.candidates(role, by=self.panel_1, query="quentinella")
+        self.assertEqual([row["uuid"] for row in rows], [outsider.uuid.hex])
+        self.assertIsNone(rows[0]["has_recorded_conflict"])
+        self.assertIsNone(rows[0]["conflict_type"])
 
     def test_the_conflicts_type_and_reason_are_for_those_overseeing_the_call(self):
         profile = factories.ReviewerProfileFactory(user=self.panel_3)
@@ -1431,11 +1469,12 @@ class CandidateSearchTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.assertIsNone(free["conflict_type"])
         self.assertIsNone(free["conflict_reason"])
 
-        # A completer who may not read conflicts reads none of it.
+        # A completer who may not read conflicts learns only that one rules
+        # the candidate out: neither its type nor its evidence.
         rows = self.candidates(self.role, by=self.panel_1)
         self.assertTrue(rows)
         for row in rows:
-            self.assertIsNone(row["has_recorded_conflict"])
+            self.assertIsNotNone(row["has_recorded_conflict"])
             self.assertIsNone(row["conflict_type"])
             self.assertIsNone(row["conflict_reason"])
 
