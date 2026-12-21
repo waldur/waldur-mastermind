@@ -109,6 +109,17 @@ class ContractRecordTest(ExpertContractBase):
         ).data
         self.assertEqual([str(r["user"]) for r in rows], [waiting.uuid.hex])
 
+    def test_a_contract_says_whether_its_call_requires_one(self):
+        contract(self.user, self.call, self.first)
+        self.client.force_authenticate(self.user)
+        rows = self.client.get(CONTRACTS_URL).data
+        self.assertTrue(rows[0]["call_requires_contract"])
+
+        self.call.requires_expert_contract = False
+        self.call.save()
+        rows = self.client.get(CONTRACTS_URL).data
+        self.assertFalse(rows[0]["call_requires_contract"])
+
     def test_others_see_only_their_own(self):
         contract(self.user, self.call, self.first)
         contract(structure_factories.UserFactory(), self.call, self.first)

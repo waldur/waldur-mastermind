@@ -12632,6 +12632,14 @@ class ExpertContractSerializer(serializers.ModelSerializer):
         slug_field="uuid", queryset=models.Call.objects.all()
     )
     call_name = serializers.ReadOnlyField(source="call.name")
+    call_requires_contract = serializers.BooleanField(
+        source="call.requires_expert_contract",
+        read_only=True,
+        help_text=(
+            "The call grants its expert roles only under a signed contract; "
+            "otherwise the contract is on record and nothing waits for it."
+        ),
+    )
     round = serializers.SlugRelatedField(
         slug_field="uuid",
         queryset=models.Round.objects.all(),
@@ -12663,6 +12671,7 @@ class ExpertContractSerializer(serializers.ModelSerializer):
             "uuid",
             "call",
             "call_name",
+            "call_requires_contract",
             "round",
             "round_name",
             "user",
