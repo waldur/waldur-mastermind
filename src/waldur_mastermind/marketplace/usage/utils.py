@@ -32,6 +32,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.resources import flag_attribution
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.usage import models as usage_models
@@ -655,6 +656,10 @@ def evaluate_usage_limit_restriction(resource):
                     return
                 setattr(locked, stale, False)
                 update_fields.add(stale)
+                if flag_attribution.drop_entry(
+                    locked, stale, flag_attribution.USAGE_LIMIT_SOURCE
+                ):
+                    update_fields.add("attributes")
                 _emit_usage_limit_event(locked, stale, applied=False, switched=True)
                 if getattr(locked, flag) and not _automatic_flag_holds(locked, flag):
                     # The new flag was set by hand. Marking it would make the
@@ -664,6 +669,13 @@ def evaluate_usage_limit_restriction(resource):
                     locked.save(update_fields=list(update_fields))
                     return
             update_fields.add(flag)
+            if not getattr(locked, flag):
+                # Set here, not taken over from a policy or the grace period
+                # that holds it already: their entry stays.
+                flag_attribution.record_source(
+                    locked, flag, flag_attribution.USAGE_LIMIT_SOURCE
+                )
+                update_fields.add("attributes")
             setattr(locked, flag, True)
             locked.usage_limit_restriction = flag
             locked.usage_limit_resumes_at = resumes_at
@@ -692,11 +704,15 @@ def evaluate_usage_limit_restriction(resource):
             setattr(locked, stale, False)
             locked.usage_limit_restriction = ""
             locked.usage_limit_resumes_at = None
+            flag_attribution.drop_entry(
+                locked, stale, flag_attribution.USAGE_LIMIT_SOURCE
+            )
             locked.save(
                 update_fields=[
                     stale,
                     "usage_limit_restriction",
                     "usage_limit_resumes_at",
+                    "attributes",
                 ]
             )
             _emit_usage_limit_event(

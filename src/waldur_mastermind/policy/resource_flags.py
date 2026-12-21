@@ -35,6 +35,37 @@ def _policy_details(policy) -> dict:
     return details
 
 
+def _entry(policy, action_name, scope_name, details, timestamp) -> dict:
+    return {
+        "policy_class": type(policy).__name__,
+        "policy_uuid": policy.uuid.hex,
+        "action": action_name,
+        "scope_name": scope_name,
+        "timestamp": timestamp,
+        **details,
+    }
+
+
+def record_holder(resource, policy, action_name, field_name):
+    """Record ``policy`` as holding ``field_name``, which ``resource`` already has set.
+
+    The flag is not changed, so no revision is written: only the entry that
+    lets the policy's own reset lift the flag once nothing else holds it.
+    """
+    resources_services.record_flag_attribution(
+        resource=resource,
+        attribution={
+            field_name: _entry(
+                policy,
+                action_name,
+                str(policy.scope) if policy.scope else "",
+                _policy_details(policy),
+                timezone.now().isoformat(),
+            )
+        },
+    )
+
+
 def save_flag_changes(resource, policy, changes, extra_comment="", system_robot=None):
     """Apply ``changes`` to ``resource`` and save them once, attributed to ``policy``.
 
@@ -59,14 +90,9 @@ def save_flag_changes(resource, policy, changes, extra_comment="", system_robot=
             f"Policy action '{action_name}': {field_name} changed from "
             f"{old_value} to {new_value}."
         )
-        attribution[field_name] = {
-            "policy_class": type(policy).__name__,
-            "policy_uuid": policy.uuid.hex,
-            "action": action_name,
-            "scope_name": scope_name,
-            "timestamp": timestamp,
-            **details,
-        }
+        attribution[field_name] = _entry(
+            policy, action_name, scope_name, details, timestamp
+        )
 
     comment = (
         f"{' '.join(descriptions)} "

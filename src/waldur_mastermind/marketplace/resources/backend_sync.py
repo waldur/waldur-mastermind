@@ -111,10 +111,48 @@ def apply_policy_flags(
     return set(update_fields)
 
 
+def record_flag_attribution(
+    *,
+    resource: resources_models.Resource,
+    attribution: Mapping[str, dict[str, Any]],
+) -> None:
+    """Record holders of flags ``resource`` already has, leaving the flags as they are.
+
+    ``attribution`` maps flag names from ``POLICY_FLAG_FIELDS`` to their new
+    ``_policy_attribution`` entries. For a holder that joins a flag someone else
+    set: a policy firing on a pause the grace period holds, say. Saved with
+    ``is_mocked``, like ``apply_policy_flags``, and mirrored onto ``resource``.
+    """
+    unknown = set(attribution) - POLICY_FLAG_FIELDS
+    if unknown:
+        raise TypeError(
+            f"record_flag_attribution does not write {', '.join(sorted(unknown))}"
+        )
+    if not attribution:
+        return
+    with transaction.atomic():
+        locked = _lock_any(resource)
+        attributes = dict(locked.attributes or {})
+        policy_attribution = dict(attributes.get("_policy_attribution") or {})
+        policy_attribution.update(attribution)
+        attributes["_policy_attribution"] = policy_attribution
+        locked.attributes = attributes
+        setattr(locked, "is_mocked", True)
+        try:
+            locked.save(update_fields=["attributes"])
+        finally:
+            setattr(locked, "is_mocked", False)
+    resource.attributes = locked.attributes
+
+
 def hand_over_pause_to_grace_period(*, resource: resources_models.Resource) -> bool:
     """Mark ``resource``'s pause as owned by its project's grace period.
 
-    Returns whether ``paused_by_grace_period`` flipped from False to True.
+    The policy's attribution entry stays: the policy may fire again while the
+    grace period holds the pause and keep it once the grace period lets go,
+    and its entry is what lets its own reset -- on deletion, say -- lift the
+    pause then. Returns whether ``paused_by_grace_period`` flipped from False to
+    True.
     """
     with transaction.atomic():
         locked = _lock_any(resource)

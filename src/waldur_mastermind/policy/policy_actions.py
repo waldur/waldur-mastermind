@@ -806,6 +806,25 @@ def _held_outside_cost_policies(resource, field_name, slurm_policies) -> bool:
     )
 
 
+def _joins_grace_pause(resource, field_name) -> bool:
+    """Whether a cost policy firing on ``resource`` records itself as holding the pause.
+
+    The flag is already set, so the policy changes nothing; but when the pause
+    is the grace period's, the policy keeps it once the grace period lets go
+    (``release_project_grace_pauses`` leaves a pause another reason keeps), and
+    only an entry naming the policy lets the policy's own reset -- on deletion
+    -- lift it then. Any other holder's entry stays: staff, another policy, the
+    usage limit.
+    """
+    if field_name != "paused" or not resource.paused_by_grace_period:
+        return False
+    entry = ((resource.attributes or {}).get("_policy_attribution") or {}).get("paused")
+    return (
+        not entry
+        or entry.get("source") == resources_services.GRACE_PERIOD_ATTRIBUTION_SOURCE
+    )
+
+
 def _cost_policy_set_it(resource, field_name, policy) -> bool:
     """Whether a cost policy set ``resource``'s flag, and nobody else holds it now.
 
@@ -901,6 +920,10 @@ def _apply_generic_action(
         ).select_for_update(of=("self",)):
             current_value = getattr(resource, field_name)
             if current_value == new_value:
+                if new_value and _joins_grace_pause(resource, field_name):
+                    resource_flags.record_holder(
+                        resource, policy, action_name, field_name
+                    )
                 continue
             if new_value is False and resource.pk in locked:
                 continue

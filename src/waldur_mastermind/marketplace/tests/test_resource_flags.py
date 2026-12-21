@@ -85,8 +85,9 @@ class ResourceFlagsTest(test.APITestCase):
 
 @ddt
 class StaffFlagAttributionTest(test.APITestCase):
-    """Staff ``set_paused`` / ``set_downscaled`` record who set the flag in
-    ``attributes._policy_attribution``, so no policy takes it for its own."""
+    """Staff ``set_paused`` / ``set_downscaled`` / ``set_restrict_member_access``
+    record who set the flag in ``attributes._policy_attribution``, so no policy
+    takes it for its own."""
 
     def setUp(self):
         self.fixture = fixtures.MarketplaceFixture()
@@ -155,11 +156,14 @@ class StaffFlagAttributionTest(test.APITestCase):
         self.assertFalse(getattr(self.resource, field))
         self.assertNotIn(field, self._attribution())
 
-    def test_restrict_member_access_records_no_entry(self):
+    def test_restrict_member_access_records_a_staff_entry(self):
+        """Like a pause: else an earlier policy entry would explain it."""
         self._post("set_restrict_member_access", "restrict_member_access", True)
 
         self.assertTrue(self.resource.restrict_member_access)
-        self.assertEqual(self._attribution(), {})
+        entry = self._attribution()["restrict_member_access"]
+        self.assertEqual(entry["source"], "staff")
+        self.assertNotIn("policy_uuid", entry)
 
     def test_unchanged_flag_keeps_the_policy_entry(self):
         """Staff confirming a pause a policy set do not take it over."""

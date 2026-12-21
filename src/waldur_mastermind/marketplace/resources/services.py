@@ -107,11 +107,15 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import (
+    flag_attribution,
+    option_secrets,
+    resource_checks,
+)
 from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_secrets, resource_checks
 from waldur_mastermind.marketplace.resources import releases as resources_releases
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -980,10 +984,11 @@ def set_slug(
 
 
 # The ``source`` of an ``attributes._policy_attribution`` entry staff wrote with
-# ``set_paused`` / ``set_downscaled``. It names no policy, so a policy that does
-# not cover the resource leaves the flag
-# (``SlurmPeriodicUsagePolicy.may_lift_uncovered``).
-STAFF_ATTRIBUTION_SOURCE = "staff"
+# ``set_paused`` / ``set_downscaled`` / ``set_restrict_member_access``. It names
+# no policy, so no policy takes the flag for its own (see ``flag_attribution``).
+STAFF_ATTRIBUTION_SOURCE = flag_attribution.STAFF_SOURCE
+# The ``source`` of the entry the grace-period hold writes when it pauses.
+GRACE_PERIOD_ATTRIBUTION_SOURCE = flag_attribution.GRACE_PERIOD_SOURCE
 
 
 def _record_staff_flag(
@@ -996,18 +1001,12 @@ def _record_staff_flag(
     the entry: nobody holds the flag any more. The caller saves ``attributes``
     with the flag.
     """
-    attributes = dict(resource.attributes or {})
-    attribution = dict(attributes.get("_policy_attribution") or {})
     if value:
-        attribution[field] = {
-            "source": STAFF_ATTRIBUTION_SOURCE,
-            "user_uuid": actor.uuid.hex,
-            "timestamp": timezone.now().isoformat(),
-        }
+        flag_attribution.record_source(
+            resource, field, STAFF_ATTRIBUTION_SOURCE, user_uuid=actor.uuid.hex
+        )
     else:
-        attribution.pop(field, None)
-    attributes["_policy_attribution"] = attribution
-    resource.attributes = attributes
+        flag_attribution.drop_entry(resource, field)
 
 
 def _set_flag(
@@ -1016,19 +1015,16 @@ def _set_flag(
     value: bool,
     actor: User,
     label: str,
-    attributed: bool = False,
 ) -> bool:
-    """Set ``field``; with ``attributed``, record staff as having set it."""
+    """Set ``field``, recording staff as having set or lifted it."""
     with transaction.atomic():
         resource = _lock_resource(resource, _any_state)
         old = getattr(resource, field)
         if value == old:
             return False
         setattr(resource, field, value)
-        update_fields = [field]
-        if attributed:
-            _record_staff_flag(resource, field, value, actor)
-            update_fields.append("attributes")
+        update_fields = [field, "attributes"]
+        _record_staff_flag(resource, field, value, actor)
         with reversion.create_revision():
             resource.save(update_fields=update_fields)
             reversion.set_user(actor)
@@ -1051,17 +1047,22 @@ def set_downscaled(
 
     Staff are recorded as having set it (see ``_record_staff_flag``).
     """
-    return _set_flag(
-        resource, "downscaled", downscaled, actor, "Downscaled", attributed=True
-    )
+    return _set_flag(resource, "downscaled", downscaled, actor, "Downscaled")
 
 
 def set_restrict_member_access(
     *, resource: resources_models.Resource, restrict: bool, actor: User
 ) -> bool:
-    """Set ``resource``'s restrict_member_access flag; whether it changed."""
+    """Set ``resource``'s restrict_member_access flag; whether it changed.
+
+    Staff are recorded as having set it (see ``_record_staff_flag``).
+    """
     return _set_flag(
-        resource, "restrict_member_access", restrict, actor, "Restrict member access"
+        resource,
+        "restrict_member_access",
+        restrict,
+        actor,
+        "Restrict member access",
     )
 
 
@@ -1386,6 +1387,9 @@ from .backend_sync import (  # noqa: E402
 )
 from .backend_sync import (  # noqa: E402
     hand_over_pause_to_grace_period as hand_over_pause_to_grace_period,
+)
+from .backend_sync import (  # noqa: E402
+    record_flag_attribution as record_flag_attribution,
 )
 from .backend_sync import (  # noqa: E402
     record_sync_requests as record_sync_requests,
