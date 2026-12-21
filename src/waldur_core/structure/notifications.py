@@ -1350,6 +1350,17 @@ class AwardProvisionFailedContext(BaseModel):
     proposal_url: str = Field(description="The proposal's page.")
 
 
+class AwardItemsDeclinedContext(BaseModel):
+    site_name: str = Field(description="Name of the site from settings.")
+    call_name: str = Field(description="Name of the call.")
+    proposal_name: str = Field(description="Name of the proposal.")
+    offering_name: str = Field(description="Name of the offering.")
+    item_count: int = Field(
+        description="How many items on the offering the applicant declined."
+    )
+    proposal_url: str = Field(description="The proposal's page.")
+
+
 class RequestedOfferingCreatedContext(BaseModel):
     site_name: str = Field(description="Name of the site from settings.")
     offering_name: str = Field(description="Name of the requested offering.")
@@ -1916,6 +1927,15 @@ class ProposalSection(NotificationSection):
             "awarded item, and why."
         ),
         context_model=AwardProvisionFailedContext,
+    )
+    award_items_declined = Notification(
+        key="award_items_declined",
+        description=(
+            "Tells a call's managers and an offering's managers that the "
+            "applicant accepted the award but declined what it grants on the "
+            "offering, which is therefore not provisioned."
+        ),
+        context_model=AwardItemsDeclinedContext,
     )
     review_assigned = Notification(
         key="review_assigned",

@@ -106,6 +106,7 @@ from waldur_mastermind.proposal.enums import (
     AllocationTimes,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
+    AwardedItemResponses,
     BulkRoundCadence,
     BulkStepDecisionResults,
     BulkStepDecisionStates,
@@ -741,6 +742,7 @@ class NestedRequestedOfferingSerializer(serializers.HyperlinkedModelSerializer):
             "options",
             "components",
             "require_purchase_order",
+            "optional_to_accept",
             "request_checklist",
             "request_checklist_name",
             "created",
@@ -3030,6 +3032,9 @@ class RequestedOfferingSerializer(
             )
         return attributes
 
+    def validate_optional_to_accept(self, value):
+        return _validate_optional_to_accept(self.instance, value)
+
     def validate(self, attrs):
         if "request_checklist" in attrs:
             validate_request_checklist(
@@ -3619,13 +3624,21 @@ class AwardedResourceSerializer(
             "order_state",
             "order_rejection_comment",
             "provision_error",
+            "applicant_response",
             "created_by",
             "created_by_name",
             "modified_by_name",
             "created",
             "modified",
         ]
-        read_only_fields = ("created", "modified", "provision_error")
+        # The applicant answers an item through the award response step, never
+        # by editing it.
+        read_only_fields = (
+            "created",
+            "modified",
+            "provision_error",
+            "applicant_response",
+        )
 
     def get_url(self, awarded) -> str:
         return self.context["request"].build_absolute_uri(
@@ -4212,6 +4225,43 @@ class RequestedOfferingRoundsSerializer(serializers.Serializer):
     def update(self, instance, validated_data):
         instance.rounds.set(validated_data["rounds"])
         return instance
+
+
+class RequestedOfferingOptionalToAcceptSerializer(serializers.ModelSerializer):
+    """Whether applicants may decline what is awarded on a call offering, set
+    apart from the rest of the offering so that it can be chosen once the
+    provider has accepted."""
+
+    class Meta:
+        model = models.RequestedOffering
+        fields = ["optional_to_accept"]
+        extra_kwargs = {"optional_to_accept": {"required": True}}
+
+    def validate_optional_to_accept(self, value):
+        return _validate_optional_to_accept(self.instance, value)
+
+
+def _validate_optional_to_accept(requested_offering, value):
+    """An offering stays optional once an applicant has declined what it
+    awards: their answer would otherwise be left standing on an item that is
+    no longer theirs to decline, and the item would be neither ordered nor
+    orderable."""
+    if (
+        not value
+        and requested_offering is not None
+        and requested_offering.optional_to_accept
+        and models.AwardedResource.objects.filter(
+            requested_offering=requested_offering,
+            applicant_response=AwardedItemResponses.DECLINED,
+        ).exists()
+    ):
+        raise serializers.ValidationError(
+            _(
+                "Applicants have declined items on this offering, so it stays "
+                "optional to accept."
+            )
+        )
+    return value
 
 
 class RequestChecklistFormSerializer(serializers.Serializer):
@@ -15740,6 +15790,17 @@ class CompleteWorkflowStepSerializer(serializers.Serializer):
         allow_blank=True,
         default="",
         help_text="Why the budget is overridden; recorded on the proposal's log.",
+    )
+    declined_awarded_resources = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+        help_text=(
+            "Award response only, in accepting the award: the awarded items "
+            "the applicant declines. Each must be on a call offering that "
+            "applicants may decline (optional_to_accept); every other such "
+            "item is accepted. A declined item is not provisioned."
+        ),
     )
 
     def validate(self, attrs):

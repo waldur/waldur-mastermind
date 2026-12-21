@@ -294,6 +294,11 @@ urlpatterns += [
         views.ProtectedCallViewSet.as_view({"post": "offering_rounds"}),
         name="proposal-call-offering-rounds",
     ),
+    re_path(
+        r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/offerings/(?P<obj_uuid>[a-f0-9]+)/optional_to_accept/$",
+        views.ProtectedCallViewSet.as_view({"post": "offering_optional_to_accept"}),
+        name="proposal-call-offering-optional-to-accept",
+    ),
 ]
 urlpatterns += [
     re_path(

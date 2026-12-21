@@ -1,0 +1,1 @@
+{{ proposal_name }}: the applicant declined the award on {{ offering_name }}

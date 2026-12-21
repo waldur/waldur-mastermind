@@ -233,6 +233,11 @@ ALWAYS_SENT = (
         [OFFERING_TEAM],
     ),
     ("notify_award_provision_failed", "award_provision_failed", [CALL_MANAGER]),
+    (
+        "notify_award_items_declined",
+        "award_items_declined",
+        [CALL_MANAGER, OFFERING_TEAM],
+    ),
     # Written by a call manager to the applicants or reviewers of chosen proposals.
     ("notify_proposals", "call_manager_message", [APPLICANT, REVIEWER]),
 )
