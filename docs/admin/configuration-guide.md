@@ -2537,7 +2537,7 @@ ORCID OAuth2 Client Secret.
 
 **Type:** url_field
 
-ORCID OAuth2 Redirect URI. Typically {HOMEPORT_URL}/orcid-callback/
+ORCID OAuth2 Redirect URI. Must be {HOMEPORT_URL}/orcid-callback/, the portal page that completes the connection; register the same URI with ORCID.
 
 #### ORCID_API_URL
 

@@ -1,6 +1,5 @@
 import json
 import logging
-import secrets
 import uuid as uuid_module
 from collections import Counter
 from datetime import datetime, timedelta
@@ -14408,13 +14407,16 @@ class ReviewerProfileViewSet(ActionsViewSet):
     _OWNER_OR_STAFF = [
         access.any_of(access.owned("The profile's owner."), access.staff())
     ]
+    # Connecting links the ORCID account of whoever signs in at ORCID, so
+    # only the profile's owner may start or finish it.
+    _OWNER = [access.owned("The profile's owner.")]
     access_declarations = {
         "create": [access.owned("A reviewer profile for the caller themselves.")],
         "me": [access.owned("The caller's own reviewer profile.")],
         "publish": [access.owned("The caller's own reviewer profile.")],
         "unpublish": [access.owned("The caller's own reviewer profile.")],
-        "connect_orcid": _OWNER_OR_STAFF,
-        "connect_orcid_callback": _OWNER_OR_STAFF,
+        "connect_orcid": _OWNER,
+        "connect_orcid_callback": _OWNER,
         "sync_orcid": _OWNER_OR_STAFF,
         "disconnect_orcid": _OWNER_OR_STAFF,
         "import_publications": _OWNER_OR_STAFF,
@@ -14580,8 +14582,7 @@ class ReviewerProfileViewSet(ActionsViewSet):
         """Get ORCID OAuth authorization URL to initiate connection."""
         profile = self.get_object()
 
-        # Check if user owns this profile
-        if profile.user != request.user and not has_staff_access(request):
+        if profile.user != request.user:
             raise exceptions.PermissionDenied(
                 _("You can only connect ORCID to your own profile.")
             )
@@ -14589,11 +14590,7 @@ class ReviewerProfileViewSet(ActionsViewSet):
         if not orcid_service.is_orcid_configured():
             raise exceptions.ValidationError(_("ORCID integration is not configured."))
 
-        # Generate state token for CSRF protection
-        state = secrets.token_urlsafe(32)
-        # Store state in session or cache for validation
-        request.session[f"orcid_state_{profile.uuid}"] = state
-
+        state = orcid_service.make_state(request.user, profile)
         auth_url = orcid_service.get_authorization_url(state=state)
         return response.Response({"authorization_url": auth_url})
 
@@ -14607,28 +14604,73 @@ class ReviewerProfileViewSet(ActionsViewSet):
         """Complete ORCID OAuth flow with authorization code."""
         profile = self.get_object()
 
-        if profile.user != request.user and not has_staff_access(request):
+        if profile.user != request.user:
             raise exceptions.PermissionDenied(
                 _("You can only connect ORCID to your own profile.")
             )
 
-        code = request.data.get("code")
-        if not code:
+        serializer = serializers.OrcidCallbackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        # The state proves that this user started this connection for this
+        # profile; without the check, anyone's authorization code could be
+        # posted here and link their ORCID account to the caller's profile.
+        if not orcid_service.check_state(
+            serializer.validated_data["state"], request.user, profile
+        ):
             raise exceptions.ValidationError(
-                {"code": _("Authorization code is required.")}
+                {"state": _("The ORCID connection has expired. Please start again.")}
             )
 
         try:
-            token_data = orcid_service.exchange_code_for_token(code)
-        except orcid_service.ORCIDAuthError as e:
-            raise exceptions.ValidationError({"code": str(e)})
+            token_data = orcid_service.exchange_code_for_token(
+                serializer.validated_data["code"]
+            )
+        except orcid_service.ORCIDAuthError:
+            raise exceptions.ValidationError(
+                {"code": _("ORCID did not accept the authorization code.")}
+            )
+        except orcid_service.ORCIDError:
+            # Unconfigured since the connection started.
+            raise exceptions.ValidationError(_("ORCID integration is not configured."))
 
-        # Update profile with ORCID data
-        profile.orcid_id = token_data.get("orcid")
+        orcid_id = token_data.get("orcid")
+        if not orcid_id:
+            raise exceptions.ValidationError(
+                {"code": _("ORCID did not return an ORCID iD.")}
+            )
+        if (
+            models.ReviewerProfile.objects.filter(orcid_id=orcid_id)
+            .exclude(pk=profile.pk)
+            .exists()
+        ):
+            raise exceptions.ValidationError(
+                {"code": _("This ORCID iD is linked to another reviewer profile.")}
+            )
+
+        # The exchange can take a while; write only the ORCID fields so that
+        # edits to the profile made meanwhile are kept.
+        profile.orcid_id = orcid_id
         profile.orcid_access_token = token_data.get("access_token", "")
         profile.orcid_refresh_token = token_data.get("refresh_token", "")
         profile.orcid_last_sync = timezone.now()
-        profile.save()
+        try:
+            with transaction.atomic():
+                profile.save(
+                    update_fields=[
+                        "orcid_id",
+                        "orcid_access_token",
+                        "orcid_refresh_token",
+                        "orcid_last_sync",
+                        "modified",
+                    ]
+                )
+            profile.refresh_from_db()
+        except IntegrityError:
+            # Linked to another profile in between.
+            raise exceptions.ValidationError(
+                {"code": _("This ORCID iD is linked to another reviewer profile.")}
+            )
 
         return response.Response(self.get_serializer(profile).data)
 

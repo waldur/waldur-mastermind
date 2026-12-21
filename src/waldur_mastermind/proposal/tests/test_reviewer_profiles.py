@@ -1,6 +1,8 @@
 """Tests for reviewer profile functionality."""
 
+from datetime import timedelta
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, connection
@@ -757,3 +759,152 @@ class OrcidAutofillTest(TestCase):
         self.assertEqual(
             checklist_utils.autofill_value(AutofillSources.ORCID, user), ""
         )
+
+
+@override_config(
+    ORCID_CLIENT_ID="client",
+    ORCID_CLIENT_SECRET="secret",
+    ORCID_REDIRECT_URI="https://portal.example.com/orcid-callback/",
+)
+class OrcidConnectTest(test.APITestCase):
+    """Connecting ORCID binds the authorization code to whoever started it."""
+
+    def setUp(self):
+        self.profile = factories.ReviewerProfileFactory(orcid_id=None)
+        self.user = self.profile.user
+        self.connect_url = factories.ReviewerProfileFactory.get_url(
+            self.profile, action="connect-orcid"
+        )
+        self.callback_url = self.connect_url + "callback/"
+        self.token = {
+            "orcid": "0000-0002-1825-0097",
+            "access_token": "access",
+            "refresh_token": "refresh",
+        }
+
+    def start(self, user=None):
+        self.client.force_authenticate(user or self.user)
+        response = self.client.get(self.connect_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        query = parse_qs(urlparse(response.data["authorization_url"]).query)
+        self.assertEqual(
+            query["redirect_uri"], ["https://portal.example.com/orcid-callback/"]
+        )
+        return query["state"][0]
+
+    def finish(self, state, user=None):
+        self.client.force_authenticate(user or self.user)
+        with mock.patch(
+            "waldur_mastermind.proposal.orcid_service.exchange_code_for_token",
+            return_value=self.token,
+        ) as exchange:
+            response = self.client.post(
+                self.callback_url, {"code": "code", "state": state}
+            )
+        return response, exchange
+
+    def test_owner_connects_with_the_state_they_were_given(self):
+        response, exchange = self.finish(self.start())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        exchange.assert_called_once_with("code")
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.orcid_id, "0000-0002-1825-0097")
+
+    def test_callback_without_state_is_refused(self):
+        self.client.force_authenticate(self.user)
+        with mock.patch(
+            "waldur_mastermind.proposal.orcid_service.exchange_code_for_token"
+        ) as exchange:
+            response = self.client.post(self.callback_url, {"code": "code"})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        exchange.assert_not_called()
+
+    def test_tampered_state_is_refused(self):
+        response, exchange = self.finish(self.start() + "x")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        exchange.assert_not_called()
+
+    def test_state_of_another_user_is_refused(self):
+        """An attacker's own state cannot be replayed into a victim's callback."""
+        attacker_profile = factories.ReviewerProfileFactory(orcid_id=None)
+        attacker_state = factories.ReviewerProfileFactory.get_url(
+            attacker_profile, action="connect-orcid"
+        )
+        self.client.force_authenticate(attacker_profile.user)
+        attacker_state = parse_qs(
+            urlparse(self.client.get(attacker_state).data["authorization_url"]).query
+        )["state"][0]
+
+        response, exchange = self.finish(attacker_state)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        exchange.assert_not_called()
+        self.profile.refresh_from_db()
+        self.assertIsNone(self.profile.orcid_id)
+
+    def test_expired_state_is_refused(self):
+        state = self.start()
+        with mock.patch(
+            "waldur_mastermind.proposal.orcid_service.ORCID_STATE_MAX_AGE",
+            timedelta(seconds=-1),
+        ):
+            response, exchange = self.finish(state)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        exchange.assert_not_called()
+
+    def test_staff_cannot_connect_someone_elses_profile(self):
+        staff = structure_factories.UserFactory(is_staff=True)
+        self.client.force_authenticate(staff)
+
+        self.assertEqual(
+            self.client.get(self.connect_url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        response, exchange = self.finish("anything", user=staff)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        exchange.assert_not_called()
+
+    def test_orcid_linked_to_another_profile_is_refused(self):
+        factories.ReviewerProfileFactory(orcid_id=self.token["orcid"])
+
+        response, _ = self.finish(self.start())
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.profile.refresh_from_db()
+        self.assertIsNone(self.profile.orcid_id)
+
+    def test_edits_made_during_the_exchange_are_kept(self):
+        state = self.start()
+
+        def exchange(code):
+            models.ReviewerProfile.objects.filter(pk=self.profile.pk).update(
+                biography="Edited meanwhile."
+            )
+            return self.token
+
+        self.client.force_authenticate(self.user)
+        with mock.patch(
+            "waldur_mastermind.proposal.orcid_service.exchange_code_for_token",
+            side_effect=exchange,
+        ):
+            response = self.client.post(
+                self.callback_url, {"code": "code", "state": state}
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.biography, "Edited meanwhile.")
+        self.assertEqual(self.profile.orcid_id, self.token["orcid"])
+
+    def test_orcid_unconfigured_between_the_steps_is_a_bad_request(self):
+        state = self.start()
+        self.client.force_authenticate(self.user)
+        with override_config(ORCID_CLIENT_ID=""):
+            response = self.client.post(
+                self.callback_url, {"code": "code", "state": state}
+            )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
