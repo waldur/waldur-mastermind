@@ -45,13 +45,7 @@ class MarketplaceProvider:
         [Any, bool, bool], list[dict[str, Any]]
     ]
 
-    # Serializer counts (structure.serializers)
-    count_project_non_terminated_resources: Callable[[Any], int]
-
     # Access subnet offering scopes (structure.serializers, views)
-    get_access_subnet_offering_representation: Callable[
-        [Any], tuple[list[str], list[dict[str, Any]]]
-    ]
     resolve_access_subnet_offerings: Callable[[Any, Any, list[Any]], list[Any]]
     sync_access_subnet_offerings: Callable[[Any, list[Any]], None]
     get_access_subnet_resource_impact: Callable[
@@ -75,25 +69,8 @@ _customer_role_scope_sources: dict[str, CustomerRoleScopeSource] = {}
 _visible_customer_ids_providers: dict[str, Callable[[Any], Iterable[Any]]] = {}
 _customer_permission_query_builders: dict[str, Callable[[Any], Q]] = {}
 _marketplace_provider: MarketplaceProvider | None = None
-_customer_vat_explainer: Callable[[Any, dict], tuple[Any, str | None] | None] | None = (
-    None
-)
 _remote_project_sync_handler: Callable[[list[str]], Any] | None = None
 _remote_project_clean_handler: Callable[[], Any] | None = None
-
-
-def register_customer_vat_explainer(
-    explainer: Callable[[Any, dict], tuple[Any, str | None] | None],
-) -> None:
-    """Register ``explainer(customer, serializer_context) -> (percent, rule_label) | None``."""
-    global _customer_vat_explainer
-    _customer_vat_explainer = explainer
-
-
-def explain_customer_vat(customer: Any, context: dict) -> tuple[Any, str | None] | None:
-    if _customer_vat_explainer is None:
-        return None
-    return _customer_vat_explainer(customer, context)
 
 
 def register_remote_project_sync_handler(handler: Callable[[list[str]], Any]) -> None:
@@ -233,22 +210,6 @@ def get_components_usage_data_from_resources(
         return []
     return _marketplace_provider.get_components_usage_data_from_resources(
         resources, for_current_month, include_terminated
-    )
-
-
-def count_project_non_terminated_resources(project: Any) -> int:
-    if _marketplace_provider is None:
-        return 0
-    return _marketplace_provider.count_project_non_terminated_resources(project)
-
-
-def get_access_subnet_offering_representation(
-    access_subnet: Any,
-) -> tuple[list[str], list[dict[str, Any]]]:
-    if _marketplace_provider is None:
-        return [], []
-    return _marketplace_provider.get_access_subnet_offering_representation(
-        access_subnet
     )
 
 

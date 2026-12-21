@@ -189,7 +189,7 @@ class UserSerializerPasskeyFieldsTest(test.APITestCase):
         self.assertGreater(len(response.data), 5)
         self.assertEqual(len(large), len(small))
 
-    def test_user_list_annotates_the_count_in_a_single_query(self):
+    def test_user_list_loads_the_count_in_a_single_query(self):
         staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(staff)
         PasskeyCredentialFactory(user=self.user)
@@ -201,10 +201,12 @@ class UserSerializerPasskeyFieldsTest(test.APITestCase):
         self.assertEqual(counts[self.user.username], 1)
         self.assertEqual(counts[staff.username], 0)
 
-        annotating = [
-            q for q in queries.captured_queries if "active_passkey_count" in q["sql"]
+        passkey_queries = [
+            q
+            for q in queries.captured_queries
+            if "passkeys_passkeycredential" in q["sql"]
         ]
-        self.assertEqual(len(annotating), 1)
+        self.assertEqual(len(passkey_queries), 1)
 
 
 class UserSerializerPasskeysDisabledTest(test.APITestCase):

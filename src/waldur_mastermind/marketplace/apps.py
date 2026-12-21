@@ -390,6 +390,14 @@ class MarketplaceConfig(AppConfig):
             structure_serializers.CustomerSerializer,
             catalog_serializers.CUSTOMER_SERVICE_PROVIDER,
         )
+        contributions.register(
+            structure_serializers.PermissionProjectSerializer,
+            resources_utils.PERMISSION_PROJECT_RESOURCE_COUNT,
+        )
+        contributions.register(
+            structure_serializers.AccessSubnetSerializer,
+            resources_utils.ACCESS_SUBNET_SCOPED_OFFERINGS,
+        )
 
         # Every plugin resource serializer, subclasses declared later too.
         contributions.register(

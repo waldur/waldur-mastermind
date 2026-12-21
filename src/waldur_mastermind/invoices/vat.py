@@ -336,15 +336,14 @@ def prepare_finalization(invoices):
             logger.exception("Unable to re-check the VAT number of %s.", customer)
 
 
-def explain_customer_vat(customer: Customer, context: dict) -> tuple:
-    """Compute and cache ``(percent, rule_label)`` for ``CustomerSerializer``."""
-    cache = context.setdefault("_vat_explanations", {})
-    if customer.pk not in cache:
-        if "_vat_rates" not in context:
-            context["_vat_rates"] = get_rates()
+def load_customer_vat(customers, ctx) -> dict[int, tuple]:
+    """Compute ``(percent, rule_label)`` for every customer on the page."""
+    rates = get_rates()
+    result: dict[int, tuple] = {}
+    for customer in customers:
         try:
-            percent, rule = explain_vat(customer, context["_vat_rates"])
-            cache[customer.pk] = (percent, str(rule.label))
+            percent, rule = explain_vat(customer, rates)
+            result[customer.pk] = (percent, str(rule.label))
         except VATError as e:
-            cache[customer.pk] = (None, str(e))
-    return cache[customer.pk]
+            result[customer.pk] = (None, str(e))
+    return result

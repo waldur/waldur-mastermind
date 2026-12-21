@@ -146,11 +146,10 @@ class InvoiceConfig(AppConfig):
         )
 
         from waldur_core.permissions.pat_filtering import register_pat_filter
-        from waldur_core.structure import hooks as structure_hooks
         from waldur_mastermind.marketplace.resources import events as resource_events
         from waldur_mastermind.marketplace.usage import models as usage_models
 
-        from . import billing_usage, filters, marketplace_hooks, vat
+        from . import billing_usage, filters, marketplace_hooks
 
         domain_events.subscribe_in_transaction(
             resource_events.ResourceLifecycleEvent,
@@ -174,9 +173,9 @@ class InvoiceConfig(AppConfig):
             serializers.CUSTOMER_PAYMENT_PROFILES,
             serializers.CUSTOMER_CREDIT,
             serializers.CUSTOMER_AFFILIATE_LINKS,
+            serializers.CUSTOMER_VAT,
         )
         contributions.register(
             structure_serializers.ProjectSerializer, serializers.PROJECT_CREDIT
         )
-        structure_hooks.register_customer_vat_explainer(vat.explain_customer_vat)
         marketplace_hooks.register_marketplace_hooks()
