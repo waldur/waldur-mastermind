@@ -1,5 +1,5 @@
 {
-  "agent_version": "1.0.8",
+  "agent_version": "1.0.9rc2",
   "catalogue_version": 2,
   "core_component_schema": {
     "additionalProperties": true,
@@ -326,7 +326,7 @@
         "title": "AzureBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -339,7 +339,7 @@
       "sensitive_component_settings": [],
       "sensitive_settings": [],
       "settings_schema": null,
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -845,7 +845,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -1351,7 +1351,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -1622,7 +1622,7 @@
         "title": "CSCSDWDIBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -1893,7 +1893,7 @@
         "title": "CSCSDWDIBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -2150,7 +2150,7 @@
         "title": "CSCSDWDIStorageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -2472,7 +2472,7 @@
         "title": "DigitalOceanBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -2691,7 +2691,7 @@
         "title": "EnvoyAIGatewayBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -2863,7 +2863,7 @@
         "title": "EnvoyUsageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -3392,7 +3392,7 @@
         "title": "GitLabMergeRequestBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -3872,7 +3872,7 @@
         "title": "GitLabPipelineBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -4083,7 +4083,7 @@
         "title": "HarborBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -4808,7 +4808,7 @@
         "title": "K8sUtNamespaceBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -5533,7 +5533,7 @@
         "title": "K8sUtNamespaceBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -6201,7 +6201,7 @@
         "title": "LdapBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -6550,7 +6550,7 @@
         "title": "LdapRolesBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -6990,7 +6990,7 @@
         "title": "LiteLLMBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -7210,7 +7210,7 @@
         "title": "LiteLLMUsageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -7351,7 +7351,7 @@
         "title": "MoabBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -7661,7 +7661,7 @@
         "title": "MUPBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -7979,7 +7979,7 @@
         "title": "NextcloudBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -8217,7 +8217,7 @@
         "title": "OkdBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -8801,7 +8801,7 @@
         "title": "OpenNebulaBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -9209,7 +9209,7 @@
         "title": "RancherBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -9520,7 +9520,7 @@
         "title": "RancherKcCrdBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -10026,7 +10026,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -10044,7 +10044,8 @@
         "reporting"
       ],
       "secret_settings": [
-        "ldap.bind_password"
+        "ldap.bind_password",
+        "software_catalog.waldur_api_token"
       ],
       "sensitive_component_settings": [],
       "sensitive_settings": [
@@ -10086,10 +10087,120 @@
         "rest_api.url",
         "rest_api.username",
         "rest_api.verify_ssl",
-        "slurm_bin_path"
+        "slurm_bin_path",
+        "software_catalog.sources[].paths"
       ],
       "settings_schema": {
         "$defs": {
+          "ContainersSource": {
+            "additionalProperties": false,
+            "description": "Container images: one package per image name, one version per tag.",
+            "properties": {
+              "images": {
+                "description": "OCI image references, such as docker://ghcr.io/org/tool:1.2",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Images",
+                "type": "array"
+              },
+              "paths": {
+                "description": "Directories holding images",
+                "items": {
+                  "type": "string"
+                },
+                "sensitive": true,
+                "title": "Paths",
+                "type": "array"
+              },
+              "pattern": {
+                "default": "*.sif",
+                "description": "File name pattern of images",
+                "title": "Pattern",
+                "type": "string"
+              },
+              "recursive": {
+                "default": false,
+                "description": "Also search subdirectories",
+                "title": "Recursive",
+                "type": "boolean"
+              },
+              "type": {
+                "const": "containers",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "title": "ContainersSource",
+            "type": "object"
+          },
+          "EessiSource": {
+            "additionalProperties": false,
+            "description": "Software of a local EESSI repository, from its EESSI-API metadata.",
+            "properties": {
+              "catalog_name": {
+                "default": "EESSI",
+                "description": "Name of the linked shared catalogue (availability mode)",
+                "title": "Catalog Name",
+                "type": "string"
+              },
+              "cpu_arch": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Only versions built for this CPU target, such as x86_64/amd/zen3",
+                "title": "Cpu Arch"
+              },
+              "eessi_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Only versions built for this EESSI version, such as 2023.06. Required in availability mode, where it also picks the linked catalogue.",
+                "title": "Eessi Version"
+              },
+              "metadata": {
+                "description": "Path or http(s) URL of the eessi_api_metadata_software.json file",
+                "title": "Metadata",
+                "type": "string"
+              },
+              "mode": {
+                "default": "availability",
+                "description": "owned: publish the software in the cluster's catalogue; availability: mark it installed in the linked shared catalogue",
+                "enum": [
+                  "owned",
+                  "availability"
+                ],
+                "title": "Mode",
+                "type": "string"
+              },
+              "type": {
+                "const": "eessi",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "metadata"
+            ],
+            "title": "EessiSource",
+            "type": "object"
+          },
           "ExecutionMode": {
             "description": "How the SLURM backend talks to the cluster.\n\nInherits from ``str`` so the members compare equal to the raw YAML values\n(\"cli\"/\"rest\") and serialize transparently, while still giving callers a\ntyped, exhaustive set of choices.",
             "enum": [
@@ -10206,6 +10317,51 @@
               "provider"
             ],
             "title": "HomedirQuotaConfig",
+            "type": "object"
+          },
+          "LmodSpiderSource": {
+            "additionalProperties": false,
+            "description": "Environment modules found by Lmod's ``spider`` on a module path.",
+            "properties": {
+              "include_hidden": {
+                "default": false,
+                "description": "Also publish hidden modules",
+                "title": "Include Hidden",
+                "type": "boolean"
+              },
+              "modulepath": {
+                "description": "Module directories to scan",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "title": "Modulepath",
+                "type": "array"
+              },
+              "spider_command": {
+                "default": "",
+                "description": "Path of Lmod's spider; default is $LMOD_DIR/spider, then spider on PATH",
+                "title": "Spider Command",
+                "type": "string"
+              },
+              "timeout_seconds": {
+                "default": 600,
+                "description": "Time limit for spider",
+                "exclusiveMinimum": 0,
+                "title": "Timeout Seconds",
+                "type": "number"
+              },
+              "type": {
+                "const": "lmod_spider",
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "modulepath"
+            ],
+            "title": "LmodSpiderSource",
             "type": "object"
           },
           "LustreQuotaConfig": {
@@ -10541,6 +10697,40 @@
             "title": "QosManagementConfig",
             "type": "object"
           },
+          "RequestableEntry": {
+            "additionalProperties": false,
+            "description": "Software that is known but not installed, offered for request.",
+            "properties": {
+              "description": {
+                "default": "",
+                "description": "Package description",
+                "title": "Description",
+                "type": "string"
+              },
+              "homepage": {
+                "default": "",
+                "description": "Package homepage URL",
+                "title": "Homepage",
+                "type": "string"
+              },
+              "package": {
+                "description": "Package name",
+                "title": "Package",
+                "type": "string"
+              },
+              "version": {
+                "description": "Version that can be requested",
+                "title": "Version",
+                "type": "string"
+              }
+            },
+            "required": [
+              "package",
+              "version"
+            ],
+            "title": "RequestableEntry",
+            "type": "object"
+          },
           "SlurmLdapSettings": {
             "additionalProperties": true,
             "description": "The ``ldap`` block the SLURM backend hands to ``LdapClient``.\n\nDeclared so the catalogue marks its endpoint and secret; the keys are those\n``waldur_site_agent_ldap_client.LdapClient`` reads. Open, as the client is\nshared with the ldap plugins, which take further keys.",
@@ -10818,6 +11008,93 @@
             "title": "SlurmRestApiConfig",
             "type": "object"
           },
+          "SlurmSoftwareCatalogSettings": {
+            "additionalProperties": false,
+            "description": "``backend_settings.software_catalog`` of a SLURM offering.",
+            "properties": {
+              "catalog_type": {
+                "default": "binary_runtime",
+                "description": "Catalogue type",
+                "enum": [
+                  "binary_runtime",
+                  "source_package",
+                  "package_manager"
+                ],
+                "title": "Catalog Type",
+                "type": "string"
+              },
+              "description": {
+                "default": "",
+                "description": "Catalogue description",
+                "title": "Description",
+                "type": "string"
+              },
+              "interval_hours": {
+                "default": 24,
+                "description": "Hours between two collections in report mode",
+                "exclusiveMinimum": 0,
+                "title": "Interval Hours",
+                "type": "number"
+              },
+              "name": {
+                "default": "",
+                "description": "Name of the cluster's catalogue. Waldur keeps a pushed catalogue per organization, so the name, with version and type, must be unique among the offerings of one organization: two of its offerings that use one name share a catalogue, and each push with sync replaces what the other pushed. Another organization's catalogue of the same name is separate. The names of upstream catalogues (EESSI, Spack) cannot be used.",
+                "maxLength": 100,
+                "title": "Name",
+                "type": "string"
+              },
+              "requestable": {
+                "description": "Software added to the cluster's catalogue as not installed",
+                "items": {
+                  "$ref": "#/$defs/RequestableEntry"
+                },
+                "title": "Requestable",
+                "type": "array"
+              },
+              "sources": {
+                "description": "Where to collect software from",
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "containers": "#/$defs/ContainersSource",
+                      "eessi": "#/$defs/EessiSource",
+                      "lmod_spider": "#/$defs/LmodSpiderSource"
+                    },
+                    "propertyName": "type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/LmodSpiderSource"
+                    },
+                    {
+                      "$ref": "#/$defs/ContainersSource"
+                    },
+                    {
+                      "$ref": "#/$defs/EessiSource"
+                    }
+                  ]
+                },
+                "title": "Sources",
+                "type": "array"
+              },
+              "version": {
+                "default": "current",
+                "description": "Catalogue version",
+                "maxLength": 50,
+                "title": "Version",
+                "type": "string"
+              },
+              "waldur_api_token": {
+                "default": "",
+                "description": "Token used only to push the cluster's catalogue. Waldur accepts the push from staff, or from a user holding SOFTWARE_CATALOG.PUSH on the offering, its organization or its service provider (offering managers and organization owners hold it by default). Empty means the offering's own token.",
+                "secret": true,
+                "title": "Waldur Api Token",
+                "type": "string"
+              }
+            },
+            "title": "SlurmSoftwareCatalogSettings",
+            "type": "object"
+          },
           "UsageTresSource": {
             "description": "Which of a job's TRES its usage is billed on.\n\n``requested`` is sacct's ReqTRES, ``allocated`` its AllocTRES. They differ\nwhen the scheduler hands a job more than it asked for (whole cores on SMT\nnodes, ``DefCpuPerGPU``, exclusive nodes), and only AllocTRES names the\nGPU type picked for a request that did not name one.",
             "enum": [
@@ -10888,6 +11165,20 @@
             "default": null,
             "description": "SLURM cluster name to scope operations to. Optional in CLI mode, required when execution_mode is 'rest'.",
             "title": "Cluster Name"
+          },
+          "command_timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seconds one SLURM command (sacctmgr, sacct, ...) may run before it is killed and reported as failed (default 600). Raise it on a cluster where a month's sacct usage query takes longer",
+            "title": "Command Timeout Seconds"
           },
           "customer_prefix": {
             "description": "Prefix for customer account names",
@@ -11181,6 +11472,18 @@
             "description": "On termination, keep the backend resource and only remove its users",
             "title": "Soft Delete"
           },
+          "software_catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SlurmSoftwareCatalogSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Software to collect from the cluster and publish to Waldur in report mode"
+          },
           "usage_tres_source": {
             "$ref": "#/$defs/UsageTresSource",
             "default": "requested",
@@ -11196,7 +11499,7 @@
         "title": "SlurmBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": {
@@ -11530,7 +11833,7 @@
         "title": "WaldurBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     },
     {
       "component_schema": null,
@@ -11576,7 +11879,7 @@
         "title": "WaldurIdentityBridgeSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8"
+      "version": "1.0.9rc2"
     }
   ]
 }

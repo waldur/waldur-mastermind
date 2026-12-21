@@ -26,6 +26,9 @@ from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace_site_agent import config_builder
 from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
 
+# An optional secret of the SLURM plugin since site agent 1.0.9.
+SOFTWARE_CATALOG_TOKEN = "backend_settings.software_catalog.waldur_api_token"
+
 
 @ddt
 class SiteAgentConfigGenerationTest(test.APITestCase):
@@ -754,10 +757,16 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
     def test_offering_without_agent_configuration_is_unchanged(self):
         content, offering_config = self._generate()
 
-        # The only backend secret is that of SLURM's optional ldap block, which
-        # the offering does not set: not needed, so not mentioned.
+        # SLURM's ldap block, which the offering does not set, makes its secret
+        # unneeded: not mentioned. The software catalogue's token is optional,
+        # and is listed as such like every optional secret.
         self.assertNotIn("ldap.bind_password", content)
-        self.assertNotIn("BACKEND SECRETS TO CONFIGURE", content)
+        self.assertIn(
+            "# BACKEND SECRETS TO CONFIGURE (kept on the agent host only):\n"
+            f"#   - Test SLURM Cluster: {SOFTWARE_CATALOG_TOKEN} (slurm, optional)\n"
+            "#\n",
+            content,
+        )
         self.assertNotIn("ldap", offering_config["backend_settings"])
         self.assertEqual(
             list(offering_config["backend_settings"]),
@@ -1012,6 +1021,8 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
                 "backend_settings.cscs_dwdi_client_secret",
                 # SLURM's optional ldap block, listed though not configured.
                 "backend_settings.ldap.bind_password",
+                # And its optional software catalogue token.
+                SOFTWARE_CATALOG_TOKEN,
             },
         )
         dwdi = by_field["backend_settings.cscs_dwdi_client_secret"]
@@ -1400,6 +1411,11 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
                     "requirement": "required",
                 },
                 {
+                    "field": SOFTWARE_CATALOG_TOKEN,
+                    "backend": "slurm",
+                    "requirement": "optional",
+                },
+                {
                     "field": "backend_settings.cscs_dwdi_client_secret",
                     "backend": "cscs-dwdi-compute",
                     "requirement": "required",
@@ -1438,7 +1454,12 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
                     "field": "backend_settings.ldap.bind_password",
                     "backend": "slurm",
                     "requirement": "required_with_parent",
-                }
+                },
+                {
+                    "field": SOFTWARE_CATALOG_TOKEN,
+                    "backend": "slurm",
+                    "requirement": "optional",
+                },
             ],
         )
 
@@ -1459,8 +1480,9 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
 
         for text in ("leaked", "__waldur_agent_secret", "SECRET", "${", "<YOUR_"):
             self.assertNotIn(text, content)
+        # As keys: the software catalogue's own waldur_api_token is listed.
         for field in config_builder.BOOTSTRAP_FIELDS:
-            self.assertNotIn(field, content)
+            self.assertNotIn(f'"{field}"', content)
 
     def test_component_secrets_are_never_returned(self):
         # Written straight to the database, past the serializer that refuses it.
@@ -1730,6 +1752,7 @@ class SiteAgentBootstrapConfigGenerationTest(test.APITestCase):
             [
                 ("waldur_api_token", True),
                 ("backend_settings.ldap.bind_password", False),
+                (SOFTWARE_CATALOG_TOKEN, False),
             ],
         )
 
