@@ -7909,6 +7909,15 @@ class ReviewerSideRoundTripTest(TestCase):
             certified=True,
             certification_date=self.PAST,
         )
+        # One the expert withdrew: it stays on record, withdrawn.
+        proposal_factories.COIDisclosureFormFactory(
+            reviewer=self.profile,
+            call=self.call,
+            certified=True,
+            certification_date=self.PAST,
+            is_current=False,
+            withdrawn_at=self.PAST,
+        )
         ReviewerProposalAffinity.objects.create(
             call=self.call,
             reviewer=self.profile,

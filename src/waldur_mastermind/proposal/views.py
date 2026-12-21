@@ -15342,6 +15342,52 @@ class COIDisclosureViewSet(ActionsViewSet):
             certification_date=timezone.now(),
         )
 
+    @access.describes(
+        access.owned("The expert who filed the disclosure."),
+        needs_object=True,
+    )
+    def is_disclosing_expert(
+        request, view, obj: models.COIDisclosureForm | None = None
+    ):
+        # A disclosure is the expert's own certification: nobody, staff or a
+        # call manager included, withdraws it on their behalf.
+        if obj is None:
+            return
+        if obj.reviewer.user_id != request.user.pk:
+            raise exceptions.PermissionDenied(
+                _("Only the expert who filed a disclosure may withdraw it.")
+            )
+
+    @extend_schema(
+        description=(
+            "Withdraw a disclosure the caller filed. It stays on record, with "
+            "is_current false and withdrawn_at set, so it no longer counts as "
+            "a current disclosure for the call. Recorded conflicts of interest "
+            "and assignments are not affected."
+        ),
+        request=None,
+        responses={200: serializers.COIDisclosureFormSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def withdraw(self, request, uuid=None):
+        disclosure = self.get_object()
+        with transaction.atomic():
+            disclosure = models.COIDisclosureForm.objects.select_for_update().get(
+                pk=disclosure.pk
+            )
+            if not disclosure.is_current:
+                raise exceptions.ValidationError(
+                    _("This disclosure is no longer current.")
+                )
+            disclosure.is_current = False
+            disclosure.withdrawn_at = timezone.now()
+            disclosure.save(update_fields=["is_current", "withdrawn_at", "modified"])
+        return response.Response(
+            self.get_serializer(disclosure).data, status=status.HTTP_200_OK
+        )
+
+    withdraw_permissions = [is_disclosing_expert]
+
 
 # =============================================================================
 # Invitation Acceptance Mixin (shared logic for pool invitation handling)

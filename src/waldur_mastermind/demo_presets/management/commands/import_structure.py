@@ -13511,6 +13511,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     ),
                     "valid_until": form_data.get("valid_until"),
                     "is_current": form_data.get("is_current", True),
+                    "withdrawn_at": form_data.get("withdrawn_at"),
                 }
 
                 if not self.dry_run:

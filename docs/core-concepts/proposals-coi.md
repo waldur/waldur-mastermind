@@ -331,6 +331,20 @@ Leave `call` out for a general annual disclosure.
 
 These forms track general financial interests and relationships with `valid_until` expiry.
 
+A filed disclosure is not edited or deleted. The reviewer who filed it can withdraw it:
+
+```http
+POST /api/coi-disclosures/<uuid>/withdraw/
+```
+
+The form stays on record, visible to the same people as before, with `is_current` false
+and `withdrawn_at` set. With `COI_DISCLOSURE_REQUIRED` on, it no longer counts as the
+call's disclosure: the check runs when a review is created and when an assignment offer
+is accepted, so the reviewer files a new one before starting another review of that
+call. Reviews already under way are not affected, just as when a disclosure expires.
+Only the reviewer who filed it may withdraw it: call managers and staff cannot.
+Recorded `ConflictOfInterest` records and assignments are not affected.
+
 ### Proposal-Specific Conflicts at Invitation Acceptance
 
 When accepting a reviewer invitation, reviewers can optionally declare conflicts with specific proposals. This creates `ConflictOfInterest` records (not disclosure forms):
