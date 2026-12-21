@@ -646,7 +646,6 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.proposal",
 ]
 
 [[modules]]
@@ -831,7 +830,6 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.option_registry",
     "waldur_mastermind.marketplace.orders",

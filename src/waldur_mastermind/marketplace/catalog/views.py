@@ -6,11 +6,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import (
     Count,
-    OuterRef,
     Q,
 )
 from django.db.models.aggregates import Sum
-from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -630,47 +628,17 @@ class BaseProviderOfferingViewSet(
         # Facets count the offerings the list shows (facets run as "list").
         return catalog_utils.list_child_offerings(self, queryset)
 
-    def _check_extra_field_needed(self, field_name):
-        # The annotations below are expensive subqueries, so they are added only
-        # when the client actually consumes the field: either it sorts by it or
-        # it asks for it explicitly via the `field` param handled by
-        # RestrictedSerializerMixin. A plain list request gets neither.
-        # `o` is a CSV filter, so it may name several fields at once.
-        ordering = self.request.query_params.get("o", "").split(",")
-        return (
-            field_name in ordering
-            or "-" + field_name in ordering
-            or field_name in self.request.query_params.getlist("field")
-            or self.detail
-        )
-
     def get_queryset(self):
-        queryset = super().get_queryset().select_related("template")
-
-        # add total_customers
-        if self._check_extra_field_needed("total_customers"):
-            total_customers = offering_resources.get().consumer_count(OuterRef("pk"))
-            queryset = queryset.annotate(total_customers=Coalesce(total_customers, 0))
-
-        # add total_cost / total_cost_estimated
-        include_total_cost = self._check_extra_field_needed("total_cost")
-        include_total_cost_estimated = self._check_extra_field_needed(
-            "total_cost_estimated"
-        )
-        if include_total_cost or include_total_cost_estimated:
-            queryset = hooks.annotate_offerings_with_invoice_costs(
-                queryset, include_total_cost, include_total_cost_estimated
-            )
-
         # Other domains' data on the offering details (SLURM partitions and
-        # QoS profiles, ...) is loaded by the domains themselves, as
-        # contributions (waldur_core.core.contributions).
-        if self.detail:
-            queryset = catalog_utils.annotate_scope_resource(queryset)
-
+        # QoS profiles, scope resource, totals, ...) is loaded by the domains
+        # themselves, as contributions (waldur_core.core.contributions).
         # account_settings falls back to the offering's service provider.
-        return queryset.select_related(
-            "customer__serviceprovider", "compliance_checklist"
+        return (
+            super()
+            .get_queryset()
+            .select_related(
+                "template", "customer__serviceprovider", "compliance_checklist"
+            )
         )
 
     destroy_permissions = [
@@ -2576,18 +2544,16 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     @access.shows(OfferingQuerySet.ORDERING_AVAILABILITY)
     def get_queryset(self):
         user = self.request.user
-        queryset = hooks.annotate_offerings_open_for_proposals(
-            self.queryset.filter_by_ordering_availability_for_user(user).select_related(
-                # get_filtered_plans reads offering.parent; the details serializer
-                # walks customer and category, and account_settings the provider.
-                "parent",
-                "customer__serviceprovider",
-                "category",
-            )
+        queryset = self.queryset.filter_by_ordering_availability_for_user(
+            user
+        ).select_related(
+            # get_filtered_plans reads offering.parent; the details serializer
+            # walks customer and category, and account_settings the provider.
+            "parent",
+            "customer__serviceprovider",
+            "category",
         )
-        if self.detail:
-            queryset = catalog_utils.annotate_scope_resource(queryset)
-        elif forms.NullBooleanField().to_python(
+        if not self.detail and forms.NullBooleanField().to_python(
             self.request.query_params.get("collapse_child_offerings")
         ):
             queryset = catalog_utils.annotate_aggregated_offering_count(

@@ -151,22 +151,6 @@ class PolicyProvider:
     put_template_policy: Callable[[Offering, dict[str, object], User | None], str]
 
 
-# Queryset in, queryset out: generic so that a custom queryset class (and its
-# methods) survives the call.
-
-
-class AnnotateOfferings(Protocol):
-    def __call__[QS: QuerySet](self, queryset: QS) -> QS: ...
-
-
-@dataclass(frozen=True)
-class ProposalProvider:
-    """Proposal-based offering annotations (``proposal``)."""
-
-    annotate_offerings_open_for_proposals: AnnotateOfferings
-    is_offering_open_for_proposals: Callable[[Offering], bool]
-
-
 class MoveResourceInvoiceItems(Protocol):
     def __call__(
         self, resource: Resource, old_project: Project, target_project: Project
@@ -209,15 +193,6 @@ class InvoicesBillingProvider:
     delete_invoice_items_and_update_cache: Callable[[QuerySet], tuple[int, int]]
 
 
-class AnnotateOfferingsWithInvoiceCosts(Protocol):
-    def __call__[QS: QuerySet](
-        self,
-        queryset: QS,
-        include_total_cost: bool,
-        include_total_cost_estimated: bool,
-    ) -> QS: ...
-
-
 class ExcludeCreditCompensation(Protocol):
     """Drop the lines that only move credit from invoice items."""
 
@@ -239,7 +214,6 @@ class InvoicesReportingProvider:
     """Read-only invoice cost figures for the catalog's offering endpoints
     (``invoices``)."""
 
-    annotate_offerings_with_invoice_costs: AnnotateOfferingsWithInvoiceCosts
     get_offering_invoice_items: GetOfferingInvoiceItems
     exclude_credit_compensation: ExcludeCreditCompensation
 
@@ -253,9 +227,6 @@ site_agent = Slot[SiteAgentProvider](
     "site_agent", providing_app="waldur_mastermind.marketplace_site_agent"
 )
 policy = Slot[PolicyProvider]("policy", providing_app="waldur_mastermind.policy")
-proposal = Slot[ProposalProvider](
-    "proposal", providing_app="waldur_mastermind.proposal"
-)
 invoices_billing = Slot[InvoicesBillingProvider](
     "invoices_billing", providing_app="waldur_mastermind.invoices"
 )
@@ -267,7 +238,6 @@ SLOTS: tuple[Slot, ...] = (
     quota_history,
     site_agent,
     policy,
-    proposal,
     invoices_billing,
     invoices_reporting,
 )
@@ -370,21 +340,6 @@ def put_template_policy(
     return provider.put_template_policy(offering, section, user)
 
 
-# proposal
-
-
-def annotate_offerings_open_for_proposals[QS: QuerySet](queryset: QS) -> QS:
-    if (provider := proposal.get()) is None:
-        return queryset
-    return provider.annotate_offerings_open_for_proposals(queryset=queryset)
-
-
-def is_offering_open_for_proposals(offering: Offering) -> bool:
-    if (provider := proposal.get()) is None:
-        return False
-    return provider.is_offering_open_for_proposals(offering)
-
-
 # invoices: billing
 
 
@@ -465,20 +420,6 @@ def delete_invoice_items_and_update_cache(items: QuerySet) -> tuple[int, int]:
 
 
 # invoices: reporting
-
-
-def annotate_offerings_with_invoice_costs[QS: QuerySet](
-    queryset: QS,
-    include_total_cost: bool,
-    include_total_cost_estimated: bool,
-) -> QS:
-    if (provider := invoices_reporting.get()) is None:
-        return queryset
-    return provider.annotate_offerings_with_invoice_costs(
-        queryset=queryset,
-        include_total_cost=include_total_cost,
-        include_total_cost_estimated=include_total_cost_estimated,
-    )
 
 
 def get_offering_invoice_items(

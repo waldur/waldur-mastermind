@@ -18,11 +18,15 @@ from django.db.models import (
     Sum,
 )
 from django.db.models.functions import Coalesce
+from rest_framework import serializers as drf_serializers
 
-from waldur_core.core import contributions
+from waldur_core.core import contributions, filter_contributions
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.marketplace import dependents as marketplace_dependents
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
+from waldur_mastermind.marketplace.catalog import (
+    api_extensions as catalog_api_extensions,
+)
 from waldur_mastermind.marketplace.enums import LimitPeriods
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
@@ -226,24 +230,118 @@ def _offering_cost_subquery(year: int, month: int):
     )
 
 
-def _annotate_offerings_with_invoice_costs(
-    queryset, include_total_cost: bool, include_total_cost_estimated: bool
-):
-    if include_total_cost:
-        last_month = core_utils.get_last_month()
-        queryset = queryset.annotate(
-            total_cost=Coalesce(
-                _offering_cost_subquery(last_month.year, last_month.month), 0
+def _offering_extra_field_requested(ctx, field_name: str) -> bool:
+    request = ctx.request
+    if request is None:
+        return False
+    view = ctx.get("view")
+    if getattr(view, "detail", False):
+        return True
+    ordering = request.query_params.get("o", "").split(",")
+    return (
+        field_name in ordering
+        or f"-{field_name}" in ordering
+        or field_name in request.query_params.getlist("field")
+    )
+
+
+def _load_offering_costs_for_month(offerings, year: int, month: int) -> dict[int, int]:
+    totals = dict(
+        models.InvoiceItem.objects.filter(
+            resource__offering_id__in=[offering.pk for offering in offerings],
+            invoice__year=year,
+            invoice__month=month,
+        )
+        .order_by()
+        .annotate(
+            price=ExpressionWrapper(
+                F("quantity") * F("unit_price"), output_field=IntegerField()
             )
         )
-    if include_total_cost_estimated:
-        current_month = datetime.date.today()
-        queryset = queryset.annotate(
-            total_cost_estimated=Coalesce(
-                _offering_cost_subquery(current_month.year, current_month.month), 0
-            )
+        .values_list("resource__offering_id")
+        .annotate(total=Sum("price", output_field=IntegerField()))
+    )
+    return {offering.pk: totals.get(offering.pk, 0) or 0 for offering in offerings}
+
+
+def _load_offering_total_cost(offerings, ctx):
+    if not _offering_extra_field_requested(ctx, "total_cost"):
+        return {}
+    if offerings and all(hasattr(o, "total_cost") for o in offerings):
+        return {o.pk: o.total_cost for o in offerings}
+    last_month = core_utils.get_last_month()
+    return _load_offering_costs_for_month(offerings, last_month.year, last_month.month)
+
+
+def _load_offering_total_cost_estimated(offerings, ctx):
+    if not _offering_extra_field_requested(ctx, "total_cost_estimated"):
+        return {}
+    if offerings and all(hasattr(o, "total_cost_estimated") for o in offerings):
+        return {o.pk: o.total_cost_estimated for o in offerings}
+    current_month = datetime.date.today()
+    return _load_offering_costs_for_month(
+        offerings, current_month.year, current_month.month
+    )
+
+
+OFFERING_TOTAL_COST = contributions.Contribution(
+    key="invoices.offering_total_cost",
+    load=_load_offering_total_cost,
+    fields={
+        "total_cost": contributions.Projection(
+            drf_serializers.IntegerField(read_only=True, allow_null=True),
+            default=None,
+        ),
+    },
+)
+
+OFFERING_TOTAL_COST_ESTIMATED = contributions.Contribution(
+    key="invoices.offering_total_cost_estimated",
+    load=_load_offering_total_cost_estimated,
+    fields={
+        "total_cost_estimated": contributions.Projection(
+            drf_serializers.IntegerField(read_only=True, allow_null=True),
+            default=None,
+        ),
+    },
+)
+
+
+def _annotate_offering_total_cost(queryset, ctx):
+    if ctx.user is None or ctx.user.is_anonymous:
+        return None
+    last_month = core_utils.get_last_month()
+    return queryset.annotate(
+        total_cost=Coalesce(
+            _offering_cost_subquery(last_month.year, last_month.month), 0
         )
-    return queryset
+    )
+
+
+def _annotate_offering_total_cost_estimated(queryset, ctx):
+    if ctx.user is None or ctx.user.is_anonymous:
+        return None
+    current_month = datetime.date.today()
+    return queryset.annotate(
+        total_cost_estimated=Coalesce(
+            _offering_cost_subquery(current_month.year, current_month.month), 0
+        )
+    )
+
+
+OFFERING_INVOICE_COST_ORDERINGS = filter_contributions.FilterContribution(
+    key="invoices.offering_costs",
+    orderings={
+        "total_cost": filter_contributions.OrderContribution(
+            annotate=_annotate_offering_total_cost,
+            label="Total cost",
+        ),
+        "total_cost_estimated": filter_contributions.OrderContribution(
+            annotate=_annotate_offering_total_cost_estimated,
+            label="Total cost estimated",
+        ),
+    },
+)
 
 
 def _get_offering_invoice_items(offering, active_customers, start, end):
@@ -329,7 +427,6 @@ INVOICES_BILLING = marketplace_hooks.InvoicesBillingProvider(
 )
 
 INVOICES_REPORTING = marketplace_hooks.InvoicesReportingProvider(
-    annotate_offerings_with_invoice_costs=_annotate_offerings_with_invoice_costs,
     get_offering_invoice_items=_get_offering_invoice_items,
     exclude_credit_compensation=_exclude_credit_compensation,
 )
@@ -345,4 +442,15 @@ def register_marketplace_hooks() -> None:
     contributions.register(
         resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
         serializers.CUSTOMER_PAYMENT_PROFILES,
+    )
+    contributions.register(
+        catalog_api_extensions.ProviderOfferingDetailsSerializer,
+        OFFERING_TOTAL_COST,
+        OFFERING_TOTAL_COST_ESTIMATED,
+        subclasses=False,
+    )
+    filter_contributions.register(
+        catalog_api_extensions.OfferingFilter,
+        OFFERING_INVOICE_COST_ORDERINGS,
+        subclasses=False,
     )

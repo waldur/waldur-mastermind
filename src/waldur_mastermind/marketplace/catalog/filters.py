@@ -263,9 +263,6 @@ class OfferingFilter(
             "name",
             "created",
             "type",
-            "total_customers",
-            "total_cost",
-            "total_cost_estimated",
             "state",
         )
     )
@@ -313,21 +310,6 @@ class OfferingFilter(
     def filter_collapse_child_offerings(self, queryset, name, value):
         # Applied by the list views (catalog_utils.list_child_offerings), which
         # also handle the parameter's absence; a retrieve must not depend on it.
-        return queryset
-
-    def filter_queryset(self, queryset):
-        for name, value in self.form.cleaned_data.items():
-            extra_fields = (
-                "total_customers",
-                "total_cost",
-                "total_cost_estimated",
-            )
-            if name == "o" and value and self.request.user.is_anonymous:
-                for f in extra_fields:
-                    (f in value) and value.remove(f)
-                    ("-" + f in value) and value.remove("-" + f)
-
-            queryset = self.filters[name].filter(queryset, value)
         return queryset
 
     def filter_accessible(self, queryset, name, value):
@@ -674,11 +656,6 @@ class OfferingFileFilter(OfferingFilterMixin, django_filters.FilterSet):
         fields = []
 
 
-def _filter_customers_by_service_provider(queryset, name, value):
-    customers = offering_resources.get().consumer_customer_ids(value.hex)
-    return queryset.filter(pk__in=customers)
-
-
 def _filter_customers_is_service_provider(queryset, name, value):
     is_sp = Exists(
         catalog_models.ServiceProvider.objects.filter(customer_id=OuterRef("pk"))
@@ -689,11 +666,6 @@ def _filter_customers_is_service_provider(queryset, name, value):
 CUSTOMER_SERVICE_PROVIDER_FILTERS = filter_contributions.FilterContribution(
     key="catalog.customer_service_provider",
     filters={
-        "service_provider_uuid": core_filters.RelatedUUIDFilter(
-            view_name="marketplace-service-provider-detail",
-            method=_filter_customers_by_service_provider,
-            label="Filter by service provider UUID.",
-        ),
         "is_service_provider": django_filters.BooleanFilter(
             widget=BooleanWidget,
             method=_filter_customers_is_service_provider,

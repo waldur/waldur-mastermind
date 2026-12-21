@@ -4,6 +4,7 @@ from unittest import mock
 from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 from rest_framework import status, test
+from rest_framework.request import Request
 from rest_framework.reverse import reverse
 
 from waldur_core.core import encryption
@@ -697,30 +698,30 @@ class ResourceHasApiKeysTest(test.APITestCase):
 
     def test_getter_falls_back_without_the_annotation(self):
         # The serializer is also instantiated on un-annotated instances (e.g.
-        # marketplace_script tasks), where the queryset annotation is absent.
+        # marketplace_script tasks), where contributions still load on demand.
         models.ResourceApiKey.objects.create(
             resource=self.resource, client_id="AKIA1", state=States.OK
         )
         resource = models.Resource.objects.get(pk=self.resource.pk)
-        self.assertFalse(hasattr(resource, "has_api_keys_annotation"))
-        self.assertTrue(
-            resources_serializers.ResourceSerializer().get_has_api_keys(resource)
+        raw = test.APIRequestFactory().get("/", {"field": "has_api_keys"})
+        test.force_authenticate(raw, user=self.fixture.staff)
+        request = Request(raw)
+        request.user = self.fixture.staff
+        serializer = resources_serializers.ResourceSerializer(
+            resource,
+            context={
+                "request": request,
+                "view": mock.Mock(request=request, read_only_project_actions=()),
+            },
         )
+        self.assertTrue(serializer.data["has_api_keys"])
 
     def test_provider_resource_list_is_annotated(self):
-        # The provider viewset shares ResourceSerializer, so it needs the same
-        # Exists annotation — otherwise every row in a provider's resource list
-        # falls back to a per-instance api_keys.exists() query (N+1).
-        from waldur_mastermind.marketplace.resources import views as resources_views
-
+        # The provider viewset shares ResourceSerializer, so contributions load
+        # has_api_keys in a single batch query for the page.
         models.ResourceApiKey.objects.create(
             resource=self.resource, client_id="AKIA1", state=States.OK
         )
-        view = resources_views.ProviderResourceViewSet()
-        view.request = mock.Mock(user=self.fixture.offering_owner)
-        resource = view.get_queryset().get(pk=self.resource.pk)
-        self.assertTrue(resource.has_api_keys_annotation)
-
         self.client.force_authenticate(self.fixture.offering_owner)
         response = self.client.get(reverse("marketplace-provider-resource-list"))
         self.assertEqual(response.status_code, status.HTTP_200_OK)

@@ -76,10 +76,10 @@
       },
       "info": {
         "dependents": 9,
-        "hook_slots": 11,
-        "protocol_ports": 6,
+        "hook_slots": 9,
+        "protocol_ports": 5,
         "viewset_composition": 6,
-        "hook_slots_total": 11
+        "hook_slots_total": 9
       }
     },
     "M5": {
@@ -87,13 +87,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 212,
+          "value": 211,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 469,
-        "public_imports": 530
+        "read_model_imports": 468,
+        "public_imports": 532
       }
     },
     "M6": {

@@ -1005,7 +1005,6 @@ Run type checkings:
         src/waldur_mastermind/marketplace/hooks.py \
         src/waldur_mastermind/invoices/hooks.py \
         src/waldur_mastermind/invoices/marketplace_hooks.py \
-        src/waldur_mastermind/proposal/marketplace_hooks.py \
         src/waldur_mastermind/marketplace/checks.py \
         src/waldur_mastermind/invoices/checks.py \
         src/waldur_core/users/checks.py \

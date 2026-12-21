@@ -45,10 +45,6 @@ class OfferingResources(Protocol):
         """The ids of the offerings whose live resources are in the projects
         ``user`` holds a role on, as a subquery."""
 
-    def consumer_customer_ids(self, provider_customer_uuid) -> Any:
-        """The ids of the customers with resources, in any state, of the
-        provider organization's offerings, as a subquery."""
-
     def live_consumer_customer_ids(self, offering_uuids=None) -> Any:
         """The ids of the customers with live resources of the offerings
         (every offering when None), as a subquery."""
@@ -61,11 +57,6 @@ class OfferingResources(Protocol):
         """An ``Exists`` expression: the customer has a live resource of the
         offering. Both are expressions, usually ``OuterRef``."""
 
-    def consumer_count(self, offering_id) -> Any:
-        """A subquery counting the distinct customers with resources that are
-        OK, updating or terminating of the offering ``offering_id`` (an
-        expression, usually ``OuterRef``); empty when there are none."""
-
     # How much an offering or a plan is used
 
     def live_resource_count(self, offering) -> int:
@@ -77,26 +68,14 @@ class OfferingResources(Protocol):
     def plan_has_resources(self, plan) -> bool:
         """Whether any resource, in any state, uses the plan."""
 
-    def plan_resource_count(self, plan) -> int:
-        """How many resources, in any state, use the plan."""
-
     def plan_live_resource_count(self, plan) -> int:
         """How many live resources use the plan."""
-
-    def plan_resource_count_subquery(self) -> Any:
-        """A subquery counting, for a queryset of plans, the resources using
-        each one."""
 
     def release_in_use(self, offering, version: str) -> bool:
         """Whether a live resource of the offering runs the release
         ``version``, or an order not yet finished asks for it."""
 
     # The offering's scope resource
-
-    def annotate_scope_resource(self, queryset) -> Any:
-        """Offerings annotated with ``scope_resource_uuid`` and
-        ``scope_resource_name``: the resource whose scope is the offering's
-        scope, if any."""
 
     def terminated_scope_exists(self, content_type_id, object_id) -> Any:
         """An ``Exists`` expression: a terminated resource has the scope

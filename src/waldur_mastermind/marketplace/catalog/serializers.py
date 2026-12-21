@@ -29,7 +29,6 @@ from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.reverse import reverse
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
@@ -83,7 +82,6 @@ from waldur_mastermind.marketplace import (
     attribute_types,
     billing_mode,
     dependents,
-    hooks,
     plugins,
 )
 from waldur_mastermind.marketplace import option_registry as option_types
@@ -96,7 +94,6 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog import (
     offering_checks,
-    offering_resources,
     pat_catalog,
     spending_periods,
 )
@@ -1397,7 +1394,6 @@ class BasePlanSerializer(
         fields["prices"] = serializers.SerializerMethodField()
         fields["future_prices"] = serializers.SerializerMethodField()
         fields["quotas"] = serializers.SerializerMethodField()
-        fields["resources_count"] = serializers.SerializerMethodField()
         if method == "GET":
             fields["plan_type"] = serializers.SerializerMethodField()
             fields["minimal_price"] = serializers.SerializerMethodField()
@@ -1416,14 +1412,6 @@ class BasePlanSerializer(
 
     def get_quotas(self, plan: catalog_models.Plan) -> dict[str, int]:
         return {item.component.type: item.amount for item in plan.components.all()}
-
-    def get_resources_count(self, plan: catalog_models.Plan) -> int:
-        # Annotated by utils.get_plans_available_for_user. This serializer is
-        # also used on querysets that carry no annotation, hence the fallback.
-        annotated = getattr(plan, "resources_count", None)
-        if annotated is not None:
-            return annotated
-        return offering_resources.get().plan_resource_count(plan)
 
     def get_plan_type(self, plan: catalog_models.Plan) -> str:
         plan_type = None
@@ -3236,18 +3224,12 @@ class ProviderOfferingDetailsSerializer(
     )
     scope_state = serializers.SerializerMethodField()
     scope_error_message = serializers.SerializerMethodField()
-    scope_resource = serializers.SerializerMethodField()
-    scope_resource_uuid = serializers.SerializerMethodField()
-    scope_resource_name = serializers.SerializerMethodField()
     files = NestedOfferingFileSerializer(many=True, read_only=True)
     quotas = serializers.SerializerMethodField()
     organization_groups = structure_serializers.OrganizationGroupSerializer(
         many=True, read_only=True
     )
     tags = NestedTagSerializer(many=True, read_only=True)
-    total_customers = serializers.SerializerMethodField()
-    total_cost = serializers.SerializerMethodField()
-    total_cost_estimated = serializers.SerializerMethodField()
     endpoints = NestedEndpointSerializer(many=True, read_only=True)
     default_access_subnets = NestedOfferingAccessSubnetSerializer(
         many=True, read_only=True
@@ -3352,9 +3334,6 @@ class ProviderOfferingDetailsSerializer(
             "scope_name",
             "scope_state",
             "scope_error_message",
-            "scope_resource",
-            "scope_resource_uuid",
-            "scope_resource_name",
             "files",
             "quotas",
             "paused_reason",
@@ -3368,9 +3347,6 @@ class ProviderOfferingDetailsSerializer(
             "organization_groups",
             "tags",
             "image",
-            "total_customers",
-            "total_cost",
-            "total_cost_estimated",
             "parent_description",
             "parent_uuid",
             "parent_name",
@@ -3529,27 +3505,6 @@ class ProviderOfferingDetailsSerializer(
                     data.pop(field, None)
         return data
 
-    def get_total_customers(self, offering: catalog_models.Offering) -> int | None:
-        # Added via annotate in ProviderOfferingViewSet.get_queryset
-        try:
-            return offering.total_customers
-        except AttributeError:
-            return None
-
-    def get_total_cost(self, offering: catalog_models.Offering) -> int | None:
-        # Added via annotate in ProviderOfferingViewSet.get_queryset
-        try:
-            return offering.total_cost
-        except AttributeError:
-            return None
-
-    def get_total_cost_estimated(self, offering: catalog_models.Offering) -> int | None:
-        # Added via annotate in ProviderOfferingViewSet.get_queryset
-        try:
-            return offering.total_cost_estimated
-        except AttributeError:
-            return None
-
     def get_state(
         self, offering: catalog_models.Offering
     ) -> Literal["Draft", "Active", "Paused", "Archived", "Unavailable"]:
@@ -3569,32 +3524,6 @@ class ProviderOfferingDetailsSerializer(
             return offering.scope.error_message
         except AttributeError:
             return None
-
-    @extend_schema_field(serializers.URLField(allow_null=True))
-    def get_scope_resource(self, offering: catalog_models.Offering):
-        # The URL is built from the annotated UUID, so that resolving it does
-        # not cost an extra query. See get_scope_resource_uuid.
-        uuid = getattr(offering, "scope_resource_uuid", None)
-        request = self.context.get("request")
-        if not uuid or request is None:
-            return None
-        return reverse(
-            "marketplace-resource-detail",
-            kwargs={"uuid": uuid.hex},
-            request=request,
-        )
-
-    def get_scope_resource_uuid(self, offering: catalog_models.Offering) -> str | None:
-        # Added via annotate in offering viewsets, in detail view only,
-        # because the lookup is not worth an extra join in the list view.
-        try:
-            return offering.scope_resource_uuid.hex
-        except AttributeError:
-            return None
-
-    def get_scope_resource_name(self, offering: catalog_models.Offering) -> str | None:
-        # See get_scope_resource_uuid.
-        return getattr(offering, "scope_resource_name", None)
 
     @extend_schema_field(QuotaSerializer(many=True))
     def get_quotas(self, offering: catalog_models.Offering):
@@ -3902,7 +3831,6 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             "user_has_offering_user",
             "user_uses_offering",
             "is_accessible",
-            "open_for_proposals",
             "supplier_details",
             "aggregated_offering_count",
         )
@@ -3938,7 +3866,6 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
         )
     )
     is_accessible = serializers.SerializerMethodField()
-    open_for_proposals = serializers.SerializerMethodField()
 
     @extend_schema_field(QuotaSerializer(many=True))
     def get_quotas(self, offering: catalog_models.Offering):
@@ -4036,19 +3963,6 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             ),
         )
         return plans.filter(archived=False).exists()
-
-    @extend_schema_field(serializers.BooleanField())
-    def get_open_for_proposals(self, offering: catalog_models.Offering) -> bool:
-        """Offering can be requested via a proposal in an active call with an open or upcoming round.
-
-        Says nothing about *this* user's eligibility for those calls — the call's
-        own restrictions are checked by the public call eligibility endpoint.
-        The fallback below covers serialization outside an annotated queryset.
-        """
-        annotated = getattr(offering, "open_for_proposals", None)
-        if annotated is not None:
-            return annotated
-        return hooks.is_offering_open_for_proposals(offering)
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_aggregated_offering_count(
@@ -5274,7 +5188,6 @@ class ProviderOfferingSerializer(
             "category_title",
             "type",
             "state",
-            "resources_count",
             "components",
             "plans",
             "options",
@@ -5287,7 +5200,6 @@ class ProviderOfferingSerializer(
         )
 
     category_title = serializers.ReadOnlyField(source="category.title")
-    resources_count = serializers.SerializerMethodField()
     state = serializers.SerializerMethodField()
     service_provider_can_create_offering_user = serializers.SerializerMethodField()
 
@@ -5315,9 +5227,6 @@ class ProviderOfferingSerializer(
         self, offering: catalog_models.Offering
     ) -> Literal["Draft", "Active", "Paused", "Archived", "Unavailable"]:
         return offering.get_state_display()
-
-    def get_resources_count(self, offering: catalog_models.Offering) -> int:
-        return offering_resources.get().live_resource_count(offering)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

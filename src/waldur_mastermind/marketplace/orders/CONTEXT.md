@@ -36,7 +36,6 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
   - `resources.importers.import_backend_resource`, `resources.option_secrets`, `resources.option_references`, `resources.queries`.
   - `resources.utils`: `move_resource`, `import_resource_metadata`, `is_held_by_project_grace`.
   - `resources.releases`: `change_release` (checks a move to another release under the resource's lock and orders it as an option change), `change_refusal`, `current_release`, `unfinished_change`, `unfinished_option_changes`.
-- **Downstream ports declared**: `resources.resource_api_keys.ResourceApiKeys` (answered by `api_keys.resource_api_keys`).
 - **Upstream ports & guards implemented**:
   - `resources.offering_resources.ResourcesOfferingResources` (answers `catalog.offering_resources`) and `resources.offering_resources.rename_component_type` (`dependents.register_component_renamer`).
   - `resources.role_scope.ResourceRoleScope` (answers `catalog.role_scopes`).
