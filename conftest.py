@@ -1,4 +1,5 @@
 import logging
+import math
 
 import pytest
 
@@ -8,6 +9,7 @@ from waldur_core.core.tests.lock_guardrails import (
     detect_signal_lock_inversions,
     guard_unordered_multi_row_for_update,
 )
+from waldur_core.logging.log import DatabaseLogHandler
 from waldur_core.permissions import global_scope
 from waldur_core.permissions.enums import (
     ROLE_DEFINING_PERMISSIONS,
@@ -135,6 +137,29 @@ def _global_scope_state(request):
     global_scope.sync()
     yield
     global_scope.reset()
+
+
+@pytest.fixture(autouse=True)
+def _database_log_handler_state(monkeypatch):
+    # DatabaseLogHandler reads SYSTEM_LOG_ENABLED from the database on the
+    # first record logged once a minute of wall-clock time has passed since it
+    # last did. A query-count test that logs anything -- an event, say -- would
+    # count that read whenever the minute ran out inside its measured block,
+    # which depends on how fast the runner is, not on the code under test. The
+    # handlers the logging config installed are held off, the setting's
+    # default, and never look it up; tests of the handler build their own.
+    handlers = {
+        handler
+        for logger in [
+            logging.root,
+            *logging.root.manager.loggerDict.values(),
+        ]
+        for handler in getattr(logger, "handlers", ())
+        if isinstance(handler, DatabaseLogHandler)
+    }
+    for handler in handlers:
+        monkeypatch.setattr(handler, "_enabled", False)
+        monkeypatch.setattr(handler, "_enabled_last_check", math.inf)
 
 
 @pytest.fixture(autouse=True)
