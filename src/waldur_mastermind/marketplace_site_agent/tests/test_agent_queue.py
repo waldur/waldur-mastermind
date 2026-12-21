@@ -1946,6 +1946,60 @@ class AgentConnectionStatsTest(test.APITestCase):
         payload = response.json()
         self.assertEqual(payload["summary"]["connected_agents"], 0)
         self.assertEqual(payload["summary"]["disconnected_agents"], 1)
+        self.assertFalse(payload["agents"][0]["connected"])
+        self.assertTrue(payload["summary"]["consumer_stats_available"])
+        self.assertEqual(payload["summary"]["unknown_agents"], 0)
+
+    def test_agent_draining_its_queue_reports_connected(self, mock_users, mock_queues):
+        identity = factories.make_agent_with_consumer(offering=self.offering)
+        mock_queues.return_value = self._consumer_queue_response(identity, consumers=1)
+
+        self.client.force_authenticate(user=self.fixture.staff)
+        payload = self.client.get(self.URL).json()
+
+        self.assertTrue(payload["agents"][0]["connected"])
+        self.assertEqual(payload["agents"][0]["queues"][0]["consumers"], 1)
+        self.assertTrue(payload["summary"]["consumer_stats_available"])
+        self.assertEqual(payload["summary"]["unknown_agents"], 0)
+
+    def test_agent_state_is_unknown_when_broker_keeps_no_statistics(
+        self, mock_users, mock_queues
+    ):
+        """With management_agent.disable_metrics_collector (on in the official
+        rabbitmq image) queues are listed without a consumer count and no
+        connection is listed. The agent may well be connected: say unknown,
+        not "not connected"."""
+        identity = factories.make_agent_with_consumer(offering=self.offering)
+        logging_models.EventSubscription.objects.create(
+            user=identity.event_consumer.user,
+            observable_objects=[{"object_type": "order"}],
+        )
+        mock_queues.return_value = self._consumer_queue_response(
+            identity, consumers=None
+        )
+
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.get(self.URL)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        payload = response.json()
+        agent = payload["agents"][0]
+        self.assertIsNone(agent["connected"])
+        self.assertIsNone(agent["queues"][0]["consumers"])
+        self.assertIsNone(
+            agent["event_subscriptions"][0]["rmq_connection"]["connected"]
+        )
+        self.assertEqual(
+            payload["summary"],
+            {
+                "total_agents": 1,
+                "connected_agents": 0,
+                "disconnected_agents": 0,
+                "unknown_agents": 1,
+                "consumer_stats_available": False,
+                "total_queued_messages": 3,
+            },
+        )
 
 
 @mock.patch(

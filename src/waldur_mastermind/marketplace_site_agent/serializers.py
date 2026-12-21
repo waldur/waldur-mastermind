@@ -501,7 +501,9 @@ class AgentRmqConnectionSerializer(serializers.Serializer):
 
     connected = serializers.BooleanField(
         read_only=True,
-        help_text="Whether the agent has an active connection",
+        allow_null=True,
+        help_text="Whether the agent has an active connection; null when "
+        "unknown because RabbitMQ keeps no statistics and lists no connections",
     )
     source_ip = serializers.CharField(
         read_only=True,
@@ -565,7 +567,10 @@ class AgentQueueInfoSerializer(serializers.Serializer):
     )
     consumers = serializers.IntegerField(
         read_only=True,
-        help_text="Number of active consumers",
+        allow_null=True,
+        help_text="Number of active consumers; null when unknown because "
+        "RabbitMQ keeps no statistics (management_agent."
+        "disable_metrics_collector, on in the official rabbitmq image)",
     )
     object_type = serializers.CharField(
         read_only=True,
@@ -628,6 +633,15 @@ class AgentConnectionInfoSerializer(serializers.Serializer):
     last_restarted = serializers.DateTimeField(
         read_only=True,
         help_text="When the agent was last restarted",
+    )
+    connected = serializers.BooleanField(
+        read_only=True,
+        allow_null=True,
+        help_text="Whether the agent is connected to RabbitMQ: a consumer reads "
+        "its queue or a legacy subscription has a connection. Null when unknown: "
+        "RabbitMQ keeps no statistics (management_agent.disable_metrics_collector, "
+        "on in the official rabbitmq image), so queues carry no consumer count "
+        "and no connection is listed",
     )
     event_consumer_uuid = serializers.UUIDField(
         read_only=True,
@@ -710,7 +724,20 @@ class AgentConnectionSummarySerializer(serializers.Serializer):
     )
     disconnected_agents = serializers.IntegerField(
         read_only=True,
-        help_text="Number of agents without active connections",
+        help_text="Number of agents known to have no active connection",
+    )
+    unknown_agents = serializers.IntegerField(
+        read_only=True,
+        help_text="Number of agents whose connection state is unknown because "
+        "RabbitMQ keeps no statistics; counted in neither connected_agents nor "
+        "disconnected_agents",
+    )
+    consumer_stats_available = serializers.BooleanField(
+        read_only=True,
+        help_text="False when RabbitMQ lists queues without a consumer count "
+        "(management_agent.disable_metrics_collector, on in the official "
+        "rabbitmq image): consumer counts and connection states are then "
+        "unknown, not zero",
     )
     total_queued_messages = serializers.IntegerField(
         read_only=True,

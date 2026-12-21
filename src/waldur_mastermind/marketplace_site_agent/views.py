@@ -1238,6 +1238,12 @@ The RMQ connection data includes:
 - Connection source IP, timestamp, and state
 - Traffic statistics (bytes sent/received)
 
+A broker that keeps no statistics (`management_agent.disable_metrics_collector`,
+on in the official rabbitmq image) lists queues without a consumer count and no
+connections. Then a queue's `consumers` is null, an agent's `connected` is null
+(unknown) unless something proves it connected, `summary.unknown_agents` counts
+those agents and `summary.consumer_stats_available` is false.
+
 Requires support user permissions.""",
         responses={
             200: serializers.AgentConnectionStatsResponseSerializer,
@@ -1264,12 +1270,17 @@ Requires support user permissions.""",
         # Get all subscription queues for lookup
         queues_by_offering = {}
         agent_queues_by_consumer = {}
+        # A broker without statistics lists queues without a consumer count
+        # and lists no connections, so neither proves an agent disconnected.
+        consumer_stats_available = True
         try:
             from waldur_core.logging import utils as logging_utils
 
             vhost_data = rmq_backend.list_all_subscription_queues()
             for vhost in vhost_data:
                 for queue in vhost.get("queues", []):
+                    if queue.get("consumers") is None:
+                        consumer_stats_available = False
                     parsed = logging_utils.parse_subscription_queue_name(queue["name"])
                     if parsed and parsed.get("offering_uuid"):
                         offering_uuid = parsed["offering_uuid"]
@@ -1279,7 +1290,7 @@ Requires support user permissions.""",
                             {
                                 "name": queue["name"],
                                 "messages": queue.get("messages", 0),
-                                "consumers": queue.get("consumers", 0),
+                                "consumers": queue.get("consumers"),
                                 "object_type": parsed.get("object_type"),
                                 "kind": logging_enums.QueueKind.LEGACY,
                             }
@@ -1291,7 +1302,7 @@ Requires support user permissions.""",
                         agent_queues_by_consumer[consumer_uuid] = {
                             "name": queue["name"],
                             "messages": queue.get("messages", 0),
-                            "consumers": queue.get("consumers", 0),
+                            "consumers": queue.get("consumers"),
                             "object_type": None,
                             "kind": logging_enums.QueueKind.CONSUMER,
                         }
@@ -1302,6 +1313,7 @@ Requires support user permissions.""",
         agents_data = []
         total_queued_messages = 0
         connected_count = 0
+        unknown_count = 0
 
         # Group legacy subscriptions by owning user once. Previously this query
         # ran inside the per-identity loop (O(identities x subscriptions)) and,
@@ -1364,7 +1376,8 @@ Requires support user permissions.""",
             # We look for subscriptions where the user has access to this offering
             # and the subscription was created for relevant object types
             event_subscriptions_data = []
-            agent_connected = False
+            # True, False, or None when the broker cannot tell.
+            agent_connected: bool | None = False
 
             # Migrated agent: its unified consumer owns delivery, so any legacy
             # subscriptions still around are the consumer owner's (transition
@@ -1397,7 +1410,7 @@ Requires support user permissions.""",
                     agent_connected = True
                 else:
                     rmq_connection = {
-                        "connected": False,
+                        "connected": False if consumer_stats_available else None,
                         "source_ip": None,
                         "connected_at": None,
                         "state": None,
@@ -1427,11 +1440,16 @@ Requires support user permissions.""",
                     # A migrated agent holds no legacy subscription, so the loop
                     # above never sees it connected. Its consumer queue does:
                     # draining it means a live STOMP consumer on the broker.
-                    if consumer_queue.get("consumers", 0) >= 1:
+                    if (consumer_queue["consumers"] or 0) >= 1:
                         agent_connected = True
+
+            if not agent_connected and not consumer_stats_available:
+                agent_connected = None
 
             if agent_connected:
                 connected_count += 1
+            elif agent_connected is None:
+                unknown_count += 1
 
             for queue in queues:
                 total_queued_messages += queue.get("messages", 0)
@@ -1464,6 +1482,7 @@ Requires support user permissions.""",
                     "offering_name": identity.offering.name,
                     "version": identity.version,
                     "last_restarted": identity.last_restarted,
+                    "connected": agent_connected,
                     **consumer_info,
                     "services": services_data,
                     "event_subscriptions": event_subscriptions_data,
@@ -1475,7 +1494,9 @@ Requires support user permissions.""",
         summary = {
             "total_agents": total_agents,
             "connected_agents": connected_count,
-            "disconnected_agents": total_agents - connected_count,
+            "disconnected_agents": total_agents - connected_count - unknown_count,
+            "unknown_agents": unknown_count,
+            "consumer_stats_available": consumer_stats_available,
             "total_queued_messages": total_queued_messages,
         }
 

@@ -426,6 +426,53 @@ class IdleEphemeralConsumerSweepTest(test.APITestCase):
 
         self.assertTrue(self.exists(consumer))
 
+    # -- broker without statistics --------------------------------------------
+
+    def test_unknown_reader_count_does_not_start_the_idle_clock(
+        self, mock_readers, mock_delete_queue, _delete_user
+    ):
+        # management_agent.disable_metrics_collector (on in the official
+        # rabbitmq image): queues are listed without a consumer count.
+        consumer = self.make_consumer()
+        mock_readers.return_value = self.readers(consumer, None)
+
+        with self.assertLogs("waldur_core.logging.tasks", level="WARNING") as logs:
+            tasks.delete_idle_ephemeral_event_consumers()
+
+        consumer.refresh_from_db()
+        self.assertIsNone(consumer.unread_since)
+        self.assertIn("consumer counts", logs.output[0])
+
+    def test_unknown_reader_count_deletes_no_idle_consumer(
+        self, mock_readers, mock_delete_queue, _delete_user
+    ):
+        first = self.make_consumer(unread_since=timezone.now() - timedelta(days=30))
+        second = self.make_consumer(
+            rmq_username="rmquser2", unread_since=timezone.now() - timedelta(days=30)
+        )
+        mock_readers.return_value = {
+            **self.readers(first, None),
+            **self.readers(second, None),
+        }
+
+        with self.assertLogs("waldur_core.logging.tasks", level="WARNING") as logs:
+            tasks.delete_idle_ephemeral_event_consumers()
+
+        self.assertTrue(self.exists(first))
+        self.assertTrue(self.exists(second))
+        mock_delete_queue.assert_not_called()
+        self.assertEqual(len(logs.records), 1)
+
+    def test_signed_out_owner_is_deleted_without_reader_counts(
+        self, mock_readers, mock_delete_queue, _delete_user
+    ):
+        consumer = self.make_consumer(user=self.tokenless_user())
+        mock_readers.return_value = self.readers(consumer, None)
+
+        tasks.delete_idle_ephemeral_event_consumers()
+
+        self.assertFalse(self.exists(consumer))
+
     # -- RabbitMQ failures -----------------------------------------------------
 
     def test_unreadable_broker_deletes_nothing_on_any_path(

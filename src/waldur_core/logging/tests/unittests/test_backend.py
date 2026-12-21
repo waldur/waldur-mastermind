@@ -337,3 +337,65 @@ class ListAllSubscriptionQueuesTest(unittest.TestCase):
 
         # Should return empty since no subscription queues found
         self.assertEqual(len(result), 0)
+
+
+RABBITMQ_SETTINGS = {
+    "HOST": "localhost",
+    "MANAGEMENT_PORT": 15672,
+    "USER": "guest",
+    "PASSWORD": "guest",
+}
+
+
+def _ok(payload):
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = payload
+    return response
+
+
+@patch("waldur_core.logging.backend.settings")
+@patch("waldur_core.logging.backend.requests.get")
+class ConsumerCountsWithoutStatisticsTest(unittest.TestCase):
+    """With the management agent's metrics collector disabled (the official
+    rabbitmq image does it), queue listings carry no ``consumers`` key. The
+    count is then unknown, not zero."""
+
+    def test_list_queues_reports_unknown_consumers_as_none(
+        self, mock_get, mock_settings
+    ):
+        mock_settings.RABBITMQ = RABBITMQ_SETTINGS
+        mock_get.return_value = _ok(
+            [
+                {"name": "consumer_abc", "messages": 0, "arguments": {}},
+                {"name": "consumer_def", "consumers": 0, "arguments": {}},
+            ]
+        )
+
+        result = RabbitMQManagementBackend().list_queues("vhost")
+
+        self.assertIsNone(result[0]["consumers"])
+        self.assertEqual(result[1]["consumers"], 0)
+
+    def test_list_queue_readers_reports_unknown_counts_as_none(
+        self, mock_get, mock_settings
+    ):
+        mock_settings.RABBITMQ = RABBITMQ_SETTINGS
+        mock_get.return_value = _ok([{"name": "consumer_abc", "vhost": "v1"}])
+
+        readers = RabbitMQManagementBackend().list_queue_readers()
+
+        self.assertEqual(readers, {("v1", "consumer_abc"): None})
+
+    def test_list_queue_readers_keeps_reported_counts(self, mock_get, mock_settings):
+        mock_settings.RABBITMQ = RABBITMQ_SETTINGS
+        mock_get.return_value = _ok(
+            [
+                {"name": "a", "vhost": "v1", "consumers": 0},
+                {"name": "b", "vhost": "v1", "consumers": 2},
+            ]
+        )
+
+        readers = RabbitMQManagementBackend().list_queue_readers()
+
+        self.assertEqual(readers, {("v1", "a"): 0, ("v1", "b"): 2})
