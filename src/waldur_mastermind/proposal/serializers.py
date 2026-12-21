@@ -9489,12 +9489,14 @@ class COIDisclosureFormSerializer(
             "other_conflicts_description",
             "valid_until",
             "is_current",
+            "withdrawn_at",
             "created",
         ]
         read_only_fields = [
             "reviewer",
             "certification_date",
             "is_current",
+            "withdrawn_at",
         ]
         extra_kwargs = {
             "url": {"lookup_field": "uuid", "view_name": "coi-disclosure-detail"},

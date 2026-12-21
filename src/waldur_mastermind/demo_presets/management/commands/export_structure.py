@@ -3463,6 +3463,7 @@ class Command(BaseCommand):
                 "other_conflicts_description": form.other_conflicts_description,
                 "valid_until": _iso(form.valid_until),
                 "is_current": form.is_current,
+                "withdrawn_at": _iso(form.withdrawn_at),
                 "created": _iso(form.created),
             }
             for form in COIDisclosureForm.objects.select_related(

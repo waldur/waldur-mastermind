@@ -7800,6 +7800,14 @@ class COIDisclosureForm(
         help_text=_("Typically 1 year from certification"),
     )
     is_current = models.BooleanField(default=True)
+    withdrawn_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "When the expert withdrew the disclosure. A withdrawn disclosure "
+            "is kept on record but no longer current."
+        ),
+    )
 
     class Meta:
         verbose_name = _("COI disclosure form")

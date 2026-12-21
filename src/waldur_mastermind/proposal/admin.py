@@ -201,7 +201,14 @@ class ConflictOfInterestAdmin(admin.ModelAdmin):
 
 
 class COIDisclosureFormAdmin(admin.ModelAdmin):
-    list_display = ("reviewer", "call", "certified", "is_current", "valid_until")
+    list_display = (
+        "reviewer",
+        "call",
+        "certified",
+        "is_current",
+        "valid_until",
+        "withdrawn_at",
+    )
     list_filter = ("certified", "is_current")
     raw_id_fields = ("reviewer", "call")
 
