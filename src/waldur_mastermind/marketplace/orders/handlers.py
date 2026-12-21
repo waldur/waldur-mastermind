@@ -242,6 +242,11 @@ def update_resource_state_on_order_rejection_error_or_cancellation(
     sender, instance: Order, created=False, **kwargs
 ):
     """Update resource state when an order is rejected, erred or canceled."""
+    # A bulk import creates past orders in the state they ended with, and gives the
+    # resource its own.
+    if created and get_skip_side_effects():
+        return
+
     order: orders_models.Order = instance
     if not order.tracker.has_changed("state"):
         return

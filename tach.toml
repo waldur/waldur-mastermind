@@ -172,6 +172,7 @@ depends_on = [
     "waldur_mastermind.policy",
     "waldur_mastermind.proposal",
     "waldur_openstack",
+    "waldur_sram",
 ]
 
 # =============================================================================

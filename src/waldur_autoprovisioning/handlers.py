@@ -10,6 +10,7 @@ from waldur_autoprovisioning.reconciliation import (
     resolve_customer,
 )
 from waldur_core.core import identity_events
+from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import User
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
@@ -116,7 +117,7 @@ def handle_new_user(sender, instance: User, created=False, **kwargs):
     handled by ``reconcile_autoprovisioned_roles``, called from the identity
     synchronisation paths where fresh claims actually arrive.
     """
-    if not created:
+    if not created or get_skip_side_effects():
         return
 
     provision_for_user(instance)

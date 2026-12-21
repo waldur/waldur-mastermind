@@ -9,6 +9,7 @@ from typing import cast
 from uuid import UUID
 
 from django.apps import apps
+from django.contrib.auth.hashers import identify_hasher
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldError
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -57,6 +58,7 @@ from waldur_core.permissions.models import (
 from waldur_core.permissions.tasks import sync_user_deactivation_status
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.models import (
+    AffiliatedOrganization,
     Customer,
     Project,
     ScienceDomain,
@@ -66,9 +68,11 @@ from waldur_core.structure.models import (
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
 from waldur_mastermind.demo_presets import (
+    existing_rows,
     infosystem_sections,
     media,
     settings_reset,
+    strict_checks,
 )
 from waldur_mastermind.demo_presets.management.commands.cleanup_structure import (
     ROLES_RESTART_WARNING,
@@ -108,10 +112,12 @@ from waldur_mastermind.marketplace.catalog.models import (
     OfferingComponent,
     OfferingFile,
     OfferingGroup,
+    OfferingTermsOfService,
     Plan,
     PlanComponent,
     Screenshot,
     ServiceProvider,
+    UserOfferingConsent,
 )
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
@@ -156,6 +162,7 @@ from waldur_mastermind.marketplace.usage.models import (
     ComponentUsage,
     ComponentUserUsage,
 )
+from waldur_mastermind.matrix_chat.settings_groups import MatrixSettings
 from waldur_mastermind.policy.models import (
     CustomerEstimatedCostPolicy,
     OfferingComponentLimit,
@@ -273,6 +280,7 @@ from waldur_openstack.models import (
     Volume,
     VolumeType,
 )
+from waldur_sram.settings_groups import SramSettings
 
 OPENSTACK_TENANT_OFFERING = "OpenStack.Tenant"
 VOLUME_TYPE_COMPONENT_PREFIX = "gigabytes_"
@@ -425,6 +433,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         waldur import_structure --input structure.json --update
         waldur import_structure -i structure.json --skip-users --dry-run
         waldur import_structure -i structure.json --skip-rabbitmq-messages --skip-roles
+        waldur import_structure -i structure.json --strict --dry-run
     """
 
     ASSIGNMENT_CONFIGURATION_FIELDS = (
@@ -783,6 +792,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "offering_groups",
                     "screenshots",
                     "offering_files",
+                    "affiliated_organizations",
+                    "offering_terms_of_service",
+                    "user_offering_consents",
                     "payment_profiles",
                     "payments",
                     "feedback_collectors",
@@ -1197,13 +1209,24 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
             help="Skip settings the deployment owns: locked or deployment-managed "
             "ones, secrets and settings Waldur changes while it runs.",
         )
+        parser.add_argument(
+            "--strict",
+            action="store_true",
+            help="Import the whole file or nothing: any error rolls everything "
+            "back and fails the command. With --dry-run the rows are written "
+            "and rolled back, so errors only the database finds show up too.",
+        )
 
     def handle(self, **options):
         input_path = options["input"]
         self.media_dir = options.get("media_dir") or media.media_dir_for(input_path)
         self.accepted_media = media.References()
         self.update_existing = options["update"]
-        self.dry_run = options["dry_run"]
+        self.strict = options["strict"]
+        self.failed_sections = 0
+        # A strict dry run writes like a real one; _perform_strict_import rolls it back.
+        dry_run = options["dry_run"]
+        self.dry_run = dry_run and not self.strict
         skip_users = options["skip_users"]
         skip_roles = options["skip_roles"]
         self.skip_user_sync = options["skip_user_sync"]
@@ -1211,6 +1234,8 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
         # Validate input file
         if not os.path.exists(input_path):
+            if self.strict:
+                raise CommandError(f"Input file does not exist: {input_path}")
             self.stdout.write(
                 self.style.ERROR(f"Input file does not exist: {input_path}")
             )
@@ -1221,9 +1246,13 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
             with open(input_path, encoding="utf-8") as f:
                 data = json.load(f)
         except json.JSONDecodeError as e:
+            if self.strict:
+                raise CommandError(f"Invalid JSON file: {e}") from e
             self.stdout.write(self.style.ERROR(f"Invalid JSON file: {e}"))
             return
         except Exception as e:
+            if self.strict:
+                raise CommandError(f"Failed to read file: {e}") from e
             self.stdout.write(self.style.ERROR(f"Failed to read file: {e}"))
             return
 
@@ -1235,6 +1264,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
         if self.dry_run:
             self.file_uuids = self._collect_file_uuids(data)
+        if dry_run:
             self.stdout.write(
                 self.style.WARNING("DRY RUN MODE - No changes will be made")
             )
@@ -1247,17 +1277,20 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
         self.stdout.write("Starting structure import...")
 
-        try:
-            # Always use skip_side_effects context to prevent side effects during import
-            # This prevents ComponentUsage imports from triggering billing signals before PlanComponents are ready
-            with skip_side_effects():
-                self._perform_import(data, skip_users, skip_roles)
+        if self.strict:
+            self._perform_strict_import(data, skip_users, skip_roles, rollback=dry_run)
+        else:
+            try:
+                # Always use skip_side_effects context to prevent side effects during import
+                # This prevents ComponentUsage imports from triggering billing signals before PlanComponents are ready
+                with skip_side_effects():
+                    self._perform_import(data, skip_users, skip_roles)
 
-        except Exception as e:
-            self.stdout.write(self.style.ERROR(f"Import failed: {e}"))
-            return
+            except Exception as e:
+                self.stdout.write(self.style.ERROR(f"Import failed: {e}"))
+                return
 
-        if self.dry_run:
+        if dry_run:
             self.stdout.write(self.style.WARNING("Dry run completed - no changes made"))
         else:
             # After successful import, sync user activation status to match current policy
@@ -1270,8 +1303,53 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
         # Print summary
         self.print_summary()
-        if not self.dry_run and self.stats["roles"]["created"]:
+        if not dry_run and self.stats["roles"]["created"]:
             self.stdout.write(self.style.WARNING(ROLES_RESTART_WARNING))
+
+    def _refuse(self, problems):
+        for problem in problems:
+            self.stdout.write(self.style.WARNING(problem))
+        if problems:
+            raise CommandError(f"{len(problems)} errors, nothing was imported")
+
+    @staticmethod
+    def _refuse_live_integrations():
+        """These act on each saved project whatever skip_side_effects says: one
+        grants roles the file doesn't have, the other queues chat rooms that a
+        rollback would leave behind."""
+        if SramSettings.load().integration_enabled:
+            raise CommandError(
+                "SRAM_INTEGRATION_ENABLED is on; switch it off for the import"
+            )
+        matrix = MatrixSettings.load()
+        if matrix.enabled and matrix.auto_create_project_rooms:
+            raise CommandError(
+                "MATRIX_AUTO_CREATE_PROJECT_ROOMS is on; switch it off for the import"
+            )
+
+    def _perform_strict_import(self, data, skip_users, skip_roles, rollback):
+        """Import everything in one transaction, kept only if nothing failed.
+
+        The sections still run to the end, so one run reports every error.
+        """
+        self._refuse_live_integrations()
+        self._refuse(strict_checks.find_problems(data, set(self.stats)))
+        data, matches, problems = existing_rows.match_existing_rows(data)
+        self._refuse(problems)
+        for match in matches:
+            self.stdout.write(match)
+        # skip_side_effects outside the transaction: handlers that queue work
+        # on commit read the flag then.
+        with skip_side_effects(), Role.objects.uncached(), transaction.atomic():
+            self._perform_import(data, skip_users, skip_roles)
+            errors = self.failed_sections + sum(
+                stats["errors"] for stats in self.stats.values()
+            )
+            if errors:
+                self.print_summary()
+                raise CommandError(f"{errors} errors, nothing was imported")
+            if rollback:
+                transaction.set_rollback(True)
 
     def _perform_import(self, data, skip_users, skip_roles):
         """Perform the actual import operations."""
@@ -1330,6 +1408,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         self._safe_import(
             "service_providers",
             lambda: self.import_service_providers(data.get("service_providers", [])),
+        )
+        self._safe_import(
+            "affiliated_organizations",
+            lambda: self.import_affiliated_organizations(
+                data.get("affiliated_organizations", [])
+            ),
         )
         self._safe_import(
             "projects", lambda: self.import_projects(data.get("projects", []))
@@ -1422,6 +1506,18 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         self._safe_import(
             "offering_files",
             lambda: self.import_offering_files(data.get("offering_files", [])),
+        )
+        self._safe_import(
+            "offering_terms_of_service",
+            lambda: self.import_offering_terms_of_service(
+                data.get("offering_terms_of_service", [])
+            ),
+        )
+        self._safe_import(
+            "user_offering_consents",
+            lambda: self.import_user_offering_consents(
+                data.get("user_offering_consents", [])
+            ),
         )
         self._safe_import(
             "offering_endpoints",
@@ -2219,6 +2315,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 # This is expected in dry run mode, don't treat as error
                 pass
             else:
+                self.failed_sections += 1
                 # Log the error but continue with other imports
                 self.stdout.write(
                     self.style.WARNING(f"Import of {import_type} failed: {e}")
@@ -2505,6 +2602,15 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     )
                     if user_data.get("civil_number"):
                         user.civil_number = user_data.get("civil_number")
+                    user.is_admin_deactivated = user_data.get(
+                        "is_admin_deactivated", False
+                    )
+                    if user_data.get("date_joined"):
+                        user.date_joined = self._parse_datetime(
+                            user_data["date_joined"]
+                        )
+                    if user_data.get("last_login"):
+                        user.last_login = self._parse_datetime(user_data["last_login"])
 
                     # Handle token_lifetime - only set if provided in data
                     # -1 means endless (None in DB), mark instance to prevent signal override
@@ -2517,7 +2623,19 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
                     # Set password if provided, otherwise set unusable password
                     password = user_data.get("password")
-                    if password:
+                    password_hash = user_data.get("password_hash")
+                    if password and password_hash:
+                        raise ValueError("password and password_hash are both set")
+                    if password_hash:
+                        try:
+                            identify_hasher(password_hash).decode(password_hash)
+                        except Exception:
+                            # The message can quote the value, here a secret.
+                            raise ValueError(
+                                "password_hash is no hash Waldur can check"
+                            ) from None
+                        user.password = password_hash
+                    elif password:
                         user.set_password(password)
                     else:
                         user.set_unusable_password()
@@ -3659,24 +3777,48 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     # demonstrate them cannot do so without it.
                 }
 
+                if "affiliation_uuid" in project_data:
+                    defaults["affiliation"] = (
+                        self._row_of(
+                            AffiliatedOrganization,
+                            project_data["affiliation_uuid"],
+                            "affiliation",
+                        )
+                        if project_data["affiliation_uuid"]
+                        else None
+                    )
+
+                # Kept out of the defaults: creating a row as removed, or with its
+                # own creation date, takes an update after the insert.
+                late = {}
+                if "is_removed" in project_data:
+                    late["is_removed"] = bool(project_data["is_removed"])
+                if project_data.get("created"):
+                    late["created"] = self._parse_datetime(project_data["created"])
+
                 if not self.dry_run:
-                    existing_project = Project.available_objects.filter(
-                        uuid=uuid
-                    ).first()
+                    existing_project = Project.objects.filter(uuid=uuid).first()
 
                     if existing_project:
                         if self.update_existing:
                             with transaction.atomic():
-                                Project.objects.filter(uuid=uuid).update(**defaults)
+                                Project.objects.filter(uuid=uuid).update(
+                                    **defaults, **late
+                                )
                             self.stats["projects"]["updated"] += 1
                         else:
                             self.stats["projects"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Project.objects.create(uuid=uuid, **defaults)
+                            if late:
+                                Project.objects.filter(uuid=uuid).update(**late)
+                            if late.get("is_removed"):
+                                # The insert counted it, as it counts any project.
+                                customer.add_quota_usage("nc_project_count", -1)
                         self.stats["projects"]["created"] += 1
                 else:
-                    existing = Project.available_objects.filter(uuid=uuid).exists()
+                    existing = Project.objects.filter(uuid=uuid).exists()
                     if existing:
                         if self.update_existing:
                             self.stats["projects"]["updated"] += 1
@@ -3975,9 +4117,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 project = None
                 project_uuid = offering_data.get("project_uuid")
                 if project_uuid:
-                    project = Project.available_objects.filter(
-                        uuid=project_uuid
-                    ).first()
+                    project = Project.objects.filter(uuid=project_uuid).first()
 
                 # Resolve compliance checklist reference (optional)
                 compliance_checklist = None
@@ -4096,6 +4236,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     else:
                         with transaction.atomic():
                             Offering.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Offering, offering_data, uuid=uuid)
                         self.stats["offerings"]["created"] += 1
                 else:
                     existing = Offering.objects.filter(uuid=uuid).exists()
@@ -5111,6 +5252,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "expiration_time": expiration_time,
                     "is_active": user_role_data.get("is_active", True),
                     "grant_reason": user_role_data.get("grant_reason") or "",
+                    "revoke_reason": user_role_data.get("revoke_reason") or "",
                 }
 
                 if not self.dry_run:
@@ -5143,6 +5285,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     else:
                         with transaction.atomic():
                             obj = UserRole.objects.create(uuid=uuid, **defaults)
+                            if user_role_data.get("created"):
+                                UserRole.objects.filter(pk=obj.pk).update(
+                                    created=self._parse_datetime(
+                                        user_role_data["created"]
+                                    )
+                                )
                         existing_user_roles[normalized_uuid] = obj
                         self.stats["user_roles"]["created"] += 1
                 else:
@@ -5182,7 +5330,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     continue
 
                 # Find project
-                project = Project.available_objects.filter(uuid=project_uuid).first()
+                project = Project.objects.filter(uuid=project_uuid).first()
                 if not project:
                     self.stdout.write(
                         self.style.WARNING(
@@ -5336,7 +5484,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     continue
 
                 # Find project
-                project = Project.available_objects.filter(uuid=project_uuid).first()
+                project = Project.objects.filter(uuid=project_uuid).first()
                 if not project:
                     self.stdout.write(
                         self.style.WARNING(
@@ -5724,7 +5872,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     continue
 
                 # Find project
-                project = Project.available_objects.filter(uuid=project_uuid).first()
+                project = Project.objects.filter(uuid=project_uuid).first()
                 if not project:
                     self.stdout.write(
                         self.style.WARNING(
@@ -6421,7 +6569,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         # With the plan: a charge line without its own plan_uuid takes the
         # resource's (see `_derive_plan_component`).
         resource_map = {str(r.uuid): r for r in Resource.objects.select_related("plan")}
-        project_map = {str(p.uuid): p for p in Project.available_objects.all()}
+        project_map = {str(p.uuid): p for p in Project.objects.all()}
         plan_component_map = {pc.id: pc for pc in PlanComponent.objects.all()}
         plan_component_by_type = {
             (str(pc.plan.uuid), pc.component.type): pc
@@ -6575,7 +6723,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         self.stdout.write("Importing orders...")
 
         # Pre-fetch lookup maps to avoid N+1 queries
-        project_map = {str(p.uuid): p for p in Project.available_objects.all()}
+        project_map = {str(p.uuid): p for p in Project.objects.all()}
         resource_map = {str(r.uuid): r for r in Resource.objects.all()}
         offering_map = {str(o.uuid): o for o in Offering.objects.all()}
         user_map = {str(u.uuid): u for u in User.all_objects.all()}
@@ -6764,6 +6912,11 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "completed_at": completed_at,
                     "backend_id": order_data.get("backend_id", ""),
                 }
+                # Left out when the file has none: Order.save() stamps it then.
+                if order_data.get("approved_at"):
+                    defaults["approved_at"] = self._parse_datetime(
+                        order_data["approved_at"]
+                    )
 
                 if not self.dry_run:
                     normalized_uuid = self._normalize_uuid(uuid)
@@ -10750,6 +10903,86 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 "name": row.get("name", ""),
             },
         )
+
+    @staticmethod
+    def _free_affiliation_code(row):
+        """The row's code, numbered if another organization has it already."""
+        others = AffiliatedOrganization.objects.exclude(uuid=row["uuid"])
+        limit = cast(
+            "int",
+            cast("Field", AffiliatedOrganization._meta.get_field("code")).max_length,
+        )
+        code, number = row["code"], 1
+        while others.filter(code=code).exists():
+            number += 1
+            code = f"{row['code'][: limit - len(str(number))]}{number}"
+        return code
+
+    def import_affiliated_organizations(self, rows):
+        """Import the organizations projects can be affiliated with."""
+        self._import_plain_rows(
+            "affiliated_organizations",
+            AffiliatedOrganization,
+            rows,
+            lambda row: {
+                "name": row["name"],
+                "code": self._free_affiliation_code(row),
+                "abbreviation": row.get("abbreviation", ""),
+                "description": row.get("description", ""),
+                "email": row.get("email", ""),
+                "homepage": row.get("homepage", ""),
+                "country": row.get("country", ""),
+                "address": row.get("address", ""),
+            },
+        )
+
+    def import_offering_terms_of_service(self, rows):
+        """Import offerings' terms of service. Without their save signals: active
+        terms that ask for a new consent mail every user of the offering."""
+        self._import_plain_rows(
+            "offering_terms_of_service",
+            OfferingTermsOfService,
+            rows,
+            lambda row: {
+                "offering": self._row_of(
+                    Offering, row.get("offering_uuid"), "offering"
+                ),
+                "terms_of_service": row.get("terms_of_service", ""),
+                "terms_of_service_link": row.get("terms_of_service_link", ""),
+                "version": row.get("version", ""),
+                "is_active": row.get("is_active", False),
+                "requires_reconsent": row.get("requires_reconsent", False),
+                "grace_period_days": row.get("grace_period_days", 60),
+            },
+            quiet=True,
+        )
+
+    def import_user_offering_consents(self, rows):
+        """Import who accepted which offering's terms of service, and when."""
+        written = self._import_plain_rows(
+            "user_offering_consents",
+            UserOfferingConsent,
+            rows,
+            lambda row: {
+                "user": self._row_of(
+                    User, row.get("user_uuid"), "user", User.all_objects
+                ),
+                "offering": self._row_of(
+                    Offering, row.get("offering_uuid"), "offering"
+                ),
+                "version": row.get("version", ""),
+                "revocation_date": self._parse_datetime(row.get("revocation_date")),
+            },
+            quiet=True,
+        )
+        if self.dry_run:
+            return
+        for row in written:
+            # auto_now_add stamps the import's own time on the insert.
+            if row.get("agreement_date"):
+                UserOfferingConsent.objects.filter(uuid=row["uuid"]).update(
+                    agreement_date=self._parse_datetime(row["agreement_date"])
+                )
 
     def import_payment_profiles(self, rows):
         """Import organizations' payment profiles."""
@@ -14878,7 +15111,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     continue
 
                 project_uuid = item.get("project_uuid")
-                project = Project.available_objects.filter(uuid=project_uuid).first()
+                project = Project.objects.filter(uuid=project_uuid).first()
                 if not project:
                     self.stdout.write(
                         self.style.WARNING(
