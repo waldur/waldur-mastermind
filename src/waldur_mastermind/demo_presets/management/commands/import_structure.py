@@ -28,7 +28,11 @@ from waldur_core.checklist.models import (
     QuestionDependency,
     QuestionOption,
 )
-from waldur_core.checklist.serializers import dependency_error, required_when_error
+from waldur_core.checklist.serializers import (
+    dependency_error,
+    required_when_error,
+    sum_of_error,
+)
 from waldur_core.configuration.models import Source
 from waldur_core.core import encryption
 from waldur_core.core.features import all_feature_keys
@@ -7235,6 +7239,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         self.stdout.write("Importing questions...")
         in_sections = []
         required_when = []
+        sums = []
 
         for question_data in questions_data:
             try:
@@ -7316,6 +7321,10 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         self.update_existing or not existing_question
                     ):
                         required_when.append(question_data)
+                    if "sum_of_uuids" in question_data and (
+                        self.update_existing or not existing_question
+                    ):
+                        sums.append(question_data)
 
                     if existing_question:
                         if self.update_existing:
@@ -7348,6 +7357,42 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
         self._place_in_sections(in_sections)
         self._set_required_when(required_when)
+        self._set_sum_of(sums)
+
+    def _set_sum_of(self, questions_data):
+        """Set the questions each imported sum adds up, which the file may
+        list later. A file written before sums were exported names none, and
+        leaves those stored. No stored answer is worked out again."""
+        for question_data in questions_data:
+            uuid = question_data["uuid"]
+            try:
+                question = Question.objects.filter(uuid=uuid).first()
+                if not question:
+                    continue  # Its import failed and is reported.
+                wanted = question_data.get("sum_of_uuids") or []
+                inputs = list(
+                    Question.objects.filter(
+                        uuid__in=wanted, checklist_id=question.checklist_id
+                    )
+                )
+                if len(inputs) != len(set(wanted)):
+                    raise ValueError("an input is not a question of its checklist")
+                if inputs:
+                    error = sum_of_error(
+                        question,
+                        inputs,
+                        question.question_type,
+                        question.parent,
+                        question.checklist,
+                    )
+                    if error:
+                        raise ValueError(error)
+                question.sum_of.set(inputs)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(f"Question {uuid} is left without its sum: {e}")
+                )
+                self.stats["questions"]["errors"] += 1
 
     def _set_required_when(self, questions_data):
         """Set the condition under which each imported question is required,

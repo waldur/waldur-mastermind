@@ -10,6 +10,7 @@ class ChecklistConfig(AppConfig):
     def ready(self):
         from waldur_core.checklist import handlers
         from waldur_core.checklist.models import (
+            Answer,
             Checklist,
             Question,
             QuestionDependency,
@@ -50,4 +51,14 @@ class ChecklistConfig(AppConfig):
             handlers.recompute_completions_on_dependency_change,
             sender=QuestionDependency,
             dispatch_uid="waldur_core.checklist.handlers.recompute_completions_on_dependency_delete",
+        )
+        signals.post_save.connect(
+            handlers.recalculate_sums_on_answer_save,
+            sender=Answer,
+            dispatch_uid="waldur_core.checklist.handlers.recalculate_sums_on_answer_save",
+        )
+        signals.post_delete.connect(
+            handlers.recalculate_sums_on_answer_delete,
+            sender=Answer,
+            dispatch_uid="waldur_core.checklist.handlers.recalculate_sums_on_answer_delete",
         )

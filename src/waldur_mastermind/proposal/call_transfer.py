@@ -292,12 +292,14 @@ def _dump_checklist(checklist, call=None):
     on by its position in ``questions``; a question of a repeating group names
     its group the same way, as ``parent``, and follows it, a question in a
     section names the section as ``section``, and one required by another
-    answer names its question as ``required_when_question``."""
+    answer names its question as ``required_when_question``, and a sum names
+    the questions it adds up as ``sum_of``."""
     questions = list(
         checklist.questions.order_by("order", "id")
         .select_related("required_when_question")
         .prefetch_related(
             "question_options",
+            "sum_of",
             "dependencies__depends_on_question__question_options",
             "required_when_question__question_options",
         )
@@ -345,6 +347,12 @@ def _dump_checklist(checklist, call=None):
             entry["required_when_value"] = _option_labels(
                 question.required_when_question, question.required_when_value
             )
+        inputs = [
+            position[item.pk] for item in question.sum_of.all() if item.pk in position
+        ]
+        if inputs:
+            # Carried only when set, as a group's rules are.
+            entry["sum_of"] = sorted(inputs)
         entry["dependencies"] = [
             {
                 **_dump(dependency),
@@ -1618,6 +1626,7 @@ class _Importer:
             )
         self._set_column_rules(questions)
         self._set_required_when(questions)
+        self._set_sum_of(questions)
         # A dependency names an earlier or later question by its position.
         for question, question_values, question_context in questions:
             for index, dependency_values in enumerate(
@@ -1751,6 +1760,38 @@ class _Importer:
                 setattr(question, field, value)
             self._validate(question, context)
             question.save(update_fields=list(attrs))
+
+    def _set_sum_of(self, questions):
+        """Set the questions each sum adds up, naming them by the position the
+        document gives them, held to the rules the checklist administration
+        applies."""
+        created = [question for question, _, _ in questions]
+        for question, values, context in questions:
+            positions = values.get("sum_of")
+            if not positions:
+                continue
+            inputs = []
+            for index, position in enumerate(
+                self._list(positions, f"{context}.sum_of")
+            ):
+                if (
+                    not isinstance(position, int)
+                    or isinstance(position, bool)
+                    or not 0 <= position < len(created)
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            f"{context}.sum_of[{index}]": (
+                                "Expected the position of a question of this form."
+                            )
+                        }
+                    )
+                inputs.append(created[position])
+            try:
+                checklist_serializers.validate_sum_of({"sum_of": inputs}, question)
+            except serializers.ValidationError as e:
+                raise serializers.ValidationError({context: e.detail})
+            question.sum_of.set(inputs)
 
     def _option_uuids(self, question, value, context):
         """``value`` with the options of a select ``question`` named by UUID."""
@@ -2212,6 +2253,7 @@ _NESTED_KEYS = frozenset(
         "dependencies",
         "parent",
         "section",
+        "sum_of",
         _CALL_REFERENCE_CODE,
     }
 )

@@ -1728,13 +1728,17 @@ class Command(BaseCommand):
         questions = []
         # A repeating group comes before its questions, which name it. The id
         # keeps questions of the same order in their places.
-        for question in Question.objects.select_related(
-            "checklist", "parent", "section", "required_when_question"
-        ).order_by(
-            "checklist",
-            F("parent").asc(nulls_first=True),
-            "order",
-            "id",
+        for question in (
+            Question.objects.select_related(
+                "checklist", "parent", "section", "required_when_question"
+            )
+            .prefetch_related("sum_of")
+            .order_by(
+                "checklist",
+                F("parent").asc(nulls_first=True),
+                "order",
+                "id",
+            )
         ):
             questions.append(
                 {
@@ -1748,6 +1752,9 @@ class Command(BaseCommand):
                     ),
                     "required_when_operator": question.required_when_operator,
                     "required_when_value": question.required_when_value,
+                    "sum_of_uuids": sorted(
+                        item.uuid.hex for item in question.sum_of.all()
+                    ),
                     "question_type": question.question_type,
                     "user_guidance": question.user_guidance,
                     "review_answer_value": question.review_answer_value,

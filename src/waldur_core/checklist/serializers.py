@@ -12,7 +12,7 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core.openapi_extensions import AnyJSONField
 from waldur_core.structure import models as structure_models
 
-from . import answered_changes, enums, hidden_answers, models, utils
+from . import answered_changes, enums, hidden_answers, models, sums, utils
 
 
 class _EditableOnly:
@@ -177,6 +177,24 @@ class QuestionOptionsAdminSerializer(QuestionOptionsSerializer):
         lookup_field="uuid",
     )
     question_uuid = serializers.UUIDField(source="question.uuid", read_only=True)
+
+    def validate(self, attrs):
+        question = _effective(attrs, self.instance, "question")
+        label = _effective(attrs, self.instance, "label")
+        if (
+            question is not None
+            and question.sums.exists()
+            and sums.option_number(label) is None
+        ):
+            raise serializers.ValidationError(
+                {
+                    "label": (
+                        "The question is part of a sum, so each of its "
+                        "options must be a number."
+                    )
+                }
+            )
+        return attrs
 
     class Meta(QuestionOptionsSerializer.Meta):
         view_name = "checklists-admin-question-options-detail"
@@ -426,6 +444,12 @@ UNIQUE_COLUMNS_HELP = (
 )
 
 
+SUM_OF_HELP = (
+    "Questions of the same checklist whose answers this NUMBER question adds "
+    "up: NUMBER, RATING, or SINGLE_SELECT questions whose options are all "
+    "numbers. Its answer is worked out whenever one of them is saved, and "
+    "cannot be given directly. Empty for a question answered as usual."
+)
 REQUIRED_WHEN_HELP = (
     "Question whose answer makes this one required, while it meets "
     "required_when_operator and required_when_value. Null when no answer does. "
@@ -464,6 +488,13 @@ class QuestionSerializer(
             "required. Not used by the not_empty operator."
         ),
     )
+    sum_of = EditableQuestionSlugField(
+        slug_field="uuid",
+        queryset=models.Question.objects.all(),
+        many=True,
+        required=False,
+        help_text=SUM_OF_HELP,
+    )
     parent = EditableQuestionSlugField(
         slug_field="uuid",
         queryset=models.Question.objects.all(),
@@ -493,6 +524,7 @@ class QuestionSerializer(
             "required_when_question",
             "required_when_operator",
             "required_when_value",
+            "sum_of",
             "description",
             "user_guidance",
             "question_options",
@@ -724,6 +756,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
         help_text=REQUIRED_WHEN_HELP,
     )
     required_when_value = AnyJSONField(read_only=True)
+    sum_of = serializers.SlugRelatedField(
+        slug_field="uuid", many=True, read_only=True, help_text=SUM_OF_HELP
+    )
 
     class Meta:
         model = models.Question
@@ -736,6 +771,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "required_when_question",
             "required_when_operator",
             "required_when_value",
+            "sum_of",
             "order",
             "existing_answer",
             "question_options",
@@ -780,6 +816,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "required_when_question",
             "required_when_operator",
             "required_when_value",
+            "sum_of",
             "order",
             "existing_answer",
             "question_options",
@@ -1201,6 +1238,7 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_repeating_group(attrs, self.instance)
         validate_display_only(attrs, self.instance)
         validate_required_when(attrs, self.instance)
+        validate_sum_of(attrs, self.instance)
         validate_text_length(attrs, self.instance)
         validate_integer_only(attrs, self.instance)
         validate_step_value(attrs, self.instance)
@@ -1315,6 +1353,99 @@ def validate_required_when(attrs, instance=None):
         raise serializers.ValidationError(error)
     if operator == "not_empty":
         attrs["required_when_value"] = []
+
+
+def sum_of_error(question, inputs, question_type, parent, checklist) -> str | None:
+    """Why ``question`` cannot hold the sum of ``inputs``, or None when it
+    can. ``question`` is None for one not created yet; ``question_type``,
+    ``parent`` and ``checklist`` are its own as the write leaves them."""
+    if question_type not in sums.SUM_TYPES:
+        return "Only a NUMBER question can hold the sum of other questions."
+    if parent is not None:
+        return "A question of a repeating group cannot hold a sum."
+    for item in inputs:
+        if question is not None and item.pk == question.pk:
+            return "A question cannot be part of its own sum."
+        if checklist is None or item.checklist_id != checklist.pk:
+            return (
+                f"'{item}' is in another checklist: a sum adds up questions "
+                "of its own checklist."
+            )
+        if item.parent_id is not None:
+            return (
+                f"'{item}' belongs to a repeating group: a sum adds up "
+                "questions outside repeating groups."
+            )
+        if item.question_type not in sums.INPUT_TYPES:
+            return (
+                f"'{item}' is a {item.question_type} question: a sum adds up "
+                "NUMBER, RATING and SINGLE_SELECT questions."
+            )
+        if item.question_type == enums.QuestionTypes.SINGLE_SELECT:
+            for option in item.question_options.all():
+                if sums.option_number(option.label) is None:
+                    return (
+                        f"Option '{option.label}' of '{item}' is not a "
+                        "number, so it cannot be added up."
+                    )
+    if question is not None and question.pk is not None:
+        # Each input's own inputs, and theirs, must not lead back here.
+        through = models.QuestionSumInput
+        seen = set()
+        frontier = {item.pk for item in inputs}
+        while frontier:
+            if question.pk in frontier:
+                return "The sum would depend on itself through another sum."
+            seen |= frontier
+            frontier = (
+                set(
+                    through.objects.filter(sum_question_id__in=frontier).values_list(
+                        "input_question_id", flat=True
+                    )
+                )
+                - seen
+            )
+    return None
+
+
+def validate_sum_of(attrs, instance=None):
+    """A sum adds up NUMBER, RATING and numeric SINGLE_SELECT questions of its
+    own checklist, outside repeating groups, without a cycle
+    (``sum_of_error``). A question that is the input of a sum keeps to what a
+    sum takes."""
+    question_type = _effective(attrs, instance, "question_type")
+    parent = _effective(attrs, instance, "parent")
+    checklist = _effective(attrs, instance, "checklist")
+    if "sum_of" in attrs:
+        inputs = list(attrs["sum_of"])
+    elif instance is not None and instance.pk is not None:
+        inputs = list(instance.sum_of.all())
+    else:
+        inputs = []
+    if inputs:
+        error = sum_of_error(instance, inputs, question_type, parent, checklist)
+        if error:
+            raise serializers.ValidationError({"sum_of": error})
+    if instance is None or instance.pk is None or not instance.sums.exists():
+        return
+    if question_type not in sums.INPUT_TYPES:
+        raise serializers.ValidationError(
+            {
+                "question_type": (
+                    "The question is part of a sum, which adds up NUMBER, "
+                    "RATING and SINGLE_SELECT questions."
+                )
+            }
+        )
+    if parent is not None:
+        raise serializers.ValidationError(
+            {
+                "parent": (
+                    "The question is part of a sum, so it cannot move into a "
+                    "repeating group."
+                )
+            }
+        )
 
 
 def validate_text_length(attrs, instance=None):
@@ -2155,6 +2286,9 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 "and takes no answer."
             )
 
+        if question.sum_of.exists():
+            self._validate_unchanged_sum(question, completion, answer_data)
+
         # The app that owns the checklist may hold the answer to limits of
         # its own: a call scores a step's rating questions on its scale.
         effective_question = self.context.get("effective_question")
@@ -2436,6 +2570,27 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 dict(completion.get_latest_answers()) if completion.pk else {}
             )
         return self.context[key]
+
+    @staticmethod
+    def _validate_unchanged_sum(question, completion, answer_data):
+        """A sum is worked out from its inputs and never answered directly.
+        Its stored value sent back unchanged, as a form that sends every
+        answer it shows does, is let through."""
+        stored = utils.latest_answers_by_question(
+            completion.answers.filter(question=question)
+        ).get(question.id)
+        stored_value = (
+            sums.answer_number(question, stored.answer_data) if stored else None
+        )
+        sent_value = sums.answer_number(question, answer_data)
+        if answer_data is None and stored is None:
+            return
+        if sent_value is not None and sent_value == stored_value:
+            return
+        raise serializers.ValidationError(
+            f"Question {question.uuid} is the sum of other questions: its "
+            "answer is worked out from theirs and cannot be given directly."
+        )
 
     def _answers_shown_with(self, completion):
         """The answers that decide which questions are shown, as visibility

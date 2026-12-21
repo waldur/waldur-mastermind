@@ -609,6 +609,7 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
         models.Question.objects.all()
         .order_by("-checklist__created", "order", "id")
         .select_related("section", "parent", "required_when_question")
+        .prefetch_related("sum_of")
     )
     serializer_class = serializers.QuestionAdminSerializer
     filter_backends = [
