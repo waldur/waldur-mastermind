@@ -57,7 +57,13 @@ class GitLabSafeLoader(yaml.SafeLoader):
     """SafeLoader that tolerates unknown YAML tags (e.g. GitLab's !reference)."""
 
 
+class GitLabReference(tuple):
+    """A `!reference [key, section, ...]`: the path it points at."""
+
+
 def _ignore_unknown_tag(loader, tag_suffix, node):
+    if tag_suffix == "reference" and isinstance(node, yaml.SequenceNode):
+        return GitLabReference(loader.construct_sequence(node))
     if isinstance(node, yaml.ScalarNode):
         return loader.construct_scalar(node)
     if isinstance(node, yaml.SequenceNode):
@@ -90,6 +96,8 @@ SRC_ROOT = PROJECT_ROOT / "src"
 #   - `pyproject.toml` — 7 full runs for version bumps and tool config. Only a
 #     change to what gets installed matters; see pyproject_affects_tests().
 #   - this script — its own tests are run instead, see SELECTOR_SOURCES.
+#   - `server/openapi_settings.py` and, for an inert change,
+#     `server/constance_settings.py` — see OPENAPI_SETTINGS below.
 FULL_RUN_TRIGGERS = [
     "uv.lock",
     "src/waldur_core/server",
@@ -138,9 +146,59 @@ IRRELEVANT_SUFFIXES = {".md", ".po", ".mo"}
 
 # A change confined to these directories affects only the owning app's tests:
 # nothing in another app imports them. Such a change selects the app itself
-# but does not fan out to its dependents. (`management` is *not* here — 33
-# test files call other apps' commands via call_command.)
+# but does not fan out to its dependents. (`management` is *not* here: other
+# apps call commands via call_command -- see COMMAND_FILE below.)
 LOCAL_ONLY_DIRS = {"tests", "templates", "static"}
+
+# A management command runs only when something names it: Django imports a
+# command module to run it, not at startup. A change to one selects its own app
+# and the apps of the files that call it, import it or name its module
+# (command_references()), not every app that depends on its app. A caller in
+# non-test code (a task, another command) fans its app out to its dependents,
+# as a change to that code would. Before this,
+# a one-line change to an uncalled command in waldur_core/core selected all 61
+# apps (!7756, #1778). When some call_command names its command with an
+# expression, any command may be reached, and the change fans out as before.
+COMMAND_FILE = re.compile(r"^src/.+/management/commands/([a-z_0-9]+)\.py$")
+
+# Two settings modules under waldur_core/server that do not always need a full
+# run. base_settings star-imports both, so what makes a change narrow is that
+# it binds no new or different Django setting (an upper-case name) and shadows
+# nothing base_settings or the other module binds.
+#
+# openapi_settings.py feeds drf-spectacular (SPECTACULAR_SETTINGS, mostly
+# ENUM_NAME_OVERRIDES). A change confined to that dict and to the imports of
+# the enums it names (openapi_change_is_inert) runs the tests that build or
+# inspect the schema (SCHEMA_TEST_PATTERN); an import it breaks fails every
+# one of them, as settings load first, and "Generate OpenAPI schema" builds
+# the whole schema with --fail-on-warn on every merge request that touches
+# src/. Any other change is a full run.
+#
+# constance_settings.py: a change that only adds CONSTANCE_CONFIG keys,
+# rewords help texts or moves keys between fieldsets changes nothing a test
+# that reads an existing key sees (constance_change_is_inert). It runs the
+# configuration app and the apps whose code or tests enumerate the settings
+# (CONSTANCE_ENUMERATION). Any other change, a new top-level name included,
+# is a full run.
+#
+# 34 of 86 full runs in 375 MR pipelines came from these two files (#1778).
+BASE_SETTINGS = "src/waldur_core/server/base_settings.py"
+OPENAPI_SETTINGS = "src/waldur_core/server/openapi_settings.py"
+CONSTANCE_SETTINGS = "src/waldur_core/server/constance_settings.py"
+CONSTANCE_REGISTRY_APP = "waldur_core.configuration"
+SCHEMA_TEST_PATTERN = re.compile(
+    r"drf_spectacular|SPECTACULAR_SETTINGS|openapi_settings|SchemaGenerator"
+)
+# Code that can see every setting, so a new key: a use of CONSTANCE_CONFIG,
+# CONSTANCE_CONFIG_CHOICES, ... other than a lookup of one literal key (which
+# an inert change cannot alter); the configuration registry, which wraps them
+# (definitions(), fieldsets(), secret_keys(), choices()); and dir(config).
+CONSTANCE_ENUMERATION = re.compile(
+    r"\bCONSTANCE_CONFIG\w*\b(?!\s*\[\s*[\"']|\s*\.get\(\s*[\"'])"
+    r"|waldur_core\.configuration\.registry"
+    r"|from\s+waldur_core\.configuration\s+import\s+[^\n]*\bregistry\b"
+    r"|\bdir\(\s*config\s*\)"
+)
 
 # --- E2E suite selection (--e2e) -------------------------------------------
 # "Trigger integration tests" runs the waldur-integration-testing suites. That
@@ -212,10 +270,10 @@ E2E_AREAS = {
     # The read-only suite is the only one that opens the reporting screens,
     # and they are the only callers of /api/marketplace-stats/. The stats
     # serializers and the provider stats modules are not here: provider
-    # endpoints every suite reaches import them.
+    # endpoints every suite reaches import them. Nor is reporting/urls.py,
+    # which also mounts the provider offering stats routes.
     "reporting": (
-        "src/waldur_mastermind/marketplace/stats/views.py",
-        "src/waldur_mastermind/marketplace/stats/urls.py",
+        "src/waldur_mastermind/reporting/views.py",
         "src/waldur_openstack/instance_reports.py",
     ),
     # Loaded by "E2E accessibility scan" alone.
@@ -302,7 +360,6 @@ E2E_STACK_COMMANDS = frozenset(
         "shell",
     }
 )
-E2E_COMMAND_FILE = re.compile(r"^src/.+/management/commands/([a-z_0-9]+)\.py$")
 # Built-in presets: run_e2e_docker.sh loads one per job, and only by name
 # (DemoPresetManager.get_preset_path); the endpoint that lists them all is
 # off on that stack (DEMO_PRESETS_ENABLED unset). A preset that some job loads
@@ -313,12 +370,14 @@ E2E_PRESET_FILE = re.compile(
     r"^src/waldur_mastermind/demo_presets/presets/[^/]+\.json$"
 )
 
-# .gitlab-ci.yml is treated specially — see ci_diff_affects_tests().
-# Only changes that touch test/build stages or test-related sections trigger
-# a full run. Pure SDK/release/deploy changes don't.
-
-# Names of GitLab CI stages whose jobs run code that needs validation.
-TEST_RELATED_STAGES = {"test", "build", "predeploy"}
+# .gitlab-ci.yml is treated specially — see ci_diff_affects_tests(). Only a
+# change that reaches the unit-suite pipeline forces a full run: a global key,
+# or one of the keys that generate and run the child pipeline (and whatever
+# they `extends:`). Any other job -- pyright, the migration and lock checks,
+# image builds, docs, deploys -- runs on its own in the merge request pipeline,
+# which is what validates it; a full pytest run says nothing about it. The old
+# rule ("any job in a test/build stage") caused 33 of 86 full runs in 375 MR
+# pipelines, 30 of them for edits to the pyright file list (#1778).
 
 # Top-level keys in .gitlab-ci.yml whose changes affect every job globally.
 # Conservative — any touch triggers a full run.
@@ -335,8 +394,10 @@ GLOBAL_CI_KEYS = {
     "cache",
 }
 
-# YAML anchors / job names that are part of test infrastructure. Touching
-# any of these triggers a full run regardless of stage.
+# The keys that build and run the unit suite: the selector job, the trigger of
+# the child pipeline, and their templates. unit_suite_keys() adds what they
+# `extends:` or `!reference`; anchors they use are resolved into them by
+# PyYAML. ci_diff_affects_tests() compares what these keys resolve to.
 TEST_INFRASTRUCTURE_KEYS = {
     ".unit_test_rules",
     ".Unit test runner",
@@ -344,48 +405,40 @@ TEST_INFRASTRUCTURE_KEYS = {
     "Run tests dynamically",
 }
 
-# Jobs that build or publish container images. They live in the `test` and
-# `build` stages, but they do not run the Python suite and nothing about their
-# definition can change its outcome — so a change confined to them must not
-# force a full run. Without this, editing the `rules:` of a buildah job cost a
-# 15-shard pytest run (~277 runner-minutes); see #293.
-IMAGE_JOB_KEYS = {
-    "Build docker image for tests",
-    "Build MR image for integration tests",
-    "Publish the YOLO multiarch docker image",
-    "Publish the latest multiarch docker image",
-    "Publish multiarch docker image with specific version",
-    "Test Multi-arch docker image build",
-    "Try building docker image",
-    "Lint docker image",
-    "Lint dockerfile",
-}
+
+def _references(value: object):
+    """The keys every `!reference` inside a parsed job points at."""
+    if isinstance(value, GitLabReference):
+        if value and isinstance(value[0], str):
+            yield value[0]
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _references(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _references(item)
 
 
-def resolve_stage(
-    name: str, config: dict, _seen: frozenset[str] = frozenset()
-) -> str | None:
-    """Return a job's stage, following `extends:` when it is not set inline.
-
-    `body.get("stage")` alone silently returns None for every job that inherits
-    its stage — in this repo that is everything extending `.Unit test runner`
-    (`Run migration tests`, `Run demo presets tests`, `Run type checkings`,
-    `Check startup memory budget`). They were then reported as "limited to
-    deploy/postdeploy/release jobs", which is the opposite of the truth.
-    """
-    body = config.get(name)
-    if not isinstance(body, dict) or name in _seen:
-        return None
-    if body.get("stage") is not None:
-        return body["stage"]
-    extends = body.get("extends")
-    if isinstance(extends, str):
-        extends = [extends]
-    for parent in extends or []:
-        stage = resolve_stage(parent, config, _seen | {name})
-        if stage is not None:
-            return stage
-    return None
+def unit_suite_keys(*configs: dict) -> set[str]:
+    """TEST_INFRASTRUCTURE_KEYS plus every key they `extends:` or `!reference`,
+    transitively, in any of the configs."""
+    keys: set[str] = set()
+    pending = list(TEST_INFRASTRUCTURE_KEYS)
+    while pending:
+        name = pending.pop()
+        if name in keys:
+            continue
+        keys.add(name)
+        for config in configs:
+            body = config.get(name)
+            if not isinstance(body, dict):
+                continue
+            extends = body.get("extends")
+            if isinstance(extends, str):
+                extends = [extends]
+            pending.extend(e for e in extends or [] if isinstance(e, str))
+            pending.extend(_references(body))
+    return keys
 
 
 def log(message: str):
@@ -654,6 +707,194 @@ def features_diff_is_inert(endpoints: tuple[str, str] | None) -> bool:
     return inert
 
 
+def _top_level(text: str) -> tuple[list[str], dict[str, object]] | None:
+    """Split a settings module into its top-level bindings and its other code.
+
+    Returns the AST dumps of every statement that binds no single name, and
+    each bound name mapped to what binds it: ``("=", value node)`` for an
+    assignment, ``("import", module, level, name)`` for an import. None when
+    the text does not parse.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    code: list[str] = []
+    names: dict[str, object] = {}
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            names[node.targets[0].id] = ("=", node.value)
+        elif isinstance(node, ast.Import | ast.ImportFrom) and not any(
+            alias.name == "*" for alias in node.names
+        ):
+            module = getattr(node, "module", None)
+            level = getattr(node, "level", 0)
+            for alias in node.names:
+                bound = (alias.asname or alias.name).split(".")[0]
+                names[bound] = ("import", module, level, alias.name)
+        else:
+            code.append(ast.dump(node))
+    return code, names
+
+
+def _binding(value: object) -> object:
+    """A comparable form of a _top_level binding."""
+    if isinstance(value, tuple) and value[0] == "=":
+        return ast.dump(value[1])
+    return value
+
+
+def _constance_entries(value: object) -> dict[str, str] | None:
+    """CONSTANCE_CONFIG's entries with their help text (second item) blanked,
+    or None unless it is a dict literal with string keys."""
+    if not (isinstance(value, tuple) and value[0] == "="):
+        return None
+    node = value[1]
+    if not isinstance(node, ast.Dict) or not all(
+        isinstance(k, ast.Constant) and isinstance(k.value, str) for k in node.keys
+    ):
+        return None
+    entries = {}
+    for key, entry in zip(node.keys, node.values):
+        if isinstance(entry, ast.Tuple) and len(entry.elts) >= 2:
+            entry = ast.Tuple(
+                elts=[entry.elts[0], ast.Constant(None), *entry.elts[2:]],
+                ctx=ast.Load(),
+            )
+        entries[key.value] = ast.dump(entry)
+    return entries
+
+
+def constance_change_is_inert(base_text: str | None, head_text: str | None) -> bool:
+    """True when constance_settings.py only gained CONSTANCE_CONFIG keys,
+    reworded help texts or moved keys between fieldsets.
+
+    Every existing key keeps its default, type and any further item. No other
+    top-level name is added, removed or changed -- base_settings star-imports
+    the module, so a new name could shadow a setting -- and no other code
+    changes. Missing or unparsable content is not inert.
+    """
+    if base_text is None or head_text is None:
+        return False
+    base, head = _top_level(base_text), _top_level(head_text)
+    if base is None or head is None:
+        return False
+    (base_code, base_names), (head_code, head_names) = base, head
+    if base_code != head_code or set(base_names) != set(head_names):
+        return False
+    for name, value in base_names.items():
+        if name == "CONSTANCE_CONFIG_FIELDSETS":
+            continue
+        if name == "CONSTANCE_CONFIG":
+            old, new = _constance_entries(value), _constance_entries(head_names[name])
+            if old is None or new is None:
+                if _binding(value) != _binding(head_names[name]):
+                    return False
+            elif any(new.get(key) != entry for key, entry in old.items()):
+                return False
+        elif _binding(value) != _binding(head_names[name]):
+            return False
+    return True
+
+
+def openapi_change_is_inert(
+    base_text: str | None, head_text: str | None, guarded: set[str]
+) -> bool:
+    """True when openapi_settings.py changed only SPECTACULAR_SETTINGS and the
+    imports of the names it uses.
+
+    Django reads only upper-case names as settings, so an import may be
+    added, changed or dropped when it binds a name that is not upper case and
+    not in ``guarded`` -- the names base_settings and constance_settings bind,
+    which a star-imported name would shadow. Any other binding or code must
+    stay as it was. Missing or unparsable content is not inert.
+    """
+    if base_text is None or head_text is None:
+        return False
+    base, head = _top_level(base_text), _top_level(head_text)
+    if base is None or head is None:
+        return False
+    (base_code, base_names), (head_code, head_names) = base, head
+    if base_code != head_code:
+        return False
+    for name in set(base_names) | set(head_names):
+        old, new = base_names.get(name), head_names.get(name)
+        if name == "SPECTACULAR_SETTINGS" or _binding(old) == _binding(new):
+            continue
+        is_import = all(
+            value is None or (isinstance(value, tuple) and value[0] == "import")
+            for value in (old, new)
+        )
+        if not is_import or name.isupper() or name in guarded:
+            return False
+    return True
+
+
+def _bound_names(text: str | None) -> set[str] | None:
+    parsed = None if text is None else _top_level(text)
+    return None if parsed is None else set(parsed[1])
+
+
+def constance_diff_is_inert(endpoints: tuple[str, str] | None) -> bool:
+    if endpoints is None:
+        return False
+    merge_base_sha, head_sha = endpoints
+    return constance_change_is_inert(
+        _git_show(merge_base_sha, CONSTANCE_SETTINGS),
+        _git_show(head_sha, CONSTANCE_SETTINGS),
+    )
+
+
+def openapi_diff_is_inert(endpoints: tuple[str, str] | None) -> bool:
+    if endpoints is None:
+        return False
+    merge_base_sha, head_sha = endpoints
+    guarded = set()
+    for path in (BASE_SETTINGS, CONSTANCE_SETTINGS):
+        names = _bound_names(_git_show(head_sha, path))
+        if names is None:
+            return False
+        guarded |= names
+    return openapi_change_is_inert(
+        _git_show(merge_base_sha, OPENAPI_SETTINGS),
+        _git_show(head_sha, OPENAPI_SETTINGS),
+        guarded,
+    )
+
+
+def _src_files_matching(pattern: re.Pattern, tests_only: bool) -> list[str]:
+    """src-relative paths of the Python files whose text matches ``pattern``.
+
+    Migrations and waldur_core/server, the settings themselves, are skipped.
+    """
+    found = []
+    for file in sorted(SRC_ROOT.rglob("*.py")):
+        rel = file.relative_to(SRC_ROOT)
+        if "migrations" in rel.parts or rel.parts[:2] == ("waldur_core", "server"):
+            continue
+        if tests_only and not ("tests" in rel.parts and rel.name.startswith("test")):
+            continue
+        if pattern.search(file.read_text(encoding="utf-8")):
+            found.append(str(Path("src") / rel))
+    return found
+
+
+@functools.cache
+def schema_tests() -> tuple[str, ...]:
+    """The test files that build or inspect the OpenAPI schema."""
+    return tuple(_src_files_matching(SCHEMA_TEST_PATTERN, tests_only=True))
+
+
+@functools.cache
+def constance_enumerators() -> tuple[str, ...]:
+    """Files, code or tests, that use CONSTANCE_CONFIG beyond one literal key."""
+    return tuple(_src_files_matching(CONSTANCE_ENUMERATION, tests_only=False))
+
+
 def _git_show(sha: str, path: str) -> str | None:
     try:
         return subprocess.check_output(["git", "show", f"{sha}:{path}"], text=True)
@@ -839,46 +1080,27 @@ def ci_diff_affects_tests(merge_base_sha: str, head_sha: str) -> bool:
         log(f"WARNING: .gitlab-ci.yml unparsable ({exc}); assuming full run.")
         return True
 
-    # Drop keys whose parsed definition is identical on both sides. Without this,
-    # adding a documented anchor after `.unit_test_rules` blamed the new comment
-    # block on `.unit_test_rules` and forced a full run, even though that key was
-    # untouched.
-    unchanged = {
-        n for n in touched if changed_job_keys(n, base_config, head_config) == set()
+    # Compare what the unit-suite keys resolve to, not which keys the diff
+    # lines fall under: an edit inside an anchor (`variables: *runner_env`,
+    # `<<: *x`) is attributed by line to the key that defines the anchor, and
+    # one pulled in with `!reference` to the referenced key, yet it changes
+    # the job that uses it. PyYAML resolves aliases and merge keys into each
+    # user, and unit_suite_keys() adds the targets of `!reference`.
+    suite = {
+        name
+        for name in unit_suite_keys(base_config, head_config)
+        if changed_job_keys(name, base_config, head_config)
     }
-    if unchanged:
-        log(f"Keys attributed by line but semantically unchanged: {sorted(unchanged)}")
-        touched = touched - unchanged
-        if not touched:
-            log("Nothing actually changed in the CI file; skipping full run.")
-            return False
-
-    if touched & TEST_INFRASTRUCTURE_KEYS:
+    if suite:
         log(
-            "CI diff touches test infrastructure "
-            f"{sorted(touched & TEST_INFRASTRUCTURE_KEYS)}; full run required."
+            f"CI diff changes the unit-suite pipeline {sorted(suite)}; full run required."
         )
         return True
 
-    for name in touched:
-        if name in IMAGE_JOB_KEYS:
-            log(f"Job '{name}' only builds/publishes an image; not a full-run trigger.")
-            continue
-        # `rules:` only controls *when* a job is scheduled — it cannot change what
-        # the Python suite does. Compared semantically, so swapping which rules
-        # anchor a job merges (`<<: *other_anchor`) counts as a rules change even
-        # though the diff line reads `<<`. Reached only for ordinary jobs: the
-        # global-key and test-infrastructure checks above have already returned,
-        # so `.unit_test_rules` — which is nothing but a rules block — still
-        # forces a full run.
-        if changed_job_keys(name, base_config, head_config) == {"rules"}:
-            log(f"Job '{name}': only its `rules:` changed; not a full-run trigger.")
-            continue
-        if resolve_stage(name, head_config) in TEST_RELATED_STAGES:
-            log(f"Job '{name}' is in test-related stage; full run required.")
-            return True
-
-    log("CI diff does not touch any job that runs the test suite; skipping full run.")
+    log(
+        f"CI diff leaves the unit-suite pipeline as it was (touches {sorted(touched)}); "
+        "those jobs run on their own, skipping full run."
+    )
     return False
 
 
@@ -898,6 +1120,16 @@ def select_paths(
         return []
 
     for f in changed_files:
+        if f == OPENAPI_SETTINGS:
+            if openapi_diff_is_inert(endpoints):
+                continue
+            log(f"{f} changes more than the schema settings; full test run.")
+            return ["src"]
+        if f == CONSTANCE_SETTINGS:
+            if constance_diff_is_inert(endpoints):
+                continue
+            log(f"{f} changes more than new keys and help texts; full test run.")
+            return ["src"]
         if any(f.startswith(trigger) for trigger in FULL_RUN_TRIGGERS):
             log(f"Core file changed: {f}, triggering a full test run.")
             return ["src"]
@@ -935,13 +1167,56 @@ def select_paths(
 
     directly_changed_apps: set[str] = set()
     shared_change_apps: set[str] = set()
+    # Single test files to run on top of the selected apps.
+    extra_tests: list[str] = []
+    if OPENAPI_SETTINGS in relevant:
+        log(f"{OPENAPI_SETTINGS} changed; running the schema tests.")
+        extra_tests.extend(schema_tests())
+    if CONSTANCE_SETTINGS in relevant:
+        readers = {map_file_to_app(f, all_apps) for f in constance_enumerators()} | {
+            CONSTANCE_REGISTRY_APP
+        }
+        readers &= all_apps
+        log(
+            f"{CONSTANCE_SETTINGS} only adds settings or rewords help texts; "
+            f"running the apps that enumerate them: {', '.join(sorted(readers))}"
+        )
+        directly_changed_apps |= readers
+
     for f in relevant:
         app = map_file_to_app(f, all_apps)
         if not app:
             continue
         directly_changed_apps.add(app)
+        command = COMMAND_FILE.match(f)
+        if command and command.group(1) != "__init__":
+            references = command_references()
+            if references is not None:
+                callers = references.get(command.group(1), set())
+                # A test that calls it selects its app. Code that calls it --
+                # a task, another command -- changes behaviour with it, so
+                # its app fans out to its dependents like any source change.
+                caller_apps = {map_file_to_app(path, all_apps) for path in callers}
+                code_apps = {
+                    map_file_to_app(path, all_apps)
+                    for path in callers
+                    if "tests" not in Path(path).parts
+                }
+                caller_apps &= all_apps
+                code_apps &= all_apps
+                log(
+                    f"Command {command.group(1)} changed; tests calling it in: "
+                    f"{', '.join(sorted(caller_apps - code_apps)) or 'none'}; "
+                    f"code calling it in: {', '.join(sorted(code_apps)) or 'none'}."
+                )
+                directly_changed_apps |= caller_apps
+                shared_change_apps |= code_apps
+                continue
         if not is_local_only(f) and not (f == FEATURES_FILE and features_inert):
             shared_change_apps.add(app)
+
+    if not directly_changed_apps and extra_tests:
+        return extra_paths + extra_tests
 
     if not directly_changed_apps:
         log(
@@ -956,7 +1231,8 @@ def select_paths(
     local_only = directly_changed_apps - shared_change_apps
     if local_only:
         log(
-            "Only tests/templates/static or new flags that start off changed in "
+            "Only tests/templates/static, commands, new flags that start off or "
+            "new settings changed in "
             f"{', '.join(sorted(local_only))}; not fanning out to dependents."
         )
 
@@ -978,7 +1254,9 @@ def select_paths(
             )
 
     # Skip the ones whose app is already selected: they run with it.
-    for test in CODEBASE_WIDE_TESTS:
+    for test in (*CODEBASE_WIDE_TESTS, *extra_tests):
+        if test in extra_paths:
+            continue
         if not any(test.startswith(app_path + "/") for app_path in test_paths):
             extra_paths.append(test)
 
@@ -995,68 +1273,98 @@ def _command_reference(module: list[str], names: list[str]) -> set[str]:
     return {after[0]} if after else set(names)
 
 
+def _file_command_references(text: str) -> set[str] | None:
+    """Commands one module runs or imports by name; None if it cannot tell.
+
+    call_command("<name>"), also under an alias; command modules imported,
+    relatively too; and any string naming a command module
+    ("....management.commands.<name>", for import_module). None when a
+    call_command names its command with an expression or the text does not
+    parse. ``self.call_command(...)`` is a test helper's method, which calls
+    the real one itself, and is skipped.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    callers = {"call_command"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            callers.update(
+                alias.asname
+                for alias in node.names
+                if alias.name == "call_command" and alias.asname
+            )
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and (
+                isinstance(func.value, ast.Name) and func.value.id in ("self", "cls")
+            ):
+                continue
+            name = (
+                func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            )
+            if name not in callers:
+                continue
+            first = node.args[0] if node.args else None
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                names.add(first.value)
+            else:
+                return None
+        elif isinstance(node, ast.ImportFrom):
+            names |= _command_reference(
+                (node.module or "").split("."), [a.name for a in node.names]
+            )
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                names |= _command_reference(alias.name.split("."), [])
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            match = re.search(r"management\.commands\.([a-z_0-9]+)", node.value)
+            if match:
+                names.add(match.group(1))
+    return names
+
+
+def _scan_command_references(with_tests: bool) -> dict[str, set[str]] | None:
+    """``{command: {src-relative paths of the files that name it}}``, or None
+    when some file's references cannot be read (see _file_command_references)."""
+    found: dict[str, set[str]] = {}
+    for file in sorted(SRC_ROOT.rglob("*.py")):
+        rel = file.relative_to(SRC_ROOT)
+        if not with_tests and "tests" in rel.parts:
+            continue
+        text = file.read_text(encoding="utf-8")
+        if "call_command" not in text and "commands" not in text:
+            continue
+        names = _file_command_references(text)
+        if names is None:
+            log(f"Cannot tell which commands {file} runs; any command may be.")
+            return None
+        for name in names:
+            found.setdefault(name, set()).add(str(Path("src") / rel))
+    return found
+
+
 @functools.cache
 def e2e_reachable_commands() -> frozenset[str] | None:
     """Commands that code outside the tests runs or imports, by name.
 
     call_command("<name>") anywhere in src/ (a Celery task, the preset loader,
-    another command), also under an alias; command modules imported by other
-    modules, relatively too; and any string naming a command module
-    ("....management.commands.<name>", for import_module). None when some
-    call_command names its command with an expression, or a file that might
-    reference a command cannot be parsed: then any command may be reached,
-    and none is treated as inert.
+    another command) and the other references _file_command_references
+    finds. None when one of them cannot be read: then any command may be
+    reached, and none is treated as inert.
     """
-    names = set()
-    for file in sorted(SRC_ROOT.rglob("*.py")):
-        if "tests" in file.relative_to(SRC_ROOT).parts:
-            continue
-        text = file.read_text(encoding="utf-8")
-        if "call_command" not in text and "commands" not in text:
-            continue
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            log(f"E2E: cannot parse {file}; no command is inert.")
-            return None
-        callers = {"call_command"}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                callers.update(
-                    alias.asname
-                    for alias in node.names
-                    if alias.name == "call_command" and alias.asname
-                )
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                func = node.func
-                name = (
-                    func.id
-                    if isinstance(func, ast.Name)
-                    else getattr(func, "attr", None)
-                )
-                if name not in callers:
-                    continue
-                first = node.args[0] if node.args else None
-                if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                    names.add(first.value)
-                else:
-                    log(
-                        f"E2E: {file} calls a command by expression; no command is inert."
-                    )
-                    return None
-            elif isinstance(node, ast.ImportFrom):
-                names |= _command_reference(
-                    (node.module or "").split("."), [a.name for a in node.names]
-                )
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    names |= _command_reference(alias.name.split("."), [])
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                match = re.search(r"management\.commands\.([a-z_0-9]+)", node.value)
-                if match:
-                    names.add(match.group(1))
-    return frozenset(names)
+    found = _scan_command_references(with_tests=False)
+    return None if found is None else frozenset(found)
+
+
+@functools.cache
+def command_references() -> dict[str, set[str]] | None:
+    """Like e2e_reachable_commands(), but tests included and with the paths of
+    the files that name each command: the unit suite's callers of a command."""
+    return _scan_command_references(with_tests=True)
 
 
 def e2e_path_is_inert(path: str) -> bool:
@@ -1065,7 +1373,7 @@ def e2e_path_is_inert(path: str) -> bool:
         return True
     if E2E_PRESET_FILE.match(path):
         return not e2e_areas_of(path)
-    match = E2E_COMMAND_FILE.match(path)
+    match = COMMAND_FILE.match(path)
     if match:
         name = match.group(1)
         if name == "__init__" or name in E2E_STACK_COMMANDS:

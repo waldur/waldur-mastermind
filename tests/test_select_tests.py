@@ -265,7 +265,8 @@ def fake_diff_inputs(monkeypatch):
     return state
 
 
-def test_full_run_when_test_stage_job_changes(fake_diff_inputs):
+def test_no_full_run_when_a_job_that_runs_on_its_own_changes(fake_diff_inputs):
+    """A test-stage job outside the unit-suite pipeline validates itself."""
     fake_diff_inputs["base"] = BASE_YAML
     fake_diff_inputs["head"] = BASE_YAML.replace("- pytest", "- pytest -x")
     fake_diff_inputs["diff"] = textwrap.dedent("""\
@@ -275,7 +276,7 @@ def test_full_run_when_test_stage_job_changes(fake_diff_inputs):
         """)
     from select_tests import ci_diff_affects_tests
 
-    assert ci_diff_affects_tests("BASE", "HEAD") is True
+    assert ci_diff_affects_tests("BASE", "HEAD") is False
 
 
 def test_no_full_run_for_deploy_only_change(fake_diff_inputs):
@@ -363,18 +364,29 @@ def test_no_full_run_when_diff_is_empty(fake_diff_inputs):
 
 
 # ---------------------------------------------------------------------------
-# Stage resolution through `extends:` and image-job exclusion (#293)
+# Only the unit-suite pipeline's keys force a full run (#1778)
 # ---------------------------------------------------------------------------
 
 EXTENDS_YAML = textwrap.dedent("""\
+    .runner base:
+      image: python
     .Unit test runner:
+      extends: .runner base
       stage: test
       script:
         - pytest
+    Generate test pipeline:
+      extends: .Unit test runner
+      script:
+        - tests/generate-pipeline.sh
     Run migration tests:
       extends: .Unit test runner
       script:
         - waldur migrate
+    Run type checkings:
+      extends: .Unit test runner
+      script:
+        - uv run pyright src/a.py
     Test Multi-arch docker image build:
       stage: test
       script:
@@ -386,49 +398,81 @@ EXTENDS_YAML = textwrap.dedent("""\
     """)
 
 
-def test_resolve_stage_follows_extends():
-    """A job inheriting its stage must not read as stage-less."""
-    from select_tests import GitLabSafeLoader, resolve_stage
+def test_unit_suite_keys_follow_extends():
+    from select_tests import GitLabSafeLoader, unit_suite_keys
 
     config = yaml.load(EXTENDS_YAML, Loader=GitLabSafeLoader)
-    assert resolve_stage("Test Multi-arch docker image build", config) == "test"
-    # The regression: this returned None, so the job was reported as a
-    # deploy/postdeploy/release job and skipped the full run.
-    assert resolve_stage("Run migration tests", config) == "test"
-    assert resolve_stage("Upload configuration guide", config) == "postdeploy"
-    assert resolve_stage("No such job", config) is None
+    keys = unit_suite_keys(config)
+    assert {".Unit test runner", ".runner base", "Generate test pipeline"} <= keys
+    assert "Run migration tests" not in keys
+    assert "Run type checkings" not in keys
 
 
-def test_resolve_stage_survives_extends_cycle():
+def test_unit_suite_keys_survive_extends_cycle():
     """A malformed config must not hang or recurse forever."""
-    from select_tests import GitLabSafeLoader, resolve_stage
+    from select_tests import GitLabSafeLoader, unit_suite_keys
 
     config = yaml.load(
         textwrap.dedent("""\
-            A:
+            .Unit test runner:
               extends: B
             B:
-              extends: A
+              extends: .Unit test runner
             """),
         Loader=GitLabSafeLoader,
     )
-    assert resolve_stage("A", config) is None
+    assert "B" in unit_suite_keys(config)
 
 
-def test_full_run_when_job_inherits_test_stage(fake_diff_inputs):
-    """Editing a test job that gets its stage via `extends:` must run tests."""
+def _edit(fake_diff_inputs, old, new, line):
     fake_diff_inputs["base"] = EXTENDS_YAML
-    fake_diff_inputs["head"] = EXTENDS_YAML.replace(
-        "- waldur migrate", "- waldur migrate --noinput"
-    )
-    fake_diff_inputs["diff"] = textwrap.dedent("""\
-        @@ -7,1 +7,1 @@
-        -    - waldur migrate
-        +    - waldur migrate --noinput
-        """)
+    fake_diff_inputs["head"] = EXTENDS_YAML.replace(old, new)
+    fake_diff_inputs["diff"] = f"@@ -{line},1 +{line},1 @@\n-    {old}\n+    {new}\n"
     from select_tests import ci_diff_affects_tests
 
-    assert ci_diff_affects_tests("BASE", "HEAD") is True
+    return ci_diff_affects_tests("BASE", "HEAD")
+
+
+def test_no_full_run_when_pyright_file_list_changes(fake_diff_inputs):
+    """30 of 86 full runs in the #1778 sample: a file added to pyright's list
+    (e.g. !7750). The job checks itself; the unit suite is unchanged."""
+    assert (
+        _edit(
+            fake_diff_inputs,
+            "- uv run pyright src/a.py",
+            "- uv run pyright src/a.py src/b.py",
+            19,
+        )
+        is False
+    )
+
+
+def test_no_full_run_when_job_inherits_test_stage(fake_diff_inputs):
+    """Jobs extending `.Unit test runner` run on their own, not in the suite."""
+    assert (
+        _edit(fake_diff_inputs, "- waldur migrate", "- waldur migrate --noinput", 15)
+        is False
+    )
+
+
+def test_full_run_when_the_unit_test_runner_changes(fake_diff_inputs):
+    assert _edit(fake_diff_inputs, "- pytest", "- pytest -x", 7) is True
+
+
+def test_full_run_when_a_template_of_the_runner_changes(fake_diff_inputs):
+    assert _edit(fake_diff_inputs, "image: python", "image: python:3.14", 2) is True
+
+
+def test_full_run_when_the_selector_job_changes(fake_diff_inputs):
+    assert (
+        _edit(
+            fake_diff_inputs,
+            "- tests/generate-pipeline.sh",
+            "- sh tests/generate-pipeline.sh",
+            11,
+        )
+        is True
+    )
 
 
 def test_no_full_run_for_image_build_job(fake_diff_inputs):
@@ -523,8 +567,9 @@ def test_no_full_run_when_only_rules_change(fake_diff_inputs):
     assert ci_diff_affects_tests("BASE", "HEAD") is False
 
 
-def test_full_run_when_script_changes_alongside_rules(fake_diff_inputs):
-    """A script change in the same job still forces a full run."""
+def test_no_full_run_when_script_changes_alongside_rules(fake_diff_inputs):
+    """Neither the rules nor the script of a job outside the unit suite
+    reach it: `Generate OpenAPI schema` runs on its own."""
     head = RULES_YAML.replace("- waldur spectacular", "- waldur spectacular --validate")
     fake_diff_inputs["base"] = RULES_YAML
     fake_diff_inputs["head"] = head
@@ -538,7 +583,7 @@ def test_full_run_when_script_changes_alongside_rules(fake_diff_inputs):
         """)
     from select_tests import ci_diff_affects_tests
 
-    assert ci_diff_affects_tests("BASE", "HEAD") is True
+    assert ci_diff_affects_tests("BASE", "HEAD") is False
 
 
 def test_no_full_run_when_new_anchor_added_after_test_infrastructure(fake_diff_inputs):
@@ -963,7 +1008,7 @@ def test_changes_no_suite_exercises_select_none(changed):
         # multi-offering and "site agent configured from Waldur".
         (["src/waldur_mastermind/marketplace_site_agent/views.py"], "site_agent"),
         (["src/waldur_mastermind/marketplace_site_agent/handlers.py"], "site_agent"),
-        (["src/waldur_mastermind/marketplace/stats/views.py"], "reporting"),
+        (["src/waldur_mastermind/reporting/views.py"], "reporting"),
         (["src/waldur_openstack/instance_reports.py"], "openstack reporting"),
         (
             ["src/waldur_mastermind/demo_presets/presets/minimal_quickstart.json"],
@@ -1014,7 +1059,8 @@ def test_a_site_agent_change_no_longer_selects_firecrest_alone():
         ["src/waldur_core/core/utils.py"],
         ["src/waldur_core/core/views.py"],
         # The parts of the new areas' code that every suite reaches.
-        ["src/waldur_mastermind/marketplace/stats/serializers.py"],
+        ["src/waldur_mastermind/reporting/serializers.py"],
+        ["src/waldur_mastermind/reporting/urls.py"],
         ["src/waldur_mastermind/invoices/ledger.py"],
         ["src/waldur_core/users/scim/handlers.py"],
         ["src/waldur_mastermind/marketplace/posix/glauth.py"],
@@ -1343,3 +1389,511 @@ def test_a_rename_is_diffed_under_both_paths(monkeypatch):
     monkeypatch.setattr(select_tests.subprocess, "run", run)
     select_tests.get_changed_files()
     assert "--no-renames" in calls[0]
+
+
+# ---------------------------------------------------------------------------
+# Server settings that do not need a full run (#1778)
+# ---------------------------------------------------------------------------
+
+CONSTANCE_BASE = textwrap.dedent("""\
+    USER_ATTRIBUTE_CHOICES = [
+        ("email", "Email"),
+    ]
+
+    CONSTANCE_CONFIG = {
+        "ORCID_REDIRECT_URI": (
+            "",
+            "ORCID OAuth2 Redirect URI. Typically {HOMEPORT_URL}/orcid-callback/",
+        ),
+        "OFFERING_USER_STUCK_AFTER_HOURS": (24, "Hours.", int),
+    }
+
+    CONSTANCE_CONFIG_FIELDSETS = {"ORCID": ("ORCID_REDIRECT_URI",)}
+    """)
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        # !7750: a help text reworded.
+        (
+            '"ORCID OAuth2 Redirect URI. Typically {HOMEPORT_URL}/orcid-callback/",',
+            '"ORCID OAuth2 Redirect URI. Must be {HOMEPORT_URL}/orcid-callback/.",',
+        ),
+        # !7514: a key added, and placed in a fieldset.
+        (
+            '"OFFERING_USER_STUCK_AFTER_HOURS": (24, "Hours.", int),',
+            '"OFFERING_USER_STUCK_AFTER_HOURS": (24, "Hours.", int),\n'
+            '    "RESOURCE_ENDING_EMAIL_REMINDERS": ([7, 1], "Days."),',
+        ),
+        (
+            '{"ORCID": ("ORCID_REDIRECT_URI",)}',
+            '{"ORCID": ("ORCID_REDIRECT_URI",), "Other": ()}',
+        ),
+    ],
+)
+def test_constance_additions_and_help_texts_are_inert(old, new):
+    from select_tests import constance_change_is_inert
+
+    assert old in CONSTANCE_BASE
+    head = CONSTANCE_BASE.replace(old, new)
+    assert constance_change_is_inert(CONSTANCE_BASE, head) is True
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        # A default changes.
+        ("(24, ", "(48, "),
+        # A type changes.
+        ('"Hours.", int)', '"Hours.", float)'),
+        # A key is removed.
+        ('"OFFERING_USER_STUCK_AFTER_HOURS": (24, "Hours.", int),', ""),
+        # !7726: an existing choice list gains an entry.
+        ('("email", "Email"),', '("email", "Email"),\n    ("contact", "Contact"),'),
+        # Other code.
+        ("USER_ATTRIBUTE_CHOICES = [", "import os\nUSER_ATTRIBUTE_CHOICES = ["),
+        # !7264: a new top-level name. base_settings star-imports the module,
+        # so it is a new Django setting, or could shadow one.
+        (
+            "USER_ATTRIBUTE_CHOICES = [",
+            'DAY_CHOICES = [("monday", "Monday")]\nUSER_ATTRIBUTE_CHOICES = [',
+        ),
+        ("USER_ATTRIBUTE_CHOICES = [", "helper = 1\nUSER_ATTRIBUTE_CHOICES = ["),
+    ],
+)
+def test_other_constance_changes_are_not_inert(old, new):
+    from select_tests import constance_change_is_inert
+
+    assert old in CONSTANCE_BASE
+    head = CONSTANCE_BASE.replace(old, new)
+    assert constance_change_is_inert(CONSTANCE_BASE, head) is False
+
+
+def test_missing_or_unparsable_constance_is_not_inert():
+    from select_tests import constance_change_is_inert
+
+    assert constance_change_is_inert(None, CONSTANCE_BASE) is False
+    assert constance_change_is_inert(CONSTANCE_BASE, "CONSTANCE_CONFIG = {") is False
+
+
+SETTINGS_GRAPH = dict(
+    GRAPH,
+    **{
+        "waldur_core.configuration": {"waldur_core.core"},
+        "waldur_core.logging": {"waldur_core.core"},
+    },
+)
+
+
+@pytest.fixture
+def settings_scans(monkeypatch):
+    import select_tests
+
+    monkeypatch.setattr(
+        select_tests,
+        "schema_tests",
+        lambda: ("src/waldur_mastermind/proposal/tests/test_workflow_versions.py",),
+    )
+    monkeypatch.setattr(
+        select_tests,
+        "constance_enumerators",
+        lambda: ("src/waldur_core/logging/sentry.py",),
+    )
+    state = {"inert": True, "openapi_inert": True}
+    monkeypatch.setattr(
+        select_tests, "constance_diff_is_inert", lambda endpoints: state["inert"]
+    )
+    monkeypatch.setattr(
+        select_tests, "openapi_diff_is_inert", lambda e: state["openapi_inert"]
+    )
+    return state
+
+
+def test_openapi_settings_run_the_schema_tests(settings_scans):
+    paths = select_paths(
+        ["src/waldur_core/server/openapi_settings.py"], SETTINGS_GRAPH, ("B", "H")
+    )
+    assert paths == ["src/waldur_mastermind/proposal/tests/test_workflow_versions.py"]
+
+
+def test_openapi_settings_alongside_an_app_change(settings_scans):
+    paths = select_paths(
+        [
+            "src/waldur_core/server/openapi_settings.py",
+            "src/waldur_mastermind/chat/enums.py",
+        ],
+        SETTINGS_GRAPH,
+        ("B", "H"),
+    )
+    schema_test = "src/waldur_mastermind/proposal/tests/test_workflow_versions.py"
+    assert schema_test in paths
+    assert _apps(p for p in paths if p != schema_test) == {"waldur_mastermind.chat"}
+
+
+def test_inert_constance_change_runs_its_enumerators(settings_scans):
+    paths = select_paths(
+        ["src/waldur_core/server/constance_settings.py"], SETTINGS_GRAPH, ("B", "H")
+    )
+    assert paths != ["src"]
+    # No fan-out: waldur_core.core is not a reader here, and the readers'
+    # dependents are not selected.
+    assert _apps(paths) == {"waldur_core.configuration", "waldur_core.logging"}
+
+
+def test_other_constance_change_is_a_full_run(settings_scans):
+    settings_scans["inert"] = False
+    paths = select_paths(
+        ["src/waldur_core/server/constance_settings.py"], SETTINGS_GRAPH, ("B", "H")
+    )
+    assert paths == ["src"]
+
+
+def test_constance_change_without_endpoints_is_a_full_run():
+    paths = select_paths(
+        ["src/waldur_core/server/constance_settings.py"], SETTINGS_GRAPH, None
+    )
+    assert paths == ["src"]
+
+
+def test_other_server_files_are_still_full_runs(settings_scans):
+    for path in (
+        "src/waldur_core/server/base_settings.py",
+        "src/waldur_core/server/urls.py",
+        "src/waldur_core/server/celery_settings.py",
+    ):
+        assert select_paths([path], SETTINGS_GRAPH, ("B", "H")) == ["src"]
+
+
+def test_schema_and_constance_scans_find_the_known_files():
+    import select_tests
+
+    assert "src/waldur_core/core/tests/test_schema_hooks.py" in (
+        select_tests.schema_tests()
+    )
+    enumerators = select_tests.constance_enumerators()
+    assert "src/waldur_core/logging/sentry.py" in enumerators
+    assert "src/waldur_core/configuration/registry.py" in enumerators
+    # One literal key: an inert change cannot alter what it reads.
+    assert "src/waldur_mastermind/marketplace/plugins.py" not in enumerators
+
+
+@pytest.mark.parametrize(
+    "line,counts",
+    [
+        ('settings.CONSTANCE_CONFIG["MATRIX_CHAT_MAIL_MORNING_HOUR"][0]', False),
+        ("settings.CONSTANCE_CONFIG.get('DISABLED_OFFERING_TYPES', ([],))", False),
+        ('settings.CONSTANCE_CONFIG_CHOICES["MATRIX_EXTERNAL_LOGIN_METHOD"]', False),
+        ("for key in settings.CONSTANCE_CONFIG:", True),
+        ("django_settings.CONSTANCE_CONFIG[key][0]", True),
+        ("from waldur_core.server.constance_settings import CONSTANCE_CONFIG", True),
+    ],
+)
+def test_constance_enumeration_pattern(line, counts):
+    from select_tests import CONSTANCE_ENUMERATION
+
+    assert bool(CONSTANCE_ENUMERATION.search(line)) is counts
+
+
+# ---------------------------------------------------------------------------
+# Management commands fan out to their callers only (#1778)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def commands(monkeypatch):
+    import select_tests
+
+    references = {
+        "sync_offerings": {
+            "src/waldur_mastermind/marketplace/tasks.py",
+            "src/waldur_mastermind/chat/tests/test_sync.py",
+        },
+    }
+    monkeypatch.setattr(select_tests, "command_references", lambda: references)
+    return references
+
+
+def test_uncalled_command_selects_only_its_app(commands):
+    """!7756: print_mixins is called by nothing; it selected all 61 apps."""
+    paths = select_paths(
+        [
+            "src/waldur_core/core/management/commands/print_mixins.py",
+            "src/waldur_core/core/tests/test_print_mixins.py",
+            "docs/mixins.md",
+        ],
+        GRAPH,
+        None,
+    )
+    assert _apps(paths) == {"waldur_core.core"}
+
+
+def test_command_selects_its_callers_not_its_dependents(commands):
+    paths = select_paths(
+        ["src/waldur_core/structure/management/commands/sync_offerings.py"],
+        GRAPH,
+        None,
+    )
+    # chat calls it from a test: selected although it does not depend on
+    # structure. marketplace calls it from a task, so the change reaches
+    # marketplace's dependents too, as a change to that task would.
+    assert _apps(paths) == {
+        "waldur_core.structure",
+        "waldur_mastermind.marketplace",
+        "waldur_mastermind.proposal",
+        "waldur_mastermind.chat",
+    }
+
+
+def test_command_called_only_from_tests_does_not_fan_out(monkeypatch):
+    import select_tests
+
+    monkeypatch.setattr(
+        select_tests,
+        "command_references",
+        lambda: {"sync": {"src/waldur_mastermind/marketplace/tests/test_s.py"}},
+    )
+    paths = select_paths(
+        ["src/waldur_core/core/management/commands/sync.py"], GRAPH, None
+    )
+    assert _apps(paths) == {"waldur_core.core", "waldur_mastermind.marketplace"}
+
+
+def test_command_fans_out_when_commands_are_called_by_expression(monkeypatch):
+    import select_tests
+
+    monkeypatch.setattr(select_tests, "command_references", lambda: None)
+    paths = select_paths(
+        ["src/waldur_core/structure/management/commands/sync_offerings.py"],
+        GRAPH,
+        None,
+    )
+    assert _apps(paths) == {"waldur_core.structure", "waldur_mastermind.marketplace"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/waldur_core/structure/management/commands/__init__.py",
+        "src/waldur_core/structure/management/utils.py",
+    ],
+)
+def test_shared_management_code_still_fans_out(commands, path):
+    paths = select_paths([path], GRAPH, None)
+    assert _apps(paths) == {"waldur_core.structure", "waldur_mastermind.marketplace"}
+
+
+def test_print_mixins_selects_only_core_on_the_real_tree():
+    """The !7756 diff, against the real graph and the real command scan."""
+    import select_tests
+
+    graph = select_tests.build_dependency_map()
+    paths = select_paths(
+        [
+            "src/waldur_core/core/management/commands/print_mixins.py",
+            "src/waldur_core/core/tests/test_print_mixins.py",
+            "docs/mixins.md",
+        ],
+        graph,
+        None,
+    )
+    assert [p for p in paths if p not in CODEBASE_WIDE_TESTS] == [
+        "src/waldur_core/core"
+    ]
+
+
+def test_command_references_include_tests_and_skip_test_helpers(monkeypatch, tmp_path):
+    import select_tests
+
+    tests = tmp_path / "app" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_a.py").write_text(
+        "from django.core.management import call_command\n"
+        "class T:\n"
+        "    def call_command(self, **kw):\n"
+        "        return call_command('a', **kw)\n"
+        "    def test(self):\n"
+        "        self.call_command(days=7)\n"
+    )
+    monkeypatch.setattr(select_tests, "SRC_ROOT", tmp_path)
+    select_tests.command_references.cache_clear()
+    try:
+        assert select_tests.command_references() == {"a": {"src/app/tests/test_a.py"}}
+    finally:
+        select_tests.command_references.cache_clear()
+
+
+def test_openapi_settings_beyond_the_schema_are_a_full_run(settings_scans):
+    settings_scans["openapi_inert"] = False
+    paths = select_paths(
+        ["src/waldur_core/server/openapi_settings.py"], SETTINGS_GRAPH, ("B", "H")
+    )
+    assert paths == ["src"]
+
+
+def test_openapi_settings_without_endpoints_are_a_full_run():
+    paths = select_paths(
+        ["src/waldur_core/server/openapi_settings.py"], SETTINGS_GRAPH, None
+    )
+    assert paths == ["src"]
+
+
+OPENAPI_BASE = textwrap.dedent("""\
+    from waldur_mastermind.proposal.enums import CallStates
+
+    SPECTACULAR_SETTINGS = {
+        "ENUM_NAME_OVERRIDES": {"CallStateEnum": CallStates.CHOICES},
+    }
+    """)
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        # !7719: an enum imported and named in ENUM_NAME_OVERRIDES.
+        (
+            "import CallStates\n",
+            "import CallStates, PickApprovalStates\n",
+        ),
+        ('"CallStateEnum": CallStates.CHOICES', '"CallStateEnum": CallStates.choices'),
+        # !7570: an enum moved to another module.
+        ("waldur_mastermind.proposal.enums", "waldur_mastermind.proposal.states"),
+    ],
+)
+def test_openapi_schema_only_changes_are_inert(old, new):
+    from select_tests import openapi_change_is_inert
+
+    head = OPENAPI_BASE.replace(old, new)
+    assert head != OPENAPI_BASE
+    assert openapi_change_is_inert(OPENAPI_BASE, head, {"os", "Path"}) is True
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        # A new upper-case name is a new Django setting.
+        "\nREST_FRAMEWORK = {}\n",
+        # A new name that base_settings binds would shadow it.
+        "\nfrom pathlib import Path\n",
+        # Any other new top-level name or code.
+        "\nhelper = 1\n",
+        "\ndef hook(result, **kwargs):\n    return result\n",
+        "\nfrom waldur_core.permissions.enums import TYPE_MAP\n",
+    ],
+)
+def test_openapi_changes_beyond_the_schema_are_not_inert(new):
+    from select_tests import openapi_change_is_inert
+
+    assert (
+        openapi_change_is_inert(OPENAPI_BASE, OPENAPI_BASE + new, {"os", "Path"})
+        is False
+    )
+
+
+def test_registry_users_count_as_constance_enumerators():
+    """An added MATRIX_* key must run the test that checks every MATRIX_*
+    setting is seedable or set by init_matrix_settings: it reads them
+    through the configuration registry, not CONSTANCE_CONFIG."""
+    import select_tests
+
+    enumerators = select_tests.constance_enumerators()
+    for path in (
+        "src/waldur_mastermind/matrix_chat/tests/test_init_matrix_settings.py",
+        "src/waldur_mastermind/marketplace_support/management/commands/dump_settings.py",
+        "src/waldur_mastermind/demo_presets/settings_reset.py",
+        "src/waldur_mastermind/demo_presets/media.py",
+        "src/waldur_mastermind/chat/deployment_profile.py",
+    ):
+        assert path in enumerators, path
+
+
+def test_inert_constance_change_runs_matrix_chat_on_the_real_tree(monkeypatch):
+    import select_tests
+
+    monkeypatch.setattr(select_tests, "constance_diff_is_inert", lambda e: True)
+    graph = select_tests.build_dependency_map()
+    paths = select_paths(
+        ["src/waldur_core/server/constance_settings.py"], graph, ("B", "H")
+    )
+    assert "src/waldur_mastermind/matrix_chat" in paths
+
+
+@pytest.mark.parametrize(
+    "line,counts",
+    [
+        ("from waldur_core.configuration import registry", True),
+        ("from waldur_core.configuration import config, registry", True),
+        ("from waldur_core.configuration.registry import definitions", True),
+        ("from waldur_core.configuration import config", False),
+        ("names = dir(config)", True),
+    ],
+)
+def test_constance_enumeration_pattern_covers_the_registry(line, counts):
+    from select_tests import CONSTANCE_ENUMERATION
+
+    assert bool(CONSTANCE_ENUMERATION.search(line)) is counts
+
+
+# ---------------------------------------------------------------------------
+# Anchors and !reference used by the unit-suite pipeline (#1778 review)
+# ---------------------------------------------------------------------------
+
+ANCHOR_YAML = textwrap.dedent("""\
+    .runner_env: &runner_env
+      PYTEST_ADDOPTS: "-q"
+    .runner_script:
+      script:
+        - pytest
+    .Unit test runner:
+      variables: *runner_env
+      stage: test
+    Generate test pipeline:
+      extends: .Unit test runner
+      script:
+        - !reference [.runner_script, script]
+    Run type checkings:
+      stage: test
+      script:
+        - pyright
+    """)
+
+
+def test_full_run_when_an_anchor_the_runner_uses_changes(fake_diff_inputs):
+    """The edit sits under `.runner_env`, yet it changes `.Unit test runner`."""
+    fake_diff_inputs["base"] = ANCHOR_YAML
+    fake_diff_inputs["head"] = ANCHOR_YAML.replace('"-q"', '"-q -p no:cov"')
+    fake_diff_inputs["diff"] = textwrap.dedent("""\
+        @@ -2,1 +2,1 @@
+        -  PYTEST_ADDOPTS: "-q"
+        +  PYTEST_ADDOPTS: "-q -p no:cov"
+        """)
+    from select_tests import ci_diff_affects_tests
+
+    assert ci_diff_affects_tests("BASE", "HEAD") is True
+
+
+def test_full_run_when_a_referenced_section_changes(fake_diff_inputs):
+    """`!reference` is not resolved by PyYAML; its target is a suite key."""
+    fake_diff_inputs["base"] = ANCHOR_YAML
+    fake_diff_inputs["head"] = ANCHOR_YAML.replace("- pytest", "- pytest -x")
+    fake_diff_inputs["diff"] = textwrap.dedent("""\
+        @@ -5,1 +5,1 @@
+        -    - pytest
+        +    - pytest -x
+        """)
+    from select_tests import ci_diff_affects_tests
+
+    assert ci_diff_affects_tests("BASE", "HEAD") is True
+
+
+def test_no_full_run_beside_anchors_the_suite_does_not_use(fake_diff_inputs):
+    fake_diff_inputs["base"] = ANCHOR_YAML
+    fake_diff_inputs["head"] = ANCHOR_YAML.replace("- pyright", "- pyright src/")
+    fake_diff_inputs["diff"] = textwrap.dedent("""\
+        @@ -16,1 +16,1 @@
+        -    - pyright
+        +    - pyright src/
+        """)
+    from select_tests import ci_diff_affects_tests
+
+    assert ci_diff_affects_tests("BASE", "HEAD") is False
