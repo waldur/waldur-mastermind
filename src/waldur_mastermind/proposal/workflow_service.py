@@ -6,6 +6,7 @@ active step instance (via select_for_update) before invoking these helpers.
 """
 
 import logging
+from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q
@@ -36,6 +37,8 @@ from waldur_mastermind.proposal import (
     permissions as proposal_permissions,
 )
 from waldur_mastermind.proposal.enums import (
+    AWARD_RESPONSE_KEY,
+    AwardedItemResponses,
     CallStates,
     ChangeRequestResolutions,
     DeadlineRules,
@@ -43,6 +46,7 @@ from waldur_mastermind.proposal.enums import (
     OnDeadline,
     ProposalRunStates,
     ProposalStates,
+    RequestedOfferingStates,
     StepContributionStatuses,
     StepKinds,
     TransitionModes,
@@ -570,6 +574,7 @@ def complete_step(
     completed_by,
     internal_notes="",
     budget_override_reason="",
+    declined_awarded_resources=(),
 ):
     """Complete an active step. Advance only if transition_mode is automatic.
 
@@ -597,10 +602,16 @@ def complete_step(
     A negative outcome rejects the proposal, or cancels it, as the step's
     ``on_negative`` says -- unless it says ``continue``: then the step is
     completed with its negative outcome and the proposal goes on to the next.
+
+    ``declined_awarded_resources`` names the awarded items the applicant
+    declines in accepting the award (``record_award_item_responses``).
     """
     archive.refuse_step(proposal, current_instance)
     call_step = current_instance.call_step
     enforce_completion_gates(proposal, current_instance, outcome)
+    record_award_item_responses(
+        proposal, current_instance, outcome, declined_awarded_resources
+    )
     if (
         current_instance.is_allocation_decision
         and outcome not in WorkflowStepOutcomes.NEGATIVE_OUTCOMES
@@ -695,6 +706,67 @@ def complete_step(
         return None
 
     return _advance_to_next(proposal, current_instance, acting_user=completed_by)
+
+
+def answers_award_items(instance) -> bool:
+    """Whether completing ``instance`` answers the optional items of the
+    award: the award response of the proposal's award phase."""
+    return instance.call_step.key == AWARD_RESPONSE_KEY and instance.run_id is None
+
+
+def record_award_item_responses(proposal, instance, outcome, declined_uuids=()):
+    """Record the applicant's answer to each awarded item they may decline.
+
+    Only accepting the award answers the items: every item on a call offering
+    marked ``optional_to_accept`` is recorded as declined when
+    ``declined_uuids`` names it, as accepted otherwise. Declining the award
+    declines everything, and cancels the proposal, so it names no item. A
+    declined item is not provisioned. Returns the declined items.
+
+    Raises ``ValueError`` when an item is named on any other step or outcome,
+    when it is not one the applicant may decline, or when it would leave
+    nothing of the award to provision: that is declining the award.
+    """
+    declined = {UUID(str(value)).hex for value in declined_uuids}
+    if not answers_award_items(instance) or outcome != WorkflowStepOutcomes.ACCEPTED:
+        if declined:
+            raise ValueError(
+                "Awarded items are declined only in accepting the award; "
+                "declining the award declines all of it."
+            )
+        return []
+    items = list(
+        proposal.awarded_resources.select_for_update(of=("self",))
+        .filter(requested_offering__optional_to_accept=True)
+        .order_by("pk")
+    )
+    optional = {item.uuid.hex for item in items}
+    unknown = declined - optional
+    if unknown:
+        raise ValueError(
+            "Only items on an offering the call lets applicants decline may "
+            "be declined: %s." % ", ".join(sorted(unknown))
+        )
+    if (
+        declined
+        and not proposal.awarded_resources.filter(
+            requested_offering__state=RequestedOfferingStates.ACCEPTED
+        )
+        .exclude(uuid__in=declined)
+        .exists()
+    ):
+        raise ValueError(
+            "Declining every awarded item declines the award: decline the "
+            "award instead."
+        )
+    for item in items:
+        item.applicant_response = (
+            AwardedItemResponses.DECLINED
+            if item.uuid.hex in declined
+            else AwardedItemResponses.ACCEPTED
+        )
+        item.save(update_fields=["applicant_response", "modified"])
+    return [item for item in items if item.uuid.hex in declined]
 
 
 def enforce_completion_gates(proposal, current_instance, outcome):

@@ -19,6 +19,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
+    AwardedItemResponses,
     CallStates,
     ProposalRunStates,
     ProposalStates,
@@ -66,9 +67,10 @@ def _waiting(requested, plan=None, component_type=None):
     if component_type is not None:
         requests = requests.filter(limits__has_key=component_type)
         awards = awards.filter(limits__has_key=component_type)
+    # An item the applicant declined is never ordered.
     unprovisioned = awards.filter(
         proposal__state=ProposalStates.ACCEPTED, resource__isnull=True
-    )
+    ).exclude(applicant_response=AwardedItemResponses.DECLINED)
     extending = awards.filter(
         proposal__runs__phase=WorkflowPhases.EXTENSION,
         proposal__runs__state=ProposalRunStates.OPEN,

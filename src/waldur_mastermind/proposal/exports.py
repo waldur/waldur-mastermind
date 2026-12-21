@@ -40,6 +40,7 @@ from waldur_mastermind.proposal import (
     utils,
 )
 from waldur_mastermind.proposal.enums import (
+    AwardedItemResponses,
     RequestedOfferingStates,
     WorkflowStepInstanceStatuses,
 )
@@ -176,6 +177,11 @@ class CallExportSchema:
         # length is derived from when the call does not fix one.
         self.prepaid_requested_offering_ids: set[int] = set()
         self.criterion_columns = criterion_columns(call)
+        # Whether applicants may decline part of their award, which the
+        # export then says per proposal. Other calls keep their shape.
+        self.has_optional_offerings = call.requestedoffering_set.filter(
+            optional_to_accept=True
+        ).exists()
 
         # An offering gets columns once it can carry amounts: when it is
         # accepted, or when proposals already asked for it before it was
@@ -272,6 +278,9 @@ PROPOSAL_HEADERS = [
     # needs a query per proposal — so the header must not claim more.
     "Requested duration",
 ]
+
+# The offerings whose award the applicant declined, on calls that let them.
+DECLINED_HEADER = "Declined by applicant"
 
 PROPOSAL_REVIEW_HEADERS = [
     "Reviews assigned",
@@ -400,9 +409,20 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
     yield [
         *PROPOSAL_HEADERS,
         *(header for _, _, header in schema.component_columns),
+        *([DECLINED_HEADER] if schema.has_optional_offerings else []),
         *PROPOSAL_REVIEW_HEADERS,
         *(f"Average {header}" for _, header in schema.criterion_columns),
     ]
+    if schema.has_optional_offerings:
+        queryset = queryset.prefetch_related(
+            Prefetch(
+                "awarded_resources",
+                queryset=models.AwardedResource.objects.filter(
+                    applicant_response=AwardedItemResponses.DECLINED
+                ).select_related("requested_offering__offering"),
+                to_attr="declined_items",
+            )
+        )
     for proposal in queryset.iterator(chunk_size=100):
         # Amounts are summed: one proposal may hold several requests against
         # the same offering, and the panel reads the total it was asked for.
@@ -458,6 +478,7 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
                 _format_amount(amounts.get((offering_id, component_type)))
                 for offering_id, component_type, _header in schema.component_columns
             ),
+            *([_declined_offerings(proposal)] if schema.has_optional_offerings else []),
             len(reviews),
             len(submitted),
             round(sum(scores) / len(scores), 2) if scores else "",
@@ -473,6 +494,15 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
                 for key, _header in schema.criterion_columns
             ),
         ]
+
+
+def _declined_offerings(proposal) -> str:
+    """The offerings whose award the applicant declined, by name."""
+    return ", ".join(
+        sorted(
+            {item.requested_offering.offering.name for item in proposal.declined_items}
+        )
+    )
 
 
 REQUEST_HEADERS = [

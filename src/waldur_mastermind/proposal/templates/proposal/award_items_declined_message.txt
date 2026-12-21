@@ -1,0 +1,8 @@
+Hello,
+
+The applicant of proposal "{{ proposal_name }}" of call "{{ call_name }}" accepted the award but declined {% if item_count == 1 %}the item{% else %}the {{ item_count }} items{% endif %} awarded on "{{ offering_name }}". Nothing is provisioned on that offering for this proposal; the rest of the award is.
+
+The proposal:
+{{ proposal_url }}
+
+This is an automated message from {{ site_name }}.

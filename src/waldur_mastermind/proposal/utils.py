@@ -174,13 +174,16 @@ def get_awarded_duration_months(proposal: proposal_models.Proposal) -> int | Non
     """The longest subscription the proposal is awarded, in whole months.
 
     The counterpart of :func:`get_proposal_duration_months` for the award, which
-    is what allocation provisions; None when nothing awarded is a subscription.
+    is what allocation provisions, so items the applicant declined do not
+    count; None when nothing awarded is a subscription.
     """
     lengths = [
         months
         for awarded in proposal.awarded_resources.filter(
             requested_offering__state=RequestedOfferingStates.ACCEPTED
-        ).select_related("requested_offering__offering", "requested_resource")
+        )
+        .exclude(applicant_response=proposal_enums.AwardedItemResponses.DECLINED)
+        .select_related("requested_offering__offering", "requested_resource")
         if _is_prepaid(awarded) and (months := requested_months(awarded)) is not None
     ]
     return max(lengths) if lengths else None
@@ -659,6 +662,7 @@ def award_item_index(awarded: proposal_models.AwardedResource) -> int | None:
             requested_offering__state=RequestedOfferingStates.ACCEPTED,
             requested_offering__offering=awarded.requested_offering.offering,
         )
+        .exclude(applicant_response=proposal_enums.AwardedItemResponses.DECLINED)
         .order_by("created", "id")
         .values_list("pk", flat=True)
     )
@@ -943,10 +947,12 @@ def allocate_proposal(proposal: proposal_models.Proposal, approved_by=None):
     # Oldest first, so repeated offerings are numbered in the order requested:
     # the prefill copies the request in that order, and items the call manager
     # added come after it.
+    # What the applicant declined in accepting the award is not ordered.
     awarded_resources = list(
         proposal.awarded_resources.filter(
             requested_offering__state=RequestedOfferingStates.ACCEPTED
         )
+        .exclude(applicant_response=proposal_enums.AwardedItemResponses.DECLINED)
         .select_related(
             "requested_offering__offering",
             "requested_offering__plan",

@@ -1357,6 +1357,20 @@ class RequestedOfferingStates:
     )
 
 
+class AwardedItemResponses:
+    """The applicant's answer to an item awarded on a call offering they may
+    decline (``RequestedOffering.optional_to_accept``). Blank when nobody was
+    asked: the item is not optional, or the award response lapsed."""
+
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+
+    CHOICES = (
+        (ACCEPTED, "Accepted"),
+        (DECLINED, "Declined"),
+    )
+
+
 class ProposalStates:
     DRAFT = "draft"
     SUBMITTED = "submitted"

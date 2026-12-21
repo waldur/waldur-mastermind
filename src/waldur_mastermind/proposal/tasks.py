@@ -1,6 +1,7 @@
 import contextlib
 import dataclasses
 import logging
+from collections import Counter
 from datetime import UTC, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -52,6 +53,7 @@ from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal import status_labels as step_status_labels
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    AwardedItemResponses,
     CallStates,
     ChangeRequestParts,
     NotificationRuleRecipients,
@@ -3571,6 +3573,51 @@ def notify_award_provision_failed(awarded_resource_uuid):
         recipients,
         scope=item.proposal,
     )
+
+
+@shared_task(name="waldur_mastermind.proposal.notify_award_items_declined")
+def notify_award_items_declined(proposal_uuid):
+    """Tell the call's managers and each offering's managers what the
+    applicant declined of the award, one mail per offering: it is not
+    provisioned, so no order tells the provider."""
+    proposal = (
+        proposal_models.Proposal.objects.filter(uuid=proposal_uuid)
+        .select_related("round__call")
+        .first()
+    )
+    if proposal is None:
+        return
+    call = proposal.round.call
+    declined = Counter(
+        item.requested_offering.offering
+        for item in proposal.awarded_resources.filter(
+            applicant_response=AwardedItemResponses.DECLINED
+        ).select_related("requested_offering__offering")
+    )
+    call_managers = list(call.call_managers.order_by("id"))
+    proposal_url = core_utils.format_homeport_link(
+        "proposals/{proposal_uuid}/", proposal_uuid=proposal.uuid.hex
+    )
+    for offering, count in sorted(declined.items(), key=lambda pair: pair[0].pk):
+        recipients = core_utils.one_per_address(
+            [*call_managers, *_offering_managers(offering)]
+        )
+        if not recipients:
+            continue
+        core_utils.broadcast_mail(
+            "proposal",
+            "award_items_declined",
+            {
+                "site_name": config.SITE_NAME,
+                "call_name": call.name,
+                "proposal_name": proposal.name,
+                "offering_name": offering.name,
+                "item_count": count,
+                "proposal_url": proposal_url,
+            },
+            recipients,
+            scope=proposal,
+        )
 
 
 @shared_task(name="waldur_mastermind.proposal.close_stale_step_discussions")

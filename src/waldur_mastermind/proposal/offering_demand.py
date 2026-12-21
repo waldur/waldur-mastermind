@@ -35,7 +35,7 @@ from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.proposal import budgets, contributions, models
-from waldur_mastermind.proposal.enums import ProposalStates
+from waldur_mastermind.proposal.enums import AwardedItemResponses, ProposalStates
 
 
 class DemandGroups:
@@ -220,10 +220,11 @@ def demand(
     if DemandGroups.ACCEPTED in groups:
         # What the award grants on the offering, which may differ from the
         # request: an item moved here from another offering counts here.
+        # Less what the applicant declined, which nothing provisions.
         awarded = models.AwardedResource.objects.filter(
             requested_offering_id__in=list(by_id),
             proposal__state=ProposalStates.ACCEPTED,
-        )
+        ).exclude(applicant_response=AwardedItemResponses.DECLINED)
         if round_uuid:
             awarded = awarded.filter(proposal__round__uuid=round_uuid)
         for proposal_id, round_id, requested_offering_id, limits in awarded.values_list(

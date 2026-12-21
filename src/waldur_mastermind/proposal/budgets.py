@@ -62,6 +62,7 @@ from waldur_mastermind.marketplace.enums import LimitPeriods
 from waldur_mastermind.proposal import activity, models
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    AwardedItemResponses,
     BudgetEnforcement,
     ProposalStates,
     RequestedOfferingStates,
@@ -271,7 +272,8 @@ def _approved_decision():
 
 def awarded_items():
     """Awarded resources of proposals that hold their award, less those whose
-    order the provider refused: those hand their share back to the pool."""
+    order the provider refused and those the applicant declined: those hand
+    their share back to the pool."""
     return (
         models.AwardedResource.objects.annotate(
             approved=_approved_decision(), refused=models.awarded_order_refused()
@@ -281,6 +283,7 @@ def awarded_items():
             | Q(proposal__state=ProposalStates.IN_REVIEW, approved=True)
         )
         .filter(refused=False)
+        .exclude(applicant_response=AwardedItemResponses.DECLINED)
     )
 
 

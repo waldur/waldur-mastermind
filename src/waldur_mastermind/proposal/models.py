@@ -4228,6 +4228,14 @@ class RequestedOffering(
             "a request on the offering."
         ),
     )
+    optional_to_accept = models.BooleanField(
+        default=False,
+        help_text=(
+            "Whether an applicant may decline what is awarded on this offering "
+            "while accepting the rest of the award, in the award response. "
+            "A declined item is not provisioned."
+        ),
+    )
     rounds = models.ManyToManyField(
         "Round",
         blank=True,
@@ -6330,6 +6338,17 @@ class AwardedResource(
         help_text=(
             "Who last changed the item. Empty for one nobody changed since "
             "it was copied from the request or added."
+        ),
+    )
+    applicant_response = models.CharField(
+        max_length=16,
+        blank=True,
+        default="",
+        choices=enums.AwardedItemResponses.CHOICES,
+        help_text=(
+            "The applicant's answer to the item in the award response, when it "
+            "is on an offering they may decline. Empty when nobody was asked. "
+            "A declined item is not provisioned."
         ),
     )
     provision_error = models.TextField(

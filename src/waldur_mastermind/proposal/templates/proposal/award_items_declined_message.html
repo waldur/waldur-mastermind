@@ -1,0 +1,8 @@
+<html>
+<body>
+    <p>Hello,</p>
+    <p>The applicant of proposal "<strong>{{ proposal_name }}</strong>" of call "<strong>{{ call_name }}</strong>" accepted the award but declined {% if item_count == 1 %}the item{% else %}the {{ item_count }} items{% endif %} awarded on "<strong>{{ offering_name }}</strong>". Nothing is provisioned on that offering for this proposal; the rest of the award is.</p>
+    <p>The proposal: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
+    <p><em>This is an automated message from {{ site_name }}.</em></p>
+</body>
+</html>

@@ -165,6 +165,7 @@ from waldur_mastermind.proposal import enums as proposal_enums
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     AffinityMatrixScopes,
+    AwardedItemResponses,
     CallStates,
     ChangeRequestParts,
     COIDetectionJobStates,
@@ -2166,6 +2167,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "offering_detail",
             "offering_request_checklist",
             "offering_rounds",
+            "offering_optional_to_accept",
             "resource_templates",
             "resource_template_detail",
             # Component rules and resource pools are rows of the call's
@@ -2386,6 +2388,42 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
 
     offering_rounds_serializer_class = serializers.RequestedOfferingRoundsSerializer
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_offering_optional_to_accept",
+        request=serializers.RequestedOfferingOptionalToAcceptSerializer,
+        responses={status.HTTP_200_OK: serializers.RequestedOfferingSerializer},
+        description=(
+            "Choose whether applicants may decline what is awarded on a call "
+            "offering while accepting the rest of their award, in any state of "
+            "the offering. Read when an applicant answers the award."
+        ),
+    )
+    def offering_optional_to_accept(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        if call.state == CallStates.ARCHIVED:
+            raise IncorrectStateException(models.CALL_ARCHIVED_MESSAGE)
+        try:
+            requested_offering = call.requestedoffering_set.get(uuid=obj_uuid)
+        except (models.RequestedOffering.DoesNotExist, ValueError):
+            return response.Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = serializers.RequestedOfferingOptionalToAcceptSerializer(
+            requested_offering,
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return response.Response(
+            serializers.RequestedOfferingSerializer(
+                requested_offering, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    offering_optional_to_accept_serializer_class = (
+        serializers.RequestedOfferingOptionalToAcceptSerializer
+    )
 
     @extend_schema(
         description=(
@@ -8920,6 +8958,11 @@ class ProposalViewSet(
                     {"detail": "The call no longer offers this offering."},
                     status=status.HTTP_409_CONFLICT,
                 )
+            if item.applicant_response == AwardedItemResponses.DECLINED:
+                return response.Response(
+                    {"detail": "The applicant declined the item."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             if item.resource_id is not None and not item.refused:
                 return response.Response(
                     {"detail": "The item is provisioned already."},
@@ -10836,6 +10879,9 @@ class ProposalViewSet(
         outcome = input_serializer.validated_data["outcome"]
         client_step_uuid = input_serializer.validated_data["step_uuid"]
         outcome_reason = input_serializer.validated_data.get("outcome_reason", "")
+        declined_awarded_resources = input_serializer.validated_data[
+            "declined_awarded_resources"
+        ]
         # Drop internal_notes for callers who can't read it back. The
         # responsible-role check on this action lets an applicant act on
         # applicant-owned steps (e.g. award_response); without this guard
@@ -10911,6 +10957,7 @@ class ProposalViewSet(
                     budget_override_reason=input_serializer.validated_data[
                         "budget_override_reason"
                     ],
+                    declined_awarded_resources=declined_awarded_resources,
                 )
             except workflow_service.ScoreBelowThreshold as e:
                 # The score and threshold are the call team's: an evaluator
@@ -10925,6 +10972,13 @@ class ProposalViewSet(
             # Step-activation notifications were intentionally removed; see
             # commit d2d5fb77c "Drop step-activation notifications [WAL-9346]".
             # Re-introducing them requires a debounce/digest policy first.
+            if declined_awarded_resources:
+                # Recorded with the step: complete_step refuses any other
+                # use of the field.
+                proposal_uuid = proposal.uuid.hex
+                transaction.on_commit(
+                    lambda: tasks.notify_award_items_declined.delay(proposal_uuid)
+                )
 
         if next_instance is None:
             proposal.refresh_from_db()
