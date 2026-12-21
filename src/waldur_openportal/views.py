@@ -132,6 +132,40 @@ class AllocationUserUsageViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_class = filters.AllocationUserUsageFilter
 
 
+def _report_identifiers(user) -> set[str]:
+    """The OpenPortal project identifiers of the projects the user can see:
+    those of their allocations, local and remote, and those minted from
+    project shortnames. A shortname needs the portal's name, so without a
+    loaded OpenPortal config the allocations alone count."""
+    import openportal
+
+    from waldur_core.structure.managers import get_visible_projects
+
+    accessible_project_ids = list(get_visible_projects(user))
+    identifiers = set()
+    for model in (models.Allocation, models.RemoteAllocation):
+        identifiers |= set(
+            model.objects.filter(
+                project_id__in=accessible_project_ids,
+                backend_id__isnull=False,
+            )
+            .exclude(backend_id="")
+            .values_list("backend_id", flat=True)
+        )
+    if not config.ensure_config_loaded():
+        return identifiers
+    portal = str(openportal.get_portal())
+    shortnames = (
+        models.ProjectInfo.objects.filter(
+            project_id__in=accessible_project_ids,
+            shortname__isnull=False,
+        )
+        .exclude(shortname="")
+        .values_list("shortname", flat=True)
+    )
+    return identifiers | {f"{sn}.{portal}" for sn in shortnames}
+
+
 class CachedProjectUsageReportViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = models.CachedProjectUsageReport.objects.none()
     serializer_class = serializers.CachedProjectUsageReportSerializer
@@ -153,50 +187,7 @@ class CachedProjectUsageReportViewSet(viewsets.ReadOnlyModelViewSet):
         )
         if user.is_staff or user.is_support:
             return qs
-        # Restrict to project_identifiers reachable via allocations on projects
-        # the user has any role in, including projects in customers where the user
-        # is an organisation viewer.
-        import openportal
-
-        from waldur_core.structure.managers import get_visible_projects
-
-        config.ensure_config_loaded()
-        accessible_project_ids = list(get_visible_projects(user))
-        portal = str(openportal.get_portal())
-        # Identifiers from allocations (covers active projects with existing allocations)
-        allocation_identifiers = set(
-            models.Allocation.objects.filter(
-                project_id__in=accessible_project_ids,
-                backend_id__isnull=False,
-            )
-            .exclude(backend_id="")
-            .values_list("backend_id", flat=True)
-        )
-        # Identifiers from remote allocations (local portal: projects on a remote cluster)
-        remote_allocation_identifiers = set(
-            models.RemoteAllocation.objects.filter(
-                project_id__in=accessible_project_ids,
-                backend_id__isnull=False,
-            )
-            .exclude(backend_id="")
-            .values_list("backend_id", flat=True)
-        )
-        # Identifiers from ProjectInfo shortnames (covers all projects)
-        shortnames = (
-            models.ProjectInfo.objects.filter(
-                project_id__in=accessible_project_ids,
-                shortname__isnull=False,
-            )
-            .exclude(shortname="")
-            .values_list("shortname", flat=True)
-        )
-        shortname_identifiers = {f"{sn}.{portal}" for sn in shortnames}
-        accessible_identifiers = (
-            allocation_identifiers
-            | remote_allocation_identifiers
-            | shortname_identifiers
-        )
-        return qs.filter(project_identifier__in=accessible_identifiers)
+        return qs.filter(project_identifier__in=_report_identifiers(user))
 
 
 class CachedProjectStorageReportViewSet(viewsets.ReadOnlyModelViewSet):
@@ -220,47 +211,7 @@ class CachedProjectStorageReportViewSet(viewsets.ReadOnlyModelViewSet):
         )
         if user.is_staff or user.is_support:
             return qs
-        import openportal
-
-        from waldur_core.structure.managers import get_visible_projects
-
-        config.ensure_config_loaded()
-        accessible_project_ids = list(get_visible_projects(user))
-        portal = str(openportal.get_portal())
-        # Identifiers from allocations (covers active projects with existing allocations)
-        allocation_identifiers = set(
-            models.Allocation.objects.filter(
-                project_id__in=accessible_project_ids,
-                backend_id__isnull=False,
-            )
-            .exclude(backend_id="")
-            .values_list("backend_id", flat=True)
-        )
-        # Identifiers from remote allocations (local portal: projects on a remote cluster)
-        remote_allocation_identifiers = set(
-            models.RemoteAllocation.objects.filter(
-                project_id__in=accessible_project_ids,
-                backend_id__isnull=False,
-            )
-            .exclude(backend_id="")
-            .values_list("backend_id", flat=True)
-        )
-        # Identifiers from ProjectInfo shortnames (covers all projects)
-        shortnames = (
-            models.ProjectInfo.objects.filter(
-                project_id__in=accessible_project_ids,
-                shortname__isnull=False,
-            )
-            .exclude(shortname="")
-            .values_list("shortname", flat=True)
-        )
-        shortname_identifiers = {f"{sn}.{portal}" for sn in shortnames}
-        accessible_identifiers = (
-            allocation_identifiers
-            | remote_allocation_identifiers
-            | shortname_identifiers
-        )
-        return qs.filter(project_identifier__in=accessible_identifiers)
+        return qs.filter(project_identifier__in=_report_identifiers(user))
 
 
 class AssociationViewSet(viewsets.ReadOnlyModelViewSet):
