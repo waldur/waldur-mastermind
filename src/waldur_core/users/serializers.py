@@ -1239,3 +1239,32 @@ class UserFeaturesResponseSerializer(serializers.Serializer):
         help_text="Apps with an operator setting; the rest follow "
         "user.show_micro_apps.",
     )
+
+
+class CookieConsentSerializer(serializers.Serializer):
+    """A person's decision on the optional cookies; nulls until they decide."""
+
+    analytics = serializers.BooleanField(
+        read_only=True,
+        allow_null=True,
+        help_text="Whether the person accepted analytics cookies; null until "
+        "they decide.",
+    )
+    version = serializers.CharField(
+        read_only=True,
+        help_text="The cookie policy version the decision was given under. "
+        "The portal asks again when the published version differs.",
+    )
+    modified = serializers.DateTimeField(
+        read_only=True,
+        allow_null=True,
+        help_text="When the person last changed their decision.",
+    )
+
+    UNDECIDED = {"analytics": None, "version": "", "modified": None}
+
+
+class CookieConsentDecisionSerializer(serializers.Serializer):
+    analytics = serializers.BooleanField(
+        help_text="Whether the person accepts analytics cookies."
+    )

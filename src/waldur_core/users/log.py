@@ -175,3 +175,17 @@ def log_invitation_deleted(invitation: models.Invitation, user: User, **extra_co
         user,
         **extra_context,
     )
+
+
+def log_cookie_consent_updated(consent: models.CookieConsent):
+    decision = "accepted" if consent.analytics else "refused"
+    event_logger.emit(
+        "Analytics cookies have been %s by {affected_user_username}." % decision,
+        event_type=EventType.COOKIE_CONSENT_UPDATED,
+        event_context={
+            "affected_user": consent.user,
+            "analytics": consent.analytics,
+            "version": consent.version,
+        },
+        scopes=[consent.user],
+    )

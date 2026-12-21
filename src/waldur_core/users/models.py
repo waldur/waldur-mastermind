@@ -501,3 +501,37 @@ class MicroAppSetting(core_models.UuidMixin, TimeStampedModel):
     @classmethod
     def get_url_name(cls):
         return "micro-app-setting"
+
+
+class CookieConsent(TimeStampedModel):
+    """A person's decision on the optional cookies of the portal.
+
+    Only the person records it, through their own sign-in: it is a record of
+    consent, not a preference staff may set for them. Without a row the person
+    has not decided. Each optional category is a nullable column, so a
+    category added later starts undecided for everyone who decided before it
+    existed.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="cookie_consent",
+    )
+    analytics = models.BooleanField(
+        null=True,
+        help_text=_(
+            "Whether the person accepted analytics cookies; null until they decide."
+        ),
+    )
+    version = models.CharField(
+        max_length=50,
+        blank=True,
+        help_text=_(
+            "The cookie policy version the decision was given under. The "
+            "portal asks again when the published version differs."
+        ),
+    )
+
+    def __str__(self):
+        return f"{self.user}: analytics={self.analytics}"

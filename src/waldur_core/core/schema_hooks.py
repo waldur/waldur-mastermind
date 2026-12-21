@@ -330,6 +330,7 @@ CONDITIONALLY_OPTIONAL_RESPONSE_FIELDS: dict[str, set[str]] = {
         "active_isds",
         "has_active_session",
         "has_usable_password",
+        "cookie_consent",
     },
     "UserMe": {
         "token",

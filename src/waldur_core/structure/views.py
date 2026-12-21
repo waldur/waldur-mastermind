@@ -69,7 +69,6 @@ from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import UserDataAccessLog
 from waldur_core.onboarding.enums import VerificationStatus
 from waldur_core.onboarding.models import OnboardingVerification
-from waldur_core.passkeys import policy as passkey_policy
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.pat_filtering import PATScopeListFilter
@@ -119,6 +118,7 @@ from waldur_core.user_actions.providers import (
     DASHBOARD_LIST_LIMIT,
     DASHBOARD_VARIANT_ORDER,
 )
+from waldur_core.users import cookie_consent as cookie_consent_service
 from waldur_core.users import feature_rules
 from waldur_core.users import log as user_log
 from waldur_core.users import serializers as users_serializers
@@ -1685,9 +1685,7 @@ _USER_UPDATE_SCHEMA = extend_schema(
 
 @extend_schema_view(update=_USER_UPDATE_SCHEMA, partial_update=_USER_UPDATE_SCHEMA)
 class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
-    queryset = core_models.User.all_objects.select_related(
-        "auth_token", "changeemailrequest"
-    )
+    queryset = core_models.User.all_objects.all()
     serializer_class = serializers.UserSerializer
     me_serializer_class = serializers.UserMeSerializer
     lookup_field = "uuid"
@@ -1715,30 +1713,21 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
         # authorizes it. Only its POST is, as other methods resolve no action.
         if self.action == "confirm_email":
             return []
+        # cookie_consent acts on the caller alone, so there is no user in the
+        # URL for IsAdminOrOwner to compare; the action's own check keeps it
+        # to the caller's own sign-in.
+        if self.action == "cookie_consent":
+            return [
+                rf_permissions.IsAuthenticated(),
+                core_permissions.ActionsPermission(),
+            ]
         return super().get_permissions()
 
     def get_queryset(self):
         qs = super().get_queryset()
         if not self.request.user.is_authenticated:
             return qs.none()
-        # Prefetch user permissions to avoid N+1 queries in UserSerializer.get_permissions
-        permissions_prefetch = Prefetch(
-            "userrole_set",
-            queryset=UserRole.objects.filter(is_active=True).select_related(
-                "user", "role", "created_by", "content_type"
-            ),
-            to_attr="prefetched_permissions",
-        )
-        qs = qs.prefetch_related(permissions_prefetch)
-        # Only when passkeys are switched on: otherwise this adds a join and a
-        # grouping to every user listing for a column that always reads zero.
-        if passkey_policy.is_enabled():
-            qs = qs.annotate(
-                active_passkey_count=Count(
-                    "passkey_credentials",
-                    filter=Q(passkey_credentials__is_active=True),
-                )
-            )
+        qs = serializers.UserSerializer.eager_load(qs, self.request)
         if self.request.user.is_staff or self.request.user.is_support:
             return qs
         return qs.filter(is_active=True)
@@ -1992,6 +1981,29 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
         """Check if user profile is complete with all mandatory attributes."""
         completeness = get_profile_completeness_details(request.user)
         return Response(completeness, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Record the current user's cookie consent",
+        description="Give, refuse or withdraw consent to the optional cookies. "
+        "Only the user can, through their own sign-in. The decision is read "
+        "back as cookie_consent on users/me/.",
+        request=users_serializers.CookieConsentDecisionSerializer,
+        responses={200: users_serializers.CookieConsentSerializer},
+    )
+    @action(detail=False, methods=["put"], url_path="me/cookie-consent")
+    def cookie_consent(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        consent = cookie_consent_service.record_decision(
+            request.user, serializer.validated_data["analytics"]
+        )
+        return Response(
+            users_serializers.CookieConsentSerializer(consent).data,
+            status=status.HTTP_200_OK,
+        )
+
+    cookie_consent_serializer_class = users_serializers.CookieConsentDecisionSerializer
+    cookie_consent_permissions = [permissions.is_own_sign_in]
 
     @extend_schema(
         summary="Get pending dashboard actions feed",

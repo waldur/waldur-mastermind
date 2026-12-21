@@ -4,6 +4,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
 
 from waldur_core.core import access
+from waldur_core.core.auth_utils import is_delegated
 from waldur_core.core.permissions import (
     SAFE_METHODS,
     IsAdminOrReadOnly,
@@ -409,3 +410,17 @@ can_view_data_access = _is_user_or_support(
 can_view_data_access_history = _is_user_or_support(
     _("You do not have permission to view this user's data access history.")
 )
+
+
+@access.describes(
+    access.custom(
+        "The signed-in user, for their own account and through their own "
+        "sign-in: not while impersonated, nor with a personal access token or "
+        "another application's token."
+    )
+)
+def is_own_sign_in(request, view, obj=None):
+    if is_delegated(request):
+        raise exceptions.PermissionDenied(
+            _("Only you can make this decision, through your own sign-in.")
+        )
