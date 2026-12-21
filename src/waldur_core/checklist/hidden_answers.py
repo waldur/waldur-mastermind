@@ -36,9 +36,27 @@ def required_when_error(question, required_when_question) -> str | None:
     return None
 
 
+def sum_error(question, inputs) -> str | None:
+    """Why ``question``, which the applicant reads, cannot add up ``inputs``:
+    one of them is hidden from the applicant, and the sum, less the answers
+    they see, would give its answer away."""
+    if question.answers_hidden_from_applicant():
+        return None
+    for item in inputs:
+        if item.answers_hidden_from_applicant():
+            return (
+                f'Question "{question.description}" cannot add up question '
+                f'"{item.description}", whose answers are hidden from the '
+                "applicant: the sum would tell them the answer. Hide the sum "
+                "from the applicant too, or leave the question out of it."
+            )
+    return None
+
+
 def check_conditions(checklist):
     """Refuses the layout ``checklist`` was saved with when a question the
-    applicant reads depends on, or is required by, one hidden from them."""
+    applicant reads depends on, is required by, or adds up one hidden from
+    them."""
     dependency = (
         models.QuestionDependency.objects.filter(
             # Staff may make a question depend on one of another form.
@@ -77,4 +95,21 @@ def check_conditions(checklist):
     if question is not None:
         raise exceptions.ValidationError(
             required_when_error(question, question.required_when_question)
+        )
+    link = (
+        models.QuestionSumInput.objects.filter(sum_question__checklist=checklist)
+        .filter(models.hidden_from_applicant_q("input_question__"))
+        .exclude(models.hidden_from_applicant_q("sum_question__"))
+        .select_related(
+            "sum_question__section",
+            "sum_question__parent__section",
+            "input_question__section",
+            "input_question__parent__section",
+        )
+        .order_by("sum_question__order", "sum_question_id", "pk")
+        .first()
+    )
+    if link is not None:
+        raise exceptions.ValidationError(
+            sum_error(link.sum_question, [link.input_question])
         )

@@ -155,6 +155,42 @@ class SumAnswerTest(SumMixin, test.APITestCase):
         self.assertEqual(self.stored_total(), 3)
 
 
+class SumOfShownInputsTest(SumMixin, test.APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.extra = factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Extra points",
+            question_type=Types.NUMBER,
+            operator="",
+            order=5,
+        )
+        self.has_extra = factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Any extra points?",
+            question_type=Types.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        factories.QuestionDependencyFactory(
+            question=self.extra,
+            depends_on_question=self.has_extra,
+            required_answer_value=True,
+            operator="equals",
+        )
+        self.total.sum_of.add(self.extra)
+
+    def test_an_input_hidden_by_its_condition_is_not_added_up(self):
+        self.submit((self.has_extra, True), (self.extra, 5))
+        self.score(self.criteria[0], "4")
+        self.assertEqual(self.stored_total(), 9)
+        # Hiding the input takes its answer out of the sum at once.
+        self.submit((self.has_extra, False))
+        self.assertEqual(self.stored_total(), 4)
+        self.submit((self.has_extra, True))
+        self.assertEqual(self.stored_total(), 9)
+
+
 class SumIsReadOnlyTest(SumMixin, test.APITestCase):
     def test_answering_the_sum_directly_is_refused(self):
         response = self.submit((self.total, 12))
@@ -177,6 +213,23 @@ class SumIsReadOnlyTest(SumMixin, test.APITestCase):
         response = self.submit((self.total, 4), (impact, [self.option(impact, "1")]))
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(self.stored_total(), 5)
+
+    def test_the_stored_sum_sent_back_as_text_is_kept_a_number(self):
+        self.score(self.criteria[0], "4")
+        response = self.submit((self.total, "4.0"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.stored_total(), 4)
+        self.assertIsInstance(self.stored_total(), int)
+
+    def test_the_stored_sum_is_let_through_outside_the_limits_of_its_question(self):
+        excellence, impact, _ = self.criteria
+        self.total.max_value = 5
+        self.total.save()
+        self.score(excellence, "4")
+        self.score(impact, "3")
+        self.assertEqual(self.stored_total(), 7)
+        response = self.submit((self.total, 7))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_the_stored_sum_sent_after_a_changed_input_does_not_undo_it(self):
         # Sent after the input, the value the form was shown would overwrite
@@ -230,6 +283,9 @@ class StoredSumTest(SumMixin, test.APITestCase):
 class SumConfigurationTest(SumMixin, test.APITestCase):
     def setUp(self):
         super().setUp()
+        # Only a call's form holds a sum: a workflow step's here.
+        self.checklist.checklist_type = enums.ChecklistTypes.WORKFLOW_STEP
+        self.checklist.save()
         self.client.force_authenticate(self.fixture.staff)
 
     def configure(self, question, inputs):
@@ -322,6 +378,101 @@ class SumConfigurationTest(SumMixin, test.APITestCase):
         self.assert_refused(
             self.configure(rating, [self.criteria[0]]), "Only a NUMBER question"
         )
+
+    def test_a_form_other_than_a_calls_is_refused(self):
+        self.checklist.checklist_type = enums.ChecklistTypes.PROJECT_METADATA
+        self.checklist.save()
+        self.assert_refused(
+            self.configure(self.total, [self.criteria[0]]), "form of a call"
+        )
+
+    def test_a_required_sum_is_refused(self):
+        self.total.required = True
+        self.total.save()
+        self.assert_refused(
+            self.configure(self.total, [self.criteria[0]]), "cannot be required"
+        )
+        self.total.required = False
+        self.total.save()
+        response = self.client.patch(
+            factories.QuestionFactory.get_admin_url(self.total),
+            {"required": True},
+            format="json",
+        )
+        self.assert_refused(response, "cannot be required")
+
+    def test_a_sum_required_under_a_condition_is_refused(self):
+        response = self.client.patch(
+            factories.QuestionFactory.get_admin_url(self.total),
+            {
+                "required_when_question": self.criteria[1].uuid.hex,
+                "required_when_operator": "not_empty",
+            },
+            format="json",
+        )
+        self.assert_refused(response, "cannot be required")
+
+    def test_a_sum_the_applicant_reads_over_a_hidden_input_is_refused(self):
+        excellence = self.criteria[0]
+        self.total.sum_of.clear()
+        excellence.hidden_from_applicant = True
+        excellence.save()
+        self.assert_refused(self.configure(self.total, [excellence]), "hidden")
+        self.assertFalse(self.total.sum_of.filter(pk=excellence.pk).exists())
+        # Hidden from the applicant too, the sum may add it up.
+        self.total.hidden_from_applicant = True
+        self.total.save()
+        response = self.configure(self.total, [excellence])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_hiding_an_input_of_a_sum_the_applicant_reads_is_refused(self):
+        excellence = self.criteria[0]
+        response = self.client.patch(
+            factories.QuestionFactory.get_admin_url(excellence),
+            {"hidden_from_applicant": True},
+            format="json",
+        )
+        self.assert_refused(response, "hidden")
+        excellence.refresh_from_db()
+        self.assertFalse(excellence.hidden_from_applicant)
+
+    def test_an_input_cannot_move_to_another_form(self):
+        other = factories.ChecklistFactory(
+            checklist_type=enums.ChecklistTypes.WORKFLOW_STEP
+        )
+        response = self.client.patch(
+            factories.QuestionFactory.get_admin_url(self.criteria[0]),
+            {"checklist": factories.ChecklistFactory.get_url(other)},
+            format="json",
+        )
+        self.assert_refused(response, "another form")
+
+    def test_a_new_sum_the_applicant_reads_over_a_hidden_input_is_refused(self):
+        excellence = self.criteria[0]
+        excellence.hidden_from_applicant = True
+        excellence.save()
+        response = self.client.post(
+            factories.QuestionFactory.get_admin_list_url(),
+            {
+                "checklist": factories.ChecklistFactory.get_url(self.checklist),
+                "description": "Another total",
+                "question_type": Types.NUMBER,
+                "sum_of": [excellence.uuid.hex],
+            },
+            format="json",
+        )
+        self.assert_refused(response, "hidden")
+        self.assertFalse(
+            models.Question.objects.filter(description="Another total").exists()
+        )
+
+    def test_a_form_holding_a_sum_keeps_to_the_forms_of_a_call(self):
+        response = self.client.patch(
+            factories.ChecklistFactory.get_url(self.checklist),
+            {"checklist_type": enums.ChecklistTypes.FEEDBACK},
+            format="json",
+        )
+        self.assert_refused(response, "sum")
 
     def test_an_input_keeps_to_what_a_sum_takes(self):
         excellence = self.criteria[0]

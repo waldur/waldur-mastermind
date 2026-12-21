@@ -19,6 +19,7 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from waldur_core.checklist import hidden_answers
 from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.checklist.models import (
     Answer,
@@ -7384,7 +7385,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         question.question_type,
                         question.parent,
                         question.checklist,
-                    )
+                        question.required
+                        or question.required_when_question_id is not None,
+                    ) or hidden_answers.sum_error(question, inputs)
                     if error:
                         raise ValueError(error)
                 question.sum_of.set(inputs)
