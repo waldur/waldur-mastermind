@@ -10579,6 +10579,9 @@ class ProposalViewSet(
     # A role anyone may hold looks people up, it does not list them.
     ANY_USER_CANDIDATES_LIMIT = 10
     CANDIDATES_MIN_QUERY = 3
+    # How many of a role's eligible users are scored for their expertise
+    # match before the best are listed: a panel or a call team is far smaller.
+    CANDIDATES_SCORED_LIMIT = 300
 
     @extend_schema(
         operation_id="proposal_proposals_role_assignment_candidates_list",
@@ -10620,7 +10623,11 @@ class ProposalViewSet(
             "available for the proposal's round. Each candidate comes with "
             "their availability for the round and how many proposals of the "
             "round they hold the role on, lead and second apart, against the "
-            "call's workload limit. The applicant team is left out. Email, and "
+            "call's workload limit. Listed best expertise match first "
+            "(expertise_match, from the candidate's reviewer profile and the "
+            "proposal), by name among equals, those without a reviewer "
+            "profile last; a role any user may hold lists by name, unscored. The "
+            "applicant team is left out. Email, and "
             "whether a conflict is on record, are shown to staff and those "
             "overseeing the call only -- email for a role any user may hold "
             "to staff only; anyone else finds a user by email only by their "
@@ -10670,10 +10677,23 @@ class ProposalViewSet(
                 )
                 | Q(username__icontains=search)
             )
-        limit = self.ANY_USER_CANDIDATES_LIMIT if any_user else self.CANDIDATES_LIMIT
-        candidates = list(
-            users.order_by("first_name", "last_name", "username").distinct()[:limit]
-        )
+        by_name = users.order_by("first_name", "last_name", "username").distinct()
+        if any_user:
+            # A lookup by name, not a ranking: the profiles of people outside
+            # the call are not scored against its proposals.
+            candidates = list(by_name[: self.ANY_USER_CANDIDATES_LIMIT])
+            matches = {}
+        else:
+            # The best expertise match first, by name among equals, and those
+            # without a reviewer profile last; then the limit.
+            candidates = list(by_name[: self.CANDIDATES_SCORED_LIMIT])
+            matches = affinity_scoring.expertise_match_by_user(
+                proposal, [user.id for user in candidates]
+            )
+            candidates.sort(
+                key=lambda user: (user.id not in matches, -matches.get(user.id, 0))
+            )
+            candidates = candidates[: self.CANDIDATES_LIMIT]
         candidate_ids = [user.id for user in candidates]
         held = {
             user_id: role_name
@@ -10722,6 +10742,7 @@ class ProposalViewSet(
                     else None
                 ),
                 "has_reviewer_profile": user.id in with_profiles,
+                "expertise_match": matches.get(user.id),
                 **_availability_data(availability.get(user.id)),
                 **_workload_data(workload.get(user.id), limit),
             }

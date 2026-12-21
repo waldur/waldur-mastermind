@@ -12797,6 +12797,17 @@ class ProposalRoleCandidateSerializer(serializers.Serializer):
             "user is checked by their own declaration only."
         )
     )
+    expertise_match = serializers.FloatField(
+        allow_null=True,
+        help_text=(
+            "How well the user's reviewer profile (expertise keywords, recent "
+            "publications, biography) matches the proposal, from 0 to 1, by "
+            "the call's matching configuration. Comparable between the "
+            "candidates of one list only. Null without a reviewer profile, "
+            "for a profile out of good standing, while reviewer profiles are "
+            "turned off, and for a role any user may hold."
+        ),
+    )
     availability = serializers.ChoiceField(
         choices=ExpertAvailabilityAnswers.CHOICES,
         allow_null=True,
