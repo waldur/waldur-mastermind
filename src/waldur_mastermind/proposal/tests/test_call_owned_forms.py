@@ -739,6 +739,100 @@ class OwnedFormPickerTest(OwnedFormsMixin, test.APITestCase):
             {"Shared review"},
         )
 
+    def owned(self, response):
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {item["name"]: item["owned_by_call"] for item in response.data}
+
+    def test_the_calls_own_forms_are_told_from_the_shared_ones(self):
+        # An archived call's form is offered again, but not as this call's.
+        archived = factories.CallFactory(
+            manager=self.fixture.manager, state=CallStates.ARCHIVED
+        )
+        self.own_step_form(archived, "Archived review")
+        self.client.force_authenticate(self.call_manager)
+        self.assertEqual(
+            self.owned(
+                self.client.get(STEP_FORMS_URL, {"call_uuid": self.call.uuid.hex})
+            ),
+            {"Shared review": False, "Own review": True, "Archived review": False},
+        )
+
+    def test_a_form_a_duplicate_uses_too_is_not_the_calls_own(self):
+        # Only staff edit it now, so the pickers offer the call a copy.
+        utils.duplicate_call(self.call, "Copy", self.staff)
+        self.client.force_authenticate(self.call_manager)
+        self.assertEqual(
+            self.owned(
+                self.client.get(STEP_FORMS_URL, {"call_uuid": self.call.uuid.hex})
+            ),
+            {"Shared review": False, "Own review": False},
+        )
+
+    def test_another_application_form_user_makes_it_not_the_calls_own(self):
+        compliance = checklist_factories.ChecklistFactory(
+            name="Own compliance",
+            checklist_type=ChecklistTypes.PROPOSAL_COMPLIANCE,
+            organization=self.customer,
+        )
+        models.CallOwnedForm.objects.create(call=self.call, checklist=compliance)
+        url = factories.CallFactory.get_protected_list_url(
+            "available_compliance_checklists"
+        )
+        params = {
+            "customer_uuid": self.customer.uuid.hex,
+            "call_uuid": self.call.uuid.hex,
+        }
+        self.client.force_authenticate(self.call_manager)
+        self.assertEqual(
+            self.owned(self.client.get(url, params)), {"Own compliance": True}
+        )
+        # Its own application form too, as a duplicate leaves it.
+        self.other_call.compliance_checklist = compliance
+        self.other_call.save(update_fields=["compliance_checklist"])
+        self.assertEqual(
+            self.owned(self.client.get(url, params)), {"Own compliance": False}
+        )
+
+    def test_a_form_used_twice_by_the_call_itself_stays_its_own(self):
+        self.call.compliance_checklist = self.form
+        self.call.save(update_fields=["compliance_checklist"])
+        step = self.call.workflow_steps.exclude(key="administrative_check").first()
+        step.checklist = self.form
+        step.save(update_fields=["checklist"])
+        self.client.force_authenticate(self.call_manager)
+        self.assertTrue(
+            self.owned(
+                self.client.get(STEP_FORMS_URL, {"call_uuid": self.call.uuid.hex})
+            )["Own review"]
+        )
+
+    def test_a_call_the_caller_does_not_configure_marks_nothing(self):
+        # An archived call's form is offered to every call, its owner's
+        # name included; only those who configure that call learn it is
+        # the call's own.
+        archived = factories.CallFactory(
+            manager=self.fixture.manager, state=CallStates.ARCHIVED
+        )
+        self.own_step_form(archived, "Archived review")
+        params = {"call_uuid": archived.uuid.hex}
+        self.client.force_authenticate(self.call_manager)
+        self.assertEqual(
+            self.owned(self.client.get(STEP_FORMS_URL, params))["Archived review"],
+            False,
+        )
+        self.client.force_authenticate(self.staff)
+        self.assertEqual(
+            self.owned(self.client.get(STEP_FORMS_URL, params))["Archived review"],
+            True,
+        )
+
+    def test_without_a_call_no_form_is_the_calls_own(self):
+        self.client.force_authenticate(self.call_manager)
+        self.assertEqual(
+            self.owned(self.client.get(STEP_FORMS_URL)),
+            {"Shared review": False, "Own review": False},
+        )
+
     def test_malformed_call_is_refused(self):
         self.client.force_authenticate(self.call_manager)
         response = self.client.get(STEP_FORMS_URL, {"call_uuid": "nope"})
@@ -766,6 +860,33 @@ class OwnedFormPickerTest(OwnedFormsMixin, test.APITestCase):
                 self.client.get(url, {**params, "call_uuid": self.call.uuid.hex})
             ),
             {"Own compliance"},
+        )
+
+    def test_compliance_forms_tell_the_calls_own(self):
+        own = checklist_factories.ChecklistFactory(
+            name="Own compliance",
+            checklist_type=ChecklistTypes.PROPOSAL_COMPLIANCE,
+            organization=self.customer,
+        )
+        models.CallOwnedForm.objects.create(call=self.call, checklist=own)
+        checklist_factories.ChecklistFactory(
+            name="Shared compliance",
+            checklist_type=ChecklistTypes.PROPOSAL_COMPLIANCE,
+        )
+        self.client.force_authenticate(self.call_manager)
+        url = factories.CallFactory.get_protected_list_url(
+            "available_compliance_checklists"
+        )
+        params = {"customer_uuid": self.customer.uuid.hex}
+        self.assertEqual(
+            self.owned(
+                self.client.get(url, {**params, "call_uuid": self.call.uuid.hex})
+            ),
+            {"Own compliance": True, "Shared compliance": False},
+        )
+        self.assertEqual(
+            self.owned(self.client.get(url, params)),
+            {"Own compliance": False, "Shared compliance": False},
         )
 
 

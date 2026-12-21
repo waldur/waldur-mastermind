@@ -8965,6 +8965,13 @@ class CallComplianceOverviewSerializer(serializers.Serializer):
         return proposals_data
 
 
+OWNED_BY_CALL_HELP = (
+    "Whether the form belongs to the call named in call_uuid and no other "
+    "call uses it, so the call's managers edit its questions. False without "
+    "call_uuid, or for a call the caller does not configure."
+)
+
+
 class AvailableChecklistSerializer(serializers.Serializer):
     uuid = serializers.UUIDField(read_only=True)
     name = serializers.CharField(read_only=True)
@@ -8974,6 +8981,19 @@ class AvailableChecklistSerializer(serializers.Serializer):
     questions_count = serializers.IntegerField(read_only=True)
     category_name = serializers.CharField(read_only=True, allow_null=True)
     category_uuid = serializers.UUIDField(read_only=True, allow_null=True)
+    # Annotated by the view (permissions.annotate_owned_by_call).
+    owned_by_call = serializers.BooleanField(
+        read_only=True, help_text=OWNED_BY_CALL_HELP
+    )
+
+
+class StepChecklistSerializer(checklist_serializers.ChecklistShortSerializer):
+    """A form a workflow step may take up (``step_checklists``)."""
+
+    # Annotated by the view (permissions.annotate_owned_by_call).
+    owned_by_call = serializers.BooleanField(
+        read_only=True, help_text=OWNED_BY_CALL_HELP
+    )
 
 
 class CallComplianceReviewSerializer(serializers.Serializer):

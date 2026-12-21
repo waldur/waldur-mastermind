@@ -3,7 +3,7 @@ from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, Value
 from django.http import Http404
 from rest_framework import exceptions, permissions
 from rest_framework.generics import GenericAPIView
@@ -345,19 +345,45 @@ def form_of_another_call(checklist, call) -> bool:
     )
 
 
+def _form_owners(user, call_uuid=None):
+    """The calls whose own forms are offered to ``user``: the one
+    ``call_uuid`` names, or every one without it, among those ``user``
+    configures. Staff and support configure them all."""
+    owners = proposal_models.Call.objects.all()
+    if call_uuid is not None:
+        owners = owners.filter(uuid=call_uuid)
+    if not (user.is_staff or user.is_support):
+        owners = owners.filter(pk__in=configurable_call_ids(user))
+    return owners
+
+
 def offered_forms(user, queryset, call_uuid=None):
     """The checklists of ``queryset`` to offer for a call: those no call
     claims (``UNCLAIMED_FORMS``), and the own forms of the call ``call_uuid``
     names. Without one, the own forms of every call ``user`` configures, all
     of them for staff and support. Another call's own form is refused when
     attached; this only keeps it out of the list."""
-    owners = proposal_models.Call.objects.all()
-    if call_uuid is not None:
-        owners = owners.filter(uuid=call_uuid)
-    if not (user.is_staff or user.is_support):
-        owners = owners.filter(pk__in=configurable_call_ids(user))
     return queryset.filter(
-        proposal_models.UNCLAIMED_FORMS | Q(call_ownership__call__in=owners)
+        proposal_models.UNCLAIMED_FORMS
+        | Q(call_ownership__call__in=_form_owners(user, call_uuid))
+    )
+
+
+def annotate_owned_by_call(user, queryset, call_uuid=None):
+    """``queryset`` (checklists) with ``owned_by_call`` on each: whether it
+    is an own form of the call ``call_uuid`` names that no other call uses,
+    so the call's managers edit it (``is_shared_form`` is its opposite).
+    False for every form without a call, or for a call ``user`` does not
+    configure. The form pickers offer a copy of any other form."""
+    if call_uuid is None:
+        return queryset.annotate(owned_by_call=Value(False))
+    return queryset.annotate(
+        owned_by_call=Exists(
+            _unshared_own_forms().filter(
+                checklist_id=OuterRef("pk"),
+                call__in=_form_owners(user, call_uuid),
+            )
+        )
     )
 
 
