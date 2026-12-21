@@ -265,3 +265,55 @@ class RabbitMQStatsPurgeTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertIn("error", response.data)
+
+
+class QueueStatsWithoutConsumerCountsTest(test.APITestCase):
+    """With management_agent.disable_metrics_collector (on in the official
+    rabbitmq image) queues are listed without a consumer count. The endpoints
+    report it as null, not as zero consumers."""
+
+    def setUp(self):
+        self.fixture = structure_fixtures.CustomerFixture()
+        self.queue = {
+            "name": "consumer_aabb1122",
+            "messages": 2,
+            "messages_ready": 2,
+            "consumers": None,
+        }
+
+    @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
+    def test_rabbitmq_stats(self, mock_backend_class):
+        mock_backend_class.return_value.list_all_subscription_queues.return_value = [
+            {"vhost": "abc123", "queues": [self.queue], "total_messages": 2}
+        ]
+
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get("/api/rabbitmq-stats/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.json()["vhosts"][0]["queues"][0]["consumers"])
+
+    @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
+    def test_subscription_queues_overview(self, mock_backend_class):
+        mock_backend_class.return_value.list_all_subscription_queues.return_value = [
+            {"vhost": "abc123", "queues": [self.queue], "total_messages": 2}
+        ]
+
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get("/api/debug/pubsub/queues/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        top = response.json()["top_queues_by_messages"]
+        self.assertIsNone(top[0]["consumers"])
+
+    @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
+    def test_dead_letter_queue(self, mock_backend_class):
+        mock_backend = mock_backend_class.return_value
+        mock_backend.list_rabbitmq_virtual_hosts.return_value = ["abc123"]
+        mock_backend.list_queues.return_value = [{**self.queue, "name": "events_dlq"}]
+
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get("/api/debug/pubsub/dead_letter_queue/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.json()["dlq_queues"][0]["consumers"])

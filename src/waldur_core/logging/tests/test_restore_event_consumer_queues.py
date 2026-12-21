@@ -163,3 +163,76 @@ class RestoreEventConsumerQueuesTest(TestCase):
 
         self.assertEqual(create_queue.call_count, 2)
         self.assertEqual(close_connection.call_count, 2)
+
+
+@mock.patch(f"{BACKEND}.close_connection", return_value=True)
+@mock.patch(f"{BACKEND}.create_queue", return_value=True)
+@mock.patch(f"{BACKEND}.list_connections")
+@mock.patch(f"{BACKEND}.list_queue_readers")
+class RestoreWithoutConsumerCountsTest(TestCase):
+    """The broker keeps no statistics (management_agent.disable_metrics_collector,
+    on in the official rabbitmq image): queues are listed without a consumer
+    count and the connection listing is empty. A missing count is not "no
+    reader", so no connection may be closed on its account."""
+
+    def setUp(self):
+        self.consumer = factories.EventConsumerFactory(
+            rmq_username="agentuser", queue_created=True
+        )
+        self.key = (self.consumer.vhost, self.consumer.queue_name)
+        self.old_connection = {
+            "name": "live",
+            "user": "agentuser",
+            "vhost": self.consumer.vhost,
+            "connected_at": _ms_ago(600),
+        }
+
+    def test_connections_are_left_alone(
+        self, readers, connections, create_queue, close_connection
+    ):
+        readers.return_value = {self.key: None}
+        connections.return_value = [self.old_connection]
+
+        with self.assertLogs("waldur_core.logging.tasks", "WARNING") as logs:
+            tasks.restore_event_consumer_queues()
+
+        create_queue.assert_not_called()
+        close_connection.assert_not_called()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("consumer counts", logs.output[0])
+
+    def test_warning_is_logged_once_per_run(
+        self, readers, connections, create_queue, close_connection
+    ):
+        second = factories.EventConsumerFactory(
+            rmq_username="agent2", queue_created=True
+        )
+        readers.return_value = {
+            self.key: None,
+            (second.vhost, second.queue_name): None,
+        }
+        connections.return_value = []
+
+        with self.assertLogs("waldur_core.logging.tasks", "WARNING") as logs:
+            tasks.restore_event_consumer_queues()
+
+        self.assertEqual(len(logs.records), 1)
+        close_connection.assert_not_called()
+
+    def test_missing_queue_is_still_recreated_but_no_connection_closed(
+        self, readers, connections, create_queue, close_connection
+    ):
+        # Another queue is listed without a count: the listing is complete, so
+        # a queue absent from it is missing, but readers cannot be judged.
+        readers.return_value = {("other-vhost", "consumer_other"): None}
+        connections.return_value = [self.old_connection]
+
+        tasks.restore_event_consumer_queues()
+
+        create_queue.assert_called_once_with(
+            self.consumer.vhost,
+            self.consumer.queue_name,
+            arguments=backend.SUBSCRIPTION_QUEUE_ARGUMENTS,
+            replace_mismatched=True,
+        )
+        close_connection.assert_not_called()

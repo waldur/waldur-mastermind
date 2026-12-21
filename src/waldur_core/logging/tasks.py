@@ -416,17 +416,29 @@ def restore_event_consumer_queues() -> None:
     Agents from 1.0.8-rc.7 recover by themselves; closing one of their
     connections only makes them reconnect. The broker is read in two requests
     (queues, connections); if either fails nothing is done this run.
+
+    A broker that keeps no statistics (management_agent.disable_metrics_collector,
+    on in the official rabbitmq image) lists queues without a reader count and
+    no connections at all. Readers cannot be judged then, so missing queues are
+    still recreated but no connection is closed.
     """
     rmq_backend = backend.RabbitMQManagementBackend()
     try:
         readers = rmq_backend.list_queue_readers()
-        connections = rmq_backend.list_connections()
+        counts_known = None not in readers.values()
+        connections = rmq_backend.list_connections() if counts_known else []
     except RabbitMQError as exc:
         logger.warning(
             "Skipping the event consumer queue check: unable to read RabbitMQ: %s",
             exc,
         )
         return
+    if not counts_known:
+        logger.warning(
+            "RabbitMQ reports no queue consumer counts (management statistics "
+            "are disabled); recreating missing event consumer queues only, "
+            "closing no connections"
+        )
 
     cutoff_ms = (timezone.now() - DEAF_CONNECTION_GRACE).timestamp() * 1000
     old_connections = defaultdict(list)
@@ -447,8 +459,8 @@ def restore_event_consumer_queues() -> None:
     recreated = reconnected = 0
     for consumer in consumers.iterator():
         vhost, queue_name = consumer.vhost, consumer.queue_name
-        reader_count = readers.get((vhost, queue_name))
-        if reader_count is None:
+        key = (vhost, queue_name)
+        if key not in readers:
             logger.warning(
                 "Queue %s of event consumer %s is missing in vhost %s; recreating it",
                 queue_name,
@@ -466,7 +478,8 @@ def restore_event_consumer_queues() -> None:
                 )
                 continue
             recreated += 1
-        elif reader_count:
+        elif readers[key] is None or readers[key]:
+            # Unknown, or read: either way not evidence of a deaf connection.
             continue
 
         for name in old_connections.get((vhost, consumer.rmq_username), []):
@@ -604,7 +617,7 @@ def _delete_ephemeral_consumer(
 def _sweep_ephemeral_consumer(
     rmq_backend: backend.RabbitMQManagementBackend,
     consumer: models.EventConsumer,
-    readers: dict[tuple[str, str], int],
+    readers: dict[tuple[str, str], int | None],
     now,
     cutoff,
 ) -> bool:
@@ -612,7 +625,12 @@ def _sweep_ephemeral_consumer(
         return _delete_ephemeral_consumer(
             rmq_backend, consumer.pk, consumer.user_id, signed_out=True
         )
-    if readers.get((consumer.vhost, consumer.queue_name), 0) > 0:
+    key = (consumer.vhost, consumer.queue_name)
+    if key in readers and readers[key] is None:
+        # The broker keeps no statistics: whether the queue is read is unknown,
+        # so the idle clock neither starts nor runs out.
+        return False
+    if (readers.get(key) or 0) > 0:
         if consumer.unread_since is not None:
             models.EventConsumer.objects.filter(pk=consumer.pk).update(
                 unread_since=None
@@ -654,6 +672,11 @@ def delete_idle_ephemeral_event_consumers() -> None:
     request first; if that fails, nothing is deleted this run: an unreadable
     broker is not evidence of an unread queue, and a row must not be deleted
     while its queue and RabbitMQ user cannot be removed.
+
+    A broker that keeps no statistics (management_agent.disable_metrics_collector,
+    on in the official rabbitmq image) lists queues without a reader count. An
+    existing queue is then neither stamped nor deleted as unread; signed-out
+    owners and missing queues are still handled.
     """
     now = timezone.now()
     idle_hours = max(
@@ -671,6 +694,12 @@ def delete_idle_ephemeral_event_consumers() -> None:
             exc,
         )
         return
+    if None in readers.values():
+        logger.warning(
+            "RabbitMQ reports no queue consumer counts (management statistics "
+            "are disabled); ephemeral event consumers whose queue exists are "
+            "not judged idle this run"
+        )
 
     candidates = (
         models.EventConsumer.objects.filter(

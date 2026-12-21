@@ -637,7 +637,10 @@ class RabbitMQManagementBackend:
                 - messages: Total message count
                 - messages_ready: Ready message count
                 - messages_unacknowledged: Unacknowledged message count
-                - consumers: Number of consumers
+                - consumers: Number of consumers, or None when the broker
+                  keeps no statistics (management_agent.disable_metrics_collector,
+                  on in the official rabbitmq image) and so lists queues
+                  without one. None means unknown, never "no consumers".
                 - message_ttl: Message TTL in milliseconds (if set)
                 - max_length: Maximum number of messages (if set)
                 - max_length_bytes: Maximum total size in bytes (if set)
@@ -674,7 +677,7 @@ class RabbitMQManagementBackend:
                         "messages": q.get("messages", 0),
                         "messages_ready": q.get("messages_ready", 0),
                         "messages_unacknowledged": q.get("messages_unacknowledged", 0),
-                        "consumers": q.get("consumers", 0),
+                        "consumers": q.get("consumers"),
                         "message_ttl": q.get("arguments", {}).get("x-message-ttl"),
                         "max_length": q.get("arguments", {}).get("x-max-length"),
                         "max_length_bytes": q.get("arguments", {}).get(
@@ -1075,11 +1078,17 @@ class RabbitMQManagementBackend:
             )
             return False
 
-    def list_queue_readers(self) -> dict[tuple[str, str], int]:
+    def list_queue_readers(self) -> dict[tuple[str, str], int | None]:
         """Reader count of every queue on the broker, in one request.
 
         Returns:
-            dict: ``{(vhost, queue name): number of consumers}``.
+            dict: ``{(vhost, queue name): number of consumers}``. Every queue
+            on the broker is a key; a queue that is not a key does not exist.
+            The count is None when the broker keeps no statistics
+            (management_agent.disable_metrics_collector, on in the official
+            rabbitmq image): it then lists queues without one, and the
+            connection listing is empty too. None means unknown, never "no
+            readers".
 
         Raises:
             RabbitMQError: the management API could not be read. Callers that
@@ -1107,7 +1116,7 @@ class RabbitMQManagementBackend:
             raise RabbitMQError("Failed to list queues")
         try:
             return {
-                (q["vhost"], q["name"]): q.get("consumers", 0) for q in response.json()
+                (q["vhost"], q["name"]): q.get("consumers") for q in response.json()
             }
         except (requests.JSONDecodeError, KeyError, TypeError):
             logger.error("Failed to decode the RabbitMQ queue listing")
@@ -1118,7 +1127,9 @@ class RabbitMQManagementBackend:
 
         Returns:
             list[dict]: ``name``, ``user``, ``vhost`` and ``connected_at``
-            (milliseconds since the epoch) of each connection.
+            (milliseconds since the epoch) of each connection. Empty, whatever
+            is connected, when the broker keeps no statistics (see
+            ``list_queue_readers``).
 
         Raises:
             RabbitMQError: the management API could not be read.

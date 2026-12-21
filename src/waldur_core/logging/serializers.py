@@ -749,7 +749,10 @@ class RmqQueueStatsSerializer(serializers.Serializer):
     )
     consumers = serializers.IntegerField(
         read_only=True,
-        help_text="Number of active consumers for this queue",
+        allow_null=True,
+        help_text="Number of active consumers for this queue; null when unknown because RabbitMQ keeps no "
+        "statistics (management_agent.disable_metrics_collector, on in the "
+        "official rabbitmq image)",
     )
     subscription_uuid = serializers.CharField(
         read_only=True,
@@ -1432,7 +1435,10 @@ class TopQueueSerializer(serializers.Serializer):
     )
     consumers = serializers.IntegerField(
         read_only=True,
-        help_text="Number of consumers attached",
+        allow_null=True,
+        help_text="Number of consumers attached; null when unknown because RabbitMQ keeps no "
+        "statistics (management_agent.disable_metrics_collector, on in the "
+        "official rabbitmq image)",
     )
 
 
@@ -1479,7 +1485,10 @@ class DLQQueueSerializer(serializers.Serializer):
     )
     consumers = serializers.IntegerField(
         read_only=True,
-        help_text="Number of consumers attached",
+        allow_null=True,
+        help_text="Number of consumers attached; null when unknown because RabbitMQ keeps no "
+        "statistics (management_agent.disable_metrics_collector, on in the "
+        "official rabbitmq image)",
     )
 
 

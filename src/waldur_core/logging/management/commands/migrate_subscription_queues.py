@@ -10,6 +10,11 @@ EXIT_MIGRATION_NEEDED = 1
 EXIT_UNKNOWN = 2
 
 
+def _count(consumers):
+    # None: the broker keeps no statistics and lists no consumer count.
+    return "unknown" if consumers is None else consumers
+
+
 class Command(BaseCommand):
     """Replace classic event subscription and consumer queues with quorum queues.
 
@@ -96,7 +101,7 @@ class Command(BaseCommand):
             description = (
                 f"{vhost}/{name} (type {queue.get('type') or 'classic'}, "
                 f"{queue.get('messages', 0)} messages, "
-                f"{queue.get('consumers', 0)} consumers)"
+                f"{_count(queue.get('consumers'))} consumers)"
             )
             if options["dry_run"]:
                 self.stdout.write(f"Would replace {description}")
