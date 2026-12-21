@@ -4,16 +4,22 @@ approval of a chair's picks, and the round's assignment summary per panel."""
 
 import csv
 import io
+from unittest import mock
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.proposal import models, proposal_roles
+from waldur_mastermind.proposal import models, proposal_roles, views
 from waldur_mastermind.proposal.enums import (
     ExpertAvailabilityAnswers,
+    ExpertiseProficiencyLevels,
     PickApprovalStates,
     ProposalStates,
+    ReviewerStandings,
     RoundLifecycleStates,
 )
 from waldur_mastermind.proposal.tests import factories
@@ -305,6 +311,132 @@ class WorkloadTest(RapporteurStepMixin, test.APITestCase):
         # A warning, not a refusal.
         response = self.pick(self.p_1)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+
+class ExpertiseMatchTest(RapporteurStepMixin, test.APITestCase):
+    def setUp(self):
+        super().setUp()
+        models.Proposal.objects.filter(pk=self.proposal.pk).update(
+            name="Quantum lattice simulations",
+            project_summary="Simulating quantum spin lattices on supercomputers.",
+            description="",
+        )
+        self.proposal.refresh_from_db()
+
+    def profile(self, user, *keywords, biography=""):
+        profile = factories.ReviewerProfileFactory(user=user, biography=biography)
+        for keyword in keywords:
+            factories.ReviewerExpertiseFactory(
+                reviewer_profile=profile,
+                expertise_keyword=keyword,
+                proficiency_level=ExpertiseProficiencyLevels.EXPERT,
+            )
+        return profile
+
+    def test_candidates_are_listed_best_match_first(self):
+        self.profile(self.p_1, "botany")
+        self.profile(self.p_2, "quantum", "lattice")
+        response_order = list(self.candidates())
+        self.assertEqual(
+            response_order,
+            [self.p_2.uuid.hex, self.p_1.uuid.hex, self.p_chair.uuid.hex],
+        )
+        candidates = self.candidates()
+        self.assertGreater(candidates[self.p_2.uuid.hex]["expertise_match"], 0)
+        self.assertEqual(candidates[self.p_1.uuid.hex]["expertise_match"], 0)
+        # Without a reviewer profile there is nothing to match: last, no score.
+        self.assertIsNone(candidates[self.p_chair.uuid.hex]["expertise_match"])
+
+    def test_equal_matches_are_listed_by_name(self):
+        for user, name in ((self.p_chair, "Zed"), (self.p_1, "Bea"), (self.p_2, "Al")):
+            user.first_name = name
+            user.save(update_fields=["first_name"])
+            self.profile(user, "botany")
+        self.assertEqual(
+            list(self.candidates()),
+            [self.p_2.uuid.hex, self.p_1.uuid.hex, self.p_chair.uuid.hex],
+        )
+
+    def test_the_best_matches_are_kept_under_the_limit(self):
+        self.profile(self.p_1, "botany")
+        self.profile(self.p_2, "quantum")
+        with mock.patch.object(views.ProposalViewSet, "CANDIDATES_LIMIT", 1):
+            candidates = self.candidates()
+        self.assertEqual(list(candidates), [self.p_2.uuid.hex])
+
+    def test_the_chair_sees_only_the_score(self):
+        self.profile(self.p_2, "quantum", biography="Spin systems.")
+        row = self.candidates()[self.p_2.uuid.hex]
+        self.assertNotIn("matched_keywords", row)
+        self.assertNotIn("biography", row)
+        self.assertIsInstance(row["expertise_match"], float)
+
+    def test_one_shared_generic_word_is_not_a_high_match(self):
+        # Alone on the panel with a profile: the corpus is their profile and
+        # the proposal, which a plain IDF would score 1.0 on one shared word.
+        self.profile(
+            self.p_1,
+            biography="Teaching, management and outreach on supercomputers.",
+        )
+        match = self.candidates()[self.p_1.uuid.hex]["expertise_match"]
+        self.assertLess(match, 0.3)
+
+    def test_a_specialist_outranks_a_generalist_on_a_two_expert_panel(self):
+        self.profile(
+            self.p_1,
+            biography="Teaching, management and outreach on supercomputers.",
+        )
+        self.profile(self.p_2, biography="Quantum spin lattices and their simulations.")
+        candidates = self.candidates()
+        self.assertEqual(list(candidates)[:2], [self.p_2.uuid.hex, self.p_1.uuid.hex])
+        self.assertGreater(
+            candidates[self.p_2.uuid.hex]["expertise_match"],
+            2 * candidates[self.p_1.uuid.hex]["expertise_match"],
+        )
+
+    def test_a_profile_out_of_good_standing_is_not_scored(self):
+        self.profile(self.p_1, "quantum")
+        profile = self.profile(self.p_2, "quantum")
+        profile.standing = ReviewerStandings.SUSPENDED
+        profile.save(update_fields=["standing"])
+        candidates = self.candidates()
+        self.assertGreater(candidates[self.p_1.uuid.hex]["expertise_match"], 0)
+        self.assertIsNone(candidates[self.p_2.uuid.hex]["expertise_match"])
+        self.assertEqual(list(candidates)[0], self.p_1.uuid.hex)
+
+    @override_config(REVIEWER_PROFILES_ENABLED=False)
+    def test_nothing_is_scored_while_reviewer_profiles_are_off(self):
+        self.profile(self.p_1, "quantum")
+        candidates = self.candidates()
+        self.assertTrue(
+            all(row["expertise_match"] is None for row in candidates.values())
+        )
+
+    def count_candidate_queries(self):
+        self.client.force_authenticate(self.p_chair)
+        url = factories.ProposalFactory.get_url(
+            self.proposal, action="role_assignment_candidates"
+        )
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(url, {"role_uuid": self.rapporteur.uuid.hex})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return len(queries)
+
+    def test_queries_do_not_grow_with_the_candidates(self):
+        self.profile(self.p_1, "quantum")
+        factories.ReviewerPublicationFactory(
+            reviewer_profile=self.p_1.reviewer_profile, publication_year=2026
+        )
+        before = self.count_candidate_queries()
+        for _ in range(4):
+            user = self.panel_member()
+            self.physics_panel.members.add(user)
+            profile = self.profile(user, "lattice", "spin")
+            factories.ReviewerPublicationFactory(
+                reviewer_profile=profile, publication_year=2026
+            )
+        self.assertEqual(len(self.candidates()), 7)
+        self.assertEqual(self.count_candidate_queries(), before)
 
 
 class PickApprovalTest(RapporteurStepMixin, test.APITestCase):

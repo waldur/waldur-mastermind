@@ -1357,6 +1357,14 @@ class CandidateSearchTest(EvaluatorRoleTestMixin, test.APITestCase):
         rows = self.candidates(role, query="quentinELLA")
         self.assertEqual([row["uuid"] for row in rows], [outsider.uuid.hex])
 
+    def test_any_user_role_does_not_score_expertise(self):
+        role = self.any_user_role()
+        outsider = structure_factories.UserFactory(first_name="Quentinella")
+        factories.ReviewerProfileFactory(user=outsider)
+        rows = self.candidates(role, query="quentinella")
+        self.assertEqual([row["uuid"] for row in rows], [outsider.uuid.hex])
+        self.assertIsNone(rows[0]["expertise_match"])
+
     def test_applicant_team_is_left_out(self):
         self.proposal.add_user(self.panel_3, ProposalRole.MEMBER)
         rows = self.candidates(self.role)
@@ -1446,17 +1454,23 @@ class CandidateSearchTest(EvaluatorRoleTestMixin, test.APITestCase):
         )
 
     def test_query_count_does_not_grow_with_conflicted_candidates(self):
-        self.client.force_authenticate(self.manager)
-        params = {"role_uuid": self.role.uuid.hex}
-        self.client.get(self.url, params)
-        with CaptureQueriesContext(connection) as few:
-            self.client.get(self.url, params)
-        for _ in range(5):
+        def conflicted_candidate():
             factories.ConflictOfInterestFactory(
                 reviewer=factories.ReviewerProfileFactory(user=self.panel_member()),
                 proposal=self.proposal,
                 call=self.call,
             )
+
+        self.client.force_authenticate(self.manager)
+        params = {"role_uuid": self.role.uuid.hex}
+        # One from the start: the first reviewer profile brings the expertise
+        # match's fixed queries, the rest none.
+        conflicted_candidate()
+        self.client.get(self.url, params)
+        with CaptureQueriesContext(connection) as few:
+            self.client.get(self.url, params)
+        for _ in range(4):
+            conflicted_candidate()
         with CaptureQueriesContext(connection) as many:
             response = self.client.get(self.url, params)
         self.assertEqual(len(response.data), 8)

@@ -11,6 +11,8 @@ import re
 from collections import Counter
 from datetime import date
 
+from django.db.models import Prefetch
+
 from waldur_core.configuration import config as constance_config
 from waldur_mastermind.proposal import models, reviewer_standing
 from waldur_mastermind.proposal.enums import (
@@ -156,12 +158,14 @@ def get_reviewer_text(reviewer: "models.ReviewerProfile") -> str:
         else:
             texts.append(keyword)
 
-    # Add recent publication titles and abstracts
+    # Add recent publication titles and abstracts. Filtered here, not in the
+    # query, so that publications prefetched for many reviewers are used.
     cutoff_year = date.today().year - 5
-    publications = reviewer.publications.filter(
-        publication_year__gte=cutoff_year,
-        is_excluded_from_matching=False,
-    )
+    publications = [
+        pub
+        for pub in reviewer.publications.all()
+        if pub.publication_year >= cutoff_year and not pub.is_excluded_from_matching
+    ]
 
     for pub in publications:
         texts.append(pub.title)
@@ -236,12 +240,13 @@ def compute_keyword_match_details(
     reviewer_keywords = set()
     keyword_weights = {}
 
-    for expertise in reviewer.expertise_set.filter(
-        proficiency_level__in=[
+    # Filtered here, not in the query, so that a prefetched expertise set is used.
+    for expertise in reviewer.expertise_set.all():
+        if expertise.proficiency_level not in (
             ExpertiseProficiencyLevels.EXPERT,
             ExpertiseProficiencyLevels.FAMILIAR,
-        ]
-    ):
+        ):
+            continue
         keyword = expertise.expertise_keyword.lower().strip()
         reviewer_keywords.add(keyword)
         if expertise.proficiency_level == ExpertiseProficiencyLevels.EXPERT:
@@ -446,6 +451,103 @@ def compute_affinity(
         "keyword_score": round(keyword_score, 4) if keyword_score else None,
         "text_score": round(text_score, 4) if text_score else None,
     }
+
+
+def compute_smoothed_idf(documents: list[list[str]]) -> dict[str, float]:
+    """Inverse document frequency that stays positive on a tiny corpus:
+    log((1 + N) / (1 + df)) + 1. With compute_idf's log(N / (1 + df)), a term
+    in every document of a two- or three-document corpus weighs nothing or
+    less than nothing, so one shared generic word can outscore a specialist."""
+    n_docs = len(documents)
+    doc_freq = Counter()
+    for doc in documents:
+        doc_freq.update(set(doc))
+    return {
+        term: math.log((1 + n_docs) / (1 + freq)) + 1 for term, freq in doc_freq.items()
+    }
+
+
+def expertise_match_by_user(
+    proposal: "models.Proposal", user_ids: list[int]
+) -> dict[int, float]:
+    """
+    How well each user's reviewer profile matches the proposal, 0 to 1, by
+    the call's matching configuration: for ordering the people who may be
+    picked for an evaluator role on it.
+
+    Computed now rather than read from ReviewerProposalAffinity, which holds
+    the call's reviewer pool only. The corpus is the users' profiles and the
+    proposal, usually a handful of documents, so the text score uses a
+    smoothed IDF (compute_smoothed_idf); the stored pool scores keep theirs.
+
+    Only profiles any matching path may use are scored: none while the
+    operator has reviewer profiles turned off, and only those in good
+    standing with an active account. Publication (is_published) is not
+    required: it makes a profile discoverable to call managers, and these
+    users already sit on the call's panel or team, as pool members do.
+    Users left out get no score.
+    """
+    if not user_ids or not constance_config.REVIEWER_PROFILES_ENABLED:
+        return {}
+    profiles = list(
+        models.ReviewerProfile.objects.eligible()
+        .filter(user_id__in=user_ids)
+        .prefetch_related(
+            "expertise_set",
+            # Only what get_reviewer_text reads, not a whole ORCID record.
+            Prefetch(
+                "publications",
+                queryset=models.ReviewerPublication.objects.filter(
+                    publication_year__gte=date.today().year - 5,
+                    is_excluded_from_matching=False,
+                ),
+            ),
+        )
+    )
+    if not profiles:
+        return {}
+    config = getattr(proposal.round.call, "matching_configuration", None)
+    if config:
+        method = config.affinity_method
+        keyword_weight = config.keyword_weight
+        text_weight = config.text_weight
+    else:
+        method = MatchingAffinityMethods.COMBINED
+        keyword_weight = 0.4
+        text_weight = 0.6
+
+    # Each text is read and tokenized once for the whole list.
+    proposal_text = get_proposal_text(proposal)
+    proposal_tokens = tokenize(proposal_text)
+    profile_tokens = [tokenize(get_reviewer_text(profile)) for profile in profiles]
+    idf = compute_smoothed_idf(
+        [doc for doc in [*profile_tokens, proposal_tokens] if doc]
+    )
+    proposal_vec = compute_tfidf_vector(proposal_tokens, idf)
+
+    scores = {}
+    for profile, tokens in zip(profiles, profile_tokens):
+        keyword_score = 0.0
+        text_score = 0.0
+        if method in (
+            MatchingAffinityMethods.KEYWORD,
+            MatchingAffinityMethods.COMBINED,
+        ):
+            keyword_score = compute_keyword_match_details(profile, proposal_text)[
+                "score"
+            ]
+        if method in (MatchingAffinityMethods.TFIDF, MatchingAffinityMethods.COMBINED):
+            text_score = cosine_similarity(
+                compute_tfidf_vector(tokens, idf), proposal_vec
+            )
+        if method == MatchingAffinityMethods.KEYWORD:
+            score = keyword_score
+        elif method == MatchingAffinityMethods.TFIDF:
+            score = text_score
+        else:
+            score = keyword_weight * keyword_score + text_weight * text_score
+        scores[profile.user_id] = round(score, 4)
+    return scores
 
 
 def compute_affinities_for_call(
