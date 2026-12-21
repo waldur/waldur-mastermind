@@ -35,6 +35,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`FacetsMixin`](#facetsmixin) | `waldur_core.core.facets` | Adds a ``facets`` collection action; see the module docstring |
 | [`EmailDatingFieldMixin`](#emaildatingfieldmixin) | `waldur_core.core.fields` | A field of the date a user took their email, written only by the save that da... |
 | [`SelectiveEncryptionMixin`](#selectiveencryptionmixin) | `waldur_core.core.fields` | Encrypts the values under sensitive keys of a JSON-valued field |
+| [`_ContributedOrderingFilterMixin`](#_contributedorderingfiltermixin) | `waldur_core.core.filter_contributions` | Runtime ``OrderingFilter`` extension that runs contributed orderings |
 | [`GenericKeyMixin`](#generickeymixin) | `waldur_core.core.managers` | Filtering by generic key field  Support filtering by:  - generic key directly... |
 | [`CreateExecutorMixin`](#createexecutormixin) | `waldur_core.core.mixins` | Mixin to execute create operations using background executors |
 | [`DataciteMixin`](#datacitemixin) | `waldur_core.core.mixins` | A marker model for models that can be registered with PIDs and referred to in... |
@@ -147,6 +148,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ServiceProviderAccountsMixin`](#serviceprovideraccountsmixin) | `waldur_mastermind.marketplace.accounts.views` | Account options, offering usernames and robot accounts of a service provider |
 | [`ConnectedResourceMixin`](#connectedresourcemixin) | `waldur_mastermind.marketplace.admin` | Protects object from modification if there are connected resources |
 | [`ParentInlineMixin`](#parentinlinemixin) | `waldur_mastermind.marketplace.admin` | Mixin to get parent object from request in Django admin inline views |
+| [`SyncedOfferingFieldsMixin`](#syncedofferingfieldsmixin) | `waldur_mastermind.marketplace.catalog.serializers` | Marks fields the offering's plugin syncs from an external source as read-only |
 | [`ValidateOnlySerializerMixin`](#validateonlyserializermixin) | `waldur_mastermind.marketplace.catalog.serializers` | No description available |
 | [`OfferingFilterMixin`](#offeringfiltermixin) | `waldur_mastermind.marketplace.filter_mixins` | Mixin to provide common offering-related filters |
 | [`ProviderOfferingMaintenanceMixin`](#providerofferingmaintenancemixin) | `waldur_mastermind.marketplace.maintenance.views` | Maintenance reservations of a provider offering |
@@ -164,7 +166,11 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ConnectedResourceDetailsMixin`](#connectedresourcedetailsmixin) | `waldur_mastermind.marketplace.resources.views` | Mixin to provide resource details action for connected resources |
 | [`ProviderOfferingResourcesMixin`](#providerofferingresourcesmixin) | `waldur_mastermind.marketplace.resources.views` | Resources of a provider offering: import from the backend and user access |
 | [`PublicViewsetMixin`](#publicviewsetmixin) | `waldur_mastermind.marketplace.shared.public_access` | Mixin to allow anonymous access to offerings when configured |
+| [`ConsumerResourceSiteAgentMixin`](#consumerresourcesiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Track site-agent resource list/retrieve polls on ``/api/marketplace-resources/`` |
+| [`IntegrationPollMixin`](#integrationpollmixin) | `waldur_mastermind.marketplace.site_agent.views` | Record site-agent and GLAuth endpoint polls against ``IntegrationStatus`` |
+| [`OrderSiteAgentMixin`](#ordersiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Track site-agent order list/retrieve polls on ``/api/marketplace-orders/`` |
 | [`ProviderOfferingSiteAgentMixin`](#providerofferingsiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration and synchronisation of a provider offering |
+| [`ProviderResourceSiteAgentMixin`](#providerresourcesiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Track site-agent resource and GLAuth polls on ``/api/marketplace-provider-res... |
 | [`ServiceProviderSiteAgentMixin`](#serviceprovidersiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration of a service provider's offerings |
 | [`ProviderOfferingSlurmQosMixin`](#providerofferingslurmqosmixin) | `waldur_mastermind.marketplace.slurm_qos.views` | SLURM partitions and QoS of a provider offering |
 | [`OfferingSoftwareFilterMixin`](#offeringsoftwarefiltermixin) | `waldur_mastermind.marketplace.software_catalog.filters` | The ``offering_uuid`` and ``installed`` filters of packages, versions and tar... |
@@ -228,9 +234,11 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PanelsTestMixin`](#panelstestmixin) | `waldur_mastermind.proposal.tests.test_call_panels` | Two panels, physics and chemistry, each with a chair and members; a chair ass... |
 | [`CallStepsTestMixin`](#callstepstestmixin) | `waldur_mastermind.proposal.tests.test_call_steps` | No description available |
 | [`HeldDecisionMixin`](#helddecisionmixin) | `waldur_mastermind.proposal.tests.test_call_workflow_reads` | A proposal whose approved allocation decision is held for the round's publica... |
+| [`EvaluatorDetectionTestMixin`](#evaluatordetectiontestmixin) | `waldur_mastermind.proposal.tests.test_coi_detection` | The physics and chemistry panels; a submitted proposal on each, both from one... |
 | [`DelegationActionsMixin`](#delegationactionsmixin) | `waldur_mastermind.proposal.tests.test_contribution_delegation` | No description available |
 | [`CalendarMixin`](#calendarmixin) | `waldur_mastermind.proposal.tests.test_dry_run_working_calendar` | No description available |
 | [`FormIsolationMixin`](#formisolationmixin) | `waldur_mastermind.proposal.tests.test_form_isolation` | No description available |
+| [`HeldStepMixin`](#heldstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | A call with a rapporteur role, picked from its panel members in an assignment... |
 | [`LeadOnlyStepMixin`](#leadonlystepmixin) | `waldur_mastermind.proposal.tests.test_lead_only_contributions` | A call with a rapporteur role, picked from its panel members in an assignment... |
 | [`OverrideApiMixin`](#overrideapimixin) | `waldur_mastermind.proposal.tests.test_notification_overrides` | No description available |
 | [`ApplicantRolesMixin`](#applicantrolesmixin) | `waldur_mastermind.proposal.tests.test_notification_roles` | No description available |
@@ -625,6 +633,14 @@ Mixed into a concrete JSON field class, so the same behaviour applies to the
 ``jsonb``-backed :class:`EncryptedJSONField` and to the legacy text-backed
 :class:`EncryptedOptionsField` without duplicating the logic. Subclasses must
 implement :meth:`_is_sensitive_key`.
+
+### _ContributedOrderingFilterMixin
+
+**Module:** `waldur_core.core.filter_contributions`
+
+**Description:**
+
+Runtime ``OrderingFilter`` extension that runs contributed orderings.
 
 ### GenericKeyMixin
 
@@ -1030,19 +1046,21 @@ This mixin provides several extensions to stock Serializer class:
 ```python
 that doesn't introduce circular dependencies.
 
-To achieve this, dependent application should subscribe
-to pre_serializer_fields signal and inject additional fields.
+To achieve this, dependent applications register a Contribution with
+waldur_core.core.contributions in their AppConfig.ready().
 
-Example of signal handler implementation:
+Example:
 
+from waldur_core.core import contributions
 from waldur_core.structure.serializers import CustomerSerializer
 
-def add_customer_name(sender, fields, **kwargs):
-    fields['customer_name'] = ReadOnlyField(source='customer.name')
-
-pre_serializer_fields.connect(
-    handlers.add_customer_name,
-    sender=CustomerSerializer
+contributions.register(
+    CustomerSerializer,
+    contributions.Contribution(
+        key="my_app.extra",
+        load=load_extra,
+        fields={"extra": contributions.Projection(serializers.CharField(read_only=True))},
+    ),
 )
 
 ```
@@ -1993,6 +2011,14 @@ Protects object from modification if there are connected resources.
 
 Mixin to get parent object from request in Django admin inline views.
 
+### SyncedOfferingFieldsMixin
+
+**Module:** `waldur_mastermind.marketplace.catalog.serializers`
+
+**Description:**
+
+Marks fields the offering's plugin syncs from an external source as read-only.
+
 ### ValidateOnlySerializerMixin
 
 **Module:** `waldur_mastermind.marketplace.catalog.serializers`
@@ -2198,6 +2224,43 @@ visibility applied, as for every other action there.
 
 Mixin to allow anonymous access to offerings when configured.
 
+### ConsumerResourceSiteAgentMixin
+
+**Module:** `waldur_mastermind.marketplace.site_agent.views`
+
+**Description:**
+
+Track site-agent resource list/retrieve polls on ``/api/marketplace-resources/``.
+
+**Base classes:** `IntegrationPollMixin`
+
+### IntegrationPollMixin
+
+**Module:** `waldur_mastermind.marketplace.site_agent.views`
+
+**Description:**
+
+Record site-agent and GLAuth endpoint polls against ``IntegrationStatus``.
+
+Mixed into the marketplace viewsets that agents poll (orders, resources,
+provider offerings, provider resources) in the app shell so ``orders``,
+``resources`` and ``posix`` stay ignorant of site agents.
+
+Captures the object fetched by ``get_object()`` (avoiding a second lookup)
+and stamps ``IntegrationStatus`` in ``finalize_response()`` only when the
+response succeeded (HTTP 200), without overriding ``list``, ``retrieve`` or
+``@action`` methods so DRF routing and ``@extend_schema_view`` stay intact.
+
+### OrderSiteAgentMixin
+
+**Module:** `waldur_mastermind.marketplace.site_agent.views`
+
+**Description:**
+
+Track site-agent order list/retrieve polls on ``/api/marketplace-orders/``.
+
+**Base classes:** `IntegrationPollMixin`
+
 ### ProviderOfferingSiteAgentMixin
 
 **Module:** `waldur_mastermind.marketplace.site_agent.views`
@@ -2210,6 +2273,18 @@ Its actions are served under /api/marketplace-provider-offerings/: the
 composition root, waldur_mastermind.marketplace.provider_offerings, mixes
 it into ProviderOfferingViewSet, so the offering is looked up, and its
 visibility applied, as for every other action there.
+
+**Base classes:** `IntegrationPollMixin`
+
+### ProviderResourceSiteAgentMixin
+
+**Module:** `waldur_mastermind.marketplace.site_agent.views`
+
+**Description:**
+
+Track site-agent resource and GLAuth polls on ``/api/marketplace-provider-resources/``.
+
+**Base classes:** `IntegrationPollMixin`
 
 ### ServiceProviderSiteAgentMixin
 
@@ -2604,19 +2679,21 @@ This mixin provides several extensions to stock Serializer class:
 ```python
 that doesn't introduce circular dependencies.
 
-To achieve this, dependent application should subscribe
-to pre_serializer_fields signal and inject additional fields.
+To achieve this, dependent applications register a Contribution with
+waldur_core.core.contributions in their AppConfig.ready().
 
-Example of signal handler implementation:
+Example:
 
+from waldur_core.core import contributions
 from waldur_core.structure.serializers import CustomerSerializer
 
-def add_customer_name(sender, fields, **kwargs):
-    fields['customer_name'] = ReadOnlyField(source='customer.name')
-
-pre_serializer_fields.connect(
-    handlers.add_customer_name,
-    sender=CustomerSerializer
+contributions.register(
+    CustomerSerializer,
+    contributions.Contribution(
+        key="my_app.extra",
+        load=load_extra,
+        fields={"extra": contributions.Projection(serializers.CharField(read_only=True))},
+    ),
 )
 
 ```
@@ -2867,6 +2944,17 @@ rapporteurs' assignment.
 A proposal whose approved allocation decision is held for the round's
 publication, applied for by one of the call's managers.
 
+### EvaluatorDetectionTestMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_coi_detection`
+
+**Description:**
+
+The physics and chemistry panels; a submitted proposal on each, both
+from one organisation.
+
+**Base classes:** `PanelsTestMixin`
+
 ### DelegationActionsMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_contribution_delegation`
@@ -2886,6 +2974,17 @@ publication, applied for by one of the call's managers.
 **Module:** `waldur_mastermind.proposal.tests.test_form_isolation`
 
 **Description:** No description available.
+
+### HeldStepMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_held_steps`
+
+**Description:**
+
+A call with a rapporteur role, picked from its panel members in an
+assignment step right after the administrative check.
+
+**Base classes:** `LeadOnlyStepMixin`
 
 ### LeadOnlyStepMixin
 

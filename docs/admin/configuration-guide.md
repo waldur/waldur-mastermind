@@ -2457,7 +2457,7 @@ Project details fields a new call requires by default. Applied when the call is 
 
 **Type:** multiple_choice_field
 
-Project details fields a new call does not ask for at all. Applied when the call is created; changing this never alters an existing call.
+Project details fields a new call does not ask for at all. Applied when the call is created; changing this never alters an existing call. Contact emails are not asked for unless listed as required.
 
 #### REVIEWER_PROFILES_ENABLED
 

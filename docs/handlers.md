@@ -256,35 +256,6 @@ td:nth-child(4) {
 | `log_resource_deleted` | `Django Signal (pre_delete)` | `waldur_vmware.VirtualMachine` | Log resource deletion. |
 | `log_resource_deleted` | `Django Signal (pre_delete)` | `waldur_vmware.Port` | Log resource deletion. |
 | `log_resource_deleted` | `Django Signal (pre_delete)` | `waldur_vmware.Disk` | Log resource deletion. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_aws.Instance` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_aws.Volume` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_digitalocean.Droplet` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_openportal.Allocation` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_openportal.RemoteAllocation` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Tenant` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.ServerGroup` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.SecurityGroup` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.FloatingIP` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Router` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.LoadBalancer` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Pool` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Listener` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.PoolMember` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.HealthMonitor` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Network` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.SubNet` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Port` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Volume` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Snapshot` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Instance` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `openstack.Backup` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_rancher.Cluster` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_rancher.Application` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_rancher.Ingress` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_rancher.Service` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_vmware.VirtualMachine` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_vmware.Port` | Log resource import. |
-| `log_resource_imported` | `Custom Signal (resource_imported)` | `waldur_vmware.Disk` | Log resource import. |
 | `log_role_concealed` | `Django Signal (post_save)` | `permissions.CustomerRoleConcealment` | Log that a role was hidden for an organization. |
 | `log_role_granted` | `Custom Signal (role_granted)` | `—` | Log the event of a user being granted a role. |
 | `log_role_revealed` | `Django Signal (post_delete)` | `permissions.CustomerRoleConcealment` | Log that a concealed role was made available to an organization again. |
@@ -306,7 +277,6 @@ td:nth-child(4) {
 | `permissions_request_approved` | `Custom Signal (permissions_request_approved)` | `users.PermissionRequest` | Send a notification when a permission request has been approved. |
 | `preserve_fields_before_update` | `Django Signal (pre_save)` | `core.User` | Preserve fields of a user instance before it is updated. |
 | `process_hook` | `Unknown Signal` | `—` | Process a hook for a given event. |
-| `projects_customer_has_been_changed` | `Custom Signal (project_moved)` | `structure.Project` | Recalculate quotas when a project's customer has been changed. |
 | `reactivate_user_if_gaining_roles` | `Custom Signal (role_granted)` | `—` | Reactivate a user if they were previously deactivated and are now gaining roles. |
 | `recalculate_count_quota` | `Django Signal (post_save)` | `structure.Project` | Recalculate count quota when an instance is created or deleted. |
 | `recalculate_count_quota` | `Django Signal (post_save)` | `waldur_aws.Instance` | Recalculate count quota when an instance is created or deleted. |
@@ -432,70 +402,6 @@ td:nth-child(4) {
 |--------------|-------------|--------|-------------|
 | `_record` | `Django Signal (post_save)` | `logging.EmailLog` | No description |
 | `accrue_affiliate_fees_when_invoice_is_finalized` | `Django Signal (post_save)` | `invoices.Invoice` | Accrue affiliate fees when an invoice's state changes to CREATED. |
-| `add_award` | `Custom Signal (pre_serializer_fields)` | `OrderDetailsSerializer` | No description |
-| `add_awarded_proposal` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | No description |
-| `add_call_managing_organization_uuid` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a call managing organization UUID field to the serializer. |
-| `add_call_positions` | `Custom Signal (pre_serializer_fields)` | `UserMeSerializer` | No description |
-| `add_customer_credit` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a customer credit field to the serializer. |
-| `add_customer_unallocated_credit` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a customer unallocated credit field to the serializer. |
-| `add_has_active_helpdesk` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a flag telling whether the customer's provider has an active helpdesk. |
-| `add_has_affiliate_links` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a flag telling whether the organization is an affiliate on any link. |
-| `add_has_metrics` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | The project Metrics tab is shown only where this is true. |
-| `add_integration_status` | `Custom Signal (pre_serializer_fields)` | `ProviderOfferingDetailsSerializer` | Add an integration status field to the serializer. |
-| `add_issue` | `Custom Signal (pre_serializer_fields)` | `OrderDetailsSerializer` | Add an issue field to the serializer. |
-| `add_maintenance_fields_to_admin_announcement_serializer` | `Custom Signal (pre_serializer_fields)` | `AdminAnnouncementSerializer` | Add maintenance-related fields to AdminAnnouncementSerializer when maintenance is scheduled. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackFloatingIPSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackSecurityGroupSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackServerGroupSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackPortSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackNetworkSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackSubNetSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackSnapshotSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackBackupSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `AwsInstanceSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `DigitalOceanDropletSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackInstanceCreateSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackInstanceSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `AwsVolumeSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `AllocationSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `RemoteAllocationSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackTenantSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackRouterSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackLoadBalancerSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackPoolSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackListenerSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackPoolMemberSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackHealthMonitorSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `OpenStackVolumeSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `RancherClusterCreateSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `RancherClusterSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `RancherApplicationSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `RancherIngressSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `RancherServiceCreateSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `RancherServiceSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `VmwareVirtualMachineSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `VmwarePortSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_offering` | `Custom Signal (pre_serializer_fields)` | `VmwareDiskSerializer` | Add marketplace offering related fields to the serializer. |
-| `add_marketplace_resource_count` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | Add a marketplace resource count field to the serializer. |
-| `add_marketplace_resource_uuid` | `Custom Signal (pre_serializer_fields)` | `OpenStackNestedVolumeSerializer` | Add a marketplace resource UUID field to the serializer. |
-| `add_offering_domain_fields` | `Custom Signal (pre_serializer_fields)` | `—` | No description |
-| `add_offering_price_estimate` | `Custom Signal (pre_serializer_fields)` | `ProviderOfferingSerializer` | Add the billing price estimate of an offering's live resources. |
-| `add_openstack_config_drive_default` | `Custom Signal (pre_serializer_fields)` | `PublicOfferingDetailsSerializer` | Expose the OpenStack-wide config_drive default on public offering details. |
-| `add_payment_profile` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a payment profile field to the serializer. |
-| `add_payment_profile` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerSerializer` | Add a payment profile field to the serializer. |
-| `add_price_estimate` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | Add a billing price estimate field to the serializer. |
-| `add_price_estimate` | `Custom Signal (pre_serializer_fields)` | `ProjectEstimatedCostPolicySerializer` | Add a billing price estimate field to the serializer. |
-| `add_price_estimate` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a billing price estimate field to the serializer. |
-| `add_price_estimate` | `Custom Signal (pre_serializer_fields)` | `CustomerEstimatedCostPolicySerializer` | Add a billing price estimate field to the serializer. |
-| `add_project_credit` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | Add a project credit field to the serializer. |
-| `add_promotion_campaigns` | `Custom Signal (pre_serializer_fields)` | `PublicOfferingDetailsSerializer` | Add promotion campaigns to the serializer. |
-| `add_resource_domain_fields` | `Custom Signal (pre_serializer_fields)` | `—` | No description |
-| `add_resources_price_estimate` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerProjectSerializer` | Add a resource-scoped billing price estimate field to provider serializers. |
-| `add_resources_price_estimate` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerSerializer` | Add a resource-scoped billing price estimate field to provider serializers. |
-| `add_router_external_ips` | `Custom Signal (pre_serializer_fields)` | `OpenStackRouterSerializer` | Add router external IPs to the serializer. |
-| `add_service_provider` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a service provider field to the serializer. |
-| `add_service_provider_url` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a service provider URL field to the serializer. |
-| `add_service_provider_uuid` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a service provider UUID field to the serializer. |
 | `apply_campaign_to_pending_invoices` | `Django Signal (post_save)` | `promotions.Campaign` | Apply campaign discounts to pending invoices and create discounted resources. |
 | `archive_offering` | `Django Signal (pre_delete)` | `openstack.Tenant` | Archive marketplace offerings when OpenStack tenant is deleted. |
 | `attach_assignment_contribution` | `Django Signal (post_save)` | `proposal.AssignmentItem` | Link an accepted assignment to its review's contribution. |
@@ -527,10 +433,6 @@ td:nth-child(4) {
 | `create_issue_if_membership_changed` | `Django Signal (post_save)` | `permissions.UserRole` | Create support issue when user role membership changes in organization. |
 | `create_issue_if_ssh_key_added` | `Django Signal (post_save)` | `core.SshPublicKey` | No description |
 | `create_issue_if_ssh_key_removed` | `Django Signal (post_delete)` | `core.SshPublicKey` | No description |
-| `create_marketplace_resource_for_imported_cluster` | `Custom Signal (resource_imported)` | `waldur_rancher.Cluster` | Create marketplace resource when Rancher cluster is imported from external system. |
-| `create_marketplace_resource_for_imported_resources` | `Custom Signal (resource_imported)` | `openstack.Instance` | No description |
-| `create_marketplace_resource_for_imported_resources` | `Custom Signal (resource_imported)` | `openstack.Volume` | No description |
-| `create_marketplace_resource_for_imported_resources` | `Custom Signal (resource_imported)` | `openstack.Tenant` | No description |
 | `create_offering_component_for_volume_type` | `Django Signal (post_save)` | `openstack.VolumeType` | Create marketplace offering component when OpenStack volume type is created. |
 | `create_offering_from_tenant` | `Django Signal (post_save)` | `openstack.Tenant` | No description |
 | `create_offering_user_checklist_completions` | `Django Signal (post_save)` | `marketplace.OfferingUser` | Create checklist completions for OfferingUser when created. |
@@ -572,6 +474,8 @@ td:nth-child(4) {
 | `end_evaluator_roles_on_call_role_revoked` | `Custom Signal (role_revoked)` | `—` | Whoever loses a role on a call -- taken away, or lapsed and swept by |
 | `end_evaluator_roles_on_chair_change` | `Django Signal (post_save)` | `proposal.CallPanel` | A panel's chair replaced, or cleared, loses the roles held as its |
 | `end_evaluator_roles_on_leaving_panel` | `Django Signal (m2m_changed)` | `CallPanel_members` | Whoever is taken off a call's panel loses the evaluator roles they |
+| `end_evaluator_roles_on_round_chair_change` | `Django Signal (post_save)` | `proposal.CallPanelRoundChair` | A panel's chair for a round replaced loses the roles held as its |
+| `end_evaluator_roles_on_round_chair_removed` | `Django Signal (post_delete)` | `proposal.CallPanelRoundChair` | A panel's chair for a round cleared -- by hand, on losing the round's |
 | `evaluate_usage_limit_on_component_change` | `Django Signal (post_save)` | `marketplace.OfferingComponent` | Re-evaluate an offering's resources when a component's limit_amount changes. |
 | `evaluate_usage_limit_on_daily_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentDailyUsage` | Re-evaluate a resource with spending limits when a day's usage changes. |
 | `evaluate_usage_limit_on_resource_limit_change` | `Django Signal (post_save)` | `marketplace.Resource` | Re-evaluate a resource's usage-limit restriction when its limits change. |
@@ -590,7 +494,6 @@ td:nth-child(4) {
 | `handle_user_role_revoked` | `Custom Signal (role_revoked)` | `—` | Handle user role revocation by removing users from robot accounts |
 | `handler` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
 | `handler` | `Django Signal (post_save)` | `invoices.InvoiceItem` | No description |
-| `import_instances_and_volumes_if_tenant_has_been_imported` | `Custom Signal (resource_imported)` | `openstack.Tenant` | No description |
 | `import_resource_metadata_when_resource_is_created` | `Django Signal (post_save)` | `marketplace.Resource` | Import OpenStack resource metadata when marketplace resource is created |
 | `init_resource_parent` | `Django Signal (post_save)` | `marketplace.Resource` | Initialize the parent resource for a newly created resource. |
 | `join_pool_on_role_grant` | `Custom Signal (role_granted)` | `—` | Whoever is given the reviewer role on the call, or on a round of it, |
@@ -627,8 +530,6 @@ td:nth-child(4) {
 | `log_terms_of_service_consent_granted` | `Django Signal (post_save)` | `marketplace.UserOfferingConsent` | Log when a user grants consent to Terms of Service. |
 | `log_terms_of_service_consent_revoked` | `Django Signal (post_save)` | `marketplace.UserOfferingConsent` | Log when a user revokes consent to Terms of Service. |
 | `manage_maintenance_admin_announcements` | `Django Signal (post_save)` | `marketplace.MaintenanceAnnouncement` | Manage AdminAnnouncement lifecycle based on MaintenanceAnnouncement state changes. |
-| `mark_synced_fields_as_read_only` | `Custom Signal (pre_serializer_fields)` | `OfferingOptionsUpdateSerializer` | No description |
-| `mark_synced_fields_as_read_only` | `Custom Signal (pre_serializer_fields)` | `OfferingOverviewUpdateSerializer` | No description |
 | `maybe_auto_approve_order_for_project` | `Django Signal (post_save)` | `marketplace.Order` | Auto-approve a newly created PENDING_CONSUMER order if the project has |
 | `move_tenant_offerings_with_it` | `Django Signal (post_save)` | `openstack.Tenant` | A tenant's own instance and volume offerings go where it goes. |
 | `notify_about_project_details_update` | `Django Signal (post_save)` | `marketplace_remote.ProjectUpdateRequest` | No description |
@@ -678,7 +579,6 @@ td:nth-child(4) {
 | `record_connected_app` | `Django Signal (post_save)` | `oauth2_provider.AccessToken` | Remember when the user first authorised the client, which DOT doesn't. |
 | `record_credit_transaction` | `Django Signal (post_save)` | `invoices.CustomerCredit` | Write ledger rows for every credit value change, organization or project. |
 | `record_credit_transaction` | `Django Signal (post_save)` | `invoices.ProjectCredit` | Write ledger rows for every credit value change, organization or project. |
-| `record_integration_poll` | `Custom Signal (integration_polled)` | `—` | Record a polled endpoint against the offering's integration status. |
 | `redetect_on_group_deletion` | `Django Signal (post_delete)` | `openstack.SecurityGroup` | No description |
 | `redetect_on_held_groups_change` | `Django Signal (m2m_changed)` | `Instance_security_groups` | The groups an instance or a port holds changed. From the group's side |
 | `redetect_on_held_groups_change` | `Django Signal (m2m_changed)` | `Port_security_groups` | The groups an instance or a port holds changed. From the group's side |
@@ -698,6 +598,7 @@ td:nth-child(4) {
 | `release_slurm_flags_upon_organization_group_deletion` | `Django Signal (pre_delete)` | `structure.OrganizationGroup` | Deleting a group drops it from the policies naming it, which then cover |
 | `remember_discussion_settings` | `Django Signal (pre_save)` | `proposal.CallWorkflowStep` | Note a call step's discussion settings before it is saved, for |
 | `remember_panel_chair` | `Django Signal (pre_save)` | `proposal.CallPanel` | Note the chair a panel had before it is saved, for |
+| `remember_round_chair` | `Django Signal (pre_save)` | `proposal.CallPanelRoundChair` | Note who held a panel's round seat before it is saved, for |
 | `request_offering_user_deletion_when_project_access_lost` | `Custom Signal (role_revoked)` | `—` | Schedule task to request offering user deletion when project access is lost. |
 | `resource_has_been_changed` | `Django Signal (post_save)` | `marketplace.Resource` | Log resource changes. |
 | `resource_options_have_been_changed` | `Django Signal (post_save)` | `marketplace.Resource` | Handle script execution when marketplace resource options are changed. |
@@ -712,7 +613,6 @@ td:nth-child(4) {
 | `resync_discussions_on_requested_resource` | `Django Signal (post_delete)` | `proposal.RequestedResource` | A proposal requested an offering, or dropped one: its offering teams |
 | `resync_discussions_on_role_change` | `Custom Signal (role_granted)` | `—` | A role on a call -- its managers, panel members, reviewers -- on a |
 | `resync_discussions_on_role_change` | `Custom Signal (role_revoked)` | `—` | A role on a call -- its managers, panel members, reviewers -- on a |
-| `retire_environments_of_moved_project` | `Custom Signal (project_moved)` | `structure.Project` | An infosystem limited to a project that moves to another organisation |
 | `revoke_api_keys_of_deleted_user` | `Django Signal (pre_delete)` | `core.User` | Withdraw the API keys assigned to a user before the account is deleted. |
 | `revoke_oauth_tokens_on_deactivation` | `Django Signal (post_save)` | `core.User` | Delete a user's OAuth sessions when the user is deactivated. |
 | `revoke_roles_on_environment_deletion` | `Django Signal (pre_delete)` | `infosystem.InfosystemEnvironment` | Revoke the roles of the infosystem's team before it is deleted: a |
@@ -743,7 +643,6 @@ td:nth-child(4) {
 | `send_provider_account_created_message` | `Django Signal (post_save)` | `marketplace.ServiceProviderAccount` | Announce a new provider-level account. |
 | `send_provider_account_deleted_message` | `Django Signal (post_delete)` | `marketplace.ServiceProviderAccount` | Announce a provider-level account going away. |
 | `send_provider_account_updated_message` | `Django Signal (post_save)` | `marketplace.ServiceProviderAccount` | Announce a change to a provider-level account. |
-| `send_resource_messages_on_project_move` | `Custom Signal (project_moved)` | `—` | Push a RESOURCE message for every active site-agent resource in a moved project. |
 | `send_resource_state_change_to_message_queue` | `Django Signal (post_save)` | `marketplace.Resource` | Emit a resource event on creation and every state transition. |
 | `send_resource_update_message_to_queue` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
 | `send_role_granted_message_to_queue` | `Custom Signal (role_granted)` | `—` | No description |
@@ -818,7 +717,6 @@ td:nth-child(4) {
 | `update_category_quota_when_offering_is_deleted` | `Django Signal (post_delete)` | `marketplace.Offering` | Update category quota when an offering is deleted. |
 | `update_component_quota` | `Django Signal (post_save)` | `waldur_openportal.Allocation` | No description |
 | `update_component_quota` | `Django Signal (post_save)` | `waldur_openportal.RemoteAllocation` | No description |
-| `update_customer_of_offering_if_project_has_been_moved` | `Custom Signal (project_moved)` | `structure.Project` | Update the customer of an offering if the project has been moved. |
 | `update_daily_quotas` | `Django Signal (post_save)` | `quotas.QuotaUsage` | No description |
 | `update_estimate_when_invoice_is_created` | `Django Signal (post_save)` | `invoices.Invoice` | Update price estimates when new invoice is created for customer. |
 | `update_external_addresses_on_external_subnet_change` | `Django Signal (post_save)` | `openstack.ExternalSubnet` | No description |
@@ -842,7 +740,6 @@ td:nth-child(4) {
 | `update_remote_resource_options` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
 | `update_resource_state_on_order_creation` | `Django Signal (post_save)` | `marketplace.Order` | Update resource state when an order is created. |
 | `update_resource_state_on_order_rejection_error_or_cancellation` | `Django Signal (post_save)` | `marketplace.Order` | Update resource state when an order is rejected, erred or canceled. |
-| `validate_resource_creation_against_cost_policies` | `Custom Signal (resource_creation_validation)` | `—` | Proactively validate that creating a resource won't violate any cost policy |
 
 ## Application: `waldur_openportal`
 
@@ -863,7 +760,6 @@ td:nth-child(4) {
 
 | Handler Name | Signal Type | Sender | Description |
 |--------------|-------------|--------|-------------|
-| `add_instance_fields` | `Custom Signal (pre_serializer_fields)` | `OpenStackFloatingIPSerializer` | Add instance-related fields to the serializer. |
 | `delete_state_service_properties` | `Django Signal (post_delete)` | `openstack.Tenant` | Delete state service properties. |
 | `drop_networks_of_unmanaged_owner_when_unshared` | `Django Signal (post_delete)` | `openstack.NetworkRBACPolicy` | Sweep an unmanaged owner's networks once a share of theirs is gone. |
 | `log_action` | `Django Signal (post_save)` | `openstack.Instance` | Log any resource action. |
@@ -896,7 +792,6 @@ td:nth-child(4) {
 | Handler Name | Signal Type | Sender | Description |
 |--------------|-------------|--------|-------------|
 | `add_group_to_rancher_scope` | `Django Signal (post_save)` | `waldur_rancher.KeycloakGroup` | Add a Keycloak group to Rancher scope. |
-| `add_rancher_cluster_to_openstack_instance` | `Custom Signal (pre_serializer_fields)` | `OpenStackInstanceSerializer` | Add Rancher cluster information to OpenStack instance serializer. |
 | `delete_catalog_if_scope_has_been_deleted` | `Django Signal (post_delete)` | `waldur_rancher.Project` | Delete a catalog if its scope has been deleted. |
 | `delete_catalog_if_scope_has_been_deleted` | `Django Signal (post_delete)` | `waldur_rancher.Cluster` | Delete a catalog if its scope has been deleted. |
 | `delete_catalog_if_scope_has_been_deleted` | `Django Signal (post_delete)` | `structure.ServiceSettings` | Delete a catalog if its scope has been deleted. |
@@ -928,18 +823,18 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 844
+Total unique handlers found: 739
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
 - **waldur_autoprovisioning**: 1 handlers
-- **waldur_core**: 361 handlers
+- **waldur_core**: 331 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 413 handlers
+- **waldur_mastermind**: 340 handlers
 - **waldur_openportal**: 10 handlers
-- **waldur_openstack**: 21 handlers
+- **waldur_openstack**: 20 handlers
 - **waldur_openstack_replication**: 1 handlers
-- **waldur_rancher**: 12 handlers
+- **waldur_rancher**: 11 handlers
 - **waldur_sram**: 6 handlers
 - **waldur_vmware**: 2 handlers
