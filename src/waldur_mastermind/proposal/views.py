@@ -13612,6 +13612,7 @@ class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
         "update_user",
         "delete_user",
         "set_panel_chairs",
+        "set_domain_panel_chair",
         "copy_team",
     )
 
@@ -13656,6 +13657,49 @@ class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
         )
 
     set_panel_chairs_permissions = [
+        permission_factory(PermissionEnum.UPDATE_CALL, ["call", "call.manager"])
+    ]
+
+    @extend_schema(
+        summary="Set a domain panel's chair for the round",
+        description=(
+            "On a call whose team is per round: who chairs one of the call's "
+            "domain panels in this round. The chair is one of the panel's "
+            "members holding the panel member role on the round -- on a call "
+            "requiring expert contracts, under one signed for the round. "
+            "Null empties the seat. A chair replaced loses the evaluator "
+            "roles held as the panel's chair on the round's proposals."
+        ),
+        request=serializers.RoundDomainPanelChairSerializer,
+        responses={status.HTTP_200_OK: serializers.CallPanelSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def set_domain_panel_chair(self, request, uuid=None):
+        call_round = self.get_object()
+        serializer = serializers.RoundDomainPanelChairSerializer(
+            data=request.data, context={"round": call_round}
+        )
+        serializer.is_valid(raise_exception=True)
+        panel = serializer.validated_data["panel"]
+        chair = serializer.validated_data["chair"]
+        # A chair replaced or cleared loses what they held as the chair
+        # (handlers.end_evaluator_roles_on_round_chair_change).
+        panels.set_round_chair(panel, call_round, chair)
+        logger.info(
+            "Chair of panel %s for round %s set to %s by user %s",
+            panel.uuid.hex,
+            call_round.uuid.hex,
+            chair.uuid.hex if chair else None,
+            request.user.uuid.hex,
+        )
+        panel.refresh_from_db()
+        return response.Response(
+            serializers.CallPanelSerializer(
+                panel, context=self.get_serializer_context()
+            ).data
+        )
+
+    set_domain_panel_chair_permissions = [
         permission_factory(PermissionEnum.UPDATE_CALL, ["call", "call.manager"])
     ]
 

@@ -302,10 +302,15 @@ def _panel_people(call, round, cache=None):
 
 
 def _panel_chair_id(call, round, panel, cache=None):
-    """The chair of ``panel`` while they hold the panel member role for
-    ``round`` (panels.chair_of_panel), or None."""
+    """The chair of ``panel`` for ``round`` while they hold the panel member
+    role for it (panels.chair_of_panel), or None."""
     role_ids, _ = _panel_people(call, round, cache)
-    return panel.chair_id if panel.chair_id in role_ids else None
+    chair_id = _memo(
+        cache,
+        ("panel_chairs", call.pk, round.pk),
+        lambda: panels.chair_ids_by_panel(call, round),
+    ).get(panel.pk)
+    return chair_id if chair_id in role_ids else None
 
 
 def _panel_member_ids(call, round, panel, cache=None) -> set[int]:

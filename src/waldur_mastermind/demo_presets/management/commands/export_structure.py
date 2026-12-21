@@ -2475,6 +2475,19 @@ class Command(BaseCommand):
                         user.uuid.hex for user in proposal_panels.members_of(panel)
                     ),
                     "chair_uuid": _uuid(chair),
+                    # On a call whose team is per round: the chair of each
+                    # round, while they hold the round's panel member role.
+                    "round_chairs": [
+                        {
+                            "round_uuid": seat.round.uuid.hex,
+                            "chair_uuid": seat.chair.uuid.hex,
+                        }
+                        for seat in panel.round_chairs.select_related(
+                            "round", "chair"
+                        ).order_by("round__start_time", "round_id")
+                        if proposal_panels.chair_of_panel(panel, seat.round)
+                        == seat.chair
+                    ],
                     "created": _iso(panel.created),
                 }
             )

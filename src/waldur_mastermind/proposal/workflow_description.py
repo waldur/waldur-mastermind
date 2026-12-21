@@ -43,6 +43,7 @@ from waldur_mastermind.proposal import (
     round_schedule,
     status_labels,
 )
+from waldur_mastermind.proposal import panels as call_panels
 from waldur_mastermind.proposal.enums import (
     SCORE_SPREAD_ABOVE,
     STEP_KINDS_MAP,
@@ -320,11 +321,21 @@ def live_context(call) -> LiveContext:
                 "opened_at": row["opened_at"],
             }
         )
-    panels = {
-        row["key"]: {"has_chair": row["chair_id"] is not None, "members": row["count"]}
-        for row in models.CallPanel.objects.filter(call=call)
-        .values("key", "chair_id")
+    panel_rows = list(
+        models.CallPanel.objects.filter(call=call)
+        .values("pk", "key", "chair_id")
         .annotate(count=Count("members"))
+    )
+    # On a call whose team is per round, a panel has its chair when every
+    # round not yet closed names one.
+    seated = (
+        call_panels.chair_seated_panel_ids(call)
+        if call_team.is_per_round(call)
+        else {row["pk"] for row in panel_rows if row["chair_id"] is not None}
+    )
+    panels = {
+        row["key"]: {"has_chair": row["pk"] in seated, "members": row["count"]}
+        for row in panel_rows
     }
     round_index = {
         pk: index

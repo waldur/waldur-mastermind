@@ -388,6 +388,9 @@ def clear_panel_chair_on_role_revoked(sender, instance, **kwargs):
         seats.filter(panel_chair_id=instance.user_id).update(panel_chair=None)
         seats.filter(panel_vice_chair_id=instance.user_id).update(panel_vice_chair=None)
         step_discussions.resync_call_chairs(call.pk)
+    # Nor do they chair a domain panel for a round they no longer hold the
+    # role for: the round's, or any of the call's when it was a call grant.
+    panels.clear_unheld_round_chairs(call, instance.user)
     # Nor do they sit on, or chair, any of the call's panels.
     call.refresh_from_db(fields=["team_scope"])
     if call.team_scope == TeamScopes.CALL and not call_team.holds_on_call(
@@ -686,6 +689,8 @@ def end_evaluator_roles_on_leaving_panel(
     # reverse accessor on the user.
     if action != "post_remove" or reverse or not pk_set:
         return
+    # A round's chair is one of the panel's members.
+    panels.clear_chairs_off_panel(instance, list(pk_set))
     end_evaluator_roles_no_longer_eligible(instance.call, list(pk_set))
 
 
@@ -708,6 +713,50 @@ def end_evaluator_roles_on_chair_change(sender, instance, created=False, **kwarg
     if created or previous is None or previous == instance.chair_id:
         return
     end_evaluator_roles_no_longer_eligible(instance.call, [previous])
+
+
+def remember_round_chair(sender, instance, **kwargs):
+    """Note who held a panel's round seat before it is saved, for
+    ``end_evaluator_roles_on_round_chair_change``."""
+    instance._previous_chair_id = (
+        models.CallPanelRoundChair.objects.filter(pk=instance.pk)
+        .values_list("chair_id", flat=True)
+        .first()
+        if instance.pk
+        else None
+    )
+
+
+def _round_chair_left(panel_id, user_id):
+    panel = models.CallPanel.objects.filter(pk=panel_id).select_related("call").first()
+    if panel is None:
+        return
+    end_evaluator_roles_no_longer_eligible(panel.call, [user_id])
+    transaction.on_commit(lambda: step_discussions.resync_panel_chair(panel))
+
+
+def end_evaluator_roles_on_round_chair_change(
+    sender, instance, created=False, **kwargs
+):
+    """A panel's chair for a round replaced loses the roles held as its
+    chair on the round's proposals routed to it; the discussions the chair
+    moderates follow."""
+    previous = getattr(instance, "_previous_chair_id", None)
+    if created:
+        transaction.on_commit(
+            lambda: step_discussions.resync_panel_chair(instance.panel)
+        )
+        return
+    if previous is None or previous == instance.chair_id:
+        return
+    _round_chair_left(instance.panel_id, previous)
+
+
+def end_evaluator_roles_on_round_chair_removed(sender, instance, **kwargs):
+    """A panel's chair for a round cleared -- by hand, on losing the round's
+    panel member role, or on leaving the panel -- loses the roles held as
+    its chair there."""
+    _round_chair_left(instance.panel_id, instance.chair_id)
 
 
 def settle_slots_on_call_role_revoked(sender, instance, current_user=None, **kwargs):

@@ -711,6 +711,10 @@ def evaluator_pairs(
         call=call, chair__isnull=False
     ).values_list("chair_id", "pk"):
         panels_of.setdefault(user_id, set()).add(panel_id)
+    for user_id, panel_id in models.CallPanelRoundChair.objects.filter(
+        panel__call=call
+    ).values_list("chair_id", "panel_id"):
+        panels_of.setdefault(user_id, set()).add(panel_id)
     held = list(
         models.ProposalRoleAssignment.objects.filter(
             proposal__round__call=call, revoked_at__isnull=True

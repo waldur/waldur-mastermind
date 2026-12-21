@@ -36,6 +36,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
+    call_team,
     call_transfer,
     models,
     permissions,
@@ -46,6 +47,7 @@ from waldur_mastermind.proposal import (
     workflow_diff,
     workflow_versions,
 )
+from waldur_mastermind.proposal import panels as call_panels
 from waldur_mastermind.proposal import workflow_description as wd
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
@@ -2465,7 +2467,17 @@ def _live_panels(context):
     if context.call is None:
         return None
     panels = models.CallPanel.objects.filter(call=context.call)
-    return list(panels.values("key", "name", "chair_id")), {
+    rows = list(panels.values("pk", "key", "name", "chair_id"))
+    # A call whose team is per round names its panels' chairs round by
+    # round: a panel has its chair when every open round names one.
+    seated = (
+        call_panels.chair_seated_panel_ids(context.call)
+        if call_team.is_per_round(context.call)
+        else {row["pk"] for row in rows if row["chair_id"] is not None}
+    )
+    for row in rows:
+        row["has_chair"] = row["pk"] in seated
+    return rows, {
         row["key"]: row["count"]
         for row in panels.values("key").annotate(count=Count("members"))
     }
@@ -2532,7 +2544,7 @@ def panel_without_chair(context):
             [_ref("call", "panels", detail=panel["key"])],
         )
         for panel in panels
-        if panel["chair_id"] is None
+        if not panel["has_chair"]
     ]
 
 

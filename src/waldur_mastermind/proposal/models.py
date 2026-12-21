@@ -1907,6 +1907,49 @@ class CallPanel(
         super().save(*args, **kwargs)
 
 
+class CallPanelRoundChair(TimeStampedModel, core_models.UuidMixin):
+    """The chair of a call's panel for one of its rounds, on a call whose
+    team is per round (``Call.team_scope``).
+
+    Such a call names its panels' chairs round by round, as it names its
+    panel members: a different person may chair the same panel in another
+    cut-off, and a chair of one round chairs nothing in the next. The
+    panel's own ``chair`` stays empty there; it names the chair for every
+    round on a call whose team is named on the call. The seat is held by
+    one of the panel's members who holds the panel member role for the
+    round, and counts only while they do (``panels.chair_of_panel``).
+    """
+
+    class Permissions:
+        customer_path = "panel__call__manager__customer"
+
+    panel = models.ForeignKey(
+        CallPanel, on_delete=models.CASCADE, related_name="round_chairs"
+    )
+    round = models.ForeignKey(
+        "Round", on_delete=models.CASCADE, related_name="domain_panel_chairs"
+    )
+    chair = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="The chair of the panel for the round, one of its members.",
+    )
+
+    class Meta:
+        ordering = ["panel", "round__start_time", "round_id", "pk"]
+        verbose_name = _("Call panel round chair")
+        verbose_name_plural = _("Call panel round chairs")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["panel", "round"], name="proposal_panel_round_chair_unique"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.panel} — {self.round}: {self.chair}"
+
+
 class CallWorkflowStep(
     TimeStampedModel,
     core_models.UuidMixin,

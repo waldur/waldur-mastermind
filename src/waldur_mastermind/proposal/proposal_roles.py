@@ -830,10 +830,10 @@ def _panel_staffing_gap(proposal, role) -> str | None:
     available = available.exclude(id__in=users_with_recorded_conflicts(proposal))
     available = expert_availability.narrow(role, available, proposal.round)
     if role.eligible_from == ProposalRoleEligibility.PANEL_CHAIR:
-        if panels.chair_of_panel(panel) is None:
+        if panels.chair_of_panel(panel, proposal.round) is None:
             return (
-                f"The panel '{panel.name}' has no chair: set its chair, or move "
-                "the proposal to another panel."
+                f"The panel '{panel.name}' has no chair for the proposal's "
+                "round: set its chair, or move the proposal to another panel."
             )
         if not available.exists() and not active_assignments(proposal, role).exists():
             return (
