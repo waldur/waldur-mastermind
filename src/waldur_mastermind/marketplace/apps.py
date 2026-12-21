@@ -39,9 +39,6 @@ class MarketplaceConfig(AppConfig):
             key_spending_limits as api_key_spending_limits,
         )
         from waldur_mastermind.marketplace.api_keys import (
-            resource_api_keys as api_keys_resource_api_keys,
-        )
-        from waldur_mastermind.marketplace.api_keys import (
             serializers as api_keys_serializers,
         )
         from waldur_mastermind.marketplace.catalog import (
@@ -75,6 +72,9 @@ class MarketplaceConfig(AppConfig):
             serializers as resource_projects_serializers,
         )
         from waldur_mastermind.marketplace.resources import (
+            catalog_contributions as resources_catalog_contributions,
+        )
+        from waldur_mastermind.marketplace.resources import (
             events as resource_events,
         )
         from waldur_mastermind.marketplace.resources import (
@@ -91,9 +91,6 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.resources import (
             offering_resources as resources_offering_resources,
-        )
-        from waldur_mastermind.marketplace.resources import (
-            resource_api_keys as resources_resource_api_keys,
         )
         from waldur_mastermind.marketplace.resources import (
             role_scope as resources_role_scope,
@@ -413,6 +410,11 @@ class MarketplaceConfig(AppConfig):
             resources_filters.OFFERING_RESOURCE_FILTERS,
         )
         filter_contributions.register(
+            catalog_filters.OfferingFilter,
+            resources_catalog_contributions.OFFERING_TOTAL_CUSTOMERS_ORDERING,
+            subclasses=False,
+        )
+        filter_contributions.register(
             catalog_filters.CategoryFilter,
             resources_filters.CATEGORY_RESOURCE_FILTERS,
         )
@@ -425,6 +427,7 @@ class MarketplaceConfig(AppConfig):
 
         contributions.register(
             resources_serializers.ResourceSerializer,
+            api_keys_serializers.RESOURCE_API_KEYS,
             site_agent_serializers.RESOURCE_DELIVERY_PROBLEMS,
         )
 
@@ -435,13 +438,23 @@ class MarketplaceConfig(AppConfig):
         # offering) get them too.
         contributions.register(
             catalog_serializers.ProviderOfferingDetailsSerializer,
+            resources_catalog_contributions.OFFERING_SCOPE_RESOURCE,
             software_catalog_serializers.OFFERING_SOFTWARE_CATALOGS,
             slurm_qos_serializers.OFFERING_PARTITIONS,
             slurm_qos_serializers.OFFERING_QOS_PROFILES,
         )
+        contributions.register(
+            catalog_serializers.BasePlanSerializer,
+            resources_catalog_contributions.PLAN_RESOURCES_COUNT,
+        )
+        contributions.register(
+            catalog_serializers.ProviderOfferingSerializer,
+            resources_catalog_contributions.OFFERING_RESOURCES_COUNT,
+        )
         # Only on the provider's own details, not on the public ones.
         contributions.register(
             catalog_serializers.ProviderOfferingDetailsSerializer,
+            resources_catalog_contributions.OFFERING_TOTAL_CUSTOMERS,
             site_agent_serializers.OFFERING_INTEGRATION_STATUS,
             subclasses=False,
         )
@@ -466,11 +479,6 @@ class MarketplaceConfig(AppConfig):
         )
         catalog_role_scopes.register(
             resource_projects_role_scope.ResourceProjectRoleScope()
-        )
-        # A resource shows how many API keys it has; the keys are api_keys';
-        # see resources.resource_api_keys.
-        resources_resource_api_keys.register(
-            api_keys_resource_api_keys.ApiKeysResourceApiKeys()
         )
         # A command on a resource API key reaches the agents through the site
         # agent; see api_keys.agent_commands.

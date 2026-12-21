@@ -512,16 +512,12 @@ class ProposalConfig(AppConfig):
             api_extensions as orders_api_extensions,
         )
         from waldur_mastermind.proposal import filters as proposal_filters
-        from waldur_mastermind.proposal import (
-            marketplace_hooks as proposal_marketplace_hooks,
-        )
         from waldur_mastermind.proposal import serializers as proposal_serializers
         from waldur_mastermind.proposal import (
             structure_hooks as proposal_structure_hooks,
         )
 
         proposal_structure_hooks.register_structure_hooks()
-        proposal_marketplace_hooks.register_marketplace_hooks()
         filter_contributions.register(
             structure_filters.CustomerFilter,
             proposal_filters.CUSTOMER_CALL_MANAGING_ORGANISATION,
@@ -541,4 +537,8 @@ class ProposalConfig(AppConfig):
         contributions.register(
             structure_serializers.CustomerSerializer,
             proposal_serializers.CUSTOMER_CALL_MANAGING_ORGANISATION,
+        )
+        contributions.register(
+            catalog_api_extensions.PublicOfferingDetailsSerializer,
+            proposal_serializers.OFFERING_OPEN_FOR_PROPOSALS,
         )

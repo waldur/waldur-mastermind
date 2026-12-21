@@ -84,7 +84,6 @@ from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy import rebill_helpers as policy_rebill_helpers
 from waldur_mastermind.promotions import handlers as promotions_handlers
 from waldur_mastermind.promotions import models as promotions_models
-from waldur_mastermind.proposal import managers as proposal_managers
 from waldur_mastermind.proposal import serializers as proposal_serializers
 from waldur_mastermind.reporting import views as stats_views
 from waldur_openstack import instance_reports as openstack_instance_reports
@@ -693,7 +692,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         )
 
     def test_proposal_provider_and_customer_extensions(self):
-        self.assertIsNotNone(marketplace_hooks.proposal.get())
         self.assertIn(
             "is_call_managing_organization",
             structure_filters.CustomerFilter.base_filters,
@@ -704,6 +702,15 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 contribution
                 for _, contribution, _ in contributions.registry.bound_fields(
                     structure_serializers.CustomerSerializer
+                )
+            },
+        )
+        self.assertIn(
+            proposal_serializers.OFFERING_OPEN_FOR_PROPOSALS,
+            {
+                contribution
+                for _, contribution, _ in contributions.registry.bound_fields(
+                    catalog_serializers.PublicOfferingDetailsSerializer
                 )
             },
         )
@@ -719,25 +726,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             "from_award",
             orders_filters.OrderFilter.base_filters,
         )
-
-        sentinel_qs = mock.MagicMock()
-        with mock.patch.object(
-            proposal_managers,
-            "annotate_offerings_open_for_proposals",
-            return_value=sentinel_qs,
-        ) as annotate_mock:
-            self.assertIs(
-                marketplace_hooks.annotate_offerings_open_for_proposals(sentinel_qs),
-                sentinel_qs,
-            )
-            annotate_mock.assert_called_once_with(sentinel_qs)
-
-        with marketplace_hooks.proposal.override(None):
-            self.assertIs(
-                marketplace_hooks.annotate_offerings_open_for_proposals(sentinel_qs),
-                sentinel_qs,
-            )
-            self.assertFalse(marketplace_hooks.is_offering_open_for_proposals(object()))
 
     def test_invoices_provider_signals_commands_and_serializer_extensions(self):
         self.assertIs(
@@ -827,12 +815,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertEqual(
                 marketplace_hooks.get_billed_resource_ids_for_months([(2026, 1)]),
                 set(),
-            )
-            self.assertIs(
-                marketplace_hooks.annotate_offerings_with_invoice_costs(
-                    sentinel_qs, True, True
-                ),
-                sentinel_qs,
             )
             self.assertIsNone(
                 marketplace_hooks.get_offering_invoice_items(

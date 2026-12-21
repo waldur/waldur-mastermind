@@ -28,7 +28,7 @@ API keys owns resource-scoped credentials (`api_keys`) — their creation, rotat
   - `s3_browser`: `is_enabled`, `gateway_for`, `client_for`, `capabilities_of`, `quotas_of`
 - **Downstream port declared**: `api_keys.agent_commands.AgentCommands` (answered by `site_agent.api_key_commands.SiteAgentApiKeyCommands`).
 - **Upstream ports & hooks implemented**:
-  - `api_keys.resource_api_keys.ApiKeysResourceApiKeys` (answers `resources.resource_api_keys`)
+  - `api_keys.serializers.RESOURCE_API_KEYS` (contributes `has_api_keys` and `api_key_counts` to `resources.serializers.ResourceSerializer` via `waldur_core.core.contributions`)
   - `api_keys.key_spending_limits.rename_component_type` (`dependents.register_component_renamer`)
   - `api_keys.managers.pat_filter_resource_api_keys` (registered with `waldur_core.permissions.pat_filtering.register_pat_filter`)
 - **Viewsets**: `api_keys.views.ResourceApiKeyViewSet`, `s3_browser.views.S3BrowserViewSet`.

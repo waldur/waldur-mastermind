@@ -93,7 +93,6 @@ from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     option_secrets,
-    resource_api_keys,
     resource_checks,
 )
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
@@ -746,7 +745,6 @@ class ResourcePage:
     usernames: dict | None = None
     requires_reconsent: dict | None = None
     period_usages: dict | None = None
-    api_key_counts: dict | None = None
     option_secrets: dict | None = None
 
 
@@ -784,14 +782,6 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     renewal_date = serializers.SerializerMethodField()
     offering_state = serializers.SerializerMethodField()
     offering_components = serializers.SerializerMethodField()
-    has_api_keys = serializers.SerializerMethodField(
-        help_text="Whether the resource owns any API keys, so the portal can offer "
-        "key management without knowing which backend serves the resource."
-    )
-    api_key_counts = serializers.SerializerMethodField(
-        help_text="How many keys the resource has in each state, deleted ones "
-        "left out, as {state: count}. States with no keys are absent."
-    )
     offering_account_settings = serializers.SerializerMethodField()
     offering_release_settings = serializers.SerializerMethodField()
     option_secrets = serializers.SerializerMethodField(
@@ -887,8 +877,6 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             "renewal_date",
             "offering_state",
             "offering_components",
-            "has_api_keys",
-            "api_key_counts",
             "offering_account_settings",
             "display_limits",
             "option_secrets",
@@ -896,8 +884,6 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         )
         read_only_fields = (
             "backend_metadata",
-            "has_api_keys",
-            "api_key_counts",
             "scope",
             "current_usages",
             "backend_id",
@@ -931,39 +917,32 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     def eager_load(queryset):
         """The relations the fields of this serializer read, for a list."""
         orders = OrderDetailsSerializer.eager_load(orders_models.Order.objects.all())
-        return (
-            queryset.select_related(
-                "offering",
-                "offering__category",
-                "offering__customer__serviceprovider",
-                "offering__parent",
-                "project",
-                "project__customer",
-                "plan",
-                "plan__offering",
-                "parent",
-            )
-            .prefetch_related(
-                # offering_components and the billing mode behind
-                # is_usage_based, is_limit_based and renewal_date.
-                "offering__components",
-                "endpoints",
-                # creation_order and order_in_progress (see the model).
-                Prefetch(
-                    "order_set",
-                    queryset=orders.filter(type=OrderTypes.CREATE),
-                    to_attr="prefetched_create_orders",
-                ),
-                Prefetch(
-                    "order_set",
-                    queryset=orders.filter(state__in=OrderStates.PENDING_STATES),
-                    to_attr="prefetched_pending_orders",
-                ),
-            )
-            .annotate(
-                # One subquery rather than an api_keys.exists() per row.
-                has_api_keys_annotation=resource_api_keys.get().exist()
-            )
+        return queryset.select_related(
+            "offering",
+            "offering__category",
+            "offering__customer__serviceprovider",
+            "offering__parent",
+            "project",
+            "project__customer",
+            "plan",
+            "plan__offering",
+            "parent",
+        ).prefetch_related(
+            # offering_components and the billing mode behind
+            # is_usage_based, is_limit_based and renewal_date.
+            "offering__components",
+            "endpoints",
+            # creation_order and order_in_progress (see the model).
+            Prefetch(
+                "order_set",
+                queryset=orders.filter(type=OrderTypes.CREATE),
+                to_attr="prefetched_create_orders",
+            ),
+            Prefetch(
+                "order_set",
+                queryset=orders.filter(state__in=OrderStates.PENDING_STATES),
+                to_attr="prefetched_pending_orders",
+            ),
         )
 
     def load_page(self, resources: list[resources_models.Resource]) -> None:
@@ -986,8 +965,6 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         page = ResourcePage()
         if "limit_usage" in fields:
             page.period_usages = usage_utils.load_current_period_usages(resources)
-        if "api_key_counts" in fields:
-            page.api_key_counts = self._load_api_key_counts(resources)
         if "option_secrets" in fields:
             page.option_secrets = option_secrets.load_secret_statuses(
                 (resource.id, resource.offering) for resource in resources
@@ -1026,12 +1003,6 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             )
         if "user_requires_reconsent" in fields:
             page.requires_reconsent = self._load_requires_reconsent(user, resources)
-
-    @staticmethod
-    def _load_api_key_counts(resources) -> dict[int, dict[str, int]]:
-        """``get_api_key_counts`` for a page of resources, in one query."""
-        counts = resource_api_keys.get().state_counts(resources)
-        return {resource.id: counts.get(resource.id, {}) for resource in resources}
 
     @staticmethod
     def _load_requires_reconsent(user, resources) -> dict:
@@ -1368,13 +1339,6 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             "upgrade_policy": settings.upgrade_policy,
         }
 
-    @extend_schema_field(serializers.DictField(child=serializers.IntegerField()))
-    def get_api_key_counts(self, resource: resources_models.Resource) -> dict[str, int]:
-        page = self._page(resource)
-        if page and page.api_key_counts is not None:
-            return page.api_key_counts.get(resource.id, {})
-        return self._load_api_key_counts([resource])[resource.id]
-
     @extend_schema_field(
         serializers.DictField(child=ResourceOptionSecretStatusSerializer())
     )
@@ -1385,16 +1349,6 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         else:
             statuses = option_secrets.secret_statuses(resource)
         return serialize_secret_statuses(statuses)
-
-    def get_has_api_keys(self, resource: resources_models.Resource) -> bool:
-        # ConsumerResourceViewSet annotates this, so listing resources costs one
-        # subquery instead of a query per row. The fallback is required rather than
-        # defensive: this serializer is also instantiated on un-annotated instances
-        # (marketplace_script tasks, action responses), where the attribute is absent.
-        annotated = getattr(resource, "has_api_keys_annotation", None)
-        if annotated is not None:
-            return annotated
-        return resource_api_keys.get().has_keys(resource)
 
     def get_user_requires_reconsent(self, resource: resources_models.Resource) -> bool:
         """Whether the current user is on the resource's project team and has

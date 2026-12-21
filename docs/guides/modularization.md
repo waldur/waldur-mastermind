@@ -324,7 +324,7 @@ follow three boundary rules when interacting with marketplace contexts:
 |-----|-------|-----------------------------|
 | `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and offering costs without importing `invoices`. Its revenue figures for the reports are `invoices.reports`. |
 | `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
-| `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
+| `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` to guard offerings/plans used in active calls, contributes offering/order/customer filters and `open_for_proposals` via `filter_contributions` and `contributions`, and places orders through provisioning entry points. |
 | `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `orders.events.ResourceLimitsApplied` (on commit) and `invoices.events.ComponentUsageBilled` (on commit), fills `hooks.policy` (`hooks.PolicyProvider`, including the `validate_resource_cost` creation/update guard), and requests pause/downscale/notify actions on resources. |
 | `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
 | `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Links issues to orders and resources. |
@@ -365,9 +365,8 @@ model.
 |------|-------------|-----------------|
 | `catalog.agent_configuration` | `site_agent.policy` | what an offering's agent configuration may hold, who may change it, what a change sets off |
 | `catalog.provider_accounts` | `accounts.policy` | username conflicts and adoption on shared accounts, who holds an account on an offering, account counts per offering |
-| `catalog.offering_resources` | `resources.offering_resources` | who uses an offering, how many resources use an offering or plan, its scope resource, a project's VPC |
+| `catalog.offering_resources` | `resources.offering_resources` | who uses an offering, whether resources use an offering or plan, terminated scope checks, a project's VPC |
 | `catalog.role_scopes` | `resources.role_scope`, `resource_projects.role_scope` | where an offering's roles are granted: the objects of an offering and of a resource |
-| `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
 | `api_keys.agent_commands` | `site_agent.api_key_commands` | carrying a command on an API key to the agents, and whether one received it |
 
 Before adding a `hooks` slot for a question about a provider app, look for an

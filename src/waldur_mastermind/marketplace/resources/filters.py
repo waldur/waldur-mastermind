@@ -736,6 +736,17 @@ def _filter_customers_has_resources(queryset, name, value):
     return queryset.filter(has_resource) if value else queryset.exclude(has_resource)
 
 
+def _filter_customers_by_service_provider(queryset, name, value):
+    return queryset.filter(
+        Exists(
+            resources_models.Resource.objects.filter(
+                project__customer_id=OuterRef("pk"),
+                offering__customer__uuid=value,
+            )
+        )
+    )
+
+
 CUSTOMER_HAS_RESOURCES = filter_contributions.FilterContribution(
     key="resources.customer_has_resources",
     filters={
@@ -743,6 +754,11 @@ CUSTOMER_HAS_RESOURCES = filter_contributions.FilterContribution(
             widget=BooleanWidget,
             method=_filter_customers_has_resources,
             label="Filter by customers with resources.",
+        ),
+        "service_provider_uuid": core_filters.RelatedUUIDFilter(
+            view_name="marketplace-service-provider-detail",
+            method=_filter_customers_by_service_provider,
+            label="Filter by service provider UUID.",
         ),
     },
 )

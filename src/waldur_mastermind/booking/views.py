@@ -19,7 +19,6 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.proposal import managers as proposal_managers
 
 from . import filters, permissions, serializers
 
@@ -92,9 +91,7 @@ class OfferingViewSet(core_views.ReadOnlyActionsViewSet):
 
     def get_queryset(self):
         # supplier_details reads the provider of each listed offering.
-        return proposal_managers.annotate_offerings_open_for_proposals(
-            super().get_queryset().select_related("customer__serviceprovider")
-        )
+        return super().get_queryset().select_related("customer__serviceprovider")
 
 
 class OfferingBookingsViewSet(views.APIView):

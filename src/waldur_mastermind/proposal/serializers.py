@@ -20231,6 +20231,35 @@ CUSTOMER_CALL_MANAGING_ORGANISATION = field_contributions.Contribution(
 )
 
 
+def load_offerings_open_for_proposals(offerings, ctx):
+    """Offerings that can be requested via a proposal in an active call with an
+    open or upcoming round."""
+    open_ids = (
+        models.RequestedOffering.objects.open_for_proposals()
+        .filter(offering_id__in=[offering.pk for offering in offerings])
+        .values_list("offering_id", flat=True)
+    )
+    return dict.fromkeys(open_ids, True)
+
+
+OFFERING_OPEN_FOR_PROPOSALS = field_contributions.Contribution(
+    key="proposal.offering_open_for_proposals",
+    load=load_offerings_open_for_proposals,
+    fields={
+        "open_for_proposals": field_contributions.Projection(
+            serializers.BooleanField(
+                read_only=True,
+                help_text=(
+                    "Offering can be requested via a proposal in an active "
+                    "call with an open or upcoming round."
+                ),
+            ),
+            default=False,
+        )
+    },
+)
+
+
 class DecideWorkflowStepsSerializer(serializers.Serializer):
     """One decision step of a call taken for many of its proposals at once."""
 

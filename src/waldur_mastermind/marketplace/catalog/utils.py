@@ -314,22 +314,6 @@ def log_terms_of_service_replaced(previous, new_tos):
     )
 
 
-def annotate_scope_resource(queryset):
-    """Annotate offerings with the marketplace resource sharing their scope.
-
-    An offering may be scoped to an object which is itself backed by a
-    marketplace resource: for example, per-tenant offerings for creation of
-    instances and volumes are scoped to an OpenStack tenant, and the tenant is
-    the scope of a marketplace resource too. Both models keep the scope in the
-    same (content_type, object_id) pair, so the resource is resolved with a
-    subquery instead of a per-object generic foreign key lookup.
-
-    Offerings without a scope have content_type set to NULL, which never
-    matches a scopeless resource, since NULL is not equal to NULL in SQL.
-    """
-    return offering_resources.get().annotate_scope_resource(queryset)
-
-
 def collapse_child_offerings(offerings, value):
     """Offerings as a list shows them, given collapse_child_offerings.
 

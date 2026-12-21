@@ -21,6 +21,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import exceptions as rest_exceptions
 from rest_framework import status, test
+from rest_framework.request import Request
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist.tests import factories as checklist_factories
@@ -5815,8 +5816,13 @@ class OfferingOpenForProposalsTest(test.APITestCase):
 
         offering = models.Offering.objects.get(pk=self.offering.pk)
         self.assertFalse(hasattr(offering, "open_for_proposals"))
-        serializer = catalog_serializers.PublicOfferingDetailsSerializer()
-        self.assertTrue(serializer.get_open_for_proposals(offering))
+        raw = test.APIRequestFactory().get("/", {"field": "open_for_proposals"})
+        raw.user = structure_factories.UserFactory(is_staff=True)
+        request = Request(raw)
+        serializer = catalog_serializers.PublicOfferingDetailsSerializer(
+            offering, context={"request": request, "view": mock.Mock(request=request)}
+        )
+        self.assertTrue(serializer.data["open_for_proposals"])
 
     def test_list_does_not_run_a_query_per_offering(self):
         self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))

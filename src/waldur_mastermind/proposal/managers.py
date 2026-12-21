@@ -471,21 +471,6 @@ class RequestedOfferingQuerySet(django_models.QuerySet):
         )
 
 
-def annotate_offerings_open_for_proposals(queryset):
-    """Resolve ``open_for_proposals`` for a marketplace Offering queryset.
-
-    Every view serving offerings through ``PublicOfferingDetailsSerializer``
-    should apply this; without it the serializer queries once per offering.
-    """
-    return queryset.annotate(
-        open_for_proposals=django_models.Exists(
-            models.RequestedOffering.objects.open_for_proposals().filter(
-                offering=django_models.OuterRef("pk")
-            )
-        )
-    )
-
-
 def get_connected_call_organizers(user):
     ctype = ContentType.objects.get_for_model(models.CallManagingOrganisation)
     return get_scope_ids(user, ctype)

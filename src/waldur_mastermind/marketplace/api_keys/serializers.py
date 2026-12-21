@@ -1,16 +1,20 @@
 from collections.abc import Mapping
 from decimal import Decimal
 
+from django.db.models import Count
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_core.core import encryption
+from waldur_core.core import contributions, encryption
 from waldur_core.core import utils as core_utils
 from waldur_core.core.chart_spec import ChartSpecSerializer
 from waldur_core.core.models import User
 from waldur_mastermind.common import mixins as common_mixins
-from waldur_mastermind.marketplace.enums import ResourceApiKeyActions
+from waldur_mastermind.marketplace.enums import (
+    ResourceApiKeyActions,
+    ResourceApiKeyStates,
+)
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
@@ -583,4 +587,55 @@ ApiKeysPluginOptionsSerializer = serializer_from_options(
     ApiKeysPluginOptions,
     "ApiKeysPluginOptionsSerializer",
     module=__name__,
+)
+
+
+def load_resource_api_keys(resources, ctx):
+    """Per-resource API key presence (any state) and non-deleted counts by
+    state, in one grouped query."""
+    rows = (
+        models.ResourceApiKey.objects.filter(
+            resource_id__in=[resource.pk for resource in resources]
+        )
+        .order_by()
+        .values_list("resource_id", "state")
+        .annotate(count=Count("id"))
+    )
+    loaded: dict[int, tuple[bool, dict[str, int]]] = {}
+    for resource_id, state, count in rows:
+        _, counts = loaded.setdefault(resource_id, (True, {}))
+        if state != ResourceApiKeyStates.DELETED:
+            counts[state] = count
+    return loaded
+
+
+RESOURCE_API_KEYS = contributions.Contribution(
+    key="api_keys.resource_api_keys",
+    load=load_resource_api_keys,
+    fields={
+        "has_api_keys": contributions.Projection(
+            serializers.BooleanField(
+                read_only=True,
+                help_text=(
+                    "Whether the resource owns any API keys, so the portal can "
+                    "offer key management without knowing which backend serves "
+                    "the resource."
+                ),
+            ),
+            get=lambda row: row[0],
+            default=False,
+        ),
+        "api_key_counts": contributions.Projection(
+            serializers.DictField(
+                child=serializers.IntegerField(),
+                read_only=True,
+                help_text=(
+                    "How many keys the resource has in each state, deleted ones "
+                    "left out, as {state: count}. States with no keys are absent."
+                ),
+            ),
+            get=lambda row: row[1],
+            default={},
+        ),
+    },
 )
