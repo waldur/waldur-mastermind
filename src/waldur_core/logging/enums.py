@@ -555,6 +555,7 @@ class EventType(StrEnum):
     TERMS_OF_SERVICE_CONSENT_REVOKED = "terms_of_service_consent_revoked"
     TERMS_OF_SERVICE_REPLACED = "terms_of_service_replaced"
     USER_TERMS_OF_SERVICE_ACCEPTED = "user_terms_of_service_accepted"
+    COOKIE_CONSENT_UPDATED = "cookie_consent_updated"
     CHAT_SESSION_ACCESSED = "chat_session_accessed"
     CHAT_THREAD_ACCESSED = "chat_thread_accessed"
     CHAT_INJECTION_DETECTED = "chat_injection_detected"
@@ -1292,6 +1293,7 @@ EVENT_GROUP_MAPPING = {
         EventType.MATRIX_RECOVERY_KEY_VIEWED,
         EventType.MATRIX_ENCRYPTION_RESET_STARTED,
         EventType.USER_UPDATE_SUCCEEDED,
+        EventType.COOKIE_CONSENT_UPDATED,
         EventType.USER_GROUP_INVITATION_UPDATED,
         EventType.USER_INVITATION_CREATED,
         EventType.USER_INVITATION_RESENT,

@@ -28,7 +28,11 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import DESCRIPTION_LENGTH
 from waldur_core.core.pagination import RESULT_COUNT_HEADER
-from waldur_core.core.tests.helpers import EXPANDING_DESCRIPTION, load_json_resource
+from waldur_core.core.tests.helpers import (
+    EXPANDING_DESCRIPTION,
+    load_json_resource,
+    override_waldur_core_settings,
+)
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.media.models import File
@@ -43,6 +47,7 @@ from waldur_core.permissions.fixtures import (
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
 from waldur_core.structure.tests.factories import UserFactory
+from waldur_core.users import models as users_models
 from waldur_mastermind.common.mixins import UnitPriceMixin
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models, utils
@@ -3768,6 +3773,32 @@ class ListCustomerUsersTest(test.APITestCase):
             self.fixture.offering, "list_customer_users"
         )
         return self.client.get(url)
+
+    @data("staff", "offering_owner")
+    # Passkeys on, so the passkey count is covered too.
+    @override_waldur_core_settings(AUTHENTICATION_METHODS=["PASSKEY_SIGNIN"])
+    def test_list_customer_users_makes_no_query_per_user(self, user):
+        def add_users(count):
+            for _ in range(count):
+                user_obj = UserFactory()
+                self.fixture.project.add_user(user_obj, ProjectRole.ADMIN)
+                users_models.CookieConsent.objects.create(user=user_obj, analytics=True)
+
+        def count_queries():
+            with CaptureQueriesContext(db_connection) as queries:
+                response = self.get_list_customer_users(user)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return len(response.data), len(queries)
+
+        add_users(1)
+        # The first request also pays one-off costs (settings, first-access event).
+        count_queries()
+        users_before, queries_before = count_queries()
+        add_users(5)
+        users_after, queries_after = count_queries()
+
+        self.assertEqual(users_after, users_before + 5)
+        self.assertEqual(queries_after, queries_before)
 
     @data("staff", "offering_owner")
     def test_list_customer_users_pagination(self, user):

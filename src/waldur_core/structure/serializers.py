@@ -10,7 +10,7 @@ from django.core import exceptions as django_exceptions
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connection, transaction
 from django.db import models as django_models
-from django.db.models import Q
+from django.db.models import Count, Prefetch, Q
 from django.template import Template, TemplateSyntaxError
 from django.utils import timezone
 from django.utils import timezone as django_timezone
@@ -66,6 +66,7 @@ from waldur_core.structure.registry import get_resource_type, get_service_type
 from waldur_core.structure.utils_data_access import log_user_data_access_sync
 from waldur_core.user_actions import serializers as user_action_serializers
 from waldur_core.users import feature_rules
+from waldur_core.users import serializers as users_serializers
 
 logger = logging.getLogger(__name__)
 
@@ -2486,6 +2487,11 @@ class UserSerializer(
     has_usable_password = serializers.SerializerMethodField()
     has_passkey = serializers.SerializerMethodField()
     passkey_count = serializers.SerializerMethodField()
+    cookie_consent = serializers.SerializerMethodField(
+        help_text="The user's own decision on the optional cookies, shown to "
+        "the user, staff and support. Read-only: only the user records it, "
+        "at users/me/cookie-consent/."
+    )
     ip_address = serializers.CharField(read_only=True, required=False, allow_null=True)
     birth_date = serializers.DateField(required=False, allow_null=True)
     should_protect_user_details = serializers.BooleanField(read_only=True)
@@ -2494,12 +2500,38 @@ class UserSerializer(
     _page_scope_cache = None
     _page_perms_cache = None
 
+    @staticmethod
+    def eager_load(queryset, request=None):
+        """Load what the serializer reads per user, so a list costs no query per row."""
+        queryset = queryset.select_related(
+            "auth_token", "changeemailrequest", "cookie_consent"
+        ).prefetch_related(
+            # Read by get_permissions.
+            Prefetch(
+                "userrole_set",
+                queryset=UserRole.objects.filter(is_active=True).select_related(
+                    "user", "role", "created_by", "content_type"
+                ),
+                to_attr="prefetched_permissions",
+            )
+        )
+        # Only when passkeys are switched on: otherwise this adds a join and a
+        # grouping to every user listing for a column that always reads zero.
+        if passkey_policy.is_enabled():
+            queryset = queryset.annotate(
+                active_passkey_count=Count(
+                    "passkey_credentials",
+                    filter=Q(passkey_credentials__is_active=True),
+                )
+            )
+        return queryset
+
     @extend_schema_field(PermissionSerializer(many=True))
     def get_permissions(self, user: core_models.User):
         return self._serialize_permissions(user, PermissionSerializer)
 
     def _get_user_permissions(self, user: core_models.User):
-        # Use prefetched permissions if available (from UserViewSet.get_queryset)
+        # Use prefetched permissions if available (from eager_load)
         # to avoid N+1 queries. Fall back to query for backwards compatibility.
         if hasattr(user, "prefetched_permissions"):
             return list(user.prefetched_permissions)
@@ -2607,6 +2639,15 @@ class UserSerializer(
     def get_has_active_session(self, user: core_models.User) -> bool:
         return hasattr(user, "auth_token") and user.auth_token is not None
 
+    @extend_schema_field(users_serializers.CookieConsentSerializer)
+    def get_cookie_consent(self, user: core_models.User):
+        # The reverse one-to-one raises an AttributeError subclass when the
+        # user has not decided yet.
+        consent = getattr(user, "cookie_consent", None)
+        return users_serializers.CookieConsentSerializer(
+            consent or users_serializers.CookieConsentSerializer.UNDECIDED
+        ).data
+
     def get_has_usable_password(self, user: core_models.User) -> bool:
         return user.has_usable_password()
 
@@ -2618,7 +2659,7 @@ class UserSerializer(
         # frontend has one shape to render regardless of deployment config.
         if not passkey_policy.is_enabled():
             return 0
-        # UserViewSet annotates this for the list, where counting per row would
+        # eager_load annotates this for lists, where counting per row would
         # be an N+1. Single-instance use (e.g. /api/users/me) falls through to
         # one query, which is what it would have cost anyway.
         annotated = getattr(user, "active_passkey_count", None)
@@ -2674,6 +2715,7 @@ class UserSerializer(
             "identity_source",
             "should_protect_user_details",
             "has_active_session",
+            "cookie_consent",
             "has_usable_password",
             "has_passkey",
             "passkey_count",
@@ -2769,9 +2811,12 @@ class UserSerializer(
                 "is_support",
                 "description",
                 "has_active_session",
+                "cookie_consent",
                 "deactivation_reason",
                 "is_admin_deactivated",
             )
+            # Protected fields the user also sees on their own profile.
+            own_protected_fields = ("has_active_session", "cookie_consent")
             # Identity Bridge fields visible to staff and to the user themselves
             self_visible_fields = (
                 "managed_isds",
@@ -2807,7 +2852,7 @@ class UserSerializer(
                 for field in protected_fields:
                     if field not in fields:
                         continue
-                    if is_own_profile and field == "has_active_session":
+                    if is_own_profile and field in own_protected_fields:
                         fields[field].read_only = True
                     else:
                         del fields[field]

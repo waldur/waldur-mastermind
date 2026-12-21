@@ -3672,6 +3672,7 @@ class ProviderOfferingResourcesMixin:
                 offering_consents__revocation_date__isnull=True,
             )
 
+        users = structure_serializers.UserSerializer.eager_load(users, request)
         page = self.paginate_queryset(users)
         serializer = structure_serializers.UserSerializer(
             instance=page,
