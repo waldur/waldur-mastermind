@@ -37,6 +37,7 @@ class EventType(StrEnum):
     )
     CALL_DOCUMENT_ADDED = "call_document_added"
     CALL_DOCUMENT_REMOVED = "call_document_removed"
+    EXPERT_ASSIGNMENTS_ACTIVATED = "expert_assignments_activated"
     CREATE_OF_AFFILIATE_BY_STAFF = "create_of_affiliate_by_staff"
     CREATE_OF_CREDIT_BY_STAFF = "create_of_credit_by_staff"
     CREATE_OF_PROJECT_CREDIT_BY_STAFF = "create_of_project_credit_by_staff"
@@ -767,6 +768,7 @@ EVENT_GROUP_MAPPING = {
     EventGroup.CALL: [
         EventType.CALL_DOCUMENT_ADDED,
         EventType.CALL_DOCUMENT_REMOVED,
+        EventType.EXPERT_ASSIGNMENTS_ACTIVATED,
         EventType.REVIEWER_WORKLOAD_LIMIT_OVERRIDDEN,
         EventType.REVIEWER_INVITATION_FORCE_ACCEPTED,
         EventType.REVIEW_ASSIGNMENT_FORCE_UNBLOCKED,

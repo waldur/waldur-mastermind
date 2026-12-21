@@ -1636,7 +1636,10 @@ def can_read_call_panels(request, view, obj=None):
         request, PermissionEnum.UPDATE_CALL, obj, CALL_PERMISSION_SOURCES
     ):
         return
-    if call_team.holds_on_call(user, obj, RoleEnum.CALL_PANEL_MEMBER):
+    # Not while their role waits for their expert contract.
+    if call_team.holds_on_call(user, obj, RoleEnum.CALL_PANEL_MEMBER) and (
+        call_team.contracted(User.objects.filter(pk=user.pk), obj).exists()
+    ):
         return
     raise exceptions.PermissionDenied("You cannot see the call's panels.")
 
@@ -1861,7 +1864,9 @@ def completes_call_step(user, call, call_step, round=None) -> bool:
     role_name = RESPONSIBLE_ROLE_TO_CALL_ROLE.get(role)
     if not role_name or role_name == RoleEnum.CALL_MANAGER:
         return False
-    if role_name == RoleEnum.CALL_PANEL_MEMBER:
+    if call_team.is_team_role(role_name):
+        # A panel member's or a reviewer's role waiting for the expert
+        # contract acts for nothing.
         if round is None:
             # Some round of the call they hold the role for, and may use
             # it on.

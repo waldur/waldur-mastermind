@@ -1,21 +1,22 @@
 """Experts' contracts, and the rule that a call lets an expert evaluate only
 under a signed contract.
 
-A call with ``requires_expert_contract`` grants a panel member or reviewer
-role on one of its rounds -- or on the call itself -- and an evaluator role
-on one of its proposals, only to someone with a signed ``ExpertContract``
-for that round or for the whole call (``check_signed``). Without the setting
-nothing is checked.
+On a call with ``requires_expert_contract`` a panel member's or reviewer's
+role on one of its rounds -- or on the call itself -- a panel chair seat and
+an evaluator role on one of its proposals may be given before the expert's
+``ExpertContract`` for that round, or for the whole call, is signed: they
+wait for it (``expert_activation``). Without the setting nothing is checked.
 
-The contract is also a condition of a panel member's role, and of an
-evaluator role, being in effect, checked whenever it is used
-(``in_force_q``): a grant made before the call required contracts, or whose
-contract was unsigned or removed since, is kept -- ``call_team.uncontracted``
-lists it for the call's managers -- but opens none of the round's proposals
-until a signed contract covers the round again. Recording the signature
-gives the access at once; unsigning or deleting the contract takes it away.
-A reviewer's access through their own reviews and assignments is not
-contract-gated.
+The contract is a condition of a panel member's role, and of an evaluator
+role, being in effect, checked whenever it is used (``in_force_q``): a role
+given ahead of the contract, granted before the call required contracts, or
+whose contract was unsigned or removed since, is kept --
+``call_team.uncontracted`` lists it for the call's managers -- but opens
+none of the round's proposals until a signed contract covers the round.
+Recording the second signature gives the access at once; unsigning or
+deleting the contract takes it away. A reviewer reads through their own
+reviews, and none is given to them without a signed contract
+(``check_signed``).
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -119,6 +120,25 @@ def check_signed(user, call, round=None, field="user"):
     message = refusal(user, call, round)
     if message:
         raise serializers.ValidationError({field: message})
+
+
+def uncovered_round(user, call, proposals):
+    """The first round of ``proposals`` (of ``call``) that no signed contract
+    of ``user``'s covers, on a call requiring one; None when there is none."""
+    if not required(call):
+        return None
+    for proposal in proposals:
+        if not is_signed(user, call, proposal.round):
+            return proposal.round
+    return None
+
+
+def check_covers(user, call, proposals, field="user"):
+    """Refuse review work for ``user`` on ``proposals`` of a round their
+    contract does not cover: the role waits for it."""
+    call_round = uncovered_round(user, call, proposals)
+    if call_round is not None:
+        raise serializers.ValidationError({field: refusal(user, call, call_round)})
 
 
 def with_access(contracts):

@@ -790,7 +790,18 @@ def missing_holders(proposal, call_step, reads_as_manager=False) -> str | None:
                 f"'{role.name}' {'awaits' if waiting == 1 else 'await'} a call "
                 "manager's approval."
             )
-        count = assignments.count()
+        # A holder waiting for their expert contract holds the role in name
+        # only: they do not count until it is signed (#1620).
+        in_force = assignments.filter(_contract_in_force())
+        count = in_force.count()
+        waiting = assignments.count() - count
+        if count < role.min_holders and waiting:
+            return (
+                f"{count} of {role.min_holders} required holders of the role "
+                f"'{role.name}' are in effect: {waiting} "
+                f"{'waits' if waiting == 1 else 'wait'} for a signed expert "
+                "contract."
+            )
         if count < role.min_holders and panels.is_panel_based(role):
             reason = _panel_staffing_gap(proposal, role)
             if reason:
@@ -810,7 +821,12 @@ def missing_holders(proposal, call_step, reads_as_manager=False) -> str | None:
                 f"{count} of {role.min_holders} required holders of the role "
                 f"'{role.name}' are assigned."
             )
-        if role.allows_lead and not assignments.filter(is_lead=True).exists():
+        if role.allows_lead and not in_force.filter(is_lead=True).exists():
+            if assignments.filter(is_lead=True).exists():
+                return (
+                    f"The lead of the role '{role.name}' waits for a signed "
+                    "expert contract."
+                )
             return f"Mark one holder of the role '{role.name}' as the lead."
     return None
 
@@ -933,8 +949,9 @@ def assign(
     standing_error = reviewer_standing.standing_error(user)
     if standing_error:
         raise serializers.ValidationError({"user": standing_error})
-    # Nor anyone the call requires a signed expert contract of, without one.
-    expert_contracts.check_signed(user, proposal.round.call, proposal.round)
+    # Someone the call requires a signed expert contract of, without one, is
+    # assigned all the same: the role waits for the contract, giving nothing
+    # until it is signed (``expert_activation``).
     if not discloses_conflicts and (
         not is_eligible(user, role, proposal)
         or recorded_conflicts(user, proposal).exists()

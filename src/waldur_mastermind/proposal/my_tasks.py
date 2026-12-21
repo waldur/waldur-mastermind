@@ -53,6 +53,7 @@ from waldur_mastermind.proposal import (
     contribution_deadlines,
     contributions,
     expert_contracts,
+    managers,
     models,
     proposal_roles,
 )
@@ -344,19 +345,17 @@ class Standing:
             if round_id in call_of_round:
                 held = self.call_roles.setdefault(call_of_round[round_id], set())
                 held.update(filter(None, (name, template)))
-        # A panel member's or a reviewer's: the rounds and calls they hold
-        # the role for (``call_team``). A panel member's rounds, those their
-        # role opens: under a signed expert contract on a call requiring one.
+        # A panel member's or a reviewer's: the rounds their role opens
+        # (``call_team``) -- under a signed expert contract, on a call
+        # requiring one.
         self.team_round_ids = {
             name: set(
-                (
-                    call_team.effective_round_ids(user, name)
-                    if name == RoleEnum.CALL_PANEL_MEMBER
-                    else call_team.round_ids(user, name)
-                ).values_list("pk", flat=True)
+                call_team.effective_round_ids(user, name).values_list("pk", flat=True)
             )
             for name in call_team.TEAM_PERMISSIONS
         }
+        # ``managers.holds_reviewer_work``, by proposal id, as it is asked.
+        self._reviewer_work = {}
         self.team_call_ids = {
             name: set(call_team.call_ids(user, name).values_list("pk", flat=True))
             for name in call_team.TEAM_PERMISSIONS
@@ -498,17 +497,28 @@ class Standing:
         return proposal.pk in self.team_proposal_ids
 
     def holds_call_role_on(self, proposal, call, role_name) -> bool:
-        """``permissions.holds_call_role_on_proposal``, but for a reviewer's
-        work on the proposal, which the caller checks."""
+        """``permissions.holds_call_role_on_proposal``: a reviewer holds the
+        role only on the proposals they hold work on."""
         if call_team.is_team_role(role_name):
             if proposal.round_id not in self.team_round_ids[role_name]:
                 return False
         elif not self.holds_call_role(call, role_name):
             return False
-        return (
-            role_name == RoleEnum.CALL_MANAGER
-            or proposal.pk not in self.conflicted_proposal_ids
-        )
+        if (
+            role_name != RoleEnum.CALL_MANAGER
+            and proposal.pk in self.conflicted_proposal_ids
+        ):
+            return False
+        if role_name == RoleEnum.CALL_REVIEWER:
+            return self.holds_reviewer_work(proposal)
+        return True
+
+    def holds_reviewer_work(self, proposal) -> bool:
+        if proposal.pk not in self._reviewer_work:
+            self._reviewer_work[proposal.pk] = managers.holds_reviewer_work(
+                self.user, proposal
+            )
+        return self._reviewer_work[proposal.pk]
 
     def chairs_panel_for(self, proposal, call) -> bool:
         """``permissions.chairs_panel_for``, but for the applicant team,

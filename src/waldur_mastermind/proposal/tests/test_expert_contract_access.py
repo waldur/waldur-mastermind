@@ -708,7 +708,7 @@ class PanelContractAccessTest(PanelReadsBase):
             permissions.completes_call_step(self.physicist, self.call, step)
         )
 
-    def test_a_round_is_staffed_by_the_panel_only_under_a_contract(self):
+    def test_a_round_is_staffed_by_its_team_only_under_a_contract(self):
         def staffed(role_name):
             return set(call_team.staffed_round_ids([self.call.pk], role_name))
 
@@ -717,9 +717,12 @@ class PanelContractAccessTest(PanelReadsBase):
         self.assertEqual(staffed(RoleEnum.CALL_PANEL_MEMBER), {self.round.pk})
         requires_contract(self.call, False)
         self.assertEqual(staffed(RoleEnum.CALL_PANEL_MEMBER), {self.round.pk})
-        # Nor is a reviewer's role contract-gated.
+        # Nor does a reviewer staff it before their contract (#1620).
         requires_contract(self.call)
-        self.round.add_user(structure_factories.UserFactory(), RoundRole.REVIEWER)
+        reviewer = structure_factories.UserFactory()
+        self.round.add_user(reviewer, RoundRole.REVIEWER)
+        self.assertEqual(staffed(RoleEnum.CALL_REVIEWER), set())
+        contract(reviewer, self.call, self.round)
         self.assertEqual(staffed(RoleEnum.CALL_REVIEWER), {self.round.pk})
 
     def test_the_panel_members_tasks_wait_for_the_contract(self):

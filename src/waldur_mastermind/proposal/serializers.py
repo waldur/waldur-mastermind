@@ -160,6 +160,8 @@ from . import (
     call_team,
     contributions,
     enums,
+    expert_activation,
+    expert_contracts,
     models,
     notification_rules,
     panels,
@@ -1209,6 +1211,10 @@ class ProposalReviewSerializer(
                 raise serializers.ValidationError(
                     {"reviewer": _("User is not reviewer.")}
                 )
+            # A reviewer named ahead of their expert contract waits for it.
+            expert_contracts.check_signed(
+                reviewer, proposal.round.call, proposal.round, field="reviewer"
+            )
             # Scored once the review exists and its step is known.
             attrs.pop("criteria_scores", None)
         if "summary_score" in attrs:
@@ -12642,6 +12648,8 @@ class ExpertContractSerializer(serializers.ModelSerializer):
             "user",
             "user_full_name",
             "user_email",
+            "expert_signed_on",
+            "ju_signed_on",
             "signed_on",
             "reference",
             "notes",
@@ -12654,6 +12662,15 @@ class ExpertContractSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        # A signature is recorded once it is made: a date ahead would put
+        # the expert's access in effect before they signed.
+        today = timezone.localdate()
+        for field in ("expert_signed_on", "ju_signed_on", "signed_on"):
+            value = attrs.get(field)
+            if value is not None and value > today:
+                raise serializers.ValidationError(
+                    {field: _("A signature date cannot be in the future.")}
+                )
         if self.instance is not None:
             # Who and what it covers are the contract; a new one is recorded
             # for another expert or round.
@@ -12719,6 +12736,82 @@ class UncontractedGrantSerializer(serializers.Serializer):
 class UncontractedQuerySerializer(serializers.Serializer):
     call_uuid = serializers.UUIDField()
     round_uuid = serializers.UUIDField(required=False)
+
+
+class ExpertAssignmentSerializer(serializers.Serializer):
+    """One thing an expert was named for on a round."""
+
+    kind = serializers.ChoiceField(choices=expert_activation.AssignmentKinds.CHOICES)
+    name = serializers.CharField()
+    proposal_uuid = serializers.CharField(allow_null=True)
+    proposal_name = serializers.CharField(allow_null=True)
+
+
+class ExpertContractRowSerializer(serializers.Serializer):
+    """An expert of a call on one of its rounds: what they were named for
+    there and the contract covering it."""
+
+    user_uuid = serializers.UUIDField(source="user.uuid", format="hex")
+    user_full_name = serializers.CharField(source="user.full_name")
+    user_email = serializers.CharField(source="user.email")
+    round_uuid = serializers.SerializerMethodField()
+    round_name = serializers.SerializerMethodField()
+    assignments = ExpertAssignmentSerializer(many=True)
+    contract_state = serializers.ChoiceField(choices=ContractStates.CHOICES)
+    pending = serializers.BooleanField(
+        help_text=(
+            "The expert's assignments here wait for a signed contract and "
+            "give no access yet."
+        )
+    )
+    contract_uuid = serializers.SerializerMethodField()
+    contract_round_uuid = serializers.SerializerMethodField()
+    expert_signed_on = serializers.SerializerMethodField()
+    ju_signed_on = serializers.SerializerMethodField()
+    signed_on = serializers.SerializerMethodField()
+    reference = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.UUIDField(format="hex", allow_null=True))
+    def get_round_uuid(self, row):
+        return row["round"].uuid.hex if row["round"] else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_round_name(self, row):
+        return row["round"].name if row["round"] else None
+
+    def _contract_value(self, row, field):
+        contract = row["contract"]
+        return getattr(contract, field) if contract is not None else None
+
+    @extend_schema_field(serializers.UUIDField(format="hex", allow_null=True))
+    def get_contract_uuid(self, row):
+        contract = row["contract"]
+        return contract.uuid.hex if contract is not None else None
+
+    @extend_schema_field(serializers.UUIDField(format="hex", allow_null=True))
+    def get_contract_round_uuid(self, row):
+        """The round the covering contract names; null for one covering
+        the whole call."""
+        contract = row["contract"]
+        if contract is None or contract.round is None:
+            return None
+        return contract.round.uuid.hex
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_expert_signed_on(self, row):
+        return self._contract_value(row, "expert_signed_on")
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_ju_signed_on(self, row):
+        return self._contract_value(row, "ju_signed_on")
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_signed_on(self, row):
+        return self._contract_value(row, "signed_on")
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_reference(self, row):
+        return self._contract_value(row, "reference")
 
 
 class CallPeopleQuerySerializer(serializers.Serializer):
@@ -13070,6 +13163,16 @@ class ProposalRoleCandidateSerializer(serializers.Serializer):
             "candidates of one list only. Null without a reviewer profile, "
             "for a profile out of good standing, while reviewer profiles are "
             "turned off, and for a role any user may hold."
+        ),
+    )
+    awaits_expert_contract = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "The call requires a signed expert contract and none of the "
+            "user's covers the proposal's round: assigned, the role waits "
+            "for it and gives no access until it is signed. Null for a role "
+            "anyone may hold, to those who do not oversee the call's "
+            "evaluators."
         ),
     )
     availability = serializers.ChoiceField(

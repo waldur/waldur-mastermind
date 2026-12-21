@@ -113,6 +113,7 @@ from waldur_mastermind.proposal import (
     contribution_deadlines,
     contributions,
     dry_run,
+    expert_activation,
     expert_availability,
     expert_contracts,
     exports,
@@ -6859,6 +6860,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             key = (coi.reviewer_id, coi.proposal_id)
             coi_by_reviewer_proposal.setdefault(key, []).append(coi)
 
+        contracted_by_round = {}
+
         # Track batches and items created during this run for deduplication
         created_batches = {}  # (pool_entry_id,) -> batch
         created_items = set()  # (batch_id, proposal_id)
@@ -6890,10 +6893,20 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
 
             # Filter eligible pool entries using prefetched data: of the
             # pool of the proposal's round, on a call whose team is per round.
+            # A reviewer waiting for an expert contract covering the round
+            # is given no work in it.
+            if proposal.round_id not in contracted_by_round:
+                contracted_by_round[proposal.round_id] = (
+                    expert_contracts.signed_user_ids(call, proposal.round)
+                    if expert_contracts.required(call)
+                    else None
+                )
+            contracted = contracted_by_round[proposal.round_id]
             eligible_entries = [
                 entry
                 for entry in pool_entries_list
                 if entry.round_id in (None, proposal.round_id)
+                and (contracted is None or entry.reviewer.user_id in contracted)
                 and entry.reviewer.user_id not in blocking_user_ids
                 and entry.id not in existing_pool_entry_ids
                 and entry.reviewer.user_id not in reviewing_user_ids
@@ -10911,6 +10924,13 @@ class ProposalViewSet(
             ).values_list("user_id", flat=True)
         )
         availability = expert_availability.by_user(proposal.round, candidate_ids)
+        # Assigned without a signed contract, the role waits for it (#1620).
+        call = proposal.round.call
+        contracted = (
+            expert_contracts.signed_user_ids(call, proposal.round)
+            if expert_contracts.required(call)
+            else None
+        )
         workload = proposal_roles.round_workload(role, proposal.round, candidate_ids)
         limit = proposal.round.call.evaluator_workload_limit
         data = [
@@ -10937,6 +10957,13 @@ class ProposalViewSet(
                 ),
                 "has_reviewer_profile": user.id in with_profiles,
                 "expertise_match": matches.get(user.id),
+                # Of anyone at all, whether they have a contract is the
+                # call team's to know, as their conflicts are.
+                "awaits_expert_contract": (
+                    contracted is not None and user.id not in contracted
+                    if show_detail or not any_user
+                    else None
+                ),
                 **_availability_data(availability.get(user.id)),
                 **_workload_data(workload.get(user.id), limit),
             }
@@ -14365,11 +14392,12 @@ class CallWorkflowStepNotificationRuleViewSet(ActionsViewSet):
 
 class ExpertContractViewSet(ActionsViewSet):
     """Experts' contracts for evaluating a call's proposals, kept by the
-    call's managers: for one round (a cut-off) or the whole call, dated when
-    fully signed. On a call that ``requires_expert_contract`` a panel
-    member's, a reviewer's or an evaluator role is granted only under a
-    signed one, and a panel member's or an evaluator role opens the round's
-    proposals only while one is signed."""
+    call's managers: for one round (a cut-off) or the whole call, with each
+    party's signature dated, fully signed once both are. On a call that
+    ``requires_expert_contract`` a panel member's, a reviewer's or an
+    evaluator role may be given ahead of the contract and waits for it: it
+    opens the round's proposals only while one is signed, and recording the
+    second signature activates it (``expert_activation``)."""
 
     lookup_field = "uuid"
     serializer_class = serializers.ExpertContractSerializer
@@ -14389,6 +14417,12 @@ class ExpertContractViewSet(ActionsViewSet):
             )
         ],
         "uncontracted": [
+            access.custom(
+                "CALL.UPDATE on the call named in the query or on its managing "
+                "organisation, checked in the action."
+            )
+        ],
+        "experts": [
             access.custom(
                 "CALL.UPDATE on the call named in the query or on its managing "
                 "organisation, checked in the action."
@@ -14420,14 +14454,55 @@ class ExpertContractViewSet(ActionsViewSet):
     def get_permissions(self):
         # Writes need CALL.UPDATE on the contract's call (object-level, and
         # the serializer on create); reads are narrowed by get_queryset.
-        if self.action in ("list", "retrieve", "uncontracted"):
+        if self.action in ("list", "retrieve", "uncontracted", "experts"):
             return [rf_permissions.IsAuthenticated()]
         return super().get_permissions()
 
+    def _call_and_round_of_query(self, request):
+        """The call -- and round, if named -- of the query, once the user is
+        known to manage the call."""
+        query = serializers.UncontractedQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        call = get_object_or_404(models.Call, uuid=query.validated_data["call_uuid"])
+        if not permissions_utils.has_permission_on_any_source(
+            request,
+            PermissionEnum.UPDATE_CALL,
+            call,
+            proposal_permissions.CALL_PERMISSION_SOURCES,
+        ):
+            raise exceptions.PermissionDenied()
+        call_round = None
+        if "round_uuid" in query.validated_data:
+            call_round = get_object_or_404(
+                models.Round, uuid=query.validated_data["round_uuid"], call=call
+            )
+        return call, call_round
+
+    @transaction.atomic
     def _save(self, serializer):
+        if serializer.instance is not None:
+            # Locked and read afresh: two signatures recorded at once, each
+            # by its own request, are both kept, and only the request that
+            # records the second activates what waited for it.
+            serializer.instance = models.ExpertContract.objects.select_for_update().get(
+                pk=serializer.instance.pk
+            )
+        was_signed = serializer.instance is not None and serializer.instance.is_signed
         contract = serializer.save()
         # A reviewer role that waited for the signature is given now.
         reviewer_membership.grant_on_signed_contract(contract)
+        if contract.is_signed and not was_signed:
+            # The second signature: what waited for it is in effect now, and
+            # the expert is told.
+            activated = expert_activation.activate(contract, self.request.user)
+            if activated:
+                contract_uuid = contract.uuid.hex
+                described = [a.describe() for a in activated]
+                transaction.on_commit(
+                    lambda: tasks.notify_expert_assignments_activated.delay(
+                        contract_uuid, described
+                    )
+                )
         # Answered as listed, with whether the expert has access yet.
         serializer.instance = self.get_queryset().get(pk=contract.pk)
 
@@ -14446,24 +14521,32 @@ class ExpertContractViewSet(ActionsViewSet):
     )
     @decorators.action(detail=False, methods=["get"])
     def uncontracted(self, request):
-        query = serializers.UncontractedQuerySerializer(data=request.query_params)
-        query.is_valid(raise_exception=True)
-        call = get_object_or_404(models.Call, uuid=query.validated_data["call_uuid"])
-        if not permissions_utils.has_permission_on_any_source(
-            request,
-            PermissionEnum.UPDATE_CALL,
-            call,
-            proposal_permissions.CALL_PERMISSION_SOURCES,
-        ):
-            raise exceptions.PermissionDenied()
-        call_round = None
-        if "round_uuid" in query.validated_data:
-            call_round = get_object_or_404(
-                models.Round, uuid=query.validated_data["round_uuid"], call=call
-            )
+        call, call_round = self._call_and_round_of_query(request)
         grants = call_team.uncontracted(call, call_round)
         return response.Response(
             serializers.UncontractedGrantSerializer(grants, many=True).data
+        )
+
+    @extend_schema(
+        summary="A call's experts and their contracts, per round",
+        description=(
+            "Every expert named on the call -- a panel member or reviewer of "
+            "the call or of a round, a panel chair or vice-chair, the holder "
+            "of an evaluator role on one of its proposals -- or with a "
+            "contract recorded, one row per round: what they were named for "
+            "there, the contract covering it with each party's signature, "
+            "and whether their assignments still wait for it (``pending``). "
+            "For the call's managers."
+        ),
+        parameters=[serializers.UncontractedQuerySerializer],
+        responses={200: serializers.ExpertContractRowSerializer(many=True)},
+    )
+    @decorators.action(detail=False, methods=["get"])
+    def experts(self, request):
+        call, call_round = self._call_and_round_of_query(request)
+        rows = expert_activation.experts(call, call_round)
+        return response.Response(
+            serializers.ExpertContractRowSerializer(rows, many=True).data
         )
 
 
@@ -17246,6 +17329,26 @@ class AssignmentBatchViewSet(ActionsViewSet):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            # A reviewer waiting for their expert contract is sent nothing.
+            waiting_round = expert_contracts.uncovered_round(
+                entry.reviewer.user,
+                batch.call,
+                [
+                    item.proposal
+                    for item in batch.items.filter(
+                        status=models.AssignmentItemStatuses.PENDING
+                    ).select_related("proposal__round")
+                ],
+            )
+            if waiting_round is not None:
+                return response.Response(
+                    {
+                        "error": expert_contracts.refusal(
+                            entry.reviewer.user, batch.call, waiting_round
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             if serializer.validated_data.get("manager_notes"):
                 batch.manager_notes = serializer.validated_data["manager_notes"]
@@ -17610,6 +17713,7 @@ class AssignmentItemViewSet(ActionsViewSet):
             new_pool_entry = (
                 models.CallReviewerPool.objects.eligible()
                 .covering(item.proposal.round)
+                .contracted_for(item.proposal.round)
                 .get(uuid=pool_entry_uuid, call=item.batch.call)
             )
         except models.CallReviewerPool.DoesNotExist:
@@ -17927,7 +18031,14 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
 
         disclosure = utils.proposal_disclosure_for_reviewer(batch.call)
         items = []
-        for item in batch.items.select_related("proposal", "batch"):
+        # While no signed expert contract covers its round, an item tells the
+        # reviewer nothing of its proposal; one they accepted reads on
+        # through their review.
+        listed = batch.items.filter(
+            expert_contracts.in_force_q(user, "proposal__round")
+            | Q(status=models.AssignmentItemStatuses.ACCEPTED)
+        )
+        for item in listed.select_related("proposal", "batch"):
             items.append(
                 {
                     "uuid": item.uuid,

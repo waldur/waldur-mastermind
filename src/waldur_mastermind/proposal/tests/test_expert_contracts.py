@@ -1,5 +1,6 @@
-"""Experts' contracts, and granting evaluation only under a signed one
-(waldur/waldur-mastermind#1558).
+"""Experts' contracts, and evaluation opening only under a signed one
+(waldur/waldur-mastermind#1558); a role given ahead of the contract waits
+for it (#1620).
 
 The EuroHPC Peer Review Office gives chairs and rapporteurs access to a
 cut-off's proposals only once their contract is fully signed; each expert
@@ -122,21 +123,28 @@ class ContractGateTest(ExpertContractBase):
             self.round_url(call_round or self.first), role or RoundRole.PANEL_MEMBER
         )
 
-    def test_no_round_role_without_a_signed_contract(self):
+    def test_a_round_role_without_a_signed_contract_waits_for_it(self):
+        # Given ahead of the contract (#1620), it opens nothing yet.
         response = self.grant()
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("no signed expert contract", str(response.data))
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(
+            call_team.holds(self.user, self.first, RoleEnum.CALL_PANEL_MEMBER)
+        )
+        self.assertNotIn(self.in_first.uuid.hex, self.list_uuids(self.user))
 
         contract(self.user, self.call, self.first, signed_on=None)
-        self.assertEqual(self.grant().status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertNotIn(self.in_first.uuid.hex, self.list_uuids(self.user))
 
     def test_a_signed_contract_opens_its_round_only(self):
         contract(self.user, self.call, self.first)
         self.assertEqual(self.grant().status_code, status.HTTP_201_CREATED)
         self.assertEqual(
-            self.grant(self.second, RoundRole.REVIEWER).status_code,
-            status.HTTP_400_BAD_REQUEST,
+            self.grant(self.second, RoundRole.PANEL_MEMBER).status_code,
+            status.HTTP_201_CREATED,
         )
+        listed = self.list_uuids(self.user)
+        self.assertIn(self.in_first.uuid.hex, listed)
+        self.assertNotIn(self.in_second.uuid.hex, listed)
 
     def test_a_contract_for_the_whole_call_covers_every_round(self):
         contract(self.user, self.call)
@@ -148,7 +156,7 @@ class ContractGateTest(ExpertContractBase):
         self.call.save()
         self.assertEqual(self.grant().status_code, status.HTTP_201_CREATED)
 
-    def test_copying_a_team_leaves_out_who_has_no_contract_there(self):
+    def test_copying_a_team_gives_who_has_no_contract_there_a_waiting_role(self):
         contract(self.user, self.call, self.first)
         self.first.add_user(self.user, RoundRole.PANEL_MEMBER)
         self.client.force_authenticate(self.manager)
@@ -157,13 +165,12 @@ class ContractGateTest(ExpertContractBase):
             {"source_round": self.first.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(response.data["granted"], 0)
-        [skipped] = response.data["skipped"]
-        self.assertEqual(skipped["user_full_name"], self.user.full_name)
-        self.assertIn("contract", skipped["reason"])
-        self.assertFalse(
+        self.assertEqual(response.data["granted"], 1)
+        self.assertEqual(response.data["skipped"], [])
+        self.assertTrue(
             call_team.holds(self.user, self.second, RoleEnum.CALL_PANEL_MEMBER)
         )
+        self.assertNotIn(self.in_second.uuid.hex, self.list_uuids(self.user))
 
     def test_an_accepted_pool_invitation_waits_for_the_contract(self):
         profile = factories.ReviewerProfileFactory(user=self.user)
@@ -220,21 +227,19 @@ class ContractOnTheCallTest(ExpertContractBase):
         self.call.team_scope = "call"
         self.call.save()
 
-    def test_a_call_role_needs_a_contract_for_the_whole_call(self):
+    def test_a_call_role_opens_each_round_its_contract_covers(self):
         url = factories.CallFactory.get_protected_url(self.call)
         self.assertEqual(
             self.add_user(url, CallRole.PANEL_MEMBER).status_code,
-            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_201_CREATED,
         )
+        self.assertEqual(self.list_uuids(self.user), set())
         contract(self.user, self.call, self.first)
-        self.assertEqual(
-            self.add_user(url, CallRole.PANEL_MEMBER).status_code,
-            status.HTTP_400_BAD_REQUEST,
-        )
+        self.assertEqual(self.list_uuids(self.user), {self.in_first.uuid.hex})
         contract(self.user, self.call)
         self.assertEqual(
-            self.add_user(url, CallRole.PANEL_MEMBER).status_code,
-            status.HTTP_201_CREATED,
+            self.list_uuids(self.user),
+            {self.in_first.uuid.hex, self.in_second.uuid.hex},
         )
 
     def test_a_call_manager_needs_none(self):
@@ -245,8 +250,8 @@ class ContractOnTheCallTest(ExpertContractBase):
 
 
 class TeamScopeSwitchContractTest(ExpertContractBase):
-    """Moving a call's team to its rounds gives nobody a round they have
-    no contract for: the move is refused instead, and nothing moves."""
+    """Moving a call's team to its rounds opens no round they have no
+    contract for: the role moves and waits for the contract."""
 
     def setUp(self):
         super().setUp()
@@ -265,13 +270,11 @@ class TeamScopeSwitchContractTest(ExpertContractBase):
             format="json",
         )
 
-    def test_moving_the_team_to_a_round_without_a_contract_is_refused(self):
+    def test_moving_the_team_to_a_round_without_a_contract_leaves_it_waiting(self):
         response = self.switch([self.first])
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn(self.user.full_name, " ".join(response.data["team_scope"]))
-        self.call.refresh_from_db()
-        self.assertEqual(self.call.team_scope, "call")
-        self.assertTrue(self.call.has_user(self.user, CallRole.PANEL_MEMBER))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self.first.has_user(self.user, RoundRole.PANEL_MEMBER))
+        self.assertNotIn(self.in_first.uuid.hex, self.list_uuids(self.user))
 
     def test_with_the_contract_signed_the_team_moves(self):
         contract(self.user, self.call, self.first)
@@ -286,8 +289,8 @@ class TeamScopeSwitchContractTest(ExpertContractBase):
 
 
 class EvaluatorRoleContractTest(EvaluatorRoleTestMixin, test.APITestCase):
-    """A rapporteur is assigned to a proposal only under a signed contract
-    for its round."""
+    """A rapporteur assigned to a proposal reads it only under a signed
+    contract for its round."""
 
     def setUp(self):
         super().setUp()
@@ -298,11 +301,11 @@ class EvaluatorRoleContractTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.reach_assignment_step()
         self.holder = structure_factories.UserFactory()
 
-    def test_no_assignment_without_a_signed_contract(self):
-        response = self.assign(self.holder, role=self.external)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("no signed expert contract", str(response.data))
-
-        contract(self.holder, self.call, self.proposal.round)
+    def test_an_assignment_without_a_signed_contract_waits_for_it(self):
         response = self.assign(self.holder, role=self.external)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(response.data["awaits_expert_contract"])
+        self.assertFalse(self.can_read(self.holder))
+
+        contract(self.holder, self.call, self.proposal.round)
+        self.assertTrue(self.can_read(self.holder))

@@ -12887,8 +12887,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
     def import_expert_contracts(self, entries):
         """Experts' contracts: ``{"uuid", "call_uuid", "round_uuid",
-        "user_uuid", "signed_on", "reference", "notes"}``, with no round for a
-        contract for the whole call."""
+        "user_uuid", "expert_signed_on", "ju_signed_on", "signed_on",
+        "reference", "notes"}``, with no round for a contract for the whole
+        call. Without the parties' dates, ``signed_on`` is both."""
         if not entries:
             return
         self.stdout.write("Importing expert contracts...")
@@ -12920,21 +12921,41 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 if entry.get("created_by_uuid")
                 else None
             )
+            values = {
+                "call": call,
+                "round": call_round,
+                "user": user,
+                "reference": entry.get("reference", ""),
+                "notes": entry.get("notes", ""),
+                "created_by": created_by,
+            }
+            # Written with update() on an existing row, so all three dates
+            # are set here: fully signed on the later signature, once both
+            # parties' are in. An export from before the parties' dates was
+            # signed by both on the day it was fully signed.
+            if "expert_signed_on" in entry or "ju_signed_on" in entry:
+                expert_signed_on = self._parse_date(entry.get("expert_signed_on"))
+                ju_signed_on = self._parse_date(entry.get("ju_signed_on"))
+                signed_on = (
+                    max(expert_signed_on, ju_signed_on)
+                    if expert_signed_on and ju_signed_on
+                    else None
+                )
+            else:
+                signed_on = self._parse_date(entry.get("signed_on"))
+                expert_signed_on = ju_signed_on = signed_on
+            values.update(
+                expert_signed_on=expert_signed_on,
+                ju_signed_on=ju_signed_on,
+                signed_on=signed_on,
+            )
             try:
                 with transaction.atomic():
                     self._upsert(
                         "expert_contracts",
                         ExpertContract,
                         entry["uuid"],
-                        {
-                            "call": call,
-                            "round": call_round,
-                            "user": user,
-                            "signed_on": entry.get("signed_on"),
-                            "reference": entry.get("reference", ""),
-                            "notes": entry.get("notes", ""),
-                            "created_by": created_by,
-                        },
+                        values,
                         entry,
                     )
             except Exception as e:

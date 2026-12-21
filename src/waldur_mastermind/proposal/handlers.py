@@ -26,6 +26,7 @@ from waldur_mastermind.proposal import (
     notification_rules,
     panels,
     proposal_roles,
+    reviewer_membership,
     reviewer_standing,
     step_discussions,
     tasks,
@@ -586,6 +587,11 @@ def settle_expert_contract_change(sender, instance, **kwargs):
     """
     if not _changes_contract_access(instance, kwargs):
         return
+    reviewer_membership.close_assignments_without_contract(
+        instance,
+        deleted="created" not in kwargs,
+        created=bool(kwargs.get("created")),
+    )
     step_discussions.resync_expert_contract(instance)
     if dry_run_context.current() is not None:
         return
