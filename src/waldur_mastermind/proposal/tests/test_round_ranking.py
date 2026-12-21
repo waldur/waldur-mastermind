@@ -803,6 +803,45 @@ class CompleteRoundStepTest(RankingTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(len(response.data["completed"]), 2)
 
+    def test_a_step_named_twice_must_be_the_same(self):
+        self.client.force_authenticate(self.call_manager)
+        url = factories.RoundFactory.get_url(
+            self.call, self.round, "complete_workflow_step"
+        )
+        # The uuid names the panel review, the key another step: neither is
+        # taken over the other.
+        response = self.client.post(
+            url,
+            {
+                "step": "allocation_decision",
+                "step_uuid": self.panel_step.uuid.hex,
+                "outcome": "approved",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["step"], ["step and step_uuid name different steps."]
+        )
+        self.assertFalse(
+            models.ProposalWorkflowStepInstance.objects.filter(
+                call_step=self.panel_step,
+                status=WorkflowStepInstanceStatuses.COMPLETED,
+            ).exists()
+        )
+
+        response = self.client.post(
+            url,
+            {
+                "step": "panel_review",
+                "step_uuid": self.panel_step.uuid.hex,
+                "outcome": "approved",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(len(response.data["completed"]), 2)
+
     def reason_seen_by(self, proposal, step, user):
         self.client.force_authenticate(user)
         url = factories.ProposalFactory.get_url(proposal, action="workflow_states")
@@ -899,10 +938,10 @@ class CompleteRoundStepTest(RankingTestBase):
         real_advance = workflow_service._advance_to_next
         failing = {self.second.pk: ValidationError("The offering is archived.")}
 
-        def advance(proposal, from_instance, acting_user=None):
+        def advance(proposal, from_instance, **kwargs):
             if proposal.pk in failing:
                 raise failing[proposal.pk]
-            return real_advance(proposal, from_instance, acting_user=acting_user)
+            return real_advance(proposal, from_instance, **kwargs)
 
         with mock.patch.object(workflow_service, "_advance_to_next", advance):
             response = self.complete()

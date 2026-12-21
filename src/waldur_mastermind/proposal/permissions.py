@@ -1879,6 +1879,33 @@ def can_decide_workflow_steps_in_bulk(request, view, obj=None):
 can_decide_workflow_steps_in_bulk.sources = ["*"]
 
 
+@access.describes(
+    access.any_of(
+        access.staff(),
+        access.custom(
+            "The call's managers and the organisers of its managing "
+            "organisation who drive its proposals through the workflow "
+            "(manages_call_workflow). Each selected proposal is checked "
+            "again as complete_workflow_step checks it: one they apply "
+            "with is refused."
+        ),
+    ),
+    needs_object=True,
+)
+def can_complete_step_for_selection(request, view, obj=None):
+    """Complete an assessment for a selection of a round's proposals and
+    open the steps after it with a deadline: staff, and the call's managers
+    and organisers who drive its proposals through the workflow -- those
+    who decide its steps in bulk, the step's completer aside."""
+    if obj is None:
+        return
+    if not may_decide_in_bulk(request.user, obj, None, staff=has_staff_access(request)):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers complete a step for a selection of a "
+            "round's proposals."
+        )
+
+
 def can_advance_workflow_step(request, view, obj=None):
     """Only call managers and organisers (or staff) may manually advance a
     workflow."""

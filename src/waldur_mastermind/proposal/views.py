@@ -1975,6 +1975,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "complete_workflow_step_round",
         "open_workflow_step_round",
         "advance_workflow_step_round",
+        "complete_workflow_step_for_selection_round",
         "set_workflow_step_due_date_round",
         "schedule_round",
         "apply_schedule_round",
@@ -2159,6 +2160,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "complete_workflow_step_round",
             "open_workflow_step_round",
             "advance_workflow_step_round",
+            "complete_workflow_step_for_selection_round",
             "set_workflow_step_due_date_round",
             "schedule_round",
             "apply_schedule_round",
@@ -4577,6 +4579,82 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
 
     @extend_schema(
+        request=serializers.CompleteStepForSelectionSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.CompleteStepForSelectionResponseSerializer
+        },
+        description=(
+            "Complete an assessment -- named by step_uuid or its key, such as "
+            "scientific_review -- for a selection of the round's proposals, "
+            "and start the steps each goes on to (the response to reviews, "
+            "say) with the deadline due_at: for these proposals alone, in "
+            "place of the steps' duration and the round's due date for them. "
+            "Without due_at the steps are due 7 calendar days from now, and "
+            "lapse then like any other deadline, even a step that would "
+            "otherwise have no deadline. Each proposal is completed as "
+            "complete_workflow_step completes it on its page -- it must stand "
+            "on the step, the caller must be allowed to act on it, and the "
+            "step's gates must let the outcome through -- with the same "
+            "notifications, each in its own transaction, so one refused does "
+            "not undo the others. Each comes back decided, or refused with "
+            "the reason, in the order named, as decide_workflow_steps reports "
+            "them; of a proposal the caller may not act on only its id and "
+            "the reason are told. The other proposals of the round stay where "
+            "they are, and a later selection may be given another deadline. "
+            "Only an assessment of the evaluation run on each proposal, not "
+            "once per round, is completed this way, for at most 200 "
+            "proposals per request."
+        ),
+    )
+    def complete_workflow_step_for_selection_round(
+        self, request, uuid=None, obj_uuid=None
+    ):
+        call_round = self._get_round(obj_uuid)
+        call = call_round.call
+        serializer = serializers.CompleteStepForSelectionSerializer(
+            data=request.data,
+            context={
+                "round": call_round,
+                "refuse_step": bulk_decisions.selection_refusal,
+            },
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        call_step = data["call_step"]
+        due_at = bulk_decisions.selection_deadline(data.get("due_at"))
+        decision = bulk_decisions.Decision(
+            call=call,
+            call_step=call_step,
+            outcome=data["outcome"],
+            outcome_reason=data["outcome_reason"],
+            user=request.user,
+            staff=has_staff_access(request),
+            call_round=call_round,
+        )
+        results = bulk_decisions.complete_for_selection(
+            decision, data["proposal_uuids"], due_at
+        )
+        decided = sum(
+            1
+            for entry in results
+            if entry["status"] == proposal_enums.BulkStepDecisionResults.DECIDED
+        )
+        return response.Response(
+            serializers.CompleteStepForSelectionResponseSerializer(
+                {
+                    "step_uuid": call_step.uuid,
+                    "step_name": call_step.name or call_step.key,
+                    "outcome": data["outcome"],
+                    "due_at": due_at,
+                    "decided_count": decided,
+                    "refused_count": len(results) - decided,
+                    "results": results,
+                }
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
         request=serializers.RoundWorkflowStepDueDateSerializer,
         responses={status.HTTP_200_OK: serializers.RoundStepSerializer(many=True)},
         description=(
@@ -4697,6 +4775,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "complete_workflow_step_round",
         "open_workflow_step_round",
         "advance_workflow_step_round",
+        "complete_workflow_step_for_selection_round",
         "allocate_in_submission_order_round",
     )
     complete_workflow_step_round_permissions = [
@@ -4714,6 +4793,12 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     advance_workflow_step_round_permissions = open_workflow_step_round_permissions
     advance_workflow_step_round_serializer_class = (
         serializers.AdvanceRoundWorkflowStepSerializer
+    )
+    complete_workflow_step_for_selection_round_permissions = [
+        proposal_permissions.can_complete_step_for_selection
+    ]
+    complete_workflow_step_for_selection_round_serializer_class = (
+        serializers.CompleteStepForSelectionSerializer
     )
     set_workflow_step_due_date_round_permissions = open_workflow_step_round_permissions
     set_workflow_step_due_date_round_serializer_class = (
