@@ -262,9 +262,9 @@ FORM_PICKED_FOR_CALL = OpenApiParameter(
     type=OpenApiTypes.UUID,
     location=OpenApiParameter.QUERY,
     description=(
-        "The call the form is picked for: its own forms are listed, other "
-        "calls' own forms are not. Without it, the own forms of the calls the "
-        "caller configures are listed."
+        "The call the form is picked for: its own forms are listed, marked "
+        "owned_by_call, other calls' own forms are not. Without it, the own "
+        "forms of the calls the caller configures are listed."
     ),
     required=False,
     extensions={"x-waldur-operation-id": "proposal_protected_calls_list"},
@@ -5396,11 +5396,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             ),
             FORM_PICKED_FOR_CALL,
         ],
-        responses={
-            status.HTTP_200_OK: checklist_serializers.ChecklistShortSerializer(
-                many=True
-            )
-        },
+        responses={status.HTTP_200_OK: serializers.StepChecklistSerializer(many=True)},
     )
     @decorators.action(detail=False, methods=["get"])
     def step_checklists(self, request):
@@ -5426,10 +5422,12 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             checklists = checklists.filter(
                 Q(organization__isnull=True) | Q(organization__uuid=customer_uuid)
             )
-        checklists = proposal_permissions.offered_forms(
-            user, checklists, _form_picked_for_call(request)
+        call_uuid = _form_picked_for_call(request)
+        checklists = proposal_permissions.offered_forms(user, checklists, call_uuid)
+        checklists = proposal_permissions.annotate_owned_by_call(
+            user, checklists, call_uuid
         )
-        serializer = checklist_serializers.ChecklistShortSerializer(
+        serializer = serializers.StepChecklistSerializer(
             checklists.order_by("name"), many=True
         )
         return response.Response(serializer.data, status=status.HTTP_200_OK)
@@ -5677,13 +5675,17 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "checklist_type", ChecklistTypes.PROPOSAL_COMPLIANCE
         )
 
+        call_uuid = _form_picked_for_call(request)
         checklists = proposal_permissions.offered_forms(
             request.user,
             checklist_models.Checklist.objects.filter(checklist_type=checklist_type)
             .filter(Q(organization__isnull=True) | Q(organization=customer))
             .with_questions_count()
             .order_by("name"),
-            _form_picked_for_call(request),
+            call_uuid,
+        )
+        checklists = proposal_permissions.annotate_owned_by_call(
+            request.user, checklists, call_uuid
         )
 
         serializer = serializers.AvailableChecklistSerializer(
