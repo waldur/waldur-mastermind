@@ -7,23 +7,23 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`BaseChecklistMixin`](#basechecklistmixin) | `waldur_core.checklist.mixins` | Base mixin providing common checklist functionality |
 | [`ReviewerChecklistMixin`](#reviewerchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist review functionality to reviewers |
 | [`UserChecklistMixin`](#userchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist functionality to end users |
-| [`DependenciesInfoMixin`](#dependenciesinfomixin) | `waldur_core.checklist.serializers` | Serves a question's ``dependencies_info``: the conditions on other questions'... |
+| [`DependenciesInfoMixin`](#dependenciesinfomixin) | `waldur_core.checklist.serializers` | Serves a question's ``dependencies_info``: the conditions on... |
 | [`AnswerFileUploadMixin`](#answerfileuploadmixin) | `waldur_core.checklist.tests.test_answer_file_upload` | No description available |
 | [`FormMixin`](#formmixin) | `waldur_core.checklist.tests.test_answer_rules` | No description available |
 | [`ColumnRuleMixin`](#columnrulemixin) | `waldur_core.checklist.tests.test_column_rules` | No description available |
 | [`CountLimitMixin`](#countlimitmixin) | `waldur_core.checklist.tests.test_count_limits` | No description available |
-| [`FormMixin`](#formmixin) | `waldur_core.checklist.tests.test_duplicate` | A form with a select question, a question shown for one of its options, a sec... |
+| [`FormMixin`](#formmixin) | `waldur_core.checklist.tests.test_duplicate` | A form with a select question, a question shown for one of its options, a... |
 | [`AdminMixin`](#adminmixin) | `waldur_core.checklist.tests.test_export_alias_autofill` | No description available |
 | [`LatestAnswerTestMixin`](#latestanswertestmixin) | `waldur_core.checklist.tests.test_latest_answers` | No description available |
 | [`LayoutMixin`](#layoutmixin) | `waldur_core.checklist.tests.test_layout_elements` | No description available |
 | [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_core.checklist.tests.test_pdf_page_limit` | Each test counts afresh: the page counts of a process are kept |
 | [`RepeatingGroupMixin`](#repeatinggroupmixin) | `waldur_core.checklist.tests.test_repeating_group` | No description available |
-| [`TopLevelRuleMixin`](#toplevelrulemixin) | `waldur_core.checklist.tests.test_repeating_group` | A group whose required "Cores" column is shown only while the top-level quest... |
-| [`RowRuleMixin`](#rowrulemixin) | `waldur_core.checklist.tests.test_row_rules` | A group whose required "GPU model" column is asked only in a row whose kind i... |
-| [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is wri... |
+| [`TopLevelRuleMixin`](#toplevelrulemixin) | `waldur_core.checklist.tests.test_repeating_group` | A group whose required "Cores" column is shown only while the top-level... |
+| [`RowRuleMixin`](#rowrulemixin) | `waldur_core.checklist.tests.test_row_rules` | A group whose required "GPU model" column is asked only in a row whose kind... |
+| [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is... |
 | [`ChecklistEditorMixin`](#checklisteditormixin) | `waldur_core.checklist.views` | Staff reach every checklist |
 | [`ConstanceTableMixin`](#constancetablemixin) | `waldur_core.configuration.tests.utils` | Gives a test django-constance's settings table |
-| [`ExcludedFieldsAdminMixin`](#excludedfieldsadminmixin) | `waldur_core.core.admin` | This mixin allows to toggle display of fields in Django model admin according... |
+| [`ExcludedFieldsAdminMixin`](#excludedfieldsadminmixin) | `waldur_core.core.admin` | This mixin allows to toggle display of fields in Django model admin... |
 | [`ExtraActionsMixin`](#extraactionsmixin) | `waldur_core.core.admin` | Allows to add extra actions to admin list page |
 | [`ExtraActionsObjectMixin`](#extraactionsobjectmixin) | `waldur_core.core.admin` | Allows to add extra actions to admin object edit page |
 | [`HideAdminOriginalMixin`](#hideadminoriginalmixin) | `waldur_core.core.admin` | Encapsulate all admin options and functionality for a given model |
@@ -33,18 +33,18 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ErrorExecutorMixin`](#errorexecutormixin) | `waldur_core.core.executors` | Set object as erred on fail |
 | [`SuccessExecutorMixin`](#successexecutormixin) | `waldur_core.core.executors` | Set object as OK on success, cleanup action and its details |
 | [`FacetsMixin`](#facetsmixin) | `waldur_core.core.facets` | Adds a ``facets`` collection action; see the module docstring |
-| [`EmailDatingFieldMixin`](#emaildatingfieldmixin) | `waldur_core.core.fields` | A field of the date a user took their email, written only by the save that da... |
+| [`EmailDatingFieldMixin`](#emaildatingfieldmixin) | `waldur_core.core.fields` | A field of the date a user took their email, written only by the save that... |
 | [`SelectiveEncryptionMixin`](#selectiveencryptionmixin) | `waldur_core.core.fields` | Encrypts the values under sensitive keys of a JSON-valued field |
 | [`_ContributedOrderingFilterMixin`](#_contributedorderingfiltermixin) | `waldur_core.core.filter_contributions` | Runtime ``OrderingFilter`` extension that runs contributed orderings |
-| [`GenericKeyMixin`](#generickeymixin) | `waldur_core.core.managers` | Filtering by generic key field  Support filtering by:  - generic key directly... |
+| [`GenericKeyMixin`](#generickeymixin) | `waldur_core.core.managers` | Filtering by generic key field  Support filtering by:  - generic key... |
 | [`CreateExecutorMixin`](#createexecutormixin) | `waldur_core.core.mixins` | Mixin to execute create operations using background executors |
-| [`DataciteMixin`](#datacitemixin) | `waldur_core.core.mixins` | A marker model for models that can be registered with PIDs and referred to in... |
+| [`DataciteMixin`](#datacitemixin) | `waldur_core.core.mixins` | A marker model for models that can be registered with PIDs and referred to... |
 | [`DeleteExecutorMixin`](#deleteexecutormixin) | `waldur_core.core.mixins` | Mixin to execute delete operations using background executors |
 | [`EagerLoadMixin`](#eagerloadmixin) | `waldur_core.core.mixins` | Reduce number of requests to DB |
 | [`ExecutorMixin`](#executormixin) | `waldur_core.core.mixins` | Execute create/update/delete operation with executor |
 | [`GetValueMixin`](#getvaluemixin) | `waldur_core.core.mixins` | Mixin to provide helper method for getting values from attrs or instance |
 | [`ProjectNameTemplateMixin`](#projectnametemplatemixin) | `waldur_core.core.mixins` | Mixin for models that need to generate project names from templates |
-| [`ReviewMixin`](#reviewmixin) | `waldur_core.core.mixins` | An abstract base class model that provides self-updating ``created`` and ``mo... |
+| [`ReviewMixin`](#reviewmixin) | `waldur_core.core.mixins` | An abstract base class model that provides self-updating ``created`` and... |
 | [`ReviewStateMixin`](#reviewstatemixin) | `waldur_core.core.mixins` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`ScopeMixin`](#scopemixin) | `waldur_core.core.mixins` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`UpdateExecutorMixin`](#updateexecutormixin) | `waldur_core.core.mixins` | Mixin to execute update operations using background executors |
@@ -70,18 +70,18 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ThrottledGrantEndpointMixin`](#throttledgrantendpointmixin) | `waldur_core.core.reauthentication` | The per-user rate limit of the endpoints that issue grants |
 | [`AccessSubnetMixin`](#accesssubnetmixin) | `waldur_core.core.serializers` | Shared mask and provenance rules for the access-subnet serializers |
 | [`AugmentedSerializerMixin`](#augmentedserializermixin) | `waldur_core.core.serializers` | This mixin provides several extensions to stock Serializer class:  1 |
-| [`ConditionalUniqueValidatedInSerializerMixin`](#conditionaluniquevalidatedinserializermixin) | `waldur_core.core.serializers` | Leaves conditional UniqueConstraints (such as one active row per customer) to... |
+| [`ConditionalUniqueValidatedInSerializerMixin`](#conditionaluniquevalidatedinserializermixin) | `waldur_core.core.serializers` | Leaves conditional UniqueConstraints (such as one active row per customer)... |
 | [`NetworkAclValidationMixin`](#networkaclvalidationmixin) | `waldur_core.core.serializers` | Validate + canonicalise ``allowed_networks`` and enforce the entry cap |
 | [`ProtectedFieldsMixin`](#protectedfieldsmixin) | `waldur_core.core.serializers` | Enforce ``Meta |
 | [`RestrictedSerializerMixin`](#restrictedserializermixin) | `waldur_core.core.serializers` | This mixin allows to specify list of fields to be rendered by serializer |
 | [`SlugSerializerMixin`](#slugserializermixin) | `waldur_core.core.serializers` | Ensures that slug is editable only by staff |
-| [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of ... |
+| [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of... |
 | [`UserClaimsValidatorMixin`](#userclaimsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_claims for serializers with a user_claims field |
-| [`UserEmailPatternsValidatorMixin`](#useremailpatternsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_email_patterns for serializers with a user_email_patte... |
+| [`UserEmailPatternsValidatorMixin`](#useremailpatternsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_email_patterns for serializers with a... |
 | [`ExtensionTaskMixin`](#extensiontaskmixin) | `waldur_core.core.tasks` | This mixin allows to skip task scheduling if extension is disabled |
 | [`ExportMixin`](#exportmixin) | `waldur_core.core.tests.test_access` | No description available |
 | [`BackfillMixin`](#backfillmixin) | `waldur_core.core.tests.test_email_changed_at_migration` | No description available |
-| [`ActionMethodMixin`](#actionmethodmixin) | `waldur_core.core.views` | Implements helper methods for viewset when use separate nested endpoints for ... |
+| [`ActionMethodMixin`](#actionmethodmixin) | `waldur_core.core.views` | Implements helper methods for viewset when use separate nested endpoints for... |
 | [`CheckExtensionMixin`](#checkextensionmixin) | `waldur_core.core.views` | Raise exception if extension is disabled |
 | [`ConstanceCheckExtensionMixin`](#constancecheckextensionmixin) | `waldur_core.core.views` | Raise exception if extension is disabled |
 | [`CreateReversionMixin`](#createreversionmixin) | `waldur_core.core.views` | Mixin to automatically create revision tracking for create operations |
@@ -99,7 +99,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`QuotaModelMixin`](#quotamodelmixin) | `waldur_core.quotas.models` | Add general fields and methods to model for quotas usage |
 | [`SharedQuotaMixin`](#sharedquotamixin) | `waldur_core.quotas.models` | This mixin updates quotas for several scopes |
 | [`ChangeReadonlyMixin`](#changereadonlymixin) | `waldur_core.structure.admin` | Mixin to set different readonly fields for add and change views in Django admin |
-| [`FormRequestAdminMixin`](#formrequestadminmixin) | `waldur_core.structure.admin` | This mixin allows you to get current request user in the model admin form, wh... |
+| [`FormRequestAdminMixin`](#formrequestadminmixin) | `waldur_core.structure.admin` | This mixin allows you to get current request user in the model admin... |
 | [`ProtectedModelMixin`](#protectedmodelmixin) | `waldur_core.structure.admin` | Mixin to handle protected model deletion errors gracefully in Django admin |
 | [`CoordinatesMixin`](#coordinatesmixin) | `waldur_core.structure.mixins` | Mixin to add a latitude and longitude fields |
 | [`IPCoordinatesMixin`](#ipcoordinatesmixin) | `waldur_core.structure.mixins` | Mixin to add a latitude and longitude fields |
@@ -109,13 +109,13 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ServiceAccountMixin`](#serviceaccountmixin) | `waldur_core.structure.models` | Mixin for models that support service accounts |
 | [`StructureLoggableMixin`](#structureloggablemixin) | `waldur_core.structure.models` | Extends LoggableMixin with structure-specific permission filtering |
 | [`VATMixin`](#vatmixin) | `waldur_core.structure.models` | Add country and VAT number fields for tax compliance and record keeping |
-| [`CountrySerializerMixin`](#countryserializermixin) | `waldur_core.structure.serializers` | The BaseSerializer class provides a minimal class which may be used for writi... |
+| [`CountrySerializerMixin`](#countryserializermixin) | `waldur_core.structure.serializers` | The BaseSerializer class provides a minimal class which may be used for... |
 | [`FieldFilteringMixin`](#fieldfilteringmixin) | `waldur_core.structure.serializers` | Mixin allowing to filter fields by user |
 | [`PermissionFieldFilteringMixin`](#permissionfieldfilteringmixin) | `waldur_core.structure.serializers` | Mixin allowing to filter related fields |
-| [`SshPublicKeySerializerMixin`](#sshpublickeyserializermixin) | `waldur_core.structure.serializers` | A type of `ModelSerializer` that uses hyperlinked relationships instead of pr... |
+| [`SshPublicKeySerializerMixin`](#sshpublickeyserializermixin) | `waldur_core.structure.serializers` | A type of `ModelSerializer` that uses hyperlinked relationships instead of... |
 | [`DashboardFeedHelpersMixin`](#dashboardfeedhelpersmixin) | `waldur_core.structure.tests.test_dashboard` | Helpers for driving the dashboard feed from throwaway providers |
 | [`ProjectMetadataTestMixin`](#projectmetadatatestmixin) | `waldur_core.structure.tests.test_project_metadata` | Shared test setup and utilities for project metadata tests |
-| [`AvailabilityCheckViewMixin`](#availabilitycheckviewmixin) | `waldur_core.structure.views` | A viewset that provides default `create()`, `retrieve()`, `update()`, `partia... |
+| [`AvailabilityCheckViewMixin`](#availabilitycheckviewmixin) | `waldur_core.structure.views` | A viewset that provides default `create()`, `retrieve()`,... |
 | [`CreateRequiresProjectAdminMixin`](#createrequiresprojectadminmixin) | `waldur_core.structure.views` | Let only those who may change a resource create one |
 | [`ScopeInvitationMixin`](#scopeinvitationmixin) | `waldur_core.users.models` | Mixin for invitations scoped to a Customer with a system Role |
 | [`CheckExtensionMixin`](#checkextensionmixin) | `waldur_freeipa.views` | Raise exception if extension is disabled |
@@ -126,24 +126,24 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`SessionCallMixin`](#sessioncallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The tool-execute endpoint, signed in |
 | [`SubnetConcealmentMixin`](#subnetconcealmentmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The offering conceals resources outside their access subnets |
 | [`TokenCallMixin`](#tokencallmixin) | `waldur_mastermind.chat.tests.test_tool_request_rules` | The tool-execute endpoint, with a personal access token |
-| [`LLMConfigurationMixin`](#llmconfigurationmixin) | `waldur_mastermind.chat.views` | Validates that AI Assistant is enabled, the user has the required role, and t... |
-| [`DeploymentPresetsMixin`](#deploymentpresetsmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_deployment` | Built-in presets in one temporary directory and the deployment's in another, ... |
+| [`LLMConfigurationMixin`](#llmconfigurationmixin) | `waldur_mastermind.chat.views` | Validates that AI Assistant is enabled, the user has the required role, and... |
+| [`DeploymentPresetsMixin`](#deploymentpresetsmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_deployment` | Built-in presets in one temporary directory and the deployment's in another,... |
 | [`PreviewTestMixin`](#previewtestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_preview` | No description available |
 | [`PresetSettingsTestMixin`](#presetsettingstestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_settings` | No description available |
 | [`MediaTestMixin`](#mediatestmixin) | `waldur_mastermind.demo_presets.tests.test_media` | No description available |
 | [`AudienceRulesMixin`](#audiencerulesmixin) | `waldur_mastermind.feedback.serializers` | Writes nested audience rules: each save replaces the owner's rules |
 | [`FeedbackTestMixin`](#feedbacktestmixin) | `waldur_mastermind.feedback.tests.test_feedback` | No description available |
-| [`DRGatedMixin`](#drgatedmixin) | `waldur_mastermind.infosystem.drim.views` | Every route 404s unless the infosystems and their DR module are on for the ca... |
-| [`DRSettingLogMixin`](#drsettinglogmixin) | `waldur_mastermind.infosystem.drim.views` | The audit events of an organization's DR stores and profiles: on its feed, an... |
+| [`DRGatedMixin`](#drgatedmixin) | `waldur_mastermind.infosystem.drim.views` | Every route 404s unless the infosystems and their DR module are on for the... |
+| [`DRSettingLogMixin`](#drsettinglogmixin) | `waldur_mastermind.infosystem.drim.views` | The audit events of an organization's DR stores and profiles: on its feed,... |
 | [`InfosystemEnvironmentDRMixin`](#infosystemenvironmentdrmixin) | `waldur_mastermind.infosystem.drim.views` | The DR actions of InfosystemViewSet |
-| [`DraftRequestMixin`](#draftrequestmixin) | `waldur_mastermind.infosystem.serializers` | The functions of a template put together in the calculator, priced or started... |
-| [`FeatureGatedMixin`](#featuregatedmixin) | `waldur_mastermind.infosystem.views` | Every route 404s until the infosystems are on for the caller, and an action o... |
+| [`DraftRequestMixin`](#draftrequestmixin) | `waldur_mastermind.infosystem.serializers` | The functions of a template put together in the calculator, priced or... |
+| [`FeatureGatedMixin`](#featuregatedmixin) | `waldur_mastermind.infosystem.views` | Every route 404s until the infosystems are on for the caller, and an action... |
 | [`PeriodMixin`](#periodmixin) | `waldur_mastermind.invoices.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`PaidCreditAffiliateMixin`](#paidcreditaffiliatemixin) | `waldur_mastermind.invoices.tests.test_credit_lots` | The referred customer's invoice is 300; the affiliate earns 10% |
 | [`SettlementTestMixin`](#settlementtestmixin) | `waldur_mastermind.invoices.tests.test_earlier_invoices_settlement` | No description available |
 | [`PrepaidScenarioMixin`](#prepaidscenariomixin) | `waldur_mastermind.invoices.tests.test_prepaid_limit_change_scenarios` | No description available |
 | [`PrepaidRenewalMixin`](#prepaidrenewalmixin) | `waldur_mastermind.invoices.tests.test_renewal_billing` | A prepaid storage allocation of 50 at 4 |
-| [`UserProfileAttributeFieldsMixin`](#userprofileattributefieldsmixin) | `waldur_mastermind.marketplace.accounts.serializers` | Read-only ``user_<attr>`` fields for the personal-data attributes an offering... |
+| [`UserProfileAttributeFieldsMixin`](#userprofileattributefieldsmixin) | `waldur_mastermind.marketplace.accounts.serializers` | Read-only ``user_<attr>`` fields for the personal-data attributes... |
 | [`ProviderOfferingAccountsMixin`](#providerofferingaccountsmixin) | `waldur_mastermind.marketplace.accounts.views` | Offering users and service accounts of a provider offering |
 | [`ServiceProviderAccountsMixin`](#serviceprovideraccountsmixin) | `waldur_mastermind.marketplace.accounts.views` | Account options, offering usernames and robot accounts of a service provider |
 | [`ConnectedResourceMixin`](#connectedresourcemixin) | `waldur_mastermind.marketplace.admin` | Protects object from modification if there are connected resources |
@@ -170,15 +170,15 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`IntegrationPollMixin`](#integrationpollmixin) | `waldur_mastermind.marketplace.site_agent.views` | Record site-agent and GLAuth endpoint polls against ``IntegrationStatus`` |
 | [`OrderSiteAgentMixin`](#ordersiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Track site-agent order list/retrieve polls on ``/api/marketplace-orders/`` |
 | [`ProviderOfferingSiteAgentMixin`](#providerofferingsiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration and synchronisation of a provider offering |
-| [`ProviderResourceSiteAgentMixin`](#providerresourcesiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Track site-agent resource and GLAuth polls on ``/api/marketplace-provider-res... |
+| [`ProviderResourceSiteAgentMixin`](#providerresourcesiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Track site-agent resource and GLAuth polls on... |
 | [`ServiceProviderSiteAgentMixin`](#serviceprovidersiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration of a service provider's offerings |
 | [`ProviderOfferingSlurmQosMixin`](#providerofferingslurmqosmixin) | `waldur_mastermind.marketplace.slurm_qos.views` | SLURM partitions and QoS of a provider offering |
-| [`OfferingSoftwareFilterMixin`](#offeringsoftwarefiltermixin) | `waldur_mastermind.marketplace.software_catalog.filters` | The ``offering_uuid`` and ``installed`` filters of packages, versions and tar... |
+| [`OfferingSoftwareFilterMixin`](#offeringsoftwarefiltermixin) | `waldur_mastermind.marketplace.software_catalog.filters` | The ``offering_uuid`` and ``installed`` filters of packages, versions and... |
 | [`VisibleCatalogFieldMixin`](#visiblecatalogfieldmixin) | `waldur_mastermind.marketplace.software_catalog.serializers` | Narrows the ``catalog`` field to the catalogs the request's user may read |
 | [`ProviderOfferingSoftwareCatalogMixin`](#providerofferingsoftwarecatalogmixin) | `waldur_mastermind.marketplace.software_catalog.views` | Software catalogs attached to a provider offering |
 | [`SoftwareCatalogVisibilityMixin`](#softwarecatalogvisibilitymixin) | `waldur_mastermind.marketplace.software_catalog.views` | Narrows a software catalog viewset to the catalogs the caller may read |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
-| [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
+| [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service... |
 | [`CustomerRuleMixin`](#customerrulemixin) | `waldur_mastermind.marketplace.tests.test_customer_order_auto_approval` | An offering whose plan costs 50 a month, and helpers for both rules |
 | [`DerivedLimitsOrderMixin`](#derivedlimitsordermixin) | `waldur_mastermind.marketplace.tests.test_derived_limits` | No description available |
 | [`LimitChangeOrderQuoteMixin`](#limitchangeorderquotemixin) | `waldur_mastermind.marketplace.tests.test_limit_change_order_quote` | No description available |
@@ -192,7 +192,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ScopeHelperAgreementMixin`](#scopehelperagreementmixin) | `waldur_mastermind.marketplace.tests.test_scope_helpers_by_permission` | Each helper must list exactly the scopes has_permission allows |
 | [`GrantMixin`](#grantmixin) | `waldur_mastermind.marketplace.tests.test_slug_permissions` | No description available |
 | [`SpendingLimitsSetupMixin`](#spendinglimitssetupmixin) | `waldur_mastermind.marketplace.tests.test_spending_limits` | No description available |
-| [`OrderValidationTokenScopeMixin`](#ordervalidationtokenscopemixin) | `waldur_mastermind.marketplace.tests.test_token_scope_order_validation` | A subclass builds the offering and says how the limit refuses an order (``ref... |
+| [`OrderValidationTokenScopeMixin`](#ordervalidationtokenscopemixin) | `waldur_mastermind.marketplace.tests.test_token_scope_order_validation` | A subclass builds the offering and says how the limit refuses an... |
 | [`OfferingUsageMixin`](#offeringusagemixin) | `waldur_mastermind.marketplace.usage.views` | Shared logic for customer/project per-offering usage ViewSets |
 | [`ProviderPlanUsageMixin`](#providerplanusagemixin) | `waldur_mastermind.marketplace.usage.views` | Usage reported against the provider's plans |
 | [`CustomerVpcMixin`](#customervpcmixin) | `waldur_mastermind.marketplace_k8s.tests.test_k8s_customer_vpc` | No description available |
@@ -207,7 +207,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ResourceGlauthAccessMixin`](#resourceglauthaccessmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_glauth_resource_access` | No description available |
 | [`MultiOfferingAgentMixin`](#multiofferingagentmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_pat_template` | No description available |
 | [`SiteAgentFixtureMixin`](#siteagentfixturemixin) | `waldur_mastermind.marketplace_site_agent.tests.test_pat_template` | No description available |
-| [`RegisteredScopeMixin`](#registeredscopemixin) | `waldur_mastermind.matrix_chat.tests.test_room_scopes` | Registers Customer, for the test only, as a kind of room scope whose members ... |
+| [`RegisteredScopeMixin`](#registeredscopemixin) | `waldur_mastermind.matrix_chat.tests.test_room_scopes` | Registers Customer, for the test only, as a kind of room scope whose members... |
 | [`AppserviceErrorCountMixin`](#appserviceerrorcountmixin) | `waldur_mastermind.matrix_chat.views` | Counts the view's 4xx and 5xx answers for the webhook_errors diagnostic |
 | [`MatrixEnabledWriteGuardMixin`](#matrixenabledwriteguardmixin) | `waldur_mastermind.matrix_chat.views` | Reject mutating requests while the Matrix integration is disabled |
 | [`ConsentTestMixin`](#consenttestmixin) | `waldur_mastermind.mcp.tests.test_consent` | No description available |
@@ -215,31 +215,31 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`CorsAssertionsMixin`](#corsassertionsmixin) | `waldur_mastermind.mcp.tests.test_server` | No description available |
 | [`EstimatedCostPolicyMixin`](#estimatedcostpolicymixin) | `waldur_mastermind.policy.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`OfferingPolicySerializerMixin`](#offeringpolicyserializermixin) | `waldur_mastermind.policy.serializers` | This mixin provides several extensions to stock Serializer class:  1 |
-| [`SlurmFlagTestMixin`](#slurmflagtestmixin) | `waldur_mastermind.policy.tests.test_slurm_flag_keepers` | A resource on an offering that pauses and downscales, with SLURM usage per po... |
-| [`CoverageTestMixin`](#coveragetestmixin) | `waldur_mastermind.policy.tests.test_slurm_policy_paths_coverage` | An offering whose SLURM policy names one group: ``covered`` belongs to an org... |
+| [`SlurmFlagTestMixin`](#slurmflagtestmixin) | `waldur_mastermind.policy.tests.test_slurm_flag_keepers` | A resource on an offering that pauses and downscales, with SLURM usage per... |
+| [`CoverageTestMixin`](#coveragetestmixin) | `waldur_mastermind.policy.tests.test_slurm_policy_paths_coverage` | An offering whose SLURM policy names one group: ``covered`` belongs to... |
 | [`PolicyEventsMixin`](#policyeventsmixin) | `waldur_mastermind.policy.views` | Log policy changes made through the API |
 | [`AllocationOrderFieldsMixin`](#allocationorderfieldsmixin) | `waldur_mastermind.proposal.serializers` | How the order that provisions an allocated item went |
 | [`CallNotArchivedCreateMixin`](#callnotarchivedcreatemixin) | `waldur_mastermind.proposal.serializers` | Provide the ``validate_call_not_archived`` hook used by ``ActionMethodMixin |
-| [`PoolRoundSerializerMixin`](#poolroundserializermixin) | `waldur_mastermind.proposal.serializers` | The round of a pool invitation: on a call whose team is per round, every invi... |
-| [`ReadRestrictedSerializerMixin`](#readrestrictedserializermixin) | `waldur_mastermind.proposal.serializers` | ``field`` narrows what its own list or object returns when read, and nothing ... |
+| [`PoolRoundSerializerMixin`](#poolroundserializermixin) | `waldur_mastermind.proposal.serializers` | The round of a pool invitation: on a call whose team is per round, every... |
+| [`ReadRestrictedSerializerMixin`](#readrestrictedserializermixin) | `waldur_mastermind.proposal.serializers` | ``field`` narrows what its own list or object returns when read, and nothing... |
 | [`_RoundStepChoiceMixin`](#_roundstepchoicemixin) | `waldur_mastermind.proposal.serializers` | Names a call step of the round's call by step_uuid or its key |
 | [`TeamMixin`](#teammixin) | `waldur_mastermind.proposal.tests.test_administrative_checks` | No description available |
 | [`UploadClientMixin`](#uploadclientmixin) | `waldur_mastermind.proposal.tests.test_answer_file_upload` | No description available |
 | [`AnsweredFormMixin`](#answeredformmixin) | `waldur_mastermind.proposal.tests.test_answered_call_forms` | No description available |
 | [`ApplicantCapacityMixin`](#applicantcapacitymixin) | `waldur_mastermind.proposal.tests.test_applicant_capacity` | No description available |
 | [`ApplicantIdentityTestMixin`](#applicantidentitytestmixin) | `waldur_mastermind.proposal.tests.test_applicant_identity_paths` | No description available |
-| [`TeamTestMixin`](#teamtestmixin) | `waldur_mastermind.proposal.tests.test_applicant_team` | A proposal whose author manages it, with a second manager and a member, on a ... |
+| [`TeamTestMixin`](#teamtestmixin) | `waldur_mastermind.proposal.tests.test_applicant_team` | A proposal whose author manages it, with a second manager and a member, on a... |
 | [`AssignmentBatchTestMixin`](#assignmentbatchtestmixin) | `waldur_mastermind.proposal.tests.test_assignment_batch_notifications` | No description available |
 | [`OwnedFormsMixin`](#ownedformsmixin) | `waldur_mastermind.proposal.tests.test_call_owned_forms` | No description available |
-| [`PanelsTestMixin`](#panelstestmixin) | `waldur_mastermind.proposal.tests.test_call_panels` | Two panels, physics and chemistry, each with a chair and members; a chair ass... |
+| [`PanelsTestMixin`](#panelstestmixin) | `waldur_mastermind.proposal.tests.test_call_panels` | Two panels, physics and chemistry, each with a chair and members; a chair... |
 | [`CallStepsTestMixin`](#callstepstestmixin) | `waldur_mastermind.proposal.tests.test_call_steps` | No description available |
-| [`HeldDecisionMixin`](#helddecisionmixin) | `waldur_mastermind.proposal.tests.test_call_workflow_reads` | A proposal whose approved allocation decision is held for the round's publica... |
-| [`EvaluatorDetectionTestMixin`](#evaluatordetectiontestmixin) | `waldur_mastermind.proposal.tests.test_coi_detection` | The physics and chemistry panels; a submitted proposal on each, both from one... |
+| [`HeldDecisionMixin`](#helddecisionmixin) | `waldur_mastermind.proposal.tests.test_call_workflow_reads` | A proposal whose approved allocation decision is held for the... |
+| [`EvaluatorDetectionTestMixin`](#evaluatordetectiontestmixin) | `waldur_mastermind.proposal.tests.test_coi_detection` | The physics and chemistry panels; a submitted proposal on each, both from... |
 | [`DelegationActionsMixin`](#delegationactionsmixin) | `waldur_mastermind.proposal.tests.test_contribution_delegation` | No description available |
 | [`CalendarMixin`](#calendarmixin) | `waldur_mastermind.proposal.tests.test_dry_run_working_calendar` | No description available |
 | [`FormIsolationMixin`](#formisolationmixin) | `waldur_mastermind.proposal.tests.test_form_isolation` | No description available |
-| [`HeldStepMixin`](#heldstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | A call with a rapporteur role, picked from its panel members in an assignment... |
-| [`LeadOnlyStepMixin`](#leadonlystepmixin) | `waldur_mastermind.proposal.tests.test_lead_only_contributions` | A call with a rapporteur role, picked from its panel members in an assignment... |
+| [`HeldStepMixin`](#heldstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | A call with a rapporteur role, picked from its panel members in... |
+| [`LeadOnlyStepMixin`](#leadonlystepmixin) | `waldur_mastermind.proposal.tests.test_lead_only_contributions` | A call with a rapporteur role, picked from its panel members in... |
 | [`OverrideApiMixin`](#overrideapimixin) | `waldur_mastermind.proposal.tests.test_notification_overrides` | No description available |
 | [`ApplicantRolesMixin`](#applicantrolesmixin) | `waldur_mastermind.proposal.tests.test_notification_roles` | No description available |
 | [`PanelChairMixin`](#panelchairmixin) | `waldur_mastermind.proposal.tests.test_panel_chair_completer` | The rapporteur assignment is the panel chair's step |
@@ -251,11 +251,11 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ProposalAdminMixin`](#proposaladminmixin) | `waldur_mastermind.proposal.tests.test_proposal_admin` | No description available |
 | [`ProposalComplianceTestMixin`](#proposalcompliancetestmixin) | `waldur_mastermind.proposal.tests.test_proposal_compliance` | Common setup for proposal compliance tests |
 | [`ReviewerSuggestionsTestMixin`](#reviewersuggestionstestmixin) | `waldur_mastermind.proposal.tests.test_proposal_reviewer_suggestions` | No description available |
-| [`EvaluatorRoleTestMixin`](#evaluatorroletestmixin) | `waldur_mastermind.proposal.tests.test_proposal_roles` | A call with a rapporteur role, picked from its panel members in an assignment... |
+| [`EvaluatorRoleTestMixin`](#evaluatorroletestmixin) | `waldur_mastermind.proposal.tests.test_proposal_roles` | A call with a rapporteur role, picked from its panel members in... |
 | [`ProposalTeamMixin`](#proposalteammixin) | `waldur_mastermind.proposal.tests.test_proposal_team` | No description available |
-| [`RapporteurStepMixin`](#rapporteurstepmixin) | `waldur_mastermind.proposal.tests.test_rapporteur_picking` | The physics proposal waits at the rapporteur assignment, picked by the physic... |
+| [`RapporteurStepMixin`](#rapporteurstepmixin) | `waldur_mastermind.proposal.tests.test_rapporteur_picking` | The physics proposal waits at the rapporteur assignment, picked by the... |
 | [`ApplicantFormMixin`](#applicantformmixin) | `waldur_mastermind.proposal.tests.test_repeating_group` | No description available |
-| [`RoundsTestMixin`](#roundstestmixin) | `waldur_mastermind.proposal.tests.test_requested_offering_rounds` | A call with an open round and a later one, an accepted offering and a draft p... |
+| [`RoundsTestMixin`](#roundstestmixin) | `waldur_mastermind.proposal.tests.test_requested_offering_rounds` | A call with an open round and a later one, an accepted offering and a draft... |
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |

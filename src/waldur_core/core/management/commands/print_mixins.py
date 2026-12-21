@@ -118,6 +118,18 @@ def find_all_mixins():
     return mixins
 
 
+def shorten(text, limit=80):
+    """Cut ``text`` to ``limit`` characters at a word boundary, never inside
+    a double-backtick code span: a cut path reads as one that does not exist
+    and fails the docs API check."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 3].rsplit(" ", 1)[0]
+    if cut.count("``") % 2:
+        cut = cut[: cut.rfind("``")]
+    return cut.rstrip() + "..."
+
+
 class Command(BaseCommand):
     help = """Prints all mixin classes in the codebase in markdown format."""
 
@@ -172,8 +184,7 @@ class Command(BaseCommand):
             short_desc = (
                 description.split(".")[0] if "." in description else description
             )
-            if len(short_desc) > 80:
-                short_desc = short_desc[:77] + "..."
+            short_desc = shorten(short_desc)
 
             # Clean up for table cell
             short_desc = short_desc.replace("\n", " ").replace("|", "\\|").strip()
