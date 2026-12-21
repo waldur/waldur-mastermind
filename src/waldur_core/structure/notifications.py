@@ -1721,6 +1721,21 @@ class ProposalRoleChangedContext(BaseModel):
     )
 
 
+class ExpertAssignmentsActivatedContext(BaseModel):
+    site_name: str = Field(description="Name of the site from settings.")
+    expert_name: str = Field(description="Full name of the expert.")
+    call_name: str = Field(description="Name of the call.")
+    round_name: str = Field(
+        default="",
+        description="Name of the round the contract covers; empty for the whole call.",
+    )
+    assignments: list[str] = Field(
+        default_factory=list,
+        description="What the expert was named for and may now work on.",
+    )
+    call_url: str = Field(description="Link to the call.")
+
+
 class ContributionDelegatedContext(BaseModel):
     site_name: str = Field(description="Name of the site from settings.")
     event: str = Field(
@@ -1762,6 +1777,14 @@ class ProposalSection(NotificationSection):
             "on a proposal."
         ),
         context_model=ProposalRoleChangedContext,
+    )
+    expert_assignments_activated = Notification(
+        key="expert_assignments_activated",
+        description=(
+            "Tells an expert named on a call ahead of their contract that it "
+            "is signed by both parties, and what they may now work on."
+        ),
+        context_model=ExpertAssignmentsActivatedContext,
     )
     proposal_role_revoked = Notification(
         key="proposal_role_revoked",

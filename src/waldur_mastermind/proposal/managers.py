@@ -302,12 +302,45 @@ class CallReviewerPoolQuerySet(django_models.QuerySet):
 
     def eligible(self):
         """Accepted pool members who may be given new review work: in good
-        standing and with an active account. Every path that picks reviewers
-        from a call's pool starts here."""
+        standing, with an active account and, on a call requiring expert
+        contracts, not waiting for theirs. Every path that picks reviewers
+        from a call's pool starts here.
+
+        The contract is checked as far as the entry goes: one for the entry's
+        round, or the whole call, on a round's entry; any signed contract on
+        the call, on the call's own. Which rounds of the call such an entry
+        may then be given work in is ``contracted_for``."""
+        signed = models.ExpertContract.objects.filter(
+            user=OuterRef("reviewer__user_id"),
+            call=OuterRef("call_id"),
+            signed_on__isnull=False,
+        )
         return self.filter(
             invitation_status=ReviewerPoolInvitationStatuses.ACCEPTED,
             reviewer__standing=ReviewerStandings.ACTIVE,
             reviewer__user__is_active=True,
+        ).filter(
+            Q(call__requires_expert_contract=False)
+            | Q(Exists(signed), round__isnull=True)
+            | Q(
+                Exists(
+                    signed.filter(Q(round__isnull=True) | Q(round=OuterRef("round_id")))
+                ),
+                round__isnull=False,
+            )
+        )
+
+    def contracted_for(self, call_round):
+        """The entries whose reviewer may be given work in ``call_round``: the
+        call requires no expert contract, or a signed one of theirs covers
+        the round."""
+        return self.filter(
+            Q(call__requires_expert_contract=False)
+            | Q(
+                expert_contracts.covering_exists(
+                    OuterRef("reviewer__user_id"), call_round.call_id, call_round.pk
+                )
+            )
         )
 
     def with_open_assignments(self):
@@ -718,7 +751,9 @@ def get_assigned_proposals(user):
     it once that review is rejected; a declined, expired, reassigned or
     blocked item grants nothing. Nor does any item once the user's pool entry
     is no longer accepted: a reviewer who left the pool, or whose call role
-    was revoked, is no longer deciding.
+    was revoked, is no longer deciding. Nor, on a call requiring expert
+    contracts, while no signed contract of theirs covers the proposal's
+    round.
     """
     return (
         models.AssignmentItem.objects.filter(
@@ -729,6 +764,7 @@ def get_assigned_proposals(user):
             batch__status__in=AssignmentBatchStatuses.SENT_TO_REVIEWER,
             status=AssignmentItemStatuses.PENDING,
         )
+        .filter(expert_contracts.in_force_q(user, "proposal__round"))
         .order_by()
         .values_list("proposal_id", flat=True)
     )

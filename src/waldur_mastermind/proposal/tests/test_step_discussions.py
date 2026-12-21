@@ -577,9 +577,11 @@ class ResyncTest(DiscussionTestBase):
     def test_on_a_contribution_slot_created_or_declined(self):
         contribution = self.instance.contributions.get(contributor=self.alice)
         self.assert_resynced(
-            lambda: models.StepContribution.objects.filter(pk=contribution.pk)
-            .first()
-            .save()
+            lambda: (
+                models.StepContribution.objects.filter(pk=contribution.pk)
+                .first()
+                .save()
+            )
         )
         self.assert_resynced(
             lambda: factories.StepContributionFactory(
@@ -625,11 +627,11 @@ class ResyncTest(DiscussionTestBase):
             "waldur_mastermind.matrix_chat.tasks.matrix_client"
         ) as matrix_client:
             matrix_client.is_enabled.return_value = True
-            matrix_client.ensure_user_exists.side_effect = (
-                lambda user: f"@{user.username}:matrix.example.com"
+            matrix_client.ensure_user_exists.side_effect = lambda user: (
+                f"@{user.username}:matrix.example.com"
             )
-            matrix_client.get_power_level_for_scope.side_effect = (
-                lambda user, scope: step_discussions.room_power_level(user, scope)
+            matrix_client.get_power_level_for_scope.side_effect = lambda user, scope: (
+                step_discussions.room_power_level(user, scope)
             )
             matrix_tasks.sync_room_members(str(room.uuid))
         members = {
@@ -808,8 +810,8 @@ class MatrixDisabledTest(DiscussionTestBase):
             "waldur_mastermind.matrix_chat.tasks.matrix_client"
         ) as matrix_client:
             matrix_client.is_enabled.return_value = True
-            matrix_client.ensure_user_exists.side_effect = (
-                lambda user: f"@{user.username}:matrix.example.com"
+            matrix_client.ensure_user_exists.side_effect = lambda user: (
+                f"@{user.username}:matrix.example.com"
             )
             matrix_client.get_power_level_for_scope.return_value = 0
             matrix_tasks.sync_room_members(str(room.uuid))
@@ -2256,8 +2258,8 @@ class SupportOnTheTeamTest(SecondReviewRoundBase):
             "waldur_mastermind.matrix_chat.tasks.matrix_client"
         ) as matrix_client:
             matrix_client.is_enabled.return_value = True
-            matrix_client.ensure_user_exists.side_effect = (
-                lambda user: f"@{user.username}:matrix.example.com"
+            matrix_client.ensure_user_exists.side_effect = lambda user: (
+                f"@{user.username}:matrix.example.com"
             )
             matrix_client.get_power_level_for_scope.return_value = 0
             matrix_tasks.sync_room_members(str(self.room.uuid))

@@ -22,7 +22,7 @@ from rest_framework import exceptions
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.permissions import _get_customer
-from waldur_mastermind.proposal import models, rankings
+from waldur_mastermind.proposal import expert_contracts, models, rankings
 from waldur_mastermind.proposal.enums import ProposalStates
 
 # Conflicts of interest that block an assignment until they are resolved.
@@ -169,6 +169,12 @@ def create_manual_batch(
     the items would take the reviewer above their workload limit, unless the
     limit is overridden, which is logged.
     """
+    expert_contracts.check_covers(
+        pool_entry.reviewer.user,
+        call,
+        [proposal for proposal, _coi in new_items],
+        field="reviewer_pool_entry_uuid",
+    )
     check_reviewer_workload_limit(
         pool_entry,
         count_workload(new_items),
@@ -376,13 +382,15 @@ class _ProposalIndex:
         return None, _("No proposal of this call has this ID.")
 
 
-def _pool_entries_by_email(call, emails, lock):
+def _pool_entries_by_email(call, call_round, emails, lock):
     """The eligible pool entries of the call whose reviewer has one of
-    ``emails``, by lowercased email. With ``lock``, they are locked, in a
-    fixed order, so that concurrent assignments to the same reviewers are
-    checked against their limits one at a time."""
+    ``emails`` and may be given work in ``call_round``, by lowercased email.
+    With ``lock``, they are locked, in a fixed order, so that concurrent
+    assignments to the same reviewers are checked against their limits one
+    at a time."""
     entries = (
         models.CallReviewerPool.objects.eligible()
+        .contracted_for(call_round)
         .filter(call=call)
         .annotate(email_lower=Lower("reviewer__user__email"))
         .filter(email_lower__in=emails)
@@ -420,6 +428,7 @@ def import_assignments(
         proposals = _ProposalIndex(call, call_round)
         entries_by_email = _pool_entries_by_email(
             call,
+            call_round,
             {row["reviewer_email"].lower() for row in rows if row["reviewer_email"]},
             lock=not dry_run,
         )

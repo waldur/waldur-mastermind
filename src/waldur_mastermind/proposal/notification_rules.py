@@ -189,6 +189,11 @@ def _responsible_role_users(call_step, proposal=None):
     users = call_team.role_holders(
         call, role_name, proposal.round if proposal is not None else None
     )
+    if call_team.is_team_role(role_name):
+        # Not one whose role waits for their expert contract.
+        users = call_team.contracted(
+            users, call, proposal.round if proposal is not None else None
+        )
     if proposal is not None and role_name == RoleEnum.CALL_PANEL_MEMBER:
         # Only their own panel's, on a call keeping its panels to their own
         # proposals (``permissions.holds_call_role_on_proposal``).
@@ -425,6 +430,8 @@ def contributing_users_for_step(call_step):
             users = call_team.role_holders(
                 call, proposal_roles.CONTRIBUTOR_CALL_ROLES[parameter]
             )
+            if call_team.is_team_role(proposal_roles.CONTRIBUTOR_CALL_ROLES[parameter]):
+                users = call_team.contracted(users, call)
     else:
         return User.objects.none()
     return users.filter(is_active=True).order_by("first_name", "last_name", "username")
@@ -456,10 +463,11 @@ def resolve_recipients(rule, proposal):
     elif recipient == NotificationRuleRecipients.CALL_MANAGERS:
         users = call.call_managers
     elif recipient == NotificationRuleRecipients.ALL_POOL_REVIEWERS:
-        users = call_team.role_holders(
+        call_round = proposal.round if proposal is not None else None
+        users = call_team.contracted(
+            call_team.role_holders(call, RoleEnum.CALL_REVIEWER, call_round),
             call,
-            RoleEnum.CALL_REVIEWER,
-            proposal.round if proposal is not None else None,
+            call_round,
         )
     elif recipient == NotificationRuleRecipients.PANEL_CHAIR:
         # The chair and the vice-chair; unset, the rule is simply inert.

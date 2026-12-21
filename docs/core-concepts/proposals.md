@@ -332,8 +332,11 @@ their contract is fully signed keeps the contracts in the call:
 `/api/proposal-expert-contracts/`, written by those who may change the
 call's configuration (`CALL.UPDATE` on the call or its managing
 organisation). A contract names the expert, the call and a round (null for
-the whole call), and carries `signed_on` (empty until fully signed),
-`reference` and `notes`. Each expert has one per round, and one for the whole
+the whole call), and carries each party's signature date,
+`expert_signed_on` and `ju_signed_on` (the call's managing side), the
+derived `signed_on` -- the later of the two once both are recorded, empty
+until then -- `reference` and `notes`. Writing `signed_on` alone, as older
+clients do, records both signatures on that date; clearing it clears both. Each expert has one per round, and one for the whole
 call; each round's are separate, since an expert of one cut-off may apply in
 the next.
 
@@ -341,26 +344,55 @@ the next.
   reviewer's role where the contract covers) are filterable, so
   `is_signed=true&has_access=false` lists who may now be given access.
 - `uncontracted/?call_uuid=…[&round_uuid=…]` lists the panel members' and
-  reviewers' roles held without a signed contract covering them: granted
-  before the call asked for contracts, or whose contract was unsigned since.
-  Nothing is revoked on its own, but such a role opens nothing (below).
+  reviewers' roles held without a signed contract covering them: given ahead
+  of the contract, granted before the call asked for contracts, or whose
+  contract was unsigned since. Nothing is revoked on its own, but such a
+  role opens nothing (below).
+- `experts/?call_uuid=…[&round_uuid=…]` lists, one row per expert and round,
+  what each expert was named for there (`assignments`: panel member,
+  reviewer, panel chair or vice-chair seat, evaluator role on a proposal),
+  the contract covering it with both signature dates, `contract_state`
+  (`not_required`, `none`, `sent`, `signed`) and `pending`: the
+  assignments wait for a signed contract.
 
 With `requires_expert_contract` on the call (off by default):
 
-- A panel member's or a reviewer's role on a round, or on the call, is
-  granted only to someone with a signed contract for that round or for the
-  whole call; on the call itself, only for the whole call. Through the API,
-  an invitation's acceptance or a permission request alike. Call managers
-  and offering managers (technical reviewers) need none.
-- An evaluator role on a proposal, such as a rapporteur's, needs a signed
-  contract for the proposal's round. The panel chair a step would assign is
-  not assigned without one, and the step says why.
-- Copying a round's team leaves out who has no contract for the target round
-  (`skipped` in the response). Moving the call's team to its rounds, or back,
-  is refused while anyone in it has no contract for where it goes, naming
-  them; moving it to no round is never refused.
-- An accepted reviewer pool invitation gives its reviewer role once the
-  contract is recorded as signed.
+- Experts may be pre-assigned: a panel member's or a reviewer's role on a
+  round or on the call, a panel chair or vice-chair seat, and an evaluator
+  role on a proposal, such as a rapporteur's, are given before the expert's
+  contract is signed. Such an assignment is pending: it is kept and listed,
+  but opens nothing, counts for no step and is told of nothing (below). A
+  role on the call waits for a contract for the whole call; on a round, for
+  one for that round or for the whole call. Copying a round's team and
+  moving the call's team copy and move pending roles too. Call managers and
+  offering managers (technical reviewers) need no contract.
+- Recording the second signature activates every pending assignment of the
+  expert the contract covers, on its own: another expert's contract is not
+  waited for. The expert gets one mail (`expert_assignments_activated`)
+  listing what opened, and the call's feed logs
+  `expert_assignments_activated`, naming who recorded the signature
+  (`recorded_by_uuid`). A contract signed again after another already
+  covered the round activates nothing new.
+- A pending reviewer is in the reviewer pool, accepted, but given no review
+  work in a round until a signed contract covers it:
+  `CallReviewerPool.objects.eligible()` leaves them out of generated,
+  manual, imported and reassigned assignments and of the pool counted for
+  staffing; a batch made for them is not sent; and an assignment sent
+  anyway opens nothing (`get_assigned_proposals`). Nor is a review created
+  for them by hand. An accepted reviewer pool invitation gives its reviewer
+  role once the contract is recorded as signed.
+- A pending evaluator role is not told of when given (no
+  `proposal_role_assigned` mail) and does not count toward the assignment
+  step's `min_holders`; the candidates of an evaluator role carry
+  `awaits_expert_contract` for whoever picks them -- null, for a role
+  anyone may hold, to those who do not oversee the call's evaluators.
+- A signature date cannot lie ahead. Two signatures recorded at once are
+  both kept, and only the request recording the second activates; rounds
+  already closed are left out of what it reports.
+- A pending panel member or reviewer is left out of the recipients of the
+  call's notification rules and of the round-start mail, of a step's
+  contributors and completers, of the call's panels list, and of the
+  holders counted when the call checks it can staff a role or a step.
 - The contract is also checked whenever a role is used, not only when it is
   granted. A panel member, or the holder of an evaluator role, with no signed
   contract covering the proposal's round -- one for that round or for the
@@ -402,8 +434,8 @@ With `requires_expert_contract` on the call (off by default):
   `/api/proposal-role-assignments/` with `awaits_expert_contract: true`; its
   `conflict_check` is null, and `confirm_no_conflict` is refused until the
   contract is signed. Reporting a conflict stays possible.
-- A reviewer's access through their own reviews and assignments is not
-  contract-gated.
+- A reviewer reads through their own reviews and assignments, which a
+  pending reviewer is not given.
 
 Contracts travel with exports and imports; duplicating a call keeps the
 setting but not the contracts, which are for the source call's rounds.

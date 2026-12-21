@@ -1,5 +1,6 @@
 """Evaluator roles on a proposal and the assignment step that fills them."""
 
+import datetime
 from unittest import mock
 
 from django.core import mail
@@ -1440,6 +1441,28 @@ class CandidateSearchTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.assertEqual([row["uuid"] for row in rows], [outsider.uuid.hex])
         self.assertIsNone(rows[0]["has_recorded_conflict"])
         self.assertIsNone(rows[0]["conflict_type"])
+
+    def test_whether_anyone_awaits_a_contract_is_for_those_overseeing_the_call(
+        self,
+    ):
+        # waldur/waldur-mastermind#1620: of a role anyone may hold, whether a
+        # person has a contract is the call team's to know.
+        self.call.requires_expert_contract = True
+        self.call.save()
+        # The completer under contract, so their role is in effect.
+        models.ExpertContract.objects.create(
+            user=self.panel_1, call=self.call, signed_on=datetime.date(2026, 1, 5)
+        )
+        role = self.any_user_role()
+        self.step.assigns_roles.add(role)
+        outsider = structure_factories.UserFactory(email="nobody.else@example.org")
+        [row] = self.candidates(role, query="nobody.else@example.org")
+        self.assertTrue(row["awaits_expert_contract"])
+        [row] = self.candidates(role, by=self.panel_1, query=outsider.email)
+        self.assertIsNone(row["awaits_expert_contract"])
+        # Of the call's own panel, the completer sees it as before.
+        rows = {row["uuid"]: row for row in self.candidates(self.role, by=self.panel_1)}
+        self.assertTrue(rows[self.panel_2.uuid.hex]["awaits_expert_contract"])
 
     def test_the_conflicts_type_and_reason_are_for_those_overseeing_the_call(self):
         profile = factories.ReviewerProfileFactory(user=self.panel_3)

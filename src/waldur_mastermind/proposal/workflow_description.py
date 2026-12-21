@@ -208,6 +208,11 @@ ALWAYS_SENT = (
     ("send_assignment_expiry_reminders", "assignment_expiring", [REVIEWER]),
     ("notify_proposal_role_changed", "evaluator_role_changed", ["proposal_role"]),
     (
+        "notify_expert_assignments_activated",
+        "expert_assignments_activated",
+        [PANEL_MEMBER, PANEL_CHAIR, REVIEWER, "proposal_role"],
+    ),
+    (
         "notify_contribution_delegated",
         "contribution_delegated",
         ["proposal_role", OFFERING_TEAM],

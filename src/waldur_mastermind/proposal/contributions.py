@@ -3220,7 +3220,7 @@ def _completer_missing(instance, reads_score=False) -> str | None:
         label = _CALL_ROLE_LABELS[completer]
         if holders.exists():
             if (
-                role_name == RoleEnum.CALL_PANEL_MEMBER
+                call_team.is_team_role(role_name)
                 and call.requires_expert_contract
                 and not holders.filter(
                     pk__in=expert_contracts.signed_user_ids(call, proposal.round)

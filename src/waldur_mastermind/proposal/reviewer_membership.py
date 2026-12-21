@@ -193,9 +193,9 @@ def join_pool_on_role_grant(sender, instance, current_user=None, **kwargs):
         )
 
 
-def close_pending_assignments(entry, reason):
+def close_pending_assignments(entry, reason, round_ids=None):
     """End the assignments ``entry``'s reviewer has not answered, for
-    ``reason``.
+    ``reason`` -- those on proposals of ``round_ids`` alone, when given.
 
     Their pending items lapse as expired, as they do when the proposal is
     withdrawn, so they no longer read the proposal or can take it on; each
@@ -210,6 +210,8 @@ def close_pending_assignments(entry, reason):
         batch__reviewer_pool_entry=entry,
         status=AssignmentItemStatuses.PENDING,
     ).exclude(batch__status=AssignmentBatchStatuses.CANCELLED)
+    if round_ids is not None:
+        items = items.filter(proposal__round_id__in=round_ids)
     batch_ids = set(items.values_list("batch_id", flat=True))
     if not batch_ids:
         return
@@ -237,6 +239,44 @@ def close_pending_assignments(entry, reason):
         event_context={"call": call, "reason": reason},
         scopes=[_get_customer(call)],
     )
+
+
+CONTRACT_REASON = "The reviewer's expert contract no longer covers the round."
+
+
+def close_assignments_without_contract(contract, deleted=False, created=False):
+    """``contract``, signed, unsigned or deleted: the assignments its
+    reviewer has not answered in the rounds no signed contract of theirs
+    covers any longer end, as when they leave the pool. Reviews they
+    accepted read on through their own reviews. A contract recorded, or
+    deleted, unsigned took nothing away."""
+    if created:
+        return
+    if deleted:
+        if not contract.is_signed:
+            return
+    elif contract.is_signed or contract.tracker.previous("signed_on") is None:
+        return
+    if contract.round_id is not None:
+        covered = {contract.round_id}
+    else:
+        covered = set(
+            models.Round.objects.filter(call_id=contract.call_id).values_list(
+                "pk", flat=True
+            )
+        )
+    others = models.ExpertContract.objects.filter(
+        call_id=contract.call_id, user_id=contract.user_id, signed_on__isnull=False
+    ).exclude(pk=contract.pk)
+    if others.filter(round__isnull=True).exists():
+        return
+    lost = covered - set(others.values_list("round_id", flat=True))
+    if not lost:
+        return
+    for entry in models.CallReviewerPool.objects.filter(
+        call_id=contract.call_id, reviewer__user_id=contract.user_id
+    ).select_related("call"):
+        close_pending_assignments(entry, CONTRACT_REASON, round_ids=lost)
 
 
 def leave_pool_on_role_revoke(sender, instance, **kwargs):

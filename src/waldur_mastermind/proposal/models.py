@@ -106,6 +106,7 @@ from waldur_mastermind.proposal.enums import (
 
 from . import (
     call_team,
+    expert_contracts,
     managers,
     proposal_roles,
     review_scale,
@@ -1639,14 +1640,15 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     """An expert's contract for evaluating a call's proposals: for one of its
     rounds (a cut-off), or for the whole call when ``round`` is empty.
 
-    Recorded by the call's managers when the contract is sent and dated when
-    it is fully signed. On a call that ``requires_expert_contract``, the
-    expert's roles on the round, and evaluator roles on its proposals, are
-    granted only once it is (``expert_contracts.check_signed``), and open the
-    round's proposals only while it stays signed: a role granted before the
-    call required contracts, or whose contract was unsigned or deleted, is
-    kept but gives no access until one is signed again
-    (``expert_contracts.in_force_q``). Each round has its own contracts: an
+    Recorded by the call's managers when the contract is sent; each party's
+    signature is dated on its own (``expert_signed_on``, ``ju_signed_on``),
+    and the contract is fully signed (``signed_on``) once both are. On a call
+    that ``requires_expert_contract``, the expert's roles on the round, and
+    evaluator roles on its proposals, may be given before then: they wait
+    for the contract, giving no access, and open the round's proposals only
+    while it is signed (``expert_contracts.in_force_q``). Recording the
+    second signature activates them (``expert_activation.activate``);
+    unsigning or deleting the contract takes the access away again. Each round has its own contracts: an
     expert of one cut-off may be an applicant in the next, and a chair may
     change between them.
     """
@@ -1670,10 +1672,25 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
         on_delete=models.CASCADE,
         related_name="expert_contracts",
     )
+    expert_signed_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="When the expert signed the contract; empty while they have not.",
+    )
+    ju_signed_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the call's managing side signed the contract; empty while it has not."
+        ),
+    )
     signed_on = models.DateField(
         null=True,
         blank=True,
-        help_text="When the contract was fully signed; empty while it is not.",
+        help_text=(
+            "When the contract was fully signed: the later of the two "
+            "signatures, once both are recorded; empty while it is not."
+        ),
     )
     reference = models.CharField(max_length=255, blank=True)
     notes = models.TextField(blank=True)
@@ -1686,7 +1703,10 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     )
 
     # Whether a save signed or unsigned it (handlers).
-    tracker = cast(FieldInstanceTracker, FieldTracker(fields=["signed_on"]))
+    tracker = cast(
+        FieldInstanceTracker,
+        FieldTracker(fields=["signed_on", "expert_signed_on", "ju_signed_on"]),
+    )
 
     class Meta:
         ordering = ["call", "round", "user", "id"]
@@ -1709,6 +1729,44 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     @property
     def is_signed(self) -> bool:
         return self.signed_on is not None
+
+    def settle_signature(self):
+        """Keep ``signed_on`` the date the second party signed.
+
+        ``signed_on`` set on its own, with neither party's date changed --
+        an older client, a fixture -- records the signature of each party
+        not yet recorded on that date, keeping a date already recorded;
+        cleared on its own, it clears both."""
+        parties = ("expert_signed_on", "ju_signed_on")
+        if self.pk is None:
+            parties_changed = any(getattr(self, f) is not None for f in parties)
+            signed_changed = self.signed_on is not None
+        else:
+            parties_changed = any(self.tracker.has_changed(f) for f in parties)
+            signed_changed = self.tracker.has_changed("signed_on")
+        if signed_changed and not parties_changed:
+            if self.signed_on is None:
+                self.expert_signed_on = self.ju_signed_on = None
+                return
+            for field in parties:
+                if getattr(self, field) is None:
+                    setattr(self, field, self.signed_on)
+        if self.expert_signed_on is not None and self.ju_signed_on is not None:
+            self.signed_on = max(self.expert_signed_on, self.ju_signed_on)
+        else:
+            self.signed_on = None
+
+    def save(self, *args, **kwargs):
+        self.settle_signature()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = {
+                *update_fields,
+                "signed_on",
+                "expert_signed_on",
+                "ju_signed_on",
+            }
+        super().save(*args, **kwargs)
 
 
 class ExpertAvailability(TimeStampedModel, core_models.UuidMixin):
@@ -9147,6 +9205,12 @@ class AssignmentItem(
         call = self.batch.call
         reviewer_standing.ensure_reviewer_eligible(reviewer_profile.user, call)
         reviewer_standing.ensure_coi_disclosed(reviewer_profile.user, call)
+        # Nor before the expert contract the call requires is signed.
+        message = expert_contracts.refusal(
+            reviewer_profile.user, call, self.proposal.round
+        )
+        if message:
+            raise ValidationError(message)
 
         # Create review in IN_REVIEW state so reviewer can immediately start working
         review = Review.objects.create(

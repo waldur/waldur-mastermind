@@ -32,6 +32,7 @@ from waldur_mastermind.proposal import (
     change_requests,
     contribution_deadlines,
     contributions,
+    expert_contracts,
     mail_capture,
     notification_overrides,
     notification_rules,
@@ -1524,7 +1525,10 @@ def notify_reviewer_on_round_start():
             "call_url": call_url,
         }
 
-        reviewers = call_team.holders(round, RoleEnum.CALL_REVIEWER)
+        # Not a reviewer still waiting for their expert contract.
+        reviewers = call_team.contracted(
+            call_team.holders(round, RoleEnum.CALL_REVIEWER), round.call, round
+        )
 
         if not reviewers.exists():
             # No reviewers - continue
@@ -2841,11 +2845,17 @@ def notify_proposal_role_changed(assignment_uuid, assigned):
 
 
 def proposal_role_mails(assignment, assigned):
-    """The mail telling a holder an evaluator role was given or taken away."""
+    """The mail telling a holder an evaluator role was given or taken away.
+
+    None while the role waits for the holder's expert contract: they are
+    told once it is signed (``notify_expert_assignments_activated``), and
+    of nothing taken away before then."""
     user = assignment.user
     if not user.is_active or not user.email or not user.notifications_enabled:
         return []
     proposal = assignment.proposal
+    if not expert_contracts.is_in_force(user, proposal.round.call, proposal.round):
+        return []
     context = {
         "site_name": config.SITE_NAME,
         "holder_name": user.full_name or user.username,
@@ -2877,6 +2887,41 @@ def proposal_role_mails(assignment, assigned):
             },
         )
     ]
+
+
+@shared_task(name="waldur_mastermind.proposal.notify_expert_assignments_activated")
+def notify_expert_assignments_activated(contract_uuid, assignments):
+    """Tell an expert their contract is signed by both parties, and what it
+    opened to them: the assignments that waited for it."""
+    contract = (
+        proposal_models.ExpertContract.objects.filter(uuid=contract_uuid)
+        .select_related("call", "round", "user")
+        .first()
+    )
+    if contract is None or not contract.is_signed:
+        return
+    user = contract.user
+    if not user.is_active or not user.email or not user.notifications_enabled:
+        return
+    call = contract.call
+    call_round = contract.round
+    context = {
+        "site_name": config.SITE_NAME,
+        "expert_name": user.full_name or user.username,
+        "call_name": call.name,
+        "round_name": call_round.name if call_round else "",
+        "assignments": list(assignments),
+        "call_url": core_utils.format_homeport_link(f"calls/{call.uuid.hex}/"),
+    }
+    deliver(
+        Mail(
+            "expert_assignments_activated",
+            context,
+            [user],
+            audience="expert",
+            scope=call,
+        )
+    )
 
 
 class DelegationEvents:

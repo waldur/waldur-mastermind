@@ -305,18 +305,37 @@ def call_ids(user, role_name):
     )
 
 
+def contracted(users, call, round=None):
+    """``users`` but, on a call requiring an expert contract, those whose
+    role still waits for it: for ``round``, those a signed contract covers
+    it for; without a round, those with any signed contract on the call.
+    Who is told, counted or asked to act as a panel member or a reviewer."""
+    if not expert_contracts.required(call):
+        return users
+    contracts = models.ExpertContract.objects.filter(call=call, signed_on__isnull=False)
+    if round is not None:
+        contracts = contracts.filter(Q(round__isnull=True) | Q(round=round))
+    return users.filter(id__in=contracts.values("user_id"))
+
+
 def fewest_holders(call, role_name):
     """``(round, count)``: the round of ``call`` not yet closed with the
     fewest holders of ``role_name`` for it, and how many it has; ``(None,
-    count)`` of the call's holders when it has no such round."""
+    count)`` of the call's holders when it has no such round. Holders of a
+    team role waiting for their expert contract are not counted
+    (``contracted``)."""
     if not is_team_role(role_name):
         return None, get_users(call, role_name=role_name).count()
     rounds = models.Round.objects.filter(call=call).exclude(
         lifecycle_state=RoundLifecycleStates.CLOSED
     )
-    counts = [(round, holders(round, role_name).count()) for round in rounds]
+    # A holder waiting for their expert contract is not counted yet.
+    counts = [
+        (round, contracted(holders(round, role_name), call, round).count())
+        for round in rounds
+    ]
     if not counts:
-        return None, call_holders(call, role_name).count()
+        return None, contracted(call_holders(call, role_name), call).count()
     return min(counts, key=lambda pair: pair[1])
 
 
@@ -335,12 +354,12 @@ def fewest_chairs(call):
 
 def staffed_round_ids(call_ids, role_name):
     """Ids of the rounds of ``call_ids`` somebody holds ``role_name`` for --
-    a panel member's in effect: under a signed expert contract covering the
+    a team role's in effect: under a signed expert contract covering the
     round, on a call requiring one (``expert_contracts``)."""
     call_ct, round_ct = _content_types()
     grants = _grants(role_name)
     rounds = models.Round.objects.filter(call_id__in=call_ids)
-    if role_name != RoleEnum.CALL_PANEL_MEMBER:
+    if not is_team_role(role_name):
         return (
             rounds.filter(
                 Q(pk__in=grants.filter(content_type=round_ct).values("object_id"))
@@ -527,27 +546,6 @@ def guard_team_scope(
         return
     if call.team_scope != wanted and team_permissions_of(role):
         raise serializers.ValidationError(message)
-
-
-def guard_expert_contract(
-    scope, role, acting_user, change, user=None, email=None, invitation=None
-):
-    """On a call that requires an expert contract, a panel member's or a
-    reviewer's role is granted only to someone whose contract for the round,
-    or for the whole call, is signed. An invitation is checked when it is
-    accepted, once the user is known; changing a grant's expiry or revoking
-    it is always possible."""
-    if change not in (RoleChange.GRANT, RoleChange.ACCEPT) or user is None:
-        return
-    if isinstance(scope, models.Round):
-        call, call_round = scope.call, scope
-    elif isinstance(scope, models.Call):
-        call, call_round = scope, None
-    else:
-        return
-    if not call.requires_expert_contract or not team_permissions_of(role):
-        return
-    expert_contracts.check_signed(user, call, call_round)
 
 
 def uncontracted(call, call_round=None):
@@ -765,8 +763,9 @@ def _cancel_team_invitations(call, acting_user):
 def _check_move(moves, acting_user, held_before):
     """Refuse the move unless every grant it would make, ``(scope, user,
     role, expiry, reason)``, could be made through the API: moving a team must not
-    give anyone a role they could not be given -- a suspended reviewer, or
-    an expert without a contract for a cut-off. Nobody is dropped instead:
+    give anyone a role they could not be given -- a suspended reviewer, say;
+    an expert without a contract for a cut-off is given the role, which
+    waits for the contract (``expert_activation``). Nobody is dropped instead:
     the move is refused with who and why, and nothing changes. A grant
     already held there, or one expired, is not checked."""
     now = timezone.now()
@@ -988,8 +987,9 @@ def copy_team(source, target, acting_user=None):
     there, keeping those ``target`` has, and its panel chair seats and its
     domain panels' chairs where ``target`` names none. A role is copied only where it could be granted:
     not to a reviewer refused review work or to a user the round's
-    restrictions turn away, or an expert
-    without a signed contract for ``target`` on a call requiring one.
+    restrictions turn away. An expert without a signed contract for
+    ``target``, on a call requiring one, is copied all the same: the role
+    waits for the contract (``expert_activation``).
 
     Returns how many grants were made and ``(user, role, reason)`` of those
     skipped."""
@@ -1082,7 +1082,9 @@ def fewest_in_pool(call):
     rounds = models.Round.objects.filter(call=call).exclude(
         lifecycle_state=RoundLifecycleStates.CLOSED
     )
-    counts = [eligible.covering(round).count() for round in rounds]
+    counts = [
+        eligible.covering(round).contracted_for(round).count() for round in rounds
+    ]
     if not counts:
         return eligible.filter(call=call, round__isnull=True).count()
     return min(counts)

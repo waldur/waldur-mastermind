@@ -2495,7 +2495,7 @@ class Command(BaseCommand):
 
     def export_expert_contracts(self):
         """Export experts' contracts: for a round of a call, or the whole
-        call, and when each was fully signed."""
+        call, when each party signed it and when it was fully signed."""
         return [
             {
                 "uuid": contract.uuid.hex,
@@ -2504,6 +2504,12 @@ class Command(BaseCommand):
                 "user_uuid": contract.user.uuid.hex,
                 "signed_on": contract.signed_on.isoformat()
                 if contract.signed_on
+                else None,
+                "expert_signed_on": contract.expert_signed_on.isoformat()
+                if contract.expert_signed_on
+                else None,
+                "ju_signed_on": contract.ju_signed_on.isoformat()
+                if contract.ju_signed_on
                 else None,
                 "reference": contract.reference,
                 "notes": contract.notes,

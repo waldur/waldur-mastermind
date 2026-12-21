@@ -1,0 +1,11 @@
+Dear {{ expert_name }},
+
+Your expert contract for {% if round_name %}the round "{{ round_name }}" of {% endif %}call "{{ call_name }}" is now signed by both parties. What you were named for is open to you:
+{% for assignment in assignments %}
+- {{ assignment }}{% endfor %}
+
+Open the call:
+
+{{ call_url }}
+
+This is an automated message from {{ site_name }}. Please do not reply to this email.

@@ -271,8 +271,10 @@ class Viewer:
             return False
         return self._cached(
             ("held", proposal.pk),
-            lambda: not proposal_permissions.user_can_view_held_decision(
-                self.user, proposal
+            lambda: (
+                not proposal_permissions.user_can_view_held_decision(
+                    self.user, proposal
+                )
             ),
         )
 
@@ -373,14 +375,18 @@ EVALUATION_COLUMNS = [
     Column("Panel", _panel),
     Column(
         "Step",
-        lambda row: row.contribution.proposal_step.call_step.name
-        or row.contribution.proposal_step.step,
+        lambda row: (
+            row.contribution.proposal_step.call_step.name
+            or row.contribution.proposal_step.step
+        ),
     ),
     Column(
         "Offering",
-        lambda row: row.contribution.requested_offering.offering.name
-        if row.contribution.requested_offering_id
-        else "",
+        lambda row: (
+            row.contribution.requested_offering.offering.name
+            if row.contribution.requested_offering_id
+            else ""
+        ),
     ),
     Column("Contributor", lambda row: row.viewer.contributor(row.contribution)),
     Column("Lead", lambda row: _("Yes") if row.contribution.is_lead else ""),
@@ -398,9 +404,11 @@ EVALUATION_COLUMNS = [
     # submitted; its criteria are on the reviews export.
     Column(
         "Review score",
-        lambda row: row.viewer.review_score(row.contribution.review)
-        if row.contribution.review_id
-        else "",
+        lambda row: (
+            row.viewer.review_score(row.contribution.review)
+            if row.contribution.review_id
+            else ""
+        ),
     ),
 ]
 

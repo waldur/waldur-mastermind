@@ -1,0 +1,18 @@
+<html>
+<head>
+    <meta charset="UTF-8">
+</head>
+<body>
+<p>Dear {{ expert_name }},</p>
+
+<p>Your expert contract for {% if round_name %}the round "<strong>{{ round_name }}</strong>" of {% endif %}call "<strong>{{ call_name }}</strong>" is now signed by both parties. What you were named for is open to you:</p>
+<ul>
+{% for assignment in assignments %}<li>{{ assignment }}</li>
+{% endfor %}</ul>
+<p>Open the call:</p>
+
+<a href="{{ call_url }}">{{ call_url }}</a>
+
+<p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
+</body>
+</html>
