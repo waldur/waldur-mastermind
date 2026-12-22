@@ -1326,19 +1326,22 @@ class ProjectCreditSerializer(serializers.HyperlinkedModelSerializer):
             return data
 
         customer = instance.project.customer
-        # Memoised per serializer instance: a list response would otherwise
-        # re-run the role lookup for every row.
-        cache = self.context.setdefault("_owner_access_cache", {})
-        if customer.id not in cache:
-            # A token's bindings apply to the owner role too: one bound to a
-            # project does not reach its organization's money.
-            cache[customer.id] = (
-                structure_permissions._has_owner_access(user, customer)
-                and check_pat_binding(request, customer)
-            ) or has_permission(
-                request, PermissionEnum.VIEW_CUSTOMER_ACCOUNTING, customer
-            )
-        if cache[customer.id]:
+        # Memoised per response: a list response would otherwise re-run the
+        # role lookup for every row. A token's bindings apply to the owner role
+        # too: one bound to a project does not reach its organization's money.
+        has_owner_access = contributions.RenderContext(self.context).memo(
+            ("invoices.owner_access", customer.id),
+            lambda: (
+                (
+                    structure_permissions._has_owner_access(user, customer)
+                    and check_pat_binding(request, customer)
+                )
+                or has_permission(
+                    request, PermissionEnum.VIEW_CUSTOMER_ACCOUNTING, customer
+                )
+            ),
+        )
+        if has_owner_access:
             return data
 
         for field in self.ORGANIZATION_SCOPED_FIELDS:

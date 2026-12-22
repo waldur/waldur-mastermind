@@ -7,7 +7,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.validators import UniqueTogetherValidator
 
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
@@ -88,9 +88,11 @@ class InfosystemEnvironmentRefSerializer(serializers.Serializer):
 def _visibility(context) -> filters.InfosystemEnvironmentVisibility:
     """One per request, so that a list asks who sees what once."""
     request = context.get("request")
-    return context.setdefault(
-        "infosystem_visibility",
-        filters.InfosystemEnvironmentVisibility(request.user if request else None),
+    return contributions.RenderContext(context).memo(
+        "infosystem.visibility",
+        lambda: filters.InfosystemEnvironmentVisibility(
+            request.user if request else None
+        ),
     )
 
 
@@ -211,8 +213,7 @@ class InfosystemEnvironmentSerializer(
         return environment.components.count() if count is None else count
 
     def _referrers(self, environment):
-        cache = self.context.setdefault("infosystem_referrers", {})
-        if environment.pk not in cache:
+        def _compute():
             # Prefetched by the view's queryset; a created instance has none.
             shared = getattr(environment, "shared_components", None)
             if shared is None:
@@ -221,7 +222,7 @@ class InfosystemEnvironmentSerializer(
                 ).select_related("environment")
             else:
                 references = [r for c in shared for r in c.references.all()]
-            cache[environment.pk] = _referrers(
+            return _referrers(
                 self.context,
                 [
                     r.environment
@@ -229,7 +230,10 @@ class InfosystemEnvironmentSerializer(
                     if r.environment_id != environment.pk
                 ],
             )
-        return cache[environment.pk]
+
+        return contributions.RenderContext(self.context).memo(
+            ("infosystem.referrers", environment.pk), _compute
+        )
 
     @extend_schema_field(InfosystemEnvironmentRefSerializer(many=True))
     def get_referenced_by(self, environment):
@@ -473,13 +477,13 @@ class ComponentSerializer(
         return component.is_broken
 
     def _referrers(self, component):
-        cache = self.context.setdefault("component_referrers", {})
-        if component.pk not in cache:
-            cache[component.pk] = _referrers(
+        return contributions.RenderContext(self.context).memo(
+            ("infosystem.component_referrers", component.pk),
+            lambda: _referrers(
                 self.context,
                 [reference.environment for reference in component.references.all()],
-            )
-        return cache[component.pk]
+            ),
+        )
 
     @extend_schema_field(InfosystemEnvironmentRefSerializer(many=True))
     def get_referenced_by(self, component):
@@ -496,9 +500,9 @@ class ComponentSerializer(
         return count
 
     def get_details_hidden(self, component) -> bool:
-        details = self.context.setdefault(
-            "component_details",
-            filters.ComponentDetails(self.context["request"].user),
+        details = contributions.RenderContext(self.context).memo(
+            "infosystem.component_details",
+            lambda: filters.ComponentDetails(self.context["request"].user),
         )
         # Annotated by the view's queryset; a created instance has none.
         if hasattr(component, "live_binding_project_ids"):

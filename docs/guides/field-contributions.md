@@ -92,12 +92,14 @@ contributions.register(structure_serializers.CustomerSerializer, CUSTOMER_CREDIT
    pre-formatted value through unchanged and documents it with `schema`.
 6. **Inherited, ordered, checked.** Both `batch_fields` and registered
    contributions apply to subclasses (`register(..., subclasses=False)`
-   restricts a cross-app contribution to the exact target class). A serializer's
+   restricts a cross-app contribution to the exact target class). A subclass
+   may override an inherited `FieldBatch` by reusing its `key`. A serializer's
    own `batch_fields` keep their declaration order; cross-app contributions are
    ordered deterministically by `key` unless the serializer reserves a slot in
    `Meta.fields` (a reverse relation listed in `Meta.fields` keeps its
-   position). Writable fields, duplicate keys, or clashes with declared fields
-   or concrete model fields fail with `ImproperlyConfigured`.
+   position). Writable fields, duplicate keys on the same class, or clashes
+   with declared fields or concrete model fields fail with
+   `ImproperlyConfigured`.
 7. **Visibility belongs to the owner.** Returning `contributions.OMIT` as the
    row for an object removes that batch's fields from that object's
    representation.

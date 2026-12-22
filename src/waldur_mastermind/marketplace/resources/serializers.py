@@ -957,9 +957,9 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
                 for attr in ("prefetched_create_orders", "prefetched_pending_orders")
                 for order in getattr(resource, attr, None) or []
             ]
-            OrderDetailsSerializer.load_page(orders)
             # get_order_in_progress and get_creation_order render each order
-            # with a serializer of its own, which reads what is loaded here.
+            # with a serializer of its own, which reads what is loaded here
+            # (including OrderDetailsSerializer.batch_fields).
             contributions.preload(OrderDetailsSerializer, orders, self.context)
 
         page = ResourcePage()

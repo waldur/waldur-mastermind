@@ -204,30 +204,35 @@ def _clash(cls: type, name: str) -> str | None:
 
 
 def _class_batches(cls: type) -> list[Contribution]:
-    """``batch_fields`` declared directly on ``cls`` and its bases, base-first."""
+    """``batch_fields`` declared directly on ``cls`` and its bases, base-first.
+
+    A subclass may override an inherited ``FieldBatch`` by reusing its ``key``
+    (preserving its position). Duplicate keys on the same class remain an error.
+    """
     batches: list[Contribution] = []
-    seen_ids: set[int] = set()
-    seen_keys: dict[str, type] = {}
+    index_by_key: dict[str, int] = {}
     for klass in reversed(cls.__mro__):
         raw = klass.__dict__.get("batch_fields")
         if not raw:
             continue
+        own_keys: set[str] = set()
         for batch in raw:
             if not isinstance(batch, Contribution):
                 raise ImproperlyConfigured(
                     f"{klass.__name__}.batch_fields entries must be "
                     f"FieldBatch/Contribution instances, got {type(batch).__name__}."
                 )
-            if id(batch) in seen_ids:
-                continue
-            if batch.key in seen_keys:
+            if batch.key in own_keys:
                 raise ImproperlyConfigured(
-                    f"{cls.__name__} defines duplicate batch_fields key "
-                    f"{batch.key!r} (also on {seen_keys[batch.key].__name__})."
+                    f"{klass.__name__} defines duplicate batch_fields key "
+                    f"{batch.key!r}."
                 )
-            seen_ids.add(id(batch))
-            seen_keys[batch.key] = klass
-            batches.append(batch)
+            own_keys.add(batch.key)
+            if batch.key in index_by_key:
+                batches[index_by_key[batch.key]] = batch
+            else:
+                index_by_key[batch.key] = len(batches)
+                batches.append(batch)
     return batches
 
 
@@ -436,7 +441,7 @@ def _row(row_serializer, contribution: Contribution, obj):
     return loaded.values.get(key, _MISSING)
 
 
-def _rendered_objects(row_serializer) -> list:
+def rendered_objects(row_serializer) -> list:
     """Every object ``row_serializer`` renders in this response: walk down
     from the root's instance along the fields that lead to it."""
     path = []
@@ -468,6 +473,9 @@ def _rendered_objects(row_serializer) -> list:
                 nested.append(value)
         objects = nested
     return objects
+
+
+_rendered_objects = rendered_objects
 
 
 def _items(value) -> Iterable:

@@ -1070,18 +1070,20 @@ class ServiceProviderAccountSerializer(
         the provider is kept here too. An account backing no offering exposes
         nothing. Resolved once per offering per request.
         """
-        cache = self.context.setdefault("_offering_exposure", {})
+        ctx = contributions.RenderContext(self.context)
         exposed = None
         for offering_user in account.offering_users.all():
             offering = offering_user.offering
-            if offering.pk not in cache:
-                cache[offering.pk] = set(
+            offering_exposed = ctx.memo(
+                ("accounts.offering_exposure", offering.pk),
+                lambda off=offering: set(
                     catalog_models.OfferingUserAttributeConfig.get_exposed_fields_for_scope(
-                        offering
+                        off
                     )
-                )
+                ),
+            )
             exposed = (
-                cache[offering.pk] if exposed is None else exposed & cache[offering.pk]
+                offering_exposed if exposed is None else exposed & offering_exposed
             )
         return exposed or set()
 
@@ -1659,32 +1661,36 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
     def _consented_uuids_for_provider(self, instance):
         """Uuids to keep, or None when this caller sees every linked user.
 
-        The provider gate and the consent lookup are cached on the serializer
-        context once per offering for the whole response, so a list does not
-        repeat them per row. Only the consumer-side check runs per account.
+        The provider gate and the consent lookup are memoized on the response
+        once per offering, so a list does not repeat them per row. Only the
+        consumer-side check runs per account.
         """
-        cache = self.context.setdefault("_robot_account_consent_redaction", {})
+        ctx = contributions.RenderContext(self.context)
         resource = instance.resource
         offering = resource.offering
-        if offering.pk not in cache:
-            cache[offering.pk] = self._load_consented_uuids(offering, cache)
-        consented_uuids = cache[offering.pk]
+        consented_uuids = ctx.memo(
+            ("accounts.robot_consent_redaction", offering.pk),
+            lambda: self._load_consented_uuids(offering, ctx),
+        )
         if consented_uuids is None:
             return None
-        if accounts_utils.is_on_consuming_side(resource, cache["scopes"]):
+        scopes = ctx.memo(
+            "accounts.robot_caller_scopes",
+            lambda: accounts_utils.robot_account_caller_scopes(ctx.user),
+        )
+        if accounts_utils.is_on_consuming_side(resource, scopes):
             return None
         return consented_uuids
 
-    def _load_consented_uuids(self, offering, cache):
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
+    def _load_consented_uuids(self, offering, ctx: contributions.RenderContext):
+        user = ctx.user
         if user is None or not getattr(user, "is_authenticated", False):
             return None
-        if "scopes" not in cache:
-            cache["scopes"] = accounts_utils.robot_account_caller_scopes(user)
-        if not accounts_utils.is_provider_gated_for_offering(
-            user, offering, cache["scopes"]
-        ):
+        scopes = ctx.memo(
+            "accounts.robot_caller_scopes",
+            lambda: accounts_utils.robot_account_caller_scopes(user),
+        )
+        if not accounts_utils.is_provider_gated_for_offering(user, offering, scopes):
             return None
         people = []
         for account in self._accounts_sharing_offering(offering):
@@ -2061,29 +2067,6 @@ class ServiceProviderOfferingUserComplianceSerializer(serializers.ModelSerialize
         return completion.modified
 
 
-class UserChecklistCompletionListSerializer(serializers.ListSerializer):
-    """
-    Handles bulk optimizations for UserChecklistCompletion collections.
-    Fetches associated OfferingUser objects ONCE per page and attaches
-    them to each instance so child serializers can read them without
-    issuing additional queries.
-    """
-
-    def to_representation(self, data):
-        items = list(data)
-        scope_ids = [item.scope_object_id for item in items]
-        if scope_ids:
-            offering_users_map = {
-                ou.id: ou
-                for ou in accounts_models.OfferingUser.objects.filter(
-                    id__in=scope_ids
-                ).select_related("offering", "offering__customer", "user")
-            }
-            for item in items:
-                item._offering_user_cache = offering_users_map.get(item.scope_object_id)
-        return super().to_representation(items)
-
-
 class UserChecklistCompletionOfferingUserSerializer(serializers.ModelSerializer):
     user_full_name = serializers.CharField(source="user.full_name", read_only=True)
     user_email = serializers.EmailField(source="user.email", read_only=True)
@@ -2101,40 +2084,106 @@ class UserChecklistCompletionOfferingUserSerializer(serializers.ModelSerializer)
         )
 
 
-class UserChecklistCompletionSerializer(serializers.ModelSerializer):
+def _load_completion_offering_users(
+    completions, ctx: contributions.RenderContext
+) -> dict[int, accounts_models.OfferingUser]:
+    """Batch-load OfferingUser objects for every ChecklistCompletion on the page."""
+    scope_ids = [item.scope_object_id for item in completions if item.scope_object_id]
+    if not scope_ids:
+        return {}
+    by_scope_id = {
+        ou.id: ou
+        for ou in accounts_models.OfferingUser.objects.filter(
+            id__in=scope_ids
+        ).select_related("offering", "offering__customer", "user")
+    }
+    return {
+        item.pk: by_scope_id[item.scope_object_id]
+        for item in completions
+        if item.scope_object_id in by_scope_id
+    }
+
+
+def _load_completion_progress(completions, ctx: contributions.RenderContext) -> dict:
+    """Compute checklist completion progress once per item on the page."""
+    return {
+        item.pk: item.get_progress(
+            checklist_utils.latest_answers_by_question(item.answers.all()),
+            list(item.checklist.questions.all()),
+        )
+        for item in completions
+    }
+
+
+class UserChecklistCompletionSerializer(
+    contributions.BatchFieldsMixin, serializers.ModelSerializer
+):
     """Serializer for checklist completions associated with user's offering users."""
 
-    offering_user = serializers.SerializerMethodField()
-    offering_user_uuid = serializers.SerializerMethodField()
-    offering_name = serializers.SerializerMethodField()
-    offering_uuid = serializers.SerializerMethodField()
-    customer_provider_uuid = serializers.SerializerMethodField()
-    customer_provider_name = serializers.SerializerMethodField()
+    batch_fields = (
+        contributions.FieldBatch(
+            key="offering_user",
+            load=_load_completion_offering_users,
+            fields={
+                "offering_user": contributions.Projection(
+                    UserChecklistCompletionOfferingUserSerializer(
+                        read_only=True, allow_null=True
+                    ),
+                ),
+                "offering_user_uuid": contributions.Projection(
+                    serializers.CharField(read_only=True, allow_null=True),
+                    get=lambda ou: str(ou.uuid),
+                ),
+                "offering_name": contributions.Projection(
+                    serializers.CharField(read_only=True, allow_null=True),
+                    get=lambda ou: ou.offering.name,
+                ),
+                "offering_uuid": contributions.Projection(
+                    serializers.CharField(read_only=True, allow_null=True),
+                    get=lambda ou: str(ou.offering.uuid),
+                ),
+                "customer_provider_uuid": contributions.Projection(
+                    serializers.CharField(read_only=True, allow_null=True),
+                    get=lambda ou: str(ou.offering.customer.uuid),
+                ),
+                "customer_provider_name": contributions.Projection(
+                    serializers.CharField(read_only=True, allow_null=True),
+                    get=lambda ou: ou.offering.customer.name,
+                ),
+            },
+        ),
+        contributions.FieldBatch(
+            key="progress",
+            load=_load_completion_progress,
+            fields={
+                "completion_percentage": contributions.Projection(
+                    serializers.FloatField(read_only=True, min_value=0, max_value=100),
+                    get=attrgetter("percentage"),
+                    default=0.0,
+                ),
+                "unanswered_required_questions": contributions.Projection(
+                    serializers.IntegerField(read_only=True, min_value=0),
+                    get=lambda p: len(p.unanswered_required_question_ids),
+                    default=0,
+                ),
+            },
+        ),
+    )
+
     checklist_name = serializers.CharField(source="checklist.name", read_only=True)
     checklist_uuid = serializers.CharField(source="checklist.uuid", read_only=True)
     checklist_description = serializers.CharField(
         source="checklist.description", read_only=True
     )
-    completion_percentage = serializers.SerializerMethodField()
-    unanswered_required_questions = serializers.SerializerMethodField()
 
     class Meta:
         model = checklist_models.ChecklistCompletion
-        list_serializer_class = UserChecklistCompletionListSerializer
         fields = (
             "uuid",
-            "offering_user",
-            "offering_user_uuid",
-            "offering_name",
-            "offering_uuid",
-            "customer_provider_uuid",
-            "customer_provider_name",
             "checklist_uuid",
             "checklist_name",
             "checklist_description",
             "is_completed",
-            "completion_percentage",
-            "unanswered_required_questions",
             "requires_review",
             "reviewed_by",
             "reviewed_at",
@@ -2143,89 +2192,6 @@ class UserChecklistCompletionSerializer(serializers.ModelSerializer):
             "modified",
         )
         read_only_fields = fields
-
-    def _get_offering_user(self, obj):
-        """Resolve OfferingUser from per-instance cache or the database.
-
-        ``UserChecklistCompletionListSerializer`` populates
-        ``_offering_user_cache`` in bulk for list views. For single-object
-        views (or any caller that bypasses the list serializer) we fall
-        back to a single query and cache the result — including misses
-        — on the instance to avoid repeating it across the six method
-        fields that consume it.
-        """
-        if hasattr(obj, "_offering_user_cache"):
-            return obj._offering_user_cache
-        try:
-            obj._offering_user_cache = (
-                accounts_models.OfferingUser.objects.select_related(
-                    "offering", "user"
-                ).get(id=obj.scope_object_id)
-            )
-        except accounts_models.OfferingUser.DoesNotExist:
-            obj._offering_user_cache = None
-        return obj._offering_user_cache
-
-    @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_offering_user_uuid(self, obj):
-        """Get the UUID of the associated OfferingUser."""
-        offering_user = self._get_offering_user(obj)
-        return str(offering_user.uuid) if offering_user else None
-
-    @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_offering_name(self, obj):
-        """Get the name of the offering."""
-        offering_user = self._get_offering_user(obj)
-        return offering_user.offering.name if offering_user else None
-
-    @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_offering_uuid(self, obj):
-        """Get the UUID of the offering."""
-        offering_user = self._get_offering_user(obj)
-        return str(offering_user.offering.uuid) if offering_user else None
-
-    @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_customer_provider_uuid(self, obj):
-        """Get the UUID of the provider customer."""
-        offering_user = self._get_offering_user(obj)
-        return str(offering_user.offering.customer.uuid) if offering_user else None
-
-    @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_customer_provider_name(self, obj):
-        """Get the name of the provider customer."""
-        offering_user = self._get_offering_user(obj)
-        return offering_user.offering.customer.name if offering_user else None
-
-    def _get_progress(self, obj):
-        """The completion's progress from the answers and questions the view
-        prefetched, worked out once."""
-        if getattr(self, "_progress_for", None) is not obj:
-            self._progress_for = obj
-            self._progress = obj.get_progress(
-                checklist_utils.latest_answers_by_question(obj.answers.all()),
-                list(obj.checklist.questions.all()),
-            )
-        return self._progress
-
-    @extend_schema_field(serializers.FloatField(min_value=0, max_value=100))
-    def get_completion_percentage(self, obj):
-        """Percentage of the questions shown to the user that have an answer."""
-        return self._get_progress(obj).percentage
-
-    @extend_schema_field(serializers.IntegerField(min_value=0))
-    def get_unanswered_required_questions(self, obj):
-        """Count of required questions shown to the user that have no answer."""
-        return len(self._get_progress(obj).unanswered_required_question_ids)
-
-    @extend_schema_field(UserChecklistCompletionOfferingUserSerializer(allow_null=True))
-    def get_offering_user(self, obj):
-        """Get the optimized representation of the associated OfferingUser."""
-        offering_user = self._get_offering_user(obj)
-        if not offering_user:
-            return None
-        return UserChecklistCompletionOfferingUserSerializer(
-            offering_user, context=self.context
-        ).data
 
     def validate(self, attrs):
         request = self.context["request"]

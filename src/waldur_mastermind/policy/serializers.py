@@ -12,7 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
 
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.structure import models as structure_models
@@ -447,16 +447,14 @@ class EstimatedCostPolicySerializer(
         """
         # Memoised per response: `eta_date` is the same projection formatted,
         # and the simulation behind it is the expensive part.
-        cache = self.context.setdefault("_policy_eta_cache", {})
-        key = (type(instance).__name__, instance.pk)
-        if key not in cache:
-            compensation = (
+        return contributions.RenderContext(self.context).memo(
+            ("policy.eta_days", type(instance).__name__, instance.pk),
+            lambda: instance.get_eta_days(
                 self._compensation_for(instance)
                 if instance.uses_credit_compensation
                 else None
-            )
-            cache[key] = instance.get_eta_days(compensation)
-        return cache[key]
+            ),
+        )
 
     @extend_schema_field(
         serializers.DateField(
@@ -475,33 +473,31 @@ class EstimatedCostPolicySerializer(
 
     def _decision_for(self, instance):
         """The policy's own evaluation, once per policy per response."""
-        cache = self.context.setdefault("_policy_decision_cache", {})
-        key = (type(instance).__name__, instance.pk)
-        if key not in cache:
-            compensation = (
-                self._compensation_for(instance)
+        return contributions.RenderContext(self.context).memo(
+            ("policy.decision", type(instance).__name__, instance.pk),
+            lambda: instance.evaluate(
+                compensation=self._compensation_for(instance)
                 if instance.uses_credit_compensation
                 else None
-            )
-            cache[key] = instance.evaluate(compensation=compensation)
-        return cache[key]
+            ),
+        )
 
     def _compensation_for(self, instance):
-        """One MonthlyCompensation per customer, shared across the response."
+        """One MonthlyCompensation per customer, shared across the response.
 
         Serializing a list of policies for one customer would otherwise re-run
         the same simulation for every row.
         """
         customer = getattr(instance.scope, "customer", instance.scope)
-        cache = self.context.setdefault("_monthly_compensations", {})
-        if customer.id not in cache:
-            # Restored, as the policy's own simulation is (see
-            # `EstimatedCostPolicyMixin._live_balance`), so the figures served
-            # here match what `is_triggered` evaluates.
-            cache[customer.id] = invoices_compensations.MonthlyCompensation(
+        # Restored, as the policy's own simulation is (see
+        # `EstimatedCostPolicyMixin._live_balance`), so the figures served
+        # here match what `is_triggered` evaluates.
+        return contributions.RenderContext(self.context).memo(
+            ("policy.monthly_compensation", customer.id),
+            lambda: invoices_compensations.MonthlyCompensation(
                 customer, restore_written=True
-            )
-        return cache[customer.id]
+            ),
+        )
 
 
 # Who ProjectEstimatedCostPolicySerializer.validate_scope lets name a project:

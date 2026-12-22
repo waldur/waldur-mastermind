@@ -115,6 +115,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 "marketplace.resource_count_by_category",
                 "marketplace.resources_count",
                 "marketplace_metrics.has_metrics",
+                "project_metadata",
                 "proposal.awarded_proposal",
             },
         )
@@ -136,6 +137,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 "invoices.payment_profiles",
                 "proposal.call_managing_organisation",
                 "support.active_helpdesk",
+                "users_count",
             },
         )
 
