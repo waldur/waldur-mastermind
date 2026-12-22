@@ -82,6 +82,24 @@ Validates documentation files for correctness and consistency.
 python scripts/validate_docs.py
 ```
 
+### check_unused_code.py
+
+Finds functions, classes, methods and module constants in `src/` whose name appears nowhere else in the repository. CI runs it as `Check unused code` and fails on new ones.
+
+```bash
+uv run python scripts/check_unused_code.py           # every unused definition
+uv run python scripts/check_unused_code.py --check   # what CI runs
+uv run python scripts/check_unused_code.py --write   # drop removed code from the record
+```
+
+When the job fails on your code, either remove the definition or, if something outside the repository or a framework uses it, add it to `allowed` in `docs/architecture/unused-code.json` with the reason:
+
+```json
+"src/waldur_core/logging/log.py::TCPEventHandler": "Named in the logging configuration of a deployment, see docs/core-concepts/logging.md."
+```
+
+`baseline` in the same file lists the code that was unused when the check was added; it should only shrink. A definition that shares its name with a used one is not found, and neither is code only tests use. Classes found through `__subclasses__()`, names built with `getattr` and the hooks Django calls are recognized; the module docstring lists the rules.
+
 ### check_docs_api.py
 
 Checks the API calls the guides in `docs/` show against the OpenAPI schema: unknown paths, methods a path does not accept, and undeclared query parameters. Known problems are recorded in `docs/architecture/docs-api-baseline.json`; `--check` fails on a new one and on a recorded one that was fixed but not removed. `--write` records fixes only; `--write --accept-new` also records new problems, as a deliberate step. See *The Guides' API Calls* in `docs/guides/openapi.md`.
