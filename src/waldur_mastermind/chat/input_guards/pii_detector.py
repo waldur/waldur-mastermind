@@ -1,4 +1,3 @@
-import logging
 import re
 
 from waldur_mastermind.chat.input_guards.base import (
@@ -25,8 +24,6 @@ from waldur_mastermind.chat.input_guards.validators import (
     validate_spain_dni_nie,
     validate_sweden_personnummer,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _mask_text(text: str) -> str:

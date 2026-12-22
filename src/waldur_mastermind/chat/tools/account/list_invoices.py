@@ -1,6 +1,5 @@
 """AI Assistant tool: list monthly invoices, filtered by organization and period."""
 
-import logging
 from decimal import ROUND_HALF_UP, Decimal
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -29,8 +28,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import Invoice
-
-logger = logging.getLogger(__name__)
 
 _STATES = [value for value, _ in Invoice.States.CHOICES]
 _CENT = Decimal("0.01")

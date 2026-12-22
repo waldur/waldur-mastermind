@@ -1,4 +1,3 @@
-import logging
 import time
 from typing import cast
 
@@ -23,8 +22,6 @@ from waldur_rancher.exceptions import RancherException
 from waldur_rancher.models import Cluster
 
 from .options import RancherPluginOptions
-
-logger = logging.getLogger(__name__)
 
 
 def is_order_ready(uuid):

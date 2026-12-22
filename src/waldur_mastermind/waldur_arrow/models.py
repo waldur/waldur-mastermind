@@ -1,4 +1,3 @@
-import logging
 from decimal import Decimal
 from typing import cast
 
@@ -14,8 +13,6 @@ from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
-
-logger = logging.getLogger(__name__)
 
 
 class PriceSources:

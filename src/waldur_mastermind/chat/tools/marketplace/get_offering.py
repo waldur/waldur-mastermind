@@ -1,7 +1,5 @@
 """AI Assistant tool: full details for a publicly viewable marketplace offering."""
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
@@ -13,9 +11,6 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
 )
 from waldur_mastermind.chat.tools.output_schemas import obj
 from waldur_mastermind.chat.tools.registry import tool_registry
-
-logger = logging.getLogger(__name__)
-
 
 OUTPUT_SCHEMA = obj({"offering": OFFERING_DETAILED_SCHEMA})
 

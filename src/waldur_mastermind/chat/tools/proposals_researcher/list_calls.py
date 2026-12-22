@@ -1,5 +1,3 @@
-import logging
-
 from django.db.models import Q
 from django.utils import timezone
 
@@ -18,8 +16,6 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.proposal.enums import CallStates, RoundStatuses
 from waldur_mastermind.proposal.managers import round_open_q
 from waldur_mastermind.proposal.models import Call
-
-logger = logging.getLogger(__name__)
 
 _VALID_CALL_STATES = {s for s, _ in CallStates.CHOICES}
 _VALID_ROUND_STATUSES = set(RoundStatuses.VALUES)

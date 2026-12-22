@@ -16,7 +16,6 @@ State machine:
     all resolved + valid                         → ready (vm_order preview)
 """
 
-import logging
 import uuid
 
 from django.core.exceptions import PermissionDenied
@@ -51,8 +50,6 @@ from waldur_mastermind.marketplace_openstack.chat_tools.helpers import (
     validate_flavor_image,
 )
 from waldur_openstack.models import Flavor, Image
-
-logger = logging.getLogger(__name__)
 
 
 class PlanVMTool(BaseTool):

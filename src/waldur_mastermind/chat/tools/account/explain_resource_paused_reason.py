@@ -19,7 +19,6 @@ entry. Policies write one naming the policy
 
 from __future__ import annotations
 
-import logging
 from decimal import Decimal, InvalidOperation
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -37,8 +36,6 @@ from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources.services import (
     STAFF_ATTRIBUTION_SOURCE,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _project_grace_context(project) -> dict | None:

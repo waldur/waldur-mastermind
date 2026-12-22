@@ -9,15 +9,12 @@ internal ``livekit:7880`` endpoint with an HS256 admin JWT minted from the
 import base64
 import hashlib
 import json
-import logging
 import time
 
 import httpx
 import jwt
 
 from waldur_core.configuration import config
-
-logger = logging.getLogger(__name__)
 
 # Per-call budget. LiveKit lives next to mastermind on the internal network, so
 # a slow response means it is wedged — fail fast rather than hold the staff

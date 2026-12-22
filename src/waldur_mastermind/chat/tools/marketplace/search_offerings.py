@@ -1,7 +1,5 @@
 """AI Assistant tool: keyword search over publicly viewable marketplace offerings."""
 
-import logging
-
 from django.db.models import Q
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -34,8 +32,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import expand_offering_types
-
-logger = logging.getLogger(__name__)
 
 
 def _keyword_query(keyword: str) -> Q:

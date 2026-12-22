@@ -1,5 +1,3 @@
-import logging
-
 from django.db.models import Avg, Count
 
 from waldur_core.checklist.models import Answer, ChecklistCompletion
@@ -27,8 +25,6 @@ from waldur_mastermind.proposal.permissions import (
     user_can_view_review_scores,
 )
 from waldur_mastermind.proposal.utils import get_proposal_duration_months
-
-logger = logging.getLogger(__name__)
 
 
 class ReviewAssistantTool(BaseTool):

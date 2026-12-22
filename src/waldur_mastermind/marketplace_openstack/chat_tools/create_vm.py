@@ -1,5 +1,3 @@
-import logging
-
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from rest_framework import exceptions as rf_exceptions
@@ -15,8 +13,6 @@ from waldur_mastermind.marketplace_openstack.chat_tools.helpers import (
     format_vm_success,
     place_planned_order,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class CreateVMTool(BaseTool):

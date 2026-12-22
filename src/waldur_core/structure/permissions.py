@@ -1,5 +1,3 @@
-import logging
-
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
 
@@ -27,8 +25,6 @@ from waldur_core.permissions.utils import (
     walk_permission_path,
 )
 from waldur_core.structure import models
-
-logger = logging.getLogger(__name__)
 
 
 # TODO: this is a temporary permission filter.

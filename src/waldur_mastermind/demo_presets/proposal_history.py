@@ -20,7 +20,6 @@ logged by the workflow as the preset's scenario runs it, and are left alone.
 """
 
 import datetime
-import logging
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -40,8 +39,6 @@ from waldur_core.permissions.models import UserRole
 from waldur_mastermind.proposal import activity
 from waldur_mastermind.proposal.enums import ProposalStates
 from waldur_mastermind.proposal.models import Proposal, Review
-
-logger = logging.getLogger(__name__)
 
 # How long after its creation a submitted proposal with no submission time
 # is taken to have been submitted.

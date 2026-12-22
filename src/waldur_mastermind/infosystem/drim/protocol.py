@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import copy
 import json
-import logging
 import re
 from datetime import timedelta
 
@@ -33,8 +32,6 @@ from waldur_core.logging.enums import EventType
 
 from .. import enums, log, models
 from . import gates, timeline, validation
-
-logger = logging.getLogger(__name__)
 
 MAX_SEQ = timeline.MAX_SEQ
 record_termination = timeline.record_termination

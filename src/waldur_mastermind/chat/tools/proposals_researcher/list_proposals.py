@@ -1,5 +1,3 @@
-import logging
-
 from django.db.models import Q
 from django.utils import timezone
 
@@ -21,8 +19,6 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.proposal.applicant_visibility import ApplicantVisibility
 from waldur_mastermind.proposal.enums import ProposalStates
 from waldur_mastermind.proposal.models import Proposal
-
-logger = logging.getLogger(__name__)
 
 _VALID_PROPOSAL_STATES = {s for s, _ in ProposalStates.CHOICES}
 

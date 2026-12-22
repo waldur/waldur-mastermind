@@ -1,6 +1,5 @@
 """AI Assistant tool: bundled snapshot of another user's state (support-only)."""
 
-import logging
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -31,8 +30,6 @@ from waldur_mastermind.chat.tools.tool_sets import is_tool_permitted
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.resources.models import Resource
-
-logger = logging.getLogger(__name__)
 
 _LIST_CAP = 50
 _ERROR_CAP = 10

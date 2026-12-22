@@ -1,10 +1,7 @@
-import logging
 from functools import lru_cache
 
 from django.apps import apps
 from django.db import models
-
-logger = logging.getLogger(__name__)
 
 
 class CoordinatesMixin(models.Model):

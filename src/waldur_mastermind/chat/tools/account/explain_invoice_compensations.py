@@ -18,7 +18,6 @@ TERMINATED) so support can see what end users can't.
 
 from __future__ import annotations
 
-import logging
 from decimal import Decimal
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -41,8 +40,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import InvoiceItem
 from waldur_mastermind.marketplace.enums import ResourceStates
-
-logger = logging.getLogger(__name__)
 
 
 def _is_compensation(item: InvoiceItem) -> bool:

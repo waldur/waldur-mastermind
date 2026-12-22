@@ -1,4 +1,3 @@
-import logging
 import textwrap
 from typing import cast
 
@@ -34,8 +33,6 @@ from waldur_rancher.enums import (
 )
 
 from . import models
-
-logger = logging.getLogger(__name__)
 
 
 def get_unique_node_name(

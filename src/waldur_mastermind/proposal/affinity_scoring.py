@@ -5,7 +5,6 @@ This module provides algorithms for computing expertise affinity scores
 between reviewers and proposals for optimal review assignment.
 """
 
-import logging
 import math
 import re
 from collections import Counter
@@ -23,8 +22,6 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     ReviewerStandings,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def tokenize(text: str) -> list[str]:

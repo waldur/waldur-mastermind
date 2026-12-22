@@ -5,8 +5,6 @@ filter to the VM creation funnel. Use this for general navigation and
 for resolving a project name to a UUID.
 """
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_projects,
@@ -29,9 +27,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-
-logger = logging.getLogger(__name__)
-
 
 OUTPUT_SCHEMA = obj(
     {

@@ -1,12 +1,8 @@
 """Event handlers for onboarding verification events."""
 
-import logging
-
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.onboarding import models
-
-logger = logging.getLogger(__name__)
 
 
 def log_verification_deleted(sender, instance, **kwargs):

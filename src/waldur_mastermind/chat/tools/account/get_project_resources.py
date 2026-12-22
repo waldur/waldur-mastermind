@@ -1,7 +1,5 @@
 """AI Assistant tool: fetch a project's resources (or search across them)."""
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_projects,
@@ -25,9 +23,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import ResourceStates
-
-logger = logging.getLogger(__name__)
-
 
 OUTPUT_SCHEMA = obj(
     {

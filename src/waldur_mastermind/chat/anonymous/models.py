@@ -1,6 +1,5 @@
 """Models for the anonymous chat flow. No ``User`` FK on any — identity is IP + client-generated ``session_id``."""
 
-import logging
 import uuid
 
 from django.contrib.postgres.indexes import GinIndex
@@ -20,8 +19,6 @@ from waldur_mastermind.chat.enums import FeedbackCategory
 # reverse) — chat/models.py re-exports from this module but does NOT import
 # from it at module level beyond the re-export block at the bottom.
 from waldur_mastermind.chat.models import TokenLimit, TokenQuota  # noqa: E402
-
-logger = logging.getLogger(__name__)
 
 # Injection-strike policy. HIGH/CRITICAL prompt-injection detections per actor
 # per day before the per-actor daily token cap is cut to 10% of its default.

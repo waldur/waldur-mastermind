@@ -1,5 +1,4 @@
 import json
-import logging
 import re
 from decimal import Decimal
 
@@ -8,8 +7,6 @@ from django.utils import timezone
 
 from waldur_core.core.enums import CoreStates
 from waldur_openportal import models
-
-logger = logging.getLogger(__name__)
 
 
 def _merge_notes(remote_project):

@@ -15,14 +15,11 @@ error reports scrub them (``waldur_core.logging.sentry``).
 """
 
 import dataclasses
-import logging
 
 from nio import Event, MegolmEvent, RoomMessageText
 from nio.exceptions import EncryptionError
 
 from waldur_mastermind.matrix_chat import bot_export, matrix_client
-
-logger = logging.getLogger(__name__)
 
 # One message is cut to this many characters; a draft needs the gist.
 MAX_MESSAGE_CHARS = 2000

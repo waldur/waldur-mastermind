@@ -1,11 +1,7 @@
-import logging
-
 from celery import chain
 
 from waldur_core.core import executors
 from waldur_core.core import tasks as core_tasks
-
-logger = logging.getLogger(__name__)
 
 
 class SshKeyCreateExecutor(
