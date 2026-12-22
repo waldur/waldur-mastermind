@@ -176,6 +176,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalRunStates,
     ReviewerStandings,
     ReviewStates,
+    StepContributionStatuses,
     TeamScopes,
     WorkflowPhases,
     canonical_proposal_field,
@@ -14108,6 +14109,39 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         return None
 
     @staticmethod
+    def _step_contribution_slot(instance, values):
+        """What tells the slot of a contribution row from the step's others,
+        or None for a row nothing but its uuid names. As
+        ``_existing_step_contribution`` finds the slot."""
+        offering, contributor = values["requested_offering"], values["contributor"]
+        if values["review"] is not None:
+            return ("review", values["review"].pk)
+        if offering is not None:
+            if values["is_additional"]:
+                return (
+                    "additional",
+                    instance.pk,
+                    offering.pk,
+                    contributor.pk if contributor is not None else None,
+                )
+            return ("offering", instance.pk, offering.pk)
+        if contributor is not None:
+            return ("contributor", instance.pk, contributor.pk)
+        return None
+
+    def _stored_slot(self, contribution):
+        """The slot a stored contribution holds, whatever its row says."""
+        return self._step_contribution_slot(
+            contribution.proposal_step,
+            {
+                "requested_offering": contribution.requested_offering,
+                "contributor": contribution.contributor,
+                "review": contribution.review,
+                "is_additional": contribution.is_additional,
+            },
+        )
+
+    @staticmethod
     def _existing_step_contribution(instance, values):
         """The slot the importing deployment already made for this contribution.
 
@@ -14117,10 +14151,14 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         if values["review"] is not None:
             return StepContribution.objects.filter(review=values["review"]).first()
         if values["requested_offering"] is not None:
-            return StepContribution.objects.filter(
+            slots = StepContribution.objects.filter(
                 proposal_step=instance,
                 requested_offering=values["requested_offering"],
-            ).first()
+                is_additional=values["is_additional"],
+            )
+            if values["is_additional"]:
+                slots = slots.filter(contributor=values["contributor"])
+            return slots.first()
         if values["contributor"] is not None:
             return StepContribution.objects.filter(
                 proposal_step=instance,
@@ -14136,6 +14174,26 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
         self.stdout.write("Importing step contributions...")
         stats = self.stats["step_contributions"]
+        # The row of this file each slot belongs to, one left as it was
+        # included: another of the file's rows never replaces it.
+        claimed = {}
+
+        def key(value):
+            return str(value).replace("-", "").lower()
+
+        # Those of the file already where it puts them.
+        placed = set()
+        in_file = {key(row["uuid"]) for row in rows if row.get("uuid")}
+        # Additional assessments first: one marked so since it was stored
+        # leaves the offering's own slot before another row takes it.
+        rows = sorted(rows, key=lambda row: not row.get("is_additional"))
+
+        def refuse(uuid, reason):
+            self.stdout.write(
+                self.style.WARNING(f"Skipping step contribution {uuid}: {reason}")
+            )
+            stats["errors"] += 1
+
         for row in rows:
             uuid = row.get("uuid")
             try:
@@ -14165,6 +14223,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     ),
                     "review": by_uuid(Review, "review_uuid"),
                     "assignment_item": by_uuid(AssignmentItem, "assignment_item_uuid"),
+                    "is_additional": bool(row.get("is_additional")),
                     "is_lead": row.get("is_lead", False),
                     "status": row.get("status") or "pending",
                     "outcome": row.get("outcome") or "",
@@ -14188,15 +14247,86 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     )
                     stats["errors"] += 1
                     continue
-                if self.dry_run:
+                if (
+                    self.dry_run
+                    and values["is_additional"]
+                    and values["requested_offering"] is not None
+                    and values["contributor"] is None
+                    and row.get("contributor_uuid")
+                ):
+                    # Its author may be a user this very file brings, whom a
+                    # dry run does not create.
+                    self.stdout.write(
+                        f"Step contribution {uuid}: its contributor "
+                        f"{row['contributor_uuid']} is not in the database yet"
+                    )
                     stats["created"] += 1
                     continue
-                existing = StepContribution.objects.filter(uuid=uuid).first()
-                if existing is not None and not self.update_existing:
-                    stats["skipped"] += 1
+                if values["is_additional"] and (
+                    values["requested_offering"] is None
+                    or values["contributor"] is None
+                ):
+                    refuse(
+                        uuid,
+                        "an additional assessment needs its requested offering "
+                        "and its contributor",
+                    )
                     continue
+                slot = self._step_contribution_slot(instance, values)
+                if slot is not None and claimed.get(slot, uuid) != uuid:
+                    refuse(
+                        uuid,
+                        f"contribution {claimed[slot]} of this file already "
+                        "fills its slot; mark a further assessment of an "
+                        "offering is_additional",
+                    )
+                    continue
+                existing = (
+                    StepContribution.objects.select_related(
+                        "proposal_step", "requested_offering", "contributor", "review"
+                    )
+                    .filter(uuid=uuid)
+                    .first()
+                )
                 if existing is None:
                     existing = self._existing_step_contribution(instance, values)
+                    holder = key(existing.uuid) if existing is not None else None
+                    # In a dry run, a row that would have moved on still
+                    # stands in its old slot.
+                    moves = self.dry_run and self.update_existing and holder in placed
+                    if holder in in_file and not moves:
+                        refuse(
+                            uuid,
+                            f"contribution {holder} of this file is stored in "
+                            "its slot; mark a further assessment of an offering "
+                            "is_additional, and import with --update to change "
+                            "which one is",
+                        )
+                        continue
+                    if (
+                        existing is not None
+                        and holder not in in_file
+                        and not self.update_existing
+                        and existing.requested_offering_id is not None
+                        and existing.status == StepContributionStatuses.SUBMITTED
+                    ):
+                        # Only a slot nobody has submitted is there to fill.
+                        refuse(
+                            uuid,
+                            f"contribution {holder}, already submitted, holds its "
+                            "slot; mark a further assessment of an offering "
+                            "is_additional, or import with --update to replace it",
+                        )
+                        continue
+                elif not self.update_existing:
+                    claimed[self._stored_slot(existing)] = uuid
+                    stats["skipped"] += 1
+                    continue
+                if self.dry_run:
+                    claimed[slot] = uuid
+                    placed.add(key(uuid))
+                    stats["created"] += 1
+                    continue
                 with transaction.atomic():
                     if existing is None:
                         StepContribution.objects.create(uuid=uuid, **values)
@@ -14207,6 +14337,8 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         )
                         stats["updated"] += 1
                     self._keep_created(StepContribution, row, uuid=uuid)
+                claimed[slot] = uuid
+                placed.add(key(uuid))
             except Exception as e:
                 self.stdout.write(
                     self.style.WARNING(

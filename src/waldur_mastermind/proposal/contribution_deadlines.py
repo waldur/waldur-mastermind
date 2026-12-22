@@ -133,7 +133,7 @@ def holder_ids(contribution) -> set[int]:
     """Who holds ``contribution``, and is reminded of its date: its
     contributor, or the team of the offering a per-offering slot assesses,
     and the person it is handed to while they may take it over."""
-    if contribution.requested_offering_id:
+    if contribution.requested_offering_id and not contribution.is_additional:
         # Nobody on the applicant team fills an evaluation of the proposal,
         # their offering's included (``owns_slot``).
         ids = {
@@ -174,8 +174,10 @@ def open_holder_ids(instance) -> set[int]:
 def extends_step(contribution) -> bool:
     """``contributions.extends_step_q`` for one contribution, its step
     attached."""
-    return contribution.status in contributions.EXTENDING_STATUSES and is_extended(
-        contribution
+    return (
+        contribution.status in contributions.EXTENDING_STATUSES
+        and not contribution.is_additional
+        and is_extended(contribution)
     )
 
 
@@ -245,6 +247,11 @@ def extension_refusal(proposal, contribution, due_at, now=None) -> str | None:
         return (
             "An applicant's step is given more time by moving the step's "
             "deadline, not one contribution's."
+        )
+    if contribution.is_additional:
+        return (
+            "An additional assessment does not hold its step: it cannot be "
+            "given time past the step's deadline."
         )
     if instance.deadline is None:
         return f"The step '{step_name}' has no deadline to give more time past."

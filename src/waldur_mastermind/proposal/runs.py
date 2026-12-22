@@ -221,12 +221,13 @@ def assessed_offering_ids(run):
     someone acting on the offering as its provider (``get_connected_offerings``),
     and no rejected one. A slot a
     call manager filled in the team's place speaks for the consumer, not the
-    provider, and does not count. Only these offerings' resources take the
-    granted changes."""
+    provider, and does not count, nor does an additional assessment. Only
+    these offerings' resources take the granted changes."""
     contributions = models.StepContribution.objects.filter(
         proposal_step__run=run,
         status=StepContributionStatuses.SUBMITTED,
         requested_offering__isnull=False,
+        is_additional=False,
     ).select_related("requested_offering", "contributor")
     accepted, rejected = set(), set()
     for contribution in contributions:

@@ -206,6 +206,7 @@ RELEASED_REPORTS_SECTION = "step-released-reports"
 
 # Why a call manager is given work that is someone else's.
 STAND_IN_SLOT = "{offering}: nobody is on its team, assess it in its place"
+ADDITIONAL_SLOT = "{offering} (additional assessment)"
 STAND_IN_COMPLETER = "Nobody holds the {role} role, complete it in its place"
 # The same where a gate may hold the call manager too -- a required form, or
 # on a step that cannot be declined its offerings, its work or its score:
@@ -759,6 +760,9 @@ class StepWork:
                 # Handed to someone: theirs to fill (``delegated_slots``).
                 continue
             if slot.requested_offering_id:
+                if slot.is_additional and slot.contributor_id != self.user.pk:
+                    # A colleague's own assessment.
+                    continue
                 if slot.requested_offering.offering_id in standing.managed_offering_ids:
                     result.append(slot)
             elif slot.contributor_id == self.user.pk:
@@ -834,6 +838,14 @@ class StepWork:
             return "" if offerings & self.standing.staffed_offering_ids else completer
         return ""
 
+    def _slot_detail(self, slot) -> str:
+        """What the open ``slot`` assesses, its user's additional assessment
+        told from the offering's own."""
+        if not slot.requested_offering_id:
+            return ""
+        name = slot.requested_offering.offering.name
+        return ADDITIONAL_SLOT.format(offering=name) if slot.is_additional else name
+
     def stand_in_slots(self):
         """Open per-offering slots of offerings without a team, which the
         call's managers fill in the team's place."""
@@ -843,6 +855,7 @@ class StepWork:
             slot
             for slot in self.slots
             if slot.requested_offering_id
+            and not slot.is_additional
             and slot.status in Statuses.OPEN
             and not slot.review_id
             and slot.requested_offering.offering_id
@@ -973,11 +986,7 @@ class StepWork:
                     offering=self._slot_offering(slot),
                     due_at=slot.due_at or self.instance.deadline,
                     section=contributions_section(self.call_step),
-                    detail=(
-                        slot.requested_offering.offering.name
-                        if slot.requested_offering_id
-                        else ""
-                    ),
+                    detail=self._slot_detail(slot),
                     contribution=slot,
                     role_id=None if slot.requested_offering_id else role_id,
                 )
@@ -1099,7 +1108,10 @@ class StepWork:
             or self._completer_role_contributes()
         ):
             return True
-        return not any(slot.status in Statuses.OPEN for slot in self.slots)
+        return not any(
+            slot.status in Statuses.OPEN and not slot.is_additional
+            for slot in self.slots
+        )
 
     def _completer_role_contributes(self) -> bool:
         """The holders of one evaluator role contribute to the step and

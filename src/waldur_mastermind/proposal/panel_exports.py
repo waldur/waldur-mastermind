@@ -390,6 +390,11 @@ EVALUATION_COLUMNS = [
     ),
     Column("Contributor", lambda row: row.viewer.contributor(row.contribution)),
     Column("Lead", lambda row: _("Yes") if row.contribution.is_lead else ""),
+    # A further assessment of an offering, beside the one that decides.
+    Column(
+        "Additional assessment",
+        lambda row: _("Yes") if row.contribution.is_additional else "",
+    ),
     Column(
         "Status",
         lambda row: CONTRIBUTION_STATUS_LABELS.get(
@@ -663,12 +668,14 @@ def _batches(proposal_ids, size=BATCH_SIZE):
 def _sort_key(contribution):
     """By proposal, step, and within a step by when the contributions were
     made -- in their anonymous order on a blind step, whose place in the list
-    must tell no more than the label (``contributions.listing_order``)."""
+    must tell no more than the label (``contributions.listing_order``).
+    Additional assessments come after the offerings' own."""
     instance = contribution.proposal_step
     blind = instance.call_step.blind_review
     return (
         instance.order,
         instance.pk,
+        contribution.is_additional,
         contribution.uuid.hex if blind else "",
         contribution.created,
         contribution.pk,
@@ -941,22 +948,39 @@ def _step_cells(schema: PanelSheetSchema, viewer, instances) -> list:
 
 def _offering_cells(schema: PanelSheetSchema, viewer, instances) -> list:
     """The outcome and conditions of each offering's slot of each step that
-    assesses offerings apart, where the reader may read the slot."""
-    slots = {}
+    assesses offerings apart, where the reader may read the slot. An offering
+    assessed more than once has every assessment in its cells, its own slot's
+    first, and each condition after the outcome it goes with."""
+    slots: dict[tuple[int, int], list] = {}
     for instance in instances:
+        own: dict[tuple[int, int], list] = {}
         for contribution in instance.offering_contributions:
             key = (instance.call_step_id, contribution.requested_offering_id)
-            slots[key] = contribution
+            own.setdefault(key, []).append(contribution)
+        slots.update(own)
     cells = []
     for column in schema.offering_columns:
-        contribution = slots.get((column.call_step_id, column.requested_offering_id))
-        if contribution is None or not viewer.reads_contribution(contribution):
-            cells.extend(["", ""])
-            continue
-        outcome = outcome_label(contribution.outcome) or CONTRIBUTION_STATUS_LABELS.get(
-            contribution.status, contribution.status
+        assessments = sorted(
+            (
+                contribution
+                for contribution in slots.get(
+                    (column.call_step_id, column.requested_offering_id), []
+                )
+                if viewer.reads_contribution(contribution)
+            ),
+            key=lambda c: (c.is_additional, c.created, c.pk),
         )
-        cells.extend([outcome, contribution.conditions])
+        outcomes = [
+            outcome_label(contribution.outcome)
+            or CONTRIBUTION_STATUS_LABELS.get(contribution.status, contribution.status)
+            for contribution in assessments
+        ]
+        conditions = [
+            f"{outcome}: {c.conditions}" if len(assessments) > 1 else c.conditions
+            for outcome, c in zip(outcomes, assessments)
+            if c.conditions
+        ]
+        cells.extend(["; ".join(outcomes), "; ".join(conditions)])
     return cells
 
 

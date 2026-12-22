@@ -227,6 +227,7 @@ def open_team_slots(requested_offering) -> list[dict]:
     slots = (
         models.StepContribution.objects.filter(
             requested_offering=requested_offering,
+            is_additional=False,
             status__in=StepContributionStatuses.OPEN,
             proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
         )

@@ -371,7 +371,7 @@ def report_contributions(instance):
             "contributor",
             "review",
         )
-        .order_by("created", "id")
+        .order_by("is_additional", "created", "id")
     )
     contributions.prefetch_answers(report)
     return report

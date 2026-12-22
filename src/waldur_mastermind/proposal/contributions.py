@@ -185,10 +185,12 @@ def counted_contributions(instance):
     submitted by an earlier lead stays on record but no longer counts. Nor
     does one whose contributor has since turned out to be conflicted (see
     ``conflicted_contributor_ids``): it stays on record, but neither counts
-    towards the step's gates nor decides its outcome.
+    towards the step's gates nor decides its outcome. Nor does an additional
+    assessment of an offering (``StepContribution.is_additional``).
     """
     submitted = _excluding_conflicted(
-        instance.contributions.filter(status=Statuses.SUBMITTED), instance
+        instance.contributions.filter(status=Statuses.SUBMITTED, is_additional=False),
+        instance,
     )
     call_step = instance.call_step
     if call_step.contributors_lead_only:
@@ -200,7 +202,8 @@ def counted_contributions(instance):
 
 def step_counts(instance) -> dict:
     """Counts of the work on the step ``instance``, for its dashboard labels
-    (``status_labels.PLACEHOLDERS``). Counts only: nobody is named.
+    (``status_labels.PLACEHOLDERS``). Counts only: nobody is named, and an
+    offering assessed more than once counts once.
 
     - ``invited``: the people asked to contribute -- every slot the step
       gave out, withdrawn ones aside, and on a step taking reviews from
@@ -213,7 +216,7 @@ def step_counts(instance) -> dict:
       still open or submitted.
     """
     call_step = instance.call_step
-    contributions = instance.contributions.all()
+    contributions = instance.contributions.filter(is_additional=False)
     by_status = {}
     for status in contributions.values_list("status", flat=True):
         by_status[status] = by_status.get(status, 0) + 1
@@ -678,12 +681,14 @@ def is_input_output(contribution, side, access=None) -> bool:
     if contribution.is_per_offering:
         if access is None:
             return False
-        if (
-            access.user.is_support
-            or access.oversees(instance.proposal)
-            or access.on_team(contribution.requested_offering)
-        ):
+        if access.user.is_support or access.oversees(instance.proposal):
             return True
+        if access.on_team(contribution.requested_offering):
+            # A colleague's additional assessment is not the team's.
+            return (
+                not contribution.is_additional
+                or contribution.contributor_id == access.user.pk
+            )
         # One provider does not read another's assessment of its partition;
         # the evaluators of later steps, such as rapporteurs, read them all.
         return not assesses_a_slot_of(access, instance)
@@ -914,6 +919,12 @@ class Access:
         ):
             return False
         if contribution.is_per_offering:
+            if (
+                contribution.is_additional
+                and contribution.contributor_id != self.user.id
+            ):
+                # A colleague's own assessment is not the team's to write.
+                return False
             return self.on_team(contribution.requested_offering)
         if contribution.contributor_id != self.user.id:
             return False
@@ -1109,10 +1120,10 @@ def listing_order(call_step):
     """How a step's contributions are listed: in ``ANONYMOUS_ORDER`` on a
     blind step, whose readers may not know who wrote them, so the place of
     one in the list tells no more than its label; by when they were made
-    otherwise."""
+    otherwise. Additional assessments come after the offerings' own."""
     if call_step.blind_review:
-        return ANONYMOUS_ORDER
-    return ("created", "id")
+        return ("is_additional", *ANONYMOUS_ORDER)
+    return ("is_additional", "created", "id")
 
 
 def review_is_blind(review) -> bool:
@@ -1391,6 +1402,7 @@ def run_conditions_hold(instances) -> dict:
     for row in models.StepContribution.objects.filter(
         proposal_step_id__in={source.pk for _, source, _ in undecided},
         status=Statuses.SUBMITTED,
+        is_additional=False,
         outcome__in=set().union(*(outcomes for _, _, outcomes in undecided)),
     ).values(
         "proposal_step_id",
@@ -1479,6 +1491,7 @@ def create_contributions(instance):
             slot, created = models.StepContribution.objects.get_or_create(
                 proposal_step=instance,
                 requested_offering=requested_offering,
+                is_additional=False,
                 defaults={"due_at": instance.deadline},
             )
             if created:
@@ -1599,8 +1612,9 @@ def extends_step_q() -> Q:
     """Contributions that move their step's expiry to their own date: given
     a date later than its deadline, and open or submitted. The step is due
     at the latest of those dates
-    (``contribution_deadlines.effective_deadline``)."""
-    return Q(status__in=EXTENDING_STATUSES) & extended_q()
+    (``contribution_deadlines.effective_deadline``). An additional assessment
+    of an offering moves nothing."""
+    return Q(status__in=EXTENDING_STATUSES, is_additional=False) & extended_q()
 
 
 def holds_step_q(now) -> Q:
@@ -1730,12 +1744,14 @@ def sync_role_slots(user, proposal, slots_q=None):
 
 def fillable_contributions(user, instance):
     """The step's contributions ``user`` may fill as a contributor. An
-    offering's slot is its team's, unless a conflict of interest recorded
-    with the proposal keeps them off it."""
+    offering's slot is its team's, and an additional assessment of it its
+    author's while on that team, unless a conflict of interest recorded with
+    the proposal keeps them off it."""
     team_slots = (
         Q(pk__in=[])
         if proposal_roles.recorded_conflicts(user, instance.proposal).exists()
         else Q(requested_offering__offering_id__in=offering_ids_managed_by(user))
+        & (Q(is_additional=False) | Q(contributor=user))
     )
     return instance.contributions.filter(
         Q(contributor=user, requested_offering__isnull=True)
@@ -1821,7 +1837,13 @@ def readable_contributions(
             "delegate",
             "review",
         )
-        .order_by("proposal_step__order", "proposal_step_id", "created", "id")
+        .order_by(
+            "proposal_step__order",
+            "proposal_step_id",
+            "is_additional",
+            "created",
+            "id",
+        )
     )
     if instance is not None:
         contributions = contributions.filter(proposal_step=instance)
@@ -1836,6 +1858,7 @@ def readable_contributions(
         key=lambda c: (
             c.proposal_step.order,
             c.proposal_step_id,
+            c.is_additional,
             c.uuid.hex if c.proposal_step.call_step.blind_review else "",
         )
     )
@@ -1967,7 +1990,10 @@ def contribution_completions(instance):
     """Completions of the step's form held by its contributions still counting."""
     checklist_id = instance.call_step.checklist_id
     contribution_ids = _excluding_conflicted(
-        instance.contributions.exclude(status__in=Statuses.CLOSED), instance
+        instance.contributions.filter(is_additional=False).exclude(
+            status__in=Statuses.CLOSED
+        ),
+        instance,
     ).values_list("id", flat=True)
     return checklist_models.ChecklistCompletion.objects.filter(
         scope_content_type=ContentType.objects.get_for_model(models.StepContribution),
@@ -2127,12 +2153,14 @@ def blocking_required_questions(instance, call_step=None):
 
 def open_offering_slots(instance, call_step=None) -> int:
     """How many requested offerings of a per-offering step are still to be
-    assessed: it completes, other than by declining, once each slot is in or
-    taken out of the work."""
+    assessed: it completes, other than by declining, once each offering's own
+    slot is in or taken out of the work."""
     if not (call_step or instance.call_step).per_requested_offering:
         return 0
     return instance.contributions.filter(
-        requested_offering__isnull=False, status__in=Statuses.OPEN
+        requested_offering__isnull=False,
+        is_additional=False,
+        status__in=Statuses.OPEN,
     ).count()
 
 
@@ -2563,6 +2591,7 @@ def recommendations(access, proposal_ids) -> dict:
             proposal_step__call_step__collects_recommended_amounts=True,
             proposal_step__call_step__phase=WorkflowPhases.EVALUATION,
             requested_offering__isnull=False,
+            is_additional=False,
             status=Statuses.SUBMITTED,
         )
         .exclude(recommended_limits={})
@@ -2750,7 +2779,7 @@ def is_eligible_delegate(user, contribution) -> bool:
     """
     if user is None or user.is_anonymous or not user.is_active:
         return False
-    if contribution.review_id is not None:
+    if contribution.review_id is not None or contribution.is_additional:
         return False
     instance = contribution.proposal_step
     call_step = instance.call_step
@@ -2811,7 +2840,7 @@ def may_delegate(user, contribution, access=None) -> bool:
     instance = contribution.proposal_step
     if delegation_target(instance.call_step)[0] == DelegationTargets.NONE:
         return False
-    if contribution.review_id is not None:
+    if contribution.review_id is not None or contribution.is_additional:
         return False
     if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
         return False
@@ -2843,7 +2872,7 @@ def delegation_candidates(contribution):
     call_step = instance.call_step
     proposal = instance.proposal
     target, _ = delegation_target(call_step)
-    if contribution.review_id is not None:
+    if contribution.review_id is not None or contribution.is_additional:
         return User.objects.none()
     if target == DelegationTargets.OFFERING_TEAM and contribution.is_per_offering:
         users = User.objects.filter(
@@ -3091,7 +3120,8 @@ def offering_assessments(user, proposal, access=None):
     """The per-offering outcomes and conditions ``user`` may read, by step.
 
     Whoever manages the call reads them all, for the allocation decision;
-    everyone else what they may read of the contributions (``Access``).
+    everyone else what they may read of the contributions (``Access``). An
+    offering assessed more than once has a row per assessment.
     """
     access = access or Access(user)
     decides = proposal_permissions._user_manages_the_call(user, proposal)
@@ -3103,8 +3133,15 @@ def offering_assessments(user, proposal, access=None):
             "proposal_step__call_step",
             "proposal_step__proposal__round__call",
             "requested_offering__offering",
+            "contributor",
         )
-        .order_by("proposal_step__order", "proposal_step_id", "created", "id")
+        .order_by(
+            "proposal_step__order",
+            "proposal_step_id",
+            "is_additional",
+            "created",
+            "id",
+        )
     )
     readable = [
         contribution
@@ -3117,6 +3154,7 @@ def offering_assessments(user, proposal, access=None):
         contribution.shows_recommended_limits = (
             decides or access.reads_recommended_limits(contribution)
         )
+        contribution.shows_contributor = not access.conceals_contributor(contribution)
     return readable
 
 
@@ -3132,7 +3170,9 @@ def _teamless_open_offerings(instance):
     """Names of the offerings whose open per-offering slot nobody can fill:
     no one is on the offering's team."""
     slots = instance.contributions.filter(
-        requested_offering__isnull=False, status__in=Statuses.OPEN
+        requested_offering__isnull=False,
+        is_additional=False,
+        status__in=Statuses.OPEN,
     ).select_related("requested_offering__offering")
     offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     staffed = set(

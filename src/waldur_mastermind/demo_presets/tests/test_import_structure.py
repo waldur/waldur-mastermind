@@ -5146,6 +5146,179 @@ class ImportWorkflowEngineStateTest(TestCase):
         )
         self.assertIsNone(squatter.get_checklist_completion(checklist))
 
+    def _assessments(self, *extra):
+        """A step with an offering's own slot, and rows for it and ``extra``."""
+        proposal = proposal_factories.ProposalFactory()
+        instance = proposal_factories.ProposalWorkflowStepInstanceFactory(
+            proposal=proposal,
+            step="technical_assessment",
+            status=WorkflowStepInstanceStatuses.COMPLETED,
+            outcome="feasible",
+        )
+        requested = proposal_factories.RequestedOfferingFactory(
+            call=proposal.round.call
+        )
+        rows = [
+            {
+                "uuid": f"cf5000000000000000000000000000{number:02d}",
+                "proposal_uuid": proposal.uuid.hex,
+                "step": "technical_assessment",
+                "requested_offering_uuid": requested.uuid.hex,
+                "contributor_uuid": structure_factories.UserFactory().uuid.hex,
+                "status": "submitted",
+                "outcome": outcome,
+                **values,
+            }
+            for number, (outcome, values) in enumerate([("accepted", {}), *extra])
+        ]
+        return instance, rows
+
+    def test_additional_assessments_of_an_offering_round_trip(self):
+        from waldur_mastermind.demo_presets.management.commands.export_structure import (
+            Command as ExportCommand,
+        )
+
+        instance, rows = self._assessments(
+            ("rejected", {"is_additional": True}),
+            ("accepted", {"is_additional": True}),
+        )
+        self._run({"step_contributions": rows})
+
+        def stored():
+            return {
+                c.uuid.hex: (c.is_additional, c.outcome, c.contributor.uuid.hex)
+                for c in instance.contributions.all()
+            }
+
+        expected = {
+            row["uuid"]: (
+                row.get("is_additional", False),
+                row["outcome"],
+                row["contributor_uuid"],
+            )
+            for row in rows
+        }
+        self.assertEqual(stored(), expected)
+        instance.refresh_from_db()
+        self.assertEqual(instance.outcome, "feasible")
+
+        exported = ExportCommand().export_step_contributions()
+        instance.contributions.all().delete()
+        self._run({"step_contributions": exported})
+        self.assertEqual(stored(), expected)
+
+    def test_a_second_unmarked_assessment_never_replaces_the_first(self):
+        instance, rows = self._assessments(("rejected", {}))
+        output = self._run({"step_contributions": rows})
+        self.assertIn("mark a further assessment of an offering is_additional", output)
+        kept = instance.contributions.get()
+        self.assertEqual((kept.uuid.hex, kept.outcome), (rows[0]["uuid"], "accepted"))
+
+        # Nor on importing the same file again, with or without updating.
+        for options in ({}, {"update": True}):
+            with self.subTest(options=options):
+                self._run({"step_contributions": rows}, **options)
+                kept = instance.contributions.get()
+                self.assertEqual(
+                    (kept.uuid.hex, kept.outcome), (rows[0]["uuid"], "accepted")
+                )
+
+    def test_a_dry_run_tells_a_second_unmarked_assessment_too(self):
+        instance, rows = self._assessments(("rejected", {}))
+        output = self._run({"step_contributions": rows}, dry_run=True)
+        self.assertIn("mark a further assessment of an offering is_additional", output)
+        self.assertFalse(instance.contributions.exists())
+
+    def _stored_assessments(self, instance):
+        return {
+            c.uuid.hex: (c.is_additional, c.outcome)
+            for c in instance.contributions.all()
+        }
+
+    def test_an_earlier_unmarked_row_never_replaces_the_stored_one(self):
+        instance, (own, other) = self._assessments(("rejected", {}))
+        self._run({"step_contributions": [own]})
+        for options in ({"dry_run": True}, {}, {"update": True}):
+            with self.subTest(options=options):
+                output = self._run({"step_contributions": [other, own]}, **options)
+                self.assertIn("of this file is stored in its slot", output)
+                self.assertEqual(
+                    self._stored_assessments(instance),
+                    {own["uuid"]: (False, "accepted")},
+                )
+
+    def test_a_later_file_replaces_a_submitted_one_only_when_updating(self):
+        instance, (own, other) = self._assessments(("rejected", {}))
+        self._run({"step_contributions": [own]})
+        for options in ({"dry_run": True}, {}):
+            with self.subTest(options=options):
+                output = self._run({"step_contributions": [other]}, **options)
+                self.assertIn("already submitted, holds its slot", output)
+                self.assertEqual(
+                    self._stored_assessments(instance),
+                    {own["uuid"]: (False, "accepted")},
+                )
+        self._run({"step_contributions": [other]}, update=True)
+        self.assertEqual(
+            self._stored_assessments(instance), {other["uuid"]: (False, "rejected")}
+        )
+
+    def test_a_row_with_a_review_keeps_its_offerings_slot(self):
+        instance, (own, other) = self._assessments(("rejected", {}))
+        review = proposal_factories.ReviewFactory(proposal=instance.proposal)
+        own["review_uuid"] = review.uuid.hex
+        self._run({"step_contributions": [own, other]}, update=True)
+        self.assertEqual(
+            self._stored_assessments(instance), {own["uuid"]: (False, "accepted")}
+        )
+
+    def test_marking_the_stored_one_additional_later(self):
+        instance, (first, second) = self._assessments(("rejected", {}))
+        self._run({"step_contributions": [first]})
+        first["is_additional"] = True
+        for rows in ([first, second], [second, first]):
+            with self.subTest(first=rows[0]["uuid"]):
+                # Without updating, the stored one stays the offering's own.
+                self._run({"step_contributions": rows})
+                self.assertEqual(
+                    self._stored_assessments(instance),
+                    {first["uuid"]: (False, "accepted")},
+                )
+        output = self._run(
+            {"step_contributions": [second, first]}, dry_run=True, update=True
+        )
+        self.assertNotIn("Skipping step contribution", output)
+        self._run({"step_contributions": [second, first]}, update=True)
+        self.assertEqual(
+            self._stored_assessments(instance),
+            {first["uuid"]: (True, "accepted"), second["uuid"]: (False, "rejected")},
+        )
+
+        # And the other way round, both of them stored.
+        first["is_additional"], second["is_additional"] = False, True
+        self._run({"step_contributions": [first, second]}, update=True)
+        self.assertEqual(
+            self._stored_assessments(instance),
+            {first["uuid"]: (False, "accepted"), second["uuid"]: (True, "rejected")},
+        )
+
+    def test_a_dry_run_takes_an_author_the_file_brings(self):
+        instance, rows = self._assessments(
+            ("rejected", {"is_additional": True, "contributor_uuid": "cf" * 16})
+        )
+        output = self._run({"step_contributions": rows}, dry_run=True)
+        self.assertNotIn("Skipping step contribution", output)
+        self.assertIn("is not in the database yet", output)
+        self.assertFalse(instance.contributions.exists())
+
+    def test_an_additional_assessment_needs_its_author(self):
+        instance, rows = self._assessments(
+            ("rejected", {"is_additional": True, "contributor_uuid": None})
+        )
+        output = self._run({"step_contributions": rows})
+        self.assertIn("needs its requested offering and its contributor", output)
+        self.assertEqual(instance.contributions.count(), 1)
+
     def test_answers_of_an_unknown_contribution_are_skipped(self):
         proposal = proposal_factories.ProposalFactory()
         checklist = checklist_factories.ChecklistFactory()

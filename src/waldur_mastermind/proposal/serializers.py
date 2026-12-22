@@ -8451,6 +8451,26 @@ class ContributionDelegationCandidateSerializer(serializers.Serializer):
     full_name = serializers.CharField()
 
 
+def conceals_applicant_contributor(context, obj, attribute) -> bool:
+    """Whether ``attribute`` of a contributor on the applicant team -- the
+    author of a response, say -- is concealed from an evaluator by the
+    call's applicant visibility config, as on the proposal itself."""
+    request = context.get("request")
+    if not request or not obj.contributor_id:
+        return False
+    proposal = obj.proposal_step.proposal
+    concealed = get_applicant_visibility(context, request.user).concealed_attributes(
+        proposal
+    )
+    if not concealed or attribute not in concealed:
+        return False
+    team = field_contributions.RenderContext(context).memo(
+        ("proposal.applicant_team_user_ids", proposal.pk),
+        lambda: proposal_roles.applicant_team_user_ids(proposal),
+    )
+    return obj.contributor_id in team
+
+
 class StepContributionSerializer(serializers.Serializer):
     """One contribution to a proposal's workflow step.
 
@@ -8467,6 +8487,12 @@ class StepContributionSerializer(serializers.Serializer):
     )
     step_name = serializers.CharField(source="proposal_step.call_step.name")
     is_per_offering = serializers.BooleanField()
+    is_additional = serializers.BooleanField(
+        help_text=(
+            "Whether this is a further assessment of an offering whose own "
+            "slot holds another: shown with its author, it decides nothing."
+        )
+    )
     requested_offering_uuid = serializers.SerializerMethodField()
     offering_uuid = serializers.SerializerMethodField()
     offering_name = serializers.SerializerMethodField()
@@ -8558,23 +8584,7 @@ class StepContributionSerializer(serializers.Serializer):
         return bool(access) and access.conceals_contributor(obj)
 
     def _conceals_applicant(self, obj, attribute) -> bool:
-        """Whether ``attribute`` of a contributor on the applicant team -- the
-        author of a response, say -- is concealed from an evaluator by the
-        call's applicant visibility config, as on the proposal itself."""
-        request = self.context.get("request")
-        if not request or not obj.contributor_id:
-            return False
-        proposal = obj.proposal_step.proposal
-        concealed = get_applicant_visibility(
-            self.context, request.user
-        ).concealed_attributes(proposal)
-        if not concealed or attribute not in concealed:
-            return False
-        team = field_contributions.RenderContext(self.context).memo(
-            ("proposal.applicant_team_user_ids", proposal.pk),
-            lambda: proposal_roles.applicant_team_user_ids(proposal),
-        )
-        return obj.contributor_id in team
+        return conceals_applicant_contributor(self.context, obj, attribute)
 
     @extend_schema_field(serializers.UUIDField(allow_null=True, format="hex"))
     def get_requested_offering_uuid(self, obj):
@@ -8914,6 +8924,18 @@ class OfferingAssessmentSerializer(serializers.Serializer):
         source="requested_offering.offering.uuid", format="hex"
     )
     offering_name = serializers.CharField(source="requested_offering.offering.name")
+    is_additional = serializers.BooleanField(
+        help_text=(
+            "Whether this is a further assessment of an offering whose own "
+            "slot holds another."
+        )
+    )
+    contributor_full_name = serializers.SerializerMethodField(
+        help_text=(
+            "Who wrote the assessment. Null while nobody has, and for a "
+            "reader who may not know who contributed."
+        )
+    )
     status = serializers.ChoiceField(choices=StepContributionStatuses.CHOICES)
     outcome = serializers.ChoiceField(
         choices=ContributionOutcomes.CHOICES, allow_blank=True
@@ -8935,13 +8957,24 @@ class OfferingAssessmentSerializer(serializers.Serializer):
         serializers.DictField(child=LimitValueField(), allow_null=True)
     )
     def get_recommended_limits(self, obj):
-        # Decided per reader by contributions.offering_assessments.
+        # Decided per reader by contributions.offering_assessments, as is
+        # shows_contributor.
         if not (
             obj.proposal_step.call_step.collects_recommended_amounts
             and getattr(obj, "shows_recommended_limits", False)
         ):
             return None
         return obj.recommended_limits or {}
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_contributor_full_name(self, obj):
+        if (
+            not obj.contributor_id
+            or not getattr(obj, "shows_contributor", False)
+            or conceals_applicant_contributor(self.context, obj, "full_name")
+        ):
+            return None
+        return obj.contributor.full_name
 
 
 class CallComplianceChecklistInfoSerializer(serializers.Serializer):

@@ -3212,6 +3212,7 @@ class Command(BaseCommand):
                     "contributor_uuid": contribution.contributor.uuid.hex
                     if contribution.contributor_id
                     else None,
+                    "is_additional": contribution.is_additional,
                     "is_lead": contribution.is_lead,
                     "status": contribution.status,
                     "outcome": contribution.outcome,

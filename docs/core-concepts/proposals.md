@@ -614,6 +614,16 @@ bundled call templates carry the same rule on each such step; the EuroHPC
 templates also tell whoever assigns that step's contributors, so the one who
 has to find a replacement hears of it.
 
+On a step assessed per requested offering, each offering has one contribution
+of its own, filled by its team. An offering may hold further assessments, one
+per person, marked `is_additional`. They are shown and exported beside the
+offering's own, under the name of whoever wrote them where the viewer may know
+it, and belong to their author alone. They do not count towards the step: its
+outcome, the contributions it requires, recommended amounts and conditions come
+from the offering's own contribution. Additional assessments arrive by import
+only; `import_structure` reads `is_additional` on a contribution, together with
+its offering and contributor.
+
 A call copies the holders of the proposal roles in `Call.applicant_cc_roles`
 (for example `PROPOSAL.MANAGER`, the principal investigator, and
 `PROPOSAL.ADMIN`) on every mail to the applicant: state changes, step mails to
