@@ -580,7 +580,11 @@ def validate_proposal_role_unused(role):
         raise exceptions.ValidationError(
             _("The role has been assigned on proposals; it cannot be deleted.")
         )
-    if role.assigning_steps.exists() or role.completed_steps.exists():
+    if (
+        role.assigning_steps.exists()
+        or role.completed_steps.exists()
+        or role.steps_naming_by_reference().exists()
+    ):
         raise exceptions.ValidationError(
             _("A workflow step uses this role; change the step first.")
         )

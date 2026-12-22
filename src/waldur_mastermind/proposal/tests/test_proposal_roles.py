@@ -1,6 +1,7 @@
 """Evaluator roles on a proposal and the assignment step that fills them."""
 
 import datetime
+import uuid
 from unittest import mock
 
 from django.core import mail
@@ -27,6 +28,7 @@ from waldur_mastermind.proposal.enums import (
     COIDetectionMethods,
     COIStatuses,
     COITypes,
+    ContributorSources,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     ProposalRoleEligibility,
@@ -178,6 +180,154 @@ class CallProposalRoleConfigTest(EvaluatorRoleTestMixin, test.APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
+    def delete_role(self, role):
+        self.client.force_authenticate(self.manager)
+        return self.client.delete(
+            call_url(self.call, f"proposal_roles/{role.uuid.hex}")
+        )
+
+    def assert_role_kept(self, role):
+        response = self.delete_role(role)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("A workflow step uses this role", str(response.data))
+        self.assertTrue(models.CallProposalRole.objects.filter(pk=role.pk).exists())
+
+    def contribution_step(self, **values):
+        return self.add_step(
+            "assessment",
+            StepKinds.ASSESSMENT,
+            "Assessment",
+            2,
+            min_contributions=1,
+            **values,
+        )
+
+    def test_role_whose_holders_contribute_to_a_step_cannot_be_deleted(self):
+        role = self.any_user_role()
+        self.contribution_step(
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{role.pk}"
+        )
+        self.assert_role_kept(role)
+
+    def test_role_named_by_its_uuid_as_contributors_cannot_be_deleted(self):
+        role = self.any_user_role()
+        self.contribution_step(
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{role.uuid.hex}"
+        )
+        self.assert_role_kept(role)
+
+    def test_role_a_step_hands_slots_to_cannot_be_deleted(self):
+        role = self.any_user_role()
+        self.contribution_step(
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{self.role.pk}",
+            delegable_to=f"{ContributorSources.PROPOSAL_ROLE}:{role.pk}",
+        )
+        self.assert_role_kept(role)
+
+    def test_role_a_disabled_step_names_cannot_be_deleted(self):
+        role = self.any_user_role()
+        self.contribution_step(
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{role.pk}",
+            is_enabled=False,
+        )
+        self.assert_role_kept(role)
+
+    def test_role_another_role_names_alike_can_be_deleted(self):
+        # Steps naming other roles do not keep this one.
+        role = self.any_user_role()
+        self.contribution_step(
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{self.role.pk}"
+        )
+        response = self.delete_role(role)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_role_named_by_its_dashed_uuid_in_capitals_cannot_be_deleted(self):
+        role = self.any_user_role()
+        ref = str(uuid.UUID(role.uuid.hex)).upper()
+        self.contribution_step(
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{self.role.pk}",
+            delegable_to=f"{ContributorSources.PROPOSAL_ROLE}:{ref}",
+        )
+        self.assert_role_kept(role)
+
+    def test_role_can_be_deleted_once_the_step_stops_naming_it(self):
+        role = self.any_user_role()
+        step = self.contribution_step()
+        step_url = call_url(self.call, f"workflow_steps/{step.uuid.hex}")
+        self.client.force_authenticate(self.manager)
+        response = self.client.patch(
+            step_url,
+            {
+                "contributor_source": f"{ContributorSources.PROPOSAL_ROLE}:{role.uuid.hex}"
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assert_role_kept(role)
+
+        response = self.client.patch(
+            step_url, {"contributor_source": ContributorSources.NONE}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.delete_role(role)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_role_named_by_a_step_of_another_call_can_be_deleted(self):
+        # Another call's step names nobody by this role's id: roles resolve
+        # within their call.
+        role = self.any_user_role()
+        models.CallWorkflowStep.objects.create(
+            call=factories.CallFactory(),
+            key="other-assessment",
+            kind=StepKinds.ASSESSMENT,
+            name="Other assessment",
+            order=99,
+            min_contributions=1,
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{role.pk}",
+        )
+        response = self.delete_role(role)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_steps_naming_a_role_are_found_in_one_query(self):
+        role = self.any_user_role()
+        for order in range(10, 20):
+            models.CallWorkflowStep.objects.create(
+                call=self.call,
+                key=f"assessment-{order}",
+                kind=StepKinds.ASSESSMENT,
+                name=f"Assessment {order}",
+                order=order,
+                min_contributions=1,
+                contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{self.role.pk}",
+                delegable_to=(
+                    f"{ContributorSources.PROPOSAL_ROLE}:{self.role.uuid.hex}"
+                ),
+            )
+        with self.assertNumQueries(1):
+            self.assertFalse(role.steps_naming_by_reference().exists())
+        self.assertEqual(self.role.steps_naming_by_reference().count(), 10)
+
+    def test_role_held_on_a_proposal_cannot_be_deleted(self):
+        role = self.any_user_role()
+        self.reach_assignment_step()
+        response = self.assign(self.panel_1, role=role)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        response = self.delete_role(role)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("assigned on proposals", str(response.data))
+
+    def test_role_a_notification_rule_addresses_cannot_be_deleted(self):
+        role = self.any_user_role()
+        models.CallWorkflowStepNotificationRule.objects.create(
+            workflow_step=self.step,
+            trigger=NotificationRuleTriggers.STEP_STARTED,
+            recipient=NotificationRuleRecipients.PROPOSAL_ROLE,
+            proposal_role=role,
+        )
+        response = self.delete_role(role)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("notification rule", str(response.data))
+
     def test_assignment_kind_is_configured_by_its_role(self):
         self.assertIn(
             "assigns_roles", STEP_KINDS_MAP[StepKinds.ASSIGNMENT].config_fields
@@ -204,7 +354,7 @@ class CallProposalRoleConfigTest(EvaluatorRoleTestMixin, test.APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(
-            [str(uuid) for uuid in response.data["assigns_roles"]],
+            [str(value) for value in response.data["assigns_roles"]],
             [self.role.uuid.hex, role.uuid.hex],
         )
         self.assertEqual(

@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import secrets
+import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal, cast
@@ -1535,6 +1536,18 @@ class CallProposalRole(
             is not None
             and role.pk == self.pk
         ]
+
+    def steps_naming_by_reference(self):
+        """The call's steps whose contributors, or whose hand-over target,
+        are this role's holders. They name it in a ``proposal_role:<id or
+        uuid>`` value, which no foreign key protects."""
+        prefix = proposal_roles.ROLE_REF_PREFIX
+        refs = (str(self.pk), self.uuid.hex, str(uuid.UUID(self.uuid.hex)))
+        names_role = Q()
+        for field in ("contributor_source", "delegable_to"):
+            for ref in refs:
+                names_role |= Q(**{f"{field}__iexact": f"{prefix}{ref}"})
+        return self.call.workflow_steps.filter(names_role)
 
     @classmethod
     def unique_key_for(cls, call_id, name, exclude_pk=None):
