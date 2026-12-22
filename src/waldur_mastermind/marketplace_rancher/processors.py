@@ -152,7 +152,7 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
             name=project_name,
             description="Automatically created project for Rancher cluster",
         )
-        return cast(Project, project)
+        return project
 
     def create_tenants(self, user, project: Project) -> list[os_models.Tenant]:
         tenants = []

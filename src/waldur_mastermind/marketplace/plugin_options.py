@@ -12,7 +12,7 @@ subclass of :class:`PluginOptions` using :func:`option`, without importing DRF:
             help_text="Storage mode for OpenStack offering",
         )
 
-Static type checkers (``pyright``) check callers against the dataclass directly,
+Static type checkers (``ty``) check callers against the dataclass directly,
 :meth:`PluginOptions.of` reads an offering's JSON defensively with defaults, and
 :func:`serializer_from_options` derives the matching DRF ``Serializer`` class for
 request validation and ``drf-spectacular`` OpenAPI generation.

@@ -23,7 +23,7 @@ broke (an error: see the system checks that call it).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 
 from django.apps import apps
@@ -68,7 +68,7 @@ class Slot[T]:
         return self._provider is None and apps.is_installed(self.providing_app)
 
     @contextmanager
-    def override(self, provider: T | None) -> Iterator[None]:
+    def override(self, provider: T | None) -> Generator[None]:
         """Replace the provider (``None`` empties the slot) for the block."""
         previous = self._provider
         self._provider = provider

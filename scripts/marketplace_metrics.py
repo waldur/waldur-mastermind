@@ -1379,11 +1379,11 @@ def _scripts(value) -> Iterator[str]:
             yield from _scripts(item)
 
 
-def pyright_files(ci_text: str, root: Path = ROOT) -> list[str]:
-    """M11: marketplace production files that a ``pyright`` command in CI checks.
+def type_checked_files(ci_text: str, root: Path = ROOT) -> list[str]:
+    """M11: marketplace production files that a ``ty check`` command in CI covers.
 
     Reads every ``script`` string of ``.gitlab-ci.yml``. In a command that
-    runs ``pyright``, each argument that is not an option is a path; a path
+    runs ``ty check``, each argument that is not an option is a path; a path
     inside ``src/waldur_mastermind/marketplace/`` counts with every
     production ``.py`` file it names or contains.
     """
@@ -1395,12 +1395,13 @@ def pyright_files(ci_text: str, root: Path = ROOT) -> list[str]:
             continue
         for key in ("before_script", "script", "after_script"):
             for command in _scripts(job.get(key)):
-                if "pyright" not in command:
+                if "ty check" not in command:
                     continue
                 tokens = shlex.split(command.replace("\\\n", " "))
-                if "pyright" not in tokens:
+                if "ty" not in tokens:
                     continue
-                for token in tokens[tokens.index("pyright") + 1 :]:
+                # Skips ``ty`` and its ``check`` subcommand.
+                for token in tokens[tokens.index("ty") + 2 :]:
                     if token.startswith("-"):
                         continue
                     path = (root / token).resolve()
@@ -1858,10 +1859,10 @@ def collect(*, with_django: bool = True) -> list[Metric]:
     metrics.append(m)
 
     m = Metric(
-        "M11", "Marketplace files pyright checks in CI", "all services, events, pricing"
+        "M11", "Marketplace files ty checks in CI", "all services, events, pricing"
     )
-    covered = pyright_files(CI_FILE.read_text())
-    m.higher("pyright_files", len(covered))
+    covered = type_checked_files(CI_FILE.read_text())
+    m.higher("type_checked_files", len(covered))
     m.details["files"] = [Site(path, "") for path in covered]
     metrics.append(m)
 

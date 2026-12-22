@@ -19,7 +19,7 @@ may say and what it means (``visible_if_error``, ``visible_if_matches``).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -497,7 +497,7 @@ def declarable_names() -> tuple[str, ...]:
 
 
 @contextmanager
-def temporary() -> Iterator[None]:
+def temporary() -> Generator[None]:
     """Let a test declare option types; they are gone when the block ends."""
     global _frozen
     _types()

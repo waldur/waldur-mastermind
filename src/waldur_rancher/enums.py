@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Final, Literal
 
 RANCHER_TEMPLATE_QUESTION_TYPE = ["boolean", "string", "enum", "secret"]
 
@@ -17,8 +17,8 @@ ROLE_CHOICES = ((AGENT_ROLE, AGENT_ROLE), (SERVER_ROLE, SERVER_ROLE))
 
 
 class RoleScopeType:
-    CLUSTER = "cluster"
-    PROJECT = "project"
+    CLUSTER: Final = "cluster"
+    PROJECT: Final = "project"
 
     CHOICES = [
         (CLUSTER, "cluster"),

@@ -1591,7 +1591,7 @@ def notify_manager_on_round_cutoff():
             f"call/{round_obj.call.uuid}/round/{round_obj.uuid}/",
         )
 
-        r_any = cast(Any, round_obj)  # pyright typing workaround
+        r_any = cast(Any, round_obj)  # typing workaround
 
         context = {
             "site_name": config.SITE_NAME,
@@ -2153,12 +2153,9 @@ def send_assignment_expiry_reminders():
 
         # Get reminder days from call config
         reminder_days = 2  # Default
-        if hasattr(batch.call, "assignment_configuration"):
-            try:
-                assignment_config = batch.call.assignment_configuration  # type: ignore[attr-defined]
-                reminder_days = assignment_config.send_reminder_before_expiry_days
-            except proposal_models.CallAssignmentConfiguration.DoesNotExist:
-                pass
+        assignment_config = getattr(batch.call, "assignment_configuration", None)
+        if assignment_config is not None:
+            reminder_days = assignment_config.send_reminder_before_expiry_days
 
         # Check if we're within the reminder window
         reminder_threshold = batch.expires_at - timedelta(days=reminder_days)
@@ -3054,7 +3051,7 @@ def send_workflow_step_deadline_reminders():
         # dropped annotation fails loudly rather than silence every reminder.
         due = cast(
             datetime | None,
-            instance.effective_deadline,  # pyright: ignore[reportAttributeAccessIssue]
+            instance.effective_deadline,  # ty: ignore[missing-attribute]
         )
         if due is None:
             continue

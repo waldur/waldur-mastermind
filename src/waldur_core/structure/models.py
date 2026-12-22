@@ -1176,7 +1176,7 @@ class Project(
     # Entities returned in manager available_objects are limited to not-deleted instances.
     # Entities returned in manager objects include deleted objects.
     available_objects = SoftDeletableManager()
-    objects = models.Manager()
+    objects: "models.Manager[Project]" = models.Manager["Project"]()
     id: int
 
     def save(self, *args, **kwargs):

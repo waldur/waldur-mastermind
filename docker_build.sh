@@ -15,7 +15,7 @@ set -e
 # virtualenv the Dockerfile names in UV_PROJECT_ENVIRONMENT (/opt/venv).
 # --frozen installs exactly what uv.lock records and never re-resolves, so the
 # image matches the lockfile the rest of CI tests against. --no-dev keeps the
-# dev group (pytest, pyright, memray, faker, ...) out of a runtime image whose
+# dev group (pytest, ty, memray, faker, ...) out of a runtime image whose
 # test directories never enter the build context (.dockerignore).
 # `uv sync` installs the project itself, so no separate `uv pip install -e .`
 # is needed - and adding one would re-resolve against pyproject.toml, outside

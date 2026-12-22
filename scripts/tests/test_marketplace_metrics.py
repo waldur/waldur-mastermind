@@ -548,13 +548,13 @@ def test_the_watched_complexity_is_below_the_limit():
 # --- M11 ---------------------------------------------------------------------
 
 
-def test_pyright_files_count_only_marketplace_paths():
+def test_type_checked_files_count_only_marketplace_paths():
     ci = textwrap.dedent(
         """
         Run type checkings:
           script:
             - |
-              uv run pyright \\
+              uv run ty check \\
                 src/waldur_mastermind/marketplace/plugins.py \\
                 src/waldur_mastermind/marketplace_openstack/apps.py \\
                 --outputjson
@@ -564,7 +564,9 @@ def test_pyright_files_count_only_marketplace_paths():
             - !reference [.anchors, script]
         """
     )
-    assert metrics.pyright_files(ci) == ["src/waldur_mastermind/marketplace/plugins.py"]
+    assert metrics.type_checked_files(ci) == [
+        "src/waldur_mastermind/marketplace/plugins.py"
+    ]
 
 
 # --- the ratchet ---------------------------------------------------------------

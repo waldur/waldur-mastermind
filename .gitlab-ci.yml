@@ -78,11 +78,11 @@ include:
         - conftest.py # Autouse fixtures here apply to every test
         - .gitlab-ci.yml # A change to the CI file itself should trigger tests
 
-# For jobs that only *analyse the Python source* — pyright, makemigrations
+# For jobs that only *analyse the Python source* — ty, makemigrations
 # --check, and the scripts/ source checkers. Same as .unit_test_rules with two
 # differences:
 #
-#   - no `.gitlab-ci.yml`. Editing CI config cannot change what pyright or
+#   - no `.gitlab-ci.yml`. Editing CI config cannot change what ty or
 #     makemigrations find in src/, so those jobs were running on every
 #     CI-config-only merge request for nothing. See #293.
 #   - plus `scripts/**/*`, which closes a real gap: these jobs run checkers out
@@ -391,7 +391,7 @@ Check database migrations:
 # when one is better but not recorded: `scripts/marketplace_metrics.py --write`
 # records it. The rules are .source_analysis_rules plus the files the metrics
 # read besides src/: tach.toml (contexts' modules), the context table in
-# modularization.md, the baseline itself, and this file (the pyright paths).
+# modularization.md, the baseline itself, and this file (the ty paths).
 Check marketplace architecture metrics:
   extends: .Unit test runner
   stage: test
@@ -983,10 +983,10 @@ Run type checkings:
   <<: *source_analysis_rules
   script:
     # The plugin registry and every AppConfig that registers an offering type:
-    # PluginSpec's annotations are the plugin contract, and only pyright
+    # PluginSpec's annotations are the plugin contract, and only ty
     # checks a registration against them.
     - |
-      uv run pyright \
+      uv run ty check \
         src/waldur_mastermind/marketplace/plugins.py \
         src/waldur_mastermind/marketplace/apps.py \
         src/waldur_mastermind/booking/apps.py \
@@ -1002,7 +1002,7 @@ Run type checkings:
     # Typed plugin_options and secret_options Value Objects: static types on
     # these dataclasses drive both callers and derived DRF serializers.
     - |
-      uv run pyright \
+      uv run ty check \
         src/waldur_mastermind/marketplace/plugin_options.py \
         src/waldur_mastermind/marketplace/secret_options.py \
         src/waldur_mastermind/marketplace/catalog/plugin_options.py \
@@ -1027,10 +1027,10 @@ Run type checkings:
         src/waldur_firecrest/chat_tools/helpers.py
     # The marketplace and invoices hook slots and every module that fills one:
     # the providers' Protocols name each callback's parameters, and only
-    # pyright checks a registration against them. The domain event dispatcher
+    # ty checks a registration against them. The domain event dispatcher
     # sits beside the slots.
     - |
-      uv run pyright \
+      uv run ty check \
         src/waldur_core/core/slots.py \
         src/waldur_core/core/events.py \
         src/waldur_mastermind/marketplace/hooks.py \
@@ -1052,9 +1052,9 @@ Run type checkings:
         src/waldur_freeipa/apps.py
     # The reports above the marketplace and the invoice figures they read. The
     # statistics views and serializers moved here from the marketplace are not
-    # pyright-clean yet and stay out until they are.
+    # ty-clean yet and stay out until they are.
     - |
-      uv run pyright \
+      uv run ty check \
         src/waldur_mastermind/invoices/reports.py \
         src/waldur_mastermind/reporting/apps.py \
         src/waldur_mastermind/reporting/extension.py \
@@ -1069,7 +1069,7 @@ Run type checkings:
     # periods receive. catalog.services is what other apps call to keep the
     # offerings they write consistent.
     - |
-      uv run pyright \
+      uv run ty check \
         src/waldur_mastermind/marketplace/orders/services/ \
         src/waldur_mastermind/marketplace/orders/option_validation.py \
         src/waldur_mastermind/marketplace/orders/order_checks.py \
@@ -1090,7 +1090,7 @@ Run type checkings:
         src/waldur_mastermind/marketplace/resource_projects/services.py \
         src/waldur_mastermind/marketplace/usage/services.py
     - |
-      uv run pyright \
+      uv run ty check \
         src/waldur_core/structure/models.py \
         src/waldur_mastermind/marketplace_remote/processors.py \
         src/waldur_mastermind/marketplace_rancher/ \
