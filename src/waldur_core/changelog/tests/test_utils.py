@@ -216,6 +216,62 @@ class BuildChangelogSummaryTest(TestCase):
         result = build_changelog_summary(index, "8.0.6")
         self.assertNotIn("security_alert", result)
 
+    RC_INDEX = {
+        "releases": [
+            {
+                "version": "8.1.5-rc.1",
+                "type": "rc",
+                "has_breaking": True,
+                "has_security": True,
+                "max_security_urgency": "high",
+                "previous_version": "8.1.4",
+                "since_previous_has_breaking": True,
+                "since_previous_has_security": True,
+                "since_previous_max_security_urgency": "high",
+            },
+            {
+                "version": "8.1.5-rc.2",
+                "type": "rc",
+                "has_breaking": True,
+                "has_security": True,
+                "max_security_urgency": "high",
+                "previous_version": "8.1.5-rc.1",
+                "since_previous_has_breaking": False,
+                "since_previous_has_security": True,
+                "since_previous_max_security_urgency": "low",
+            },
+        ]
+    }
+
+    def test_rc_upgrade_reports_only_what_is_new(self):
+        result = build_changelog_summary(self.RC_INDEX, "8.1.5-rc.1")
+        self.assertFalse(result["has_breaking_changes"])
+        self.assertEqual(result["breaking_release_count"], 0)
+        self.assertNotIn("security_alert", result)
+
+    def test_upgrade_across_the_cycle_still_reports_earlier_rcs(self):
+        result = build_changelog_summary(self.RC_INDEX, "8.1.4")
+        self.assertTrue(result["has_breaking_changes"])
+        self.assertEqual(result["breaking_release_count"], 1)
+        self.assertEqual(result["security_alert"]["max_urgency"], "high")
+        self.assertEqual(
+            [v["version"] for v in result["security_alert"]["versions"]],
+            ["8.1.5-rc.1"],
+        )
+
+    def test_broken_chain_falls_back_to_cumulative_flags(self):
+        # rc.1 is missing from the index, so rc.2's delta is relative to a
+        # version this deployment never ran.
+        index = {"releases": self.RC_INDEX["releases"][1:]}
+        result = build_changelog_summary(index, "8.1.4")
+        self.assertTrue(result["has_breaking_changes"])
+        self.assertEqual(result["security_alert"]["max_urgency"], "high")
+
+    def test_development_build_continues_the_chain(self):
+        result = build_changelog_summary(self.RC_INDEX, "8.1.5-rc.1+5.gb6fab9572")
+        self.assertNotIn("security_alert", result)
+        self.assertFalse(result["has_breaking_changes"])
+
 
 class MergeDeltaEntriesTest(TestCase):
     def test_merges_entries_in_range(self):

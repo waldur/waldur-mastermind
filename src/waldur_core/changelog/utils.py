@@ -329,22 +329,52 @@ def match_relevance(entry, context=None):
     return bool(reasons), reasons
 
 
+def _new_release_flags(current_version, pending):
+    """Yield each pending index row with the flags for what it adds.
+
+    A row's has_breaking, has_security and max_security_urgency describe its
+    cumulative entries, everything since the base stable release, so every
+    RC of a cycle repeats its predecessors' flags. The index's
+    since_previous_* fields describe only what is new since previous_version.
+    Walk the chain as select_new_entries does: while a row's previous_version
+    is the version just before it, use its since_previous_* flags. When the
+    chain breaks, or the row predates those fields, fall back to the
+    cumulative flags.
+    """
+    seen = current_version
+    for release in pending:
+        if "since_previous_has_breaking" in release and is_same_release(
+            release.get("previous_version"), seen
+        ):
+            yield {
+                "version": release["version"],
+                "has_breaking": release.get("since_previous_has_breaking"),
+                "has_security": release.get("since_previous_has_security"),
+                "max_security_urgency": release.get(
+                    "since_previous_max_security_urgency"
+                ),
+            }
+        else:
+            yield release
+        seen = release["version"]
+
+
 def build_changelog_summary(index_data, current_version):
     """Build the compact changelog_summary for the /api/version/ response."""
     pending = get_pending_versions(current_version, index_data)
     if not pending:
         return None
 
-    # The index only carries a per-release has_breaking flag, not per-entry
-    # risk, so this counts releases with at least one breaking change - not
-    # high-risk entries. Getting an actual entry-level count would mean
-    # fetching every pending release's full payload on every /api/version/
-    # call (index-only was a deliberate choice to keep that endpoint cheap).
+    # The index only carries per-release flags, not per-entry risk, so this
+    # counts releases with at least one breaking change - not high-risk
+    # entries. Getting an actual entry-level count would mean fetching every
+    # pending release's full payload on every /api/version/ call (index-only
+    # was a deliberate choice to keep that endpoint cheap).
     breaking_release_count = 0
     has_breaking = False
     security_entries = []
 
-    for release in pending:
+    for release in _new_release_flags(current_version, pending):
         if release.get("has_breaking"):
             has_breaking = True
             breaking_release_count += 1
