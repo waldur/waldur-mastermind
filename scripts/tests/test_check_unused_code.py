@@ -13,15 +13,20 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import check_unused_code as check  # noqa: E402
 
 
+def find(files, overrides=()):
+    return check.find_unused(
+        [(path, textwrap.dedent(text)) for path, text in files.items()],
+        is_override=lambda d: d.qualname in overrides,
+    )
+
+
 def unused(files, overrides=()):
-    """The names reported for ``{path: source}``."""
-    return [
-        d.qualname
-        for d in check.find_unused(
-            [(path, textwrap.dedent(text)) for path, text in files.items()],
-            is_override=lambda d: d.qualname in overrides,
-        )
-    ]
+    """The names nothing in ``{path: source}`` uses."""
+    return [d.qualname for d in find(files, overrides) if not d.tests_only]
+
+
+def used_by_tests(files, overrides=()):
+    return [d.qualname for d in find(files, overrides) if d.tests_only]
 
 
 @pytest.mark.parametrize(
@@ -62,6 +67,42 @@ def test_definitions(source, expected):
 def test_where_a_use_counts(path, text, used):
     found = unused({"src/app/a.py": "def helper(): pass", path: text})
     assert found == ([] if used else ["helper"])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/app/tests/test_a.py",
+        "src/app/tests/data/page.html",
+        "src/app/conftest.py",
+        "src/app/testing.py",
+        "src/app/server/test_settings.py",
+    ],
+)
+def test_used_by_tests_only(path):
+    files = {"src/app/a.py": "def helper(): pass", path: "helper()"}
+    assert used_by_tests(files) == ["helper"]
+    assert not unused(files)
+    files["src/app/b.py"] = "helper()"
+    assert not find(files)
+
+
+def test_method_of_a_class_tests_use():
+    """The class is reported, and so is what not even tests use of it."""
+    files = {
+        "src/app/a.py": "class A:\n    def used(self): pass\n    def not_used(self): pass",
+        "src/app/tests/test_a.py": "A().used()",
+    }
+    assert used_by_tests(files) == ["A"]
+    assert unused(files) == ["A.not_used"]
+
+
+def test_a_name_tests_build_is_not_a_use():
+    files = {
+        "src/app/a.py": "def cost_trigger_handler(): pass",
+        "src/app/tests/test_a.py": 'getattr(a, f"{kind}_trigger_handler")',
+    }
+    assert unused(files) == ["cost_trigger_handler"]
 
 
 def test_code_that_is_not_checked():
@@ -177,16 +218,17 @@ def test_compare():
     record = {
         "allowed": {"src/app/a.py::plugin": "why"},
         "baseline": ["src/app/a.py::old", "src/app/a.py::gone"],
+        "tests_only": ["src/app/a.py::tested"],
     }
     result = check.compare(
-        [definition("plugin"), definition("old"), definition("new")], record
+        [definition(n) for n in ("plugin", "old", "tested", "new")], record
     )
     assert [d.name for d in result.new] == ["new"]
     assert result.stale == ["src/app/a.py::gone"]
 
 
 def test_moved_code_is_not_new():
-    record = {"allowed": {}, "baseline": ["src/app/a.py::old"]}
+    record = {"allowed": {}, "baseline": ["src/app/a.py::old"], "tests_only": []}
     result = check.compare([definition("old", "src/app/b.py")], record)
     assert not result.new
     assert [d.path for d in result.moved] == ["src/app/b.py"]
