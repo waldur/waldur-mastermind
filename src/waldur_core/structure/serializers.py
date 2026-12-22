@@ -3543,13 +3543,6 @@ class BaseResourceSerializer(
         resource.increase_backend_quotas_usage(validate=True)
         return resource
 
-    @classmethod
-    def get_subclasses(cls):
-        for subclass in cls.__subclasses__():
-            yield from subclass.get_subclasses()
-            if subclass.Meta.model != NotImplemented:
-                yield subclass
-
 
 class BaseResourceActionSerializer(BaseResourceSerializer):
     project = serializers.HyperlinkedRelatedField(

@@ -18,13 +18,6 @@ AVAILABLE_LIMITS = [RAM_TYPE, CORES_TYPE, STORAGE_TYPE]
 STORAGE_MODE_FIXED = "fixed"
 STORAGE_MODE_DYNAMIC = "dynamic"
 
-# Source for OpenStack instance compute ComponentUsage.
-# QUOTA: cores/ram from the tenant's flavor-derived Nova quota usage (default).
-# PLACEMENT: cores/ram and specialty resource classes (VGPU, PCI_DEVICE, custom)
-# from Placement allocations. Storage stays on Cinder quota in both modes.
-BILLING_SOURCE_QUOTA = "quota"
-BILLING_SOURCE_PLACEMENT = "placement"
-
 # Nova statuses of a server that is not running. PAUSED keeps the server's
 # memory on the host, and ERROR or a transitional status says nothing about
 # whether it runs, so those stay billed.

@@ -216,14 +216,9 @@ def resource_findings(resource, settings: QosSettings | None, now=None):
     return findings
 
 
-def resource_problems(resource) -> list[dict[str, Any]]:
-    """What the resource's site agent did not carry out, as the API shows it."""
-    return resources_problems([resource])[resource.pk]
-
-
 def resources_problems(resources) -> dict[int, list[dict[str, Any]]]:
-    """``resource_problems`` of many resources, reading each offering's agent
-    configuration once."""
+    """What the resources' site agents did not carry out, as the API shows it, by
+    resource id. Reads each offering's agent configuration once."""
     settings_by_offering: dict[int, QosSettings | None] = {}
     problems = {}
     for resource in resources:

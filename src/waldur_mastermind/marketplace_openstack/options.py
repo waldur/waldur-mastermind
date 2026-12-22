@@ -4,12 +4,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Self
 
+from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core import validators as core_validators
 from waldur_mastermind.marketplace.enums import MetricKey
 from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
 from waldur_mastermind.marketplace.secret_options import SecretOptions
+
+
+class BillingSource(models.TextChoices):
+    """Source for OpenStack instance compute ComponentUsage. Storage stays on
+    Cinder quota in both modes."""
+
+    # Cores and RAM from the tenant's flavor-derived Nova quota usage.
+    QUOTA = "quota", "Nova quota"
+    # Cores, RAM and specialty resource classes (VGPU, PCI_DEVICE, custom) from
+    # Placement allocations.
+    PLACEMENT = "placement", "Placement allocations"
 
 
 @dataclass(frozen=True)
@@ -71,8 +83,8 @@ class OpenStackPluginOptions(PluginOptions):
         help_text="Minutes between custom metrics polls of each instance in "
         "tenants of this offering (default: 360).",
     )
-    billing_source: Literal["quota", "placement"] = option(
-        default="quota",
+    billing_source: BillingSource = option(
+        default=BillingSource.QUOTA,
         help_text="Source for OpenStack instance compute ComponentUsage: "
         "'quota' (flavor-derived Nova quota, default) or 'placement' "
         "(Placement allocations; also bills VGPU/PCI/custom resource classes).",

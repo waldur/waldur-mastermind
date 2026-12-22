@@ -491,19 +491,6 @@ class ProjectTemplateSerializer(
 
         return fields
 
-    def filter_field_queryset(self, field, queryset, field_name):
-        """Override to handle ManyRelatedField properly"""
-        # Check if this is a ManyRelatedField (many=True relationship)
-        if hasattr(field, "child") and hasattr(field.child, "queryset"):
-            # Filter the child field's queryset instead
-            if hasattr(self, "context") and "request" in self.context:
-                field.child.queryset = self._reachable(field.child.queryset)
-
-            return field
-
-        # Use the default behavior for other fields
-        return super().filter_field_queryset(field, queryset, field_name)
-
     provider = rf_serializers.HyperlinkedRelatedField(
         queryset=structure_models.Customer.objects.all(),
         view_name="customer-detail",

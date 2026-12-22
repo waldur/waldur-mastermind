@@ -338,17 +338,6 @@ class OfferingQuerySet(django_models.QuerySet):
             return self.none()
         return self.filter(Q(shared=True) | Q(project__uuid=value))
 
-    def filter_importable(self, user):
-        # Import is limited to staff for shared offerings and to staff/owners for private offerings
-
-        if user.is_staff:
-            return self
-
-        return self.filter(
-            shared=False,
-            customer__in=get_connected_customers(user, RoleEnum.CUSTOMER_OWNER),
-        )
-
 
 class OfferingManager(MixinManager):
     def get_queryset(self) -> OfferingQuerySet:
@@ -535,37 +524,6 @@ class PlanQuerySet(django_models.QuerySet):
                 organization_groups__in=customer.organization_groups.all(),
             )
         )
-
-    # TODO: Remove after migration of clients to a new endpoint
-    def filter_by_plan_availability_for_user(self, user):
-        queryset = self.filter(
-            offering__state__in=(
-                OfferingStates.ACTIVE,
-                OfferingStates.PAUSED,
-            ),
-            archived=False,
-        )
-
-        if user.is_anonymous:
-            if not config.ANONYMOUS_USER_CAN_VIEW_PLANS:
-                return self.none()
-            else:
-                return queryset.filter(offering__shared=True)
-
-        connected_projects = get_connected_projects(user)
-        connected_customers = get_connected_customers(user)
-        connected_offerings = get_connected_offerings(user)
-
-        q1 = Q(organization_groups__isnull=True) | Q(
-            organization_groups__in=get_organization_groups(user)
-        )
-        q2 = (
-            Q(offering__customer__in=connected_customers)
-            | Q(offering__project__in=connected_projects)
-            | Q(offering__in=connected_offerings)
-        )
-        q3 = Q(offering__shared=True)
-        return queryset.filter(q3 | (q2 & q1)).distinct()
 
 
 class PlanManager(MixinManager):

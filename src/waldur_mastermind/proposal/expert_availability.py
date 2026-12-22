@@ -57,15 +57,6 @@ def available_q(prefix=""):
     )
 
 
-def available_user_ids(call_round) -> set[int]:
-    """Ids of the experts available for ``call_round``."""
-    return set(
-        models.ExpertAvailability.objects.filter(round=call_round)
-        .filter(available_q())
-        .values_list("user_id", flat=True)
-    )
-
-
 def is_available(user, call_round) -> bool:
     return (
         models.ExpertAvailability.objects.filter(round=call_round, user=user)

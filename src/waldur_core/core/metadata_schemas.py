@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 # Import enum classes from their source modules
 from waldur_core.core.features import SCOPES
-from waldur_core.logging.enums import EventGroup, EventType
+from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 
 
@@ -37,15 +37,6 @@ class AllEventTypeEnumField(serializers.ChoiceField):
     def __init__(self, **kwargs):
         # Extract all event type values from the EventType enum class
         choices = [(event.value, event.value) for event in EventType]
-        super().__init__(choices=choices, **kwargs)
-
-
-class AllEventGroupEnumField(serializers.ChoiceField):
-    """Event group enum field that includes all possible group values for OpenAPI export."""
-
-    def __init__(self, **kwargs):
-        # Extract all event group values from the EventGroup enum class
-        choices = [(group.value, group.value) for group in EventGroup]
         super().__init__(choices=choices, **kwargs)
 
 

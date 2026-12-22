@@ -21,14 +21,12 @@ class GenericKeyMixin:
         generic_key_field="scope",
         object_id_field="object_id",
         content_type_field="content_type",
-        available_models=(),
         **kwargs,
     ):
         super().__init__(**kwargs)
         self.generic_key_field = generic_key_field
         self.object_id_field = object_id_field
         self.content_type_field = content_type_field
-        self.available_models = available_models
 
     def _preprocess_kwargs(self, initial_kwargs):
         """Replace generic key related attribute with filters by object_id and content_type fields"""

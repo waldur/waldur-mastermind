@@ -40,10 +40,6 @@ def register_tenancy_provider(provider: TenancyProvider) -> None:
     _tenancy_provider = provider
 
 
-def get_tenancy_provider() -> TenancyProvider | None:
-    return _tenancy_provider
-
-
 def get_customer_model() -> type | None:
     if _tenancy_provider is None:
         return None
