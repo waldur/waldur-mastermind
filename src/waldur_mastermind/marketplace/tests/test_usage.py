@@ -32,6 +32,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -413,6 +414,100 @@ class SubmitUsageTest(test.APITestCase):
             "/api/marketplace-component-usages/set_usage/", self.get_usage_data()
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_usage_reported_for_erred_resource_is_recorded_and_invoiced(self):
+        self.resource.set_state_erred()
+        self.resource.save()
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            "/api/marketplace-component-usages/set_usage/", self.get_usage_data()
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        usage = models.ComponentUsage.objects.get(
+            resource=self.resource, component=self.offering_component
+        )
+        self.assertEqual(usage.usage, 5)
+        item = invoice_models.InvoiceItem.objects.get(
+            resource=self.resource, details__offering_component_type="cpu"
+        )
+        self.assertEqual(item.quantity, 5)
+
+    def test_usage_is_refused_for_erred_resource_that_was_never_activated(self):
+        models.ResourcePlanPeriod.objects.filter(resource=self.resource).delete()
+        self.resource.set_state_erred()
+        self.resource.save()
+        self.client.force_authenticate(self.fixture.owner)
+        payload = self.get_usage_data()
+        del payload["plan_period"]
+        payload["resource"] = self.resource.uuid.hex
+        response = self.client.post(
+            "/api/marketplace-component-usages/set_usage/", payload
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("never activated", str(response.data))
+        self.assertFalse(
+            models.ComponentUsage.objects.filter(resource=self.resource).exists()
+        )
+
+    @freeze_time("2024-07-15")
+    def test_never_activated_erred_resource_recovers_and_bills_the_month(self):
+        # The resource erred during creation, then its backend was fixed.
+        models.ResourcePlanPeriod.objects.filter(resource=self.resource).delete()
+        self.resource.set_state_erred()
+        self.resource.save()
+        self.client.force_authenticate(self.fixture.owner)
+        # Site agents report the month-to-date total dated to the month start.
+        payload = {
+            "resource": self.resource.uuid.hex,
+            "date": "2024-07-01T00:00:00Z",
+            "usages": [{"type": "cpu", "amount": 10}],
+        }
+        url = "/api/marketplace-component-usages/set_usage/"
+        response = self.client.post(url, payload)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Recovery to OK puts it into service, which opens a plan period.
+        self.resource.set_state_ok()
+        resources_lifecycle.save_and_publish(self.resource, update_fields=["state"])
+        plan_period = models.ResourcePlanPeriod.objects.get(resource=self.resource)
+        self.assertIsNone(plan_period.end)
+
+        # The next total covers the whole month, including the erred days,
+        # and is billed against the plan period that opened mid-month.
+        response = self.client.post(url, payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        usage = models.ComponentUsage.objects.get(
+            resource=self.resource, component=self.offering_component
+        )
+        self.assertEqual(usage.plan_period, plan_period)
+        item = invoice_models.InvoiceItem.objects.get(
+            resource=self.resource, details__offering_component_type="cpu"
+        )
+        self.assertEqual(item.quantity, 10)
+
+    def test_consumer_cannot_report_usage_for_own_erred_resource(self):
+        # Provider and consumer are different organizations here; the
+        # consumer roles are given the permission to show it is the scope,
+        # not the role, that refuses them.
+        provider = structure_fixtures.ProjectFixture()
+        self.offering.customer = provider.customer
+        self.offering.save()
+        self.resource.set_state_erred()
+        self.resource.save()
+        for user in (
+            self.fixture.owner,
+            self.fixture.admin,
+            self.fixture.manager,
+        ):
+            self.client.force_authenticate(user)
+            response = self.client.post(
+                "/api/marketplace-component-usages/set_usage/",
+                self.get_usage_data(),
+            )
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(
+            models.ComponentUsage.objects.filter(resource=self.resource).exists()
+        )
 
     @data(ResourceStates.CREATING, ResourceStates.TERMINATED)
     def test_it_should_not_be_possible_to_submit_usage_for_pending_resource(
