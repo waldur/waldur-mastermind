@@ -1567,16 +1567,9 @@ _ROUND_UUID_PARAMETER = OpenApiParameter(
 )
 class PublicCallViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = "uuid"
-    queryset = (
+    queryset = models.with_call_serialization_hints(
         models.Call.objects.filter(state__in=[CallStates.ACTIVE, CallStates.ARCHIVED])
-        # Each template serializes its offering's components so the applicant
-        # can be shown a price; without this that is a query per template.
-        .prefetch_related(
-            "resource_templates__requested_offering__offering__components",
-            "resource_templates__requested_offering__plan__components",
-        )
-        .order_by("created")
-    )
+    ).order_by("created")
     serializer_class = serializers.PublicCallSerializer
     filterset_class = filters.PublicCallFilter
     permission_classes = (rf_permissions.AllowAny,)
@@ -2115,6 +2108,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             queryset = proposal_permissions.annotate_compliance_checklist_shared(
                 queryset
             )
+            queryset = models.with_call_serialization_hints(queryset)
         return queryset
 
     # Writes that change what the call exports as its settings and workflow
@@ -2279,9 +2273,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     def offerings(self, request, uuid=None):
         if request.method == "GET":
             call = self.get_object()
-            queryset = call.requestedoffering_set.select_related(
-                "request_checklist"
-            ).prefetch_related("rounds")
+            queryset = models.with_requested_offering_serialization_hints(
+                call.requestedoffering_set.select_related("created_by", "approved_by")
+            ).prefetch_related("rounds", "component_rules")
 
             # Apply state filter if provided - only filter with valid states
             state_filter = request.query_params.getlist("state")
@@ -5017,6 +5011,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         return self.action_list_method(
             "resource_templates",
             additional_validators=["validate_call_not_archived"],
+            narrow=lambda view, call, queryset: models.with_requested_offering(
+                queryset.select_related("created_by")
+            ),
         )(self, request, uuid)
 
     resource_templates_serializer_class = serializers.CallResourceTemplateSerializer
@@ -8120,7 +8117,13 @@ class ProposalViewSet(
             filter_queryset_for_user(models.Proposal.objects.all(), self.request.user)
             # The call: named on every row (call_name, call_state), and read
             # by the archived-call guard.
-            .select_related("round__call")
+            .select_related(
+                "round__call__manager",
+                "round__call__compliance_checklist",
+                "created_by",
+                "approved_by",
+                "project",
+            )
             .annotate(
                 _awaiting_manual_step=ExpressionWrapper(
                     Q(current_step__call_step__transition_mode=TransitionModes.MANUAL),
@@ -8716,6 +8719,25 @@ class ProposalViewSet(
         return queryset.filter(requested_offering__offering_id__in=scope)
 
     @staticmethod
+    def _requested_resources_list(view, proposal, queryset):
+        """The same, preloaded for a list. A single request is read without:
+        a write would answer with what was loaded before it."""
+        return models.with_requested_offering(
+            view._requested_resources_read(view, proposal, queryset).select_related(
+                "resource", "created_by", "call_resource_template__call"
+            )
+        )
+
+    @staticmethod
+    def _awarded_resources_list(view, proposal, queryset):
+        """What ``_awarded_resources_read`` returns, preloaded for a list."""
+        return models.with_requested_offering(
+            view._awarded_resources_read(view, proposal, queryset).select_related(
+                "requested_resource", "plan", "resource", "created_by"
+            )
+        )
+
+    @staticmethod
     def _awarded_resources_read(view, proposal, queryset):
         """The items of ``proposal``'s award the caller reads: all of them,
         or a provider's own offerings' (``award_scope``)."""
@@ -8742,7 +8764,7 @@ class ProposalViewSet(
     @decorators.action(detail=True, methods=["get", "post"])
     def resources(self, request, uuid=None):
         result = self.action_list_method(
-            "requestedresource_set", narrow=self._requested_resources_read
+            "requestedresource_set", narrow=self._requested_resources_list
         )(self, request, uuid)
         if request.method == "POST" and result.status_code < 300:
             self._note_change_for_applicant(
@@ -9066,7 +9088,7 @@ class ProposalViewSet(
         ):
             utils.prefill_awarded_resources(proposal)
         return self.action_list_method(
-            "awarded_resources", narrow=self._awarded_resources_read
+            "awarded_resources", narrow=self._awarded_resources_list
         )(self, request, uuid)
 
     awarded_resources_serializer_class = serializers.AwardedResourceSerializer
@@ -13101,7 +13123,11 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
     def get_queryset(self):
         # Support reads everything staff does and writes nothing; writes on
         # this viewset are gated separately, not by queryset visibility.
-        return filter_reviews_for_user(self.request.user).order_by("created")
+        return (
+            filter_reviews_for_user(self.request.user)
+            .select_related("proposal__round__call__manager", "reviewer")
+            .order_by("created")
+        )
 
     def perform_create(self, serializer):
         proposal = serializer.validated_data["proposal"]
@@ -13769,11 +13795,17 @@ class ProviderRequestedResourceViewSet(ReadOnlyActionsViewSet):
     )
     def get_queryset(self):
         user = self.request.user
+        queryset = models.with_requested_offering(
+            models.RequestedResource.objects.select_related(
+                "proposal__round__call",
+                "resource",
+                "created_by",
+                "call_resource_template__call",
+            )
+        ).order_by("resource", "proposal", "created")
 
         if user.is_staff:
-            return models.RequestedResource.objects.all().order_by(
-                "resource", "proposal", "created"
-            )
+            return queryset
 
         offerings_ids = (
             catalog_models.Offering.objects.all()
@@ -13782,20 +13814,9 @@ class ProviderRequestedResourceViewSet(ReadOnlyActionsViewSet):
         )
         # An applicant's draft is not an application yet: the provider sees a
         # proposal once it is submitted.
-        return (
-            models.RequestedResource.objects.filter(
-                requested_offering__offering_id__in=offerings_ids
-            )
-            .exclude(proposal__state__in=provider_calls.SHOWN_PROPOSAL_EXCLUDED_STATES)
-            .select_related(
-                "proposal__round__call__manager__customer",
-                "requested_offering__offering__customer",
-                "requested_offering__plan",
-                "resource",
-                "created_by",
-            )
-            .order_by("resource", "proposal", "created")
-        )
+        return queryset.filter(
+            requested_offering__offering_id__in=offerings_ids
+        ).exclude(proposal__state__in=provider_calls.SHOWN_PROPOSAL_EXCLUDED_STATES)
 
 
 class OfferingDemandViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
@@ -14223,7 +14244,9 @@ class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
         "organisation grants them ROUND.LIST."
     )
     def get_queryset(self):
-        return filter_queryset_for_user(models.Round.objects.all(), self.request.user)
+        return filter_queryset_for_user(
+            models.Round.objects.select_related("call"), self.request.user
+        )
 
     @extend_schema(
         description="Return list of reviewers for round.",
@@ -14317,7 +14340,9 @@ class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
 class ProposalProjectRoleMappingViewSet(ActionsViewSet):
     lookup_field = "uuid"
     serializer_class = serializers.ProposalProjectRoleMappingSerializer
-    queryset = models.ProposalProjectRoleMapping.objects.all().order_by("call")
+    queryset = models.ProposalProjectRoleMapping.objects.select_related(
+        "call", "proposal_role", "project_role"
+    ).order_by("call")
     filterset_class = filters.ProposalProjectRoleMappingFilter
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [proposal_permissions.CanUpdateCallPermission]
@@ -14757,7 +14782,9 @@ class ExpertiseCategoryViewSet(ReadOnlyActionsViewSet):
     """Read-only ViewSet for expertise categories (taxonomy)."""
 
     lookup_field = "uuid"
-    queryset = models.ExpertiseCategory.objects.all().order_by("code")
+    queryset = models.ExpertiseCategory.objects.select_related("parent").order_by(
+        "code"
+    )
     serializer_class = serializers.ExpertiseCategorySerializer
     filterset_class = filters.ExpertiseCategoryFilter
     filter_backends = (DjangoFilterBackend,)
@@ -15458,7 +15485,9 @@ class ConflictOfInterestViewSet(ActionsViewSet):
     lookup_field = "uuid"
     # Read-only while the call is archived (proposal/archive.py).
     permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
-    queryset = models.ConflictOfInterest.objects.all().order_by("-detected_at")
+    queryset = models.ConflictOfInterest.objects.select_related(
+        "reviewer", "user", "proposal__round", "call", "conflicting_user"
+    ).order_by("-detected_at")
     serializer_class = serializers.ConflictOfInterestSerializer
     filterset_class = filters.ConflictOfInterestFilter
     filter_backends = (DjangoFilterBackend,)
@@ -15474,16 +15503,20 @@ class ConflictOfInterestViewSet(ActionsViewSet):
     def get_queryset(self):
         user = self.request.user
         if user.is_staff or user.is_support or sees_every_call(user):
-            return models.ConflictOfInterest.objects.all().order_by("-detected_at")
+            return super().get_queryset()
         # Call managers can see COIs for their calls -- not those about a
         # proposal they apply with: who is conflicted with it, and whether
         # that stands, is not the applicant's to read or decide.
         oversees = Q(call__in=proposal_permissions.review_managing_call_ids(user)) & ~Q(
             proposal_id__in=proposal_roles.applicant_team_proposal_ids(user)
         )
-        return models.ConflictOfInterest.objects.filter(
-            oversees | Q(user=user)  # Reviewers can see their own COIs
-        ).order_by("-detected_at")
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                oversees | Q(user=user)  # Reviewers can see their own COIs
+            )
+        )
 
     def _resolve(self, request, outcome):
         """Resolve a pending conflict as ``outcome``, under a lock.
@@ -15695,7 +15728,9 @@ class COIDisclosureViewSet(ActionsViewSet):
     """ViewSet for COI disclosure forms."""
 
     lookup_field = "uuid"
-    queryset = models.COIDisclosureForm.objects.all().order_by("-created")
+    queryset = models.COIDisclosureForm.objects.select_related(
+        "reviewer__user", "call"
+    ).order_by("-created")
     serializer_class = serializers.COIDisclosureFormSerializer
     filterset_class = filters.COIDisclosureFormFilter
     filter_backends = (DjangoFilterBackend,)
@@ -15715,12 +15750,16 @@ class COIDisclosureViewSet(ActionsViewSet):
         user = self.request.user
         # Staff only. Support and a call desk stay on the membership filter.
         if user.is_staff:
-            return models.COIDisclosureForm.objects.all().order_by("-created")
+            return super().get_queryset()
         # Users can see their own disclosures, call managers can see all for their calls
-        return models.COIDisclosureForm.objects.filter(
-            Q(reviewer__user=user)
-            | Q(call__in=proposal_permissions.review_managing_call_ids(user))
-        ).order_by("-created")
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                Q(reviewer__user=user)
+                | Q(call__in=proposal_permissions.review_managing_call_ids(user))
+            )
+        )
 
     def perform_create(self, serializer):
         # Get or create reviewer profile
@@ -16397,7 +16436,9 @@ class ReviewerSuggestionViewSet(ReadOnlyActionsViewSet):
     lookup_field = "uuid"
     # Read-only while the call is archived (proposal/archive.py).
     permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
-    queryset = models.ReviewerSuggestion.objects.all().order_by("-affinity_score")
+    queryset = models.ReviewerSuggestion.objects.select_related(
+        "call", "reviewer__user", "reviewed_by"
+    ).order_by("-affinity_score")
     serializer_class = serializers.ReviewerSuggestionSerializer
     filterset_class = filters.ReviewerSuggestionFilter
     filter_backends = (DjangoFilterBackend,)
@@ -16413,10 +16454,12 @@ class ReviewerSuggestionViewSet(ReadOnlyActionsViewSet):
     def get_queryset(self):
         user = self.request.user
         if user.is_staff or user.is_support or sees_every_call(user):
-            return models.ReviewerSuggestion.objects.all().order_by("-affinity_score")
-        return models.ReviewerSuggestion.objects.filter(
-            call__in=proposal_permissions.review_managing_call_ids(user)
-        ).order_by("-affinity_score")
+            return super().get_queryset()
+        return (
+            super()
+            .get_queryset()
+            .filter(call__in=proposal_permissions.review_managing_call_ids(user))
+        )
 
     @extend_schema(
         description="Delete a reviewer suggestion.",
@@ -16728,7 +16771,9 @@ class ReviewerBidViewSet(ActionsViewSet):
     lookup_field = "uuid"
     # Read-only while the call is archived (proposal/archive.py).
     permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
-    queryset = models.ReviewerBid.objects.all().order_by("-submitted_at")
+    queryset = models.ReviewerBid.objects.select_related(
+        "call", "reviewer__user", "proposal"
+    ).order_by("-submitted_at")
     serializer_class = serializers.ReviewerBidSerializer
     filterset_class = filters.ReviewerBidFilter
     filter_backends = (DjangoFilterBackend,)
@@ -16766,12 +16811,16 @@ class ReviewerBidViewSet(ActionsViewSet):
         user = self.request.user
         # Staff only. Support and a call desk stay on the membership filter.
         if user.is_staff:
-            return models.ReviewerBid.objects.all().order_by("-submitted_at")
+            return super().get_queryset()
         # Reviewers can see their own bids, managers can see all for their calls
-        return models.ReviewerBid.objects.filter(
-            Q(reviewer__user=user)
-            | Q(call__in=proposal_permissions.review_managing_call_ids(user))
-        ).order_by("-submitted_at")
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                Q(reviewer__user=user)
+                | Q(call__in=proposal_permissions.review_managing_call_ids(user))
+            )
+        )
 
     @extend_schema(
         description="Get my bids for a specific call.",
@@ -17297,7 +17346,9 @@ class AssignmentBatchViewSet(ActionsViewSet):
     lookup_field = "uuid"
     # Read-only while the call is archived (proposal/archive.py).
     permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
-    queryset = models.AssignmentBatch.objects.all().order_by("-created")
+    queryset = models.AssignmentBatch.objects.select_related(
+        "call", "reviewer_pool_entry__reviewer__user", "created_by"
+    ).order_by("-created")
     serializer_class = serializers.AssignmentBatchSerializer
     filterset_class = filters.AssignmentBatchFilter
 
@@ -17528,7 +17579,9 @@ class AssignmentItemViewSet(ActionsViewSet):
     lookup_field = "uuid"
     # Read-only while the call is archived (proposal/archive.py).
     permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
-    queryset = models.AssignmentItem.objects.all().order_by("-created")
+    queryset = models.AssignmentItem.objects.select_related(
+        "batch", "proposal", "review"
+    ).order_by("-created")
     serializer_class = serializers.AssignmentItemSerializer
     filterset_class = filters.AssignmentItemFilter
 
@@ -17921,7 +17974,7 @@ class CallAssignmentConfigurationViewSet(ActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.CallAssignmentConfiguration.objects.all()
+    queryset = models.CallAssignmentConfiguration.objects.select_related("call")
     serializer_class = serializers.CallAssignmentConfigurationSerializer
     # Visibility below is any role on the call, reviewers and panel members
     # included, so writes cannot ride on it: they need MANAGE_PROPOSAL_REVIEW.

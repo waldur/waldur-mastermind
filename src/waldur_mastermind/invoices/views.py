@@ -26,6 +26,7 @@ from rest_framework.response import Response
 from waldur_core.core import access
 from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
+from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.permissions import has_staff_access, has_support_access
 from waldur_core.core.serializers import DetailSerializer, StatusSerializer
 from waldur_core.core.utils import is_uuid_like
@@ -60,7 +61,11 @@ from . import (
 from .audit import skip_credit_audit
 
 
-class InvoiceViewSet(core_views.HistoryViewSetMixin, core_views.ReadOnlyActionsViewSet):
+class InvoiceViewSet(
+    EagerLoadMixin,
+    core_views.HistoryViewSetMixin,
+    core_views.ReadOnlyActionsViewSet,
+):
     queryset = models.Invoice.objects.order_by("-year", "-month")
     serializer_class = serializers.InvoiceSerializer
     lookup_field = "uuid"
@@ -143,7 +148,7 @@ class InvoiceViewSet(core_views.HistoryViewSetMixin, core_views.ReadOnlyActionsV
     @action(detail=True)
     def items(self, request, uuid=None):
         invoice: models.Invoice = self.get_object()
-        queryset = invoice.items.all()
+        queryset = models.with_item_serialization_hints(invoice.items.all())
         query = request.query_params.get("query", "").strip()
         provider_uuid = request.query_params.get("provider_uuid", None)
         project_uuid = request.query_params.get("project_uuid", None)
@@ -1144,21 +1149,27 @@ class CustomerCreditViewSet(core_views.ActionsViewSet):
     # withdrawable_balance, paid_balance and granted_balance without a
     # per-row aggregate; the properties fall back to a query when the
     # annotation is absent.
-    queryset = models.CustomerCredit.objects.annotate(
-        **{
-            f"{kind}_balance_agg": Coalesce(
-                Subquery(
-                    models.CreditLot.objects.filter(credit=OuterRef("pk"), kind=kind)
-                    .values("credit")
-                    .annotate(total=Sum("remaining"))
-                    .values("total")
-                ),
-                Value(Decimal("0")),
-                output_field=DecimalField(max_digits=16, decimal_places=5),
-            )
-            for kind, _label in models.CreditLot.Kinds.CHOICES
-        }
-    ).order_by("created")
+    queryset = (
+        models.CustomerCredit.objects.annotate(
+            **{
+                f"{kind}_balance_agg": Coalesce(
+                    Subquery(
+                        models.CreditLot.objects.filter(
+                            credit=OuterRef("pk"), kind=kind
+                        )
+                        .values("credit")
+                        .annotate(total=Sum("remaining"))
+                        .values("total")
+                    ),
+                    Value(Decimal("0")),
+                    output_field=DecimalField(max_digits=16, decimal_places=5),
+                )
+                for kind, _label in models.CreditLot.Kinds.CHOICES
+            }
+        )
+        .select_related("customer")
+        .order_by("created")
+    )
     serializer_class = serializers.CustomerCreditSerializer
     create_serializer_class = update_serializer_class = (
         partial_update_serializer_class
@@ -1423,9 +1434,13 @@ class ProjectCreditViewSet(core_views.ActionsViewSet):
             access.role(structure_permissions.OWNER_ROLES, via="project"),
         ]
     }
-    queryset = models.ProjectCredit.objects.exclude(
-        project__customer__customercredit__isnull=True
-    ).order_by("created")
+    queryset = (
+        models.ProjectCredit.objects.exclude(
+            project__customer__customercredit__isnull=True
+        )
+        .select_related("project__customer")
+        .order_by("created")
+    )
     serializer_class = serializers.ProjectCreditSerializer
     filterset_class = filters.ProjectCreditFilter
 
@@ -1773,7 +1788,9 @@ class CreditTransactionViewSet(core_views.ReadOnlyActionsViewSet):
 
 
 class ProviderInvoiceItemsViewSet(core_views.ReadOnlyActionsViewSet):
-    queryset = models.InvoiceItem.objects.all().order_by("-invoice__created")
+    queryset = models.with_item_serialization_hints(
+        models.InvoiceItem.objects.select_related("invoice")
+    ).order_by("-invoice__created")
     filter_backends = (
         DjangoFilterBackend,
         filters.MarketplaceInvoiceItemsFilterBackend,

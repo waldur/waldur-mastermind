@@ -240,7 +240,9 @@ class FlavorViewSet(structure_views.BaseServicePropertyViewSet):
     hardware parameters whereas template is a definition of a system to be installed on this instance.
     """
 
-    queryset = models.Flavor.objects.all().order_by("settings", "cores", "ram", "disk")
+    queryset = models.Flavor.objects.select_related("settings").order_by(
+        "settings", "cores", "ram", "disk"
+    )
     serializer_class = serializers.OpenStackFlavorSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
@@ -271,7 +273,7 @@ class FlavorViewSet(structure_views.BaseServicePropertyViewSet):
     ),
 )
 class ImageViewSet(structure_views.BaseServicePropertyViewSet):
-    queryset = models.Image.objects.all().order_by("name")
+    queryset = models.Image.objects.select_related("settings").order_by("name")
     serializer_class = serializers.OpenStackImageSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
@@ -304,8 +306,10 @@ class ImageViewSet(structure_views.BaseServicePropertyViewSet):
     ),
 )
 class VolumeTypeViewSet(structure_views.BaseServicePropertyViewSet):
-    queryset = models.VolumeType.objects.filter(disabled=False).order_by(
-        "settings", "name"
+    queryset = (
+        models.VolumeType.objects.filter(disabled=False)
+        .select_related("settings")
+        .order_by("settings", "name")
     )
     serializer_class = serializers.OpenStackVolumeTypeSerializer
     lookup_field = "uuid"
@@ -342,7 +346,9 @@ class VolumeTypeViewSet(structure_views.BaseServicePropertyViewSet):
     ),
 )
 class ExternalNetworkViewSet(structure_views.BaseServicePropertyViewSet):
-    queryset = models.ExternalNetwork.objects.all().order_by("settings", "name")
+    queryset = models.ExternalNetwork.objects.select_related("settings").order_by(
+        "settings", "name"
+    )
     serializer_class = serializers.ExternalNetworkSerializer
     lookup_field = "uuid"
     filter_backends = (
@@ -353,7 +359,9 @@ class ExternalNetworkViewSet(structure_views.BaseServicePropertyViewSet):
 
 
 class HypervisorViewSet(structure_views.BaseServicePropertyViewSet):
-    queryset = models.Hypervisor.objects.all().order_by("settings", "name")
+    queryset = models.Hypervisor.objects.select_related("settings").order_by(
+        "settings", "name"
+    )
     serializer_class = serializers.HypervisorSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend, structure_filters.GenericRoleFilter)
@@ -524,7 +532,9 @@ class HypervisorInventoryViewSet(structure_views.BaseServicePropertyViewSet):
     ),
 )
 class SecurityGroupViewSet(structure_views.ResourceViewSet):
-    queryset = models.SecurityGroup.objects.all().order_by("tenant__name")
+    queryset = models.SecurityGroup.objects.select_related(
+        "service_settings", "project__customer", "tenant"
+    ).order_by("tenant__name")
     serializer_class = serializers.OpenStackSecurityGroupSerializer
     filterset_class = filters.SecurityGroupFilter
     disabled_actions = ["create"]
@@ -534,6 +544,8 @@ class SecurityGroupViewSet(structure_views.ResourceViewSet):
         queryset = super().get_queryset()
         if self.action not in ("list", "retrieve"):
             return queryset
+        # Reads only: set_rules replaces the rules it would find preloaded.
+        queryset = queryset.prefetch_related("rules__remote_group")
         # A security group is attached to an instance directly, as reported by
         # Nova, and to its ports, as applied by Neutron. Both relations are
         # counted, and an instance holding both is counted once.
@@ -681,7 +693,9 @@ class ServerGroupViewSet(structure_views.ResourceViewSet):
     ),
 )
 class FloatingIPViewSet(structure_views.ResourceViewSet):
-    queryset = models.FloatingIP.objects.all().order_by("address")
+    queryset = models.FloatingIP.objects.select_related(
+        "service_settings", "project__customer", "tenant", "port"
+    ).order_by("address")
     serializer_class = serializers.OpenStackFloatingIPSerializer
     filterset_class = filters.FloatingIPFilter
     disabled_actions = ["update", "partial_update", "create"]
@@ -981,7 +995,9 @@ class TenantViewSet(
     structure_views.ResourceViewSet,
     structure_views.AvailabilityCheckViewMixin,
 ):
-    queryset = models.Tenant.objects.all().order_by("name")
+    queryset = models.Tenant.objects.select_related(
+        "service_settings", "project__customer"
+    ).order_by("name")
     serializer_class = serializers.OpenStackTenantSerializer
     filterset_class = structure_filters.BaseResourceFilter
 
@@ -2500,7 +2516,9 @@ class HealthMonitorViewSet(core_mixins.ExecutorMixin, core_views.ActionsViewSet)
 )
 class PortViewSet(structure_views.ResourceViewSet):
     queryset = (
-        models.Port.objects.all()
+        models.Port.objects.select_related(
+            "service_settings", "project__customer", "tenant", "network"
+        )
         .prefetch_related("floating_ips")
         .order_by("network__name")
     )
@@ -2832,7 +2850,9 @@ class NetworkViewSet(UnmanagedOwnerReadOnlyMixin, structure_views.ResourceViewSe
     )
     def get_queryset(self):
         user: structure_models.User = self.request.user
-        queryset = Network.objects.all().order_by("name", "id")
+        queryset = Network.objects.select_related(
+            "service_settings", "project__customer", "tenant"
+        ).order_by("name", "id")
 
         if user.is_staff or user.is_support:
             return queryset
@@ -3032,9 +3052,12 @@ class SubNetViewSet(UnmanagedOwnerReadOnlyMixin, structure_views.ResourceViewSet
     )
     def get_queryset(self):
         user: structure_models.User = self.request.user
-        queryset = (
-            models.SubNet.objects.all().select_related("router").order_by("network")
-        )
+        queryset = models.SubNet.objects.select_related(
+            "router",
+            "service_settings",
+            "project__customer",
+            "network__tenant",
+        ).order_by("network")
 
         if user.is_staff or user.is_support:
             return queryset
@@ -3096,7 +3119,9 @@ class SubNetViewSet(UnmanagedOwnerReadOnlyMixin, structure_views.ResourceViewSet
 class VolumeViewSet(
     structure_views.ResourceViewSet, structure_views.AvailabilityCheckViewMixin
 ):
-    queryset = models.Volume.objects.all().order_by("name")
+    queryset = models.Volume.objects.select_related(
+        "service_settings", "project__customer", "tenant", "instance"
+    ).order_by("name")
     serializer_class = serializers.OpenStackVolumeSerializer
     filterset_class = filters.VolumeFilter
 
@@ -3386,7 +3411,7 @@ class InstanceViewSet(
         models.Instance.objects.all()
         .select_related(
             "service_settings",
-            "project",
+            "project__customer",
             "tenant",
             "server_group",
             "availability_zone",
@@ -3405,6 +3430,18 @@ class InstanceViewSet(
         structure_filters.StartTimeFilter,
     )
     pull_executor = executors.InstancePullExecutor
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == "list":
+            # What each instance's security groups are serialized with.
+            queryset = queryset.prefetch_related(
+                "security_groups__rules__remote_group",
+                "security_groups__service_settings",
+                "security_groups__project__customer",
+                "security_groups__tenant",
+            )
+        return queryset
 
     update_executor = executors.InstanceUpdateExecutor
     update_validators = partial_update_validators = [

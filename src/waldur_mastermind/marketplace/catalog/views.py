@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import (
     Count,
+    Prefetch,
     Q,
 )
 from django.db.models.aggregates import Sum
@@ -194,7 +195,9 @@ SERVICE_PROVIDER_DIRECTORY_ACCESS = access.custom(
 class BaseServiceProviderViewSet(
     UserRoleMixin, PublicViewsetMixin, BaseMarketplaceView
 ):
-    queryset = catalog_models.ServiceProvider.objects.all().order_by("customer__name")
+    queryset = catalog_models.ServiceProvider.objects.select_related(
+        "customer"
+    ).order_by("customer__name")
     serializer_class = catalog_serializers.ServiceProviderSerializer
     filterset_class = catalog_filters.ServiceProviderFilter
 
@@ -272,6 +275,22 @@ DEPRECATED_USER_HAS_OFFERING_USER = OpenApiParameter(
 )
 
 
+def with_offering_list_hints(queryset):
+    """Preload what the offering details serializers read of every offering of
+    a list, whatever the caller may do with it."""
+    return queryset.select_related(
+        "category", "project", "parent", "offering_group", "compliance_checklist"
+    ).prefetch_related(
+        "components",
+        "screenshots",
+        "files",
+        "organization_groups",
+        "tags",
+        "endpoints",
+        "default_access_subnets",
+    )
+
+
 @extend_schema_view(
     list=extend_schema(
         summary="List offerings of a service provider",
@@ -317,7 +336,16 @@ class ServiceProviderOfferingsViewSet(
                 shared=True,
             )
             .filter_for_user(self.request.user)
-            .select_related("customer__serviceprovider")
+            .select_related("customer__serviceprovider", "category", "offering_group")
+            .prefetch_related(
+                "components",
+                Prefetch(
+                    "plans",
+                    queryset=catalog_models.with_plan_serialization_hints(
+                        catalog_models.Plan.objects.all()
+                    ),
+                ),
+            )
         )
 
     @extend_schema(
@@ -370,7 +398,7 @@ class ServiceProviderOfferingsViewSet(
     ),
 )
 class CategoryViewSet(PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet):
-    queryset = catalog_models.Category.objects.all()
+    queryset = catalog_models.Category.objects.select_related("group")
     serializer_class = catalog_serializers.MarketplaceCategorySerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend, OrderingFilter)
@@ -633,13 +661,16 @@ class BaseProviderOfferingViewSet(
         # QoS profiles, scope resource, totals, ...) is loaded by the domains
         # themselves, as contributions (waldur_core.core.contributions).
         # account_settings falls back to the offering's service provider.
-        return (
+        queryset = (
             super()
             .get_queryset()
             .select_related(
                 "template", "customer__serviceprovider", "compliance_checklist"
             )
         )
+        if self.action == "list":
+            queryset = with_offering_list_hints(queryset)
+        return queryset
 
     destroy_permissions = [
         catalog_permissions.can_manage_offering_lifecycle,
@@ -2553,6 +2584,8 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
             "customer__serviceprovider",
             "category",
         )
+        if self.action == "list":
+            queryset = with_offering_list_hints(queryset)
         if not self.detail and forms.NullBooleanField().to_python(
             self.request.query_params.get("collapse_child_offerings")
         ):
@@ -2846,7 +2879,9 @@ class OfferingPermissionViewSet(rf_viewsets.ReadOnlyModelViewSet):
 
     @access.shows(f"Active {OFFERING_PERMISSIONS_VISIBILITY}")
     def get_queryset(self):
-        return filter_offering_permissions(self.request.user)
+        return filter_offering_permissions(self.request.user).select_related(
+            "user", "role", "created_by"
+        )
 
 
 class OfferingPermissionLogViewSet(rf_viewsets.ReadOnlyModelViewSet):
@@ -2914,6 +2949,13 @@ class BaseProviderPlanViewSet(
             ["offering.customer"],
         )
     ]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        # Reads only: a write would answer with the components loaded before it.
+        if self.action in ("list", "retrieve"):
+            queryset = catalog_models.with_plan_serialization_hints(queryset)
+        return queryset
 
     def perform_create(self, serializer):
         data = dict(serializer.validated_data)
@@ -3108,7 +3150,9 @@ class PlanComponentViewSet(PublicViewsetMixin, rf_viewsets.ReadOnlyModelViewSet)
     view the component details for available plans.
     """
 
-    queryset = catalog_models.PlanComponent.objects.filter()
+    queryset = catalog_models.PlanComponent.objects.select_related(
+        "plan__offering", "component"
+    )
     serializer_class = catalog_serializers.PlanComponentSerializer
     filterset_class = catalog_filters.PlanComponentFilter
     lookup_field = "pk"
@@ -3596,7 +3640,9 @@ class CategoryComponentViewSet(rf_viewsets.ModelViewSet):
     and requires staff permissions for modification.
     """
 
-    queryset = catalog_models.CategoryComponent.objects.all().order_by("name")
+    queryset = catalog_models.CategoryComponent.objects.select_related(
+        "category"
+    ).order_by("name")
     serializer_class = catalog_serializers.CategoryComponentsSerializer
     filter_backends = (DjangoFilterBackend,)
     permission_classes = [rf_permissions.IsAuthenticated, core_permissions.IsStaff]

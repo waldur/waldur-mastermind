@@ -15,7 +15,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.text import slugify
@@ -4374,6 +4374,71 @@ class RequestedOffering(
             if effective.billing_type == BillingTypes.LIMIT
             and (priced is None or component_type in priced)
         }
+
+
+def with_requested_offering_serialization_hints(queryset):
+    """Preload what NestedRequestedOfferingSerializer reads of every requested
+    offering: its offering with the components, its plan with the prices, and
+    the call that asks for it."""
+    return queryset.select_related(
+        "call__manager__customer",
+        "offering__customer",
+        "offering__category",
+        "request_checklist",
+    ).prefetch_related(
+        "offering__components",
+        # Through a Prefetch of its own: the plan's components are read with
+        # their offering components, for prices as much as for billing types.
+        Prefetch(
+            "plan",
+            queryset=catalog_models.with_plan_serialization_hints(
+                catalog_models.Plan.objects.all()
+            ).prefetch_related("offering__components"),
+        ),
+    )
+
+
+def with_requested_offering(queryset):
+    """The rows' ``requested_offering``, preloaded for serialization."""
+    return queryset.prefetch_related(
+        Prefetch(
+            "requested_offering",
+            queryset=with_requested_offering_serialization_hints(
+                RequestedOffering.objects.all()
+            ),
+        )
+    )
+
+
+def with_call_serialization_hints(queryset):
+    """Preload what the call serializers read of every call of a page: its
+    accepted offerings, as ``accepted_offerings``, and its templates."""
+    return queryset.select_related(
+        "manager__customer",
+        "created_by",
+        "compliance_checklist",
+        "panel_chair",
+        "panel_vice_chair",
+        "proposal_field_config",
+        "applicant_visibility_config",
+        "reviewer_eligibility",
+    ).prefetch_related(
+        "round_set",
+        "documents",
+        Prefetch(
+            "requestedoffering_set",
+            queryset=with_requested_offering_serialization_hints(
+                RequestedOffering.objects.filter(state=RequestedOfferingStates.ACCEPTED)
+            ),
+            to_attr="accepted_offerings",
+        ),
+        Prefetch(
+            "resource_templates",
+            queryset=with_requested_offering(
+                CallResourceTemplate.objects.select_related("created_by")
+            ),
+        ),
+    )
 
 
 class CallResourceTemplate(

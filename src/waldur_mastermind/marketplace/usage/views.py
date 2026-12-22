@@ -91,8 +91,10 @@ class PlanUsageReporter:
         self.request = request
 
     def get_report(self):
-        plans = self.view.filter_queryset(self.view.get_queryset()).exclude(
-            offering__billable=False
+        plans = (
+            self.view.filter_queryset(self.view.get_queryset())
+            .exclude(offering__billable=False)
+            .select_related("offering__customer")
         )
 
         query = self.parse_query()
@@ -478,9 +480,11 @@ class ComponentUserUsageViewSet(core_views.ReadOnlyActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = usage_models.ComponentUserUsage.objects.all().order_by(
-        "-component_usage__date", "component_usage__component__type"
-    )
+    queryset = usage_models.ComponentUserUsage.objects.select_related(
+        "component_usage__component",
+        "component_usage__resource__offering",
+        "component_usage__resource__project__customer",
+    ).order_by("-component_usage__date", "component_usage__component__type")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     filterset_class = usage_filters.ComponentUserUsageFilter
     serializer_class = usage_serializers.ComponentUserUsageSerializer

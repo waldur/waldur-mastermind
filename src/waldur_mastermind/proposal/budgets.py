@@ -651,10 +651,20 @@ def rules_locked(requested_offering) -> bool:
     """Whether the offering's component rules are fixed: once a proposal
     requesting it has been submitted, every applicant is held to the same
     rules."""
-    return models.RequestedResource.objects.filter(
-        requested_offering=requested_offering,
-        proposal__submitted_at__isnull=False,
-    ).exists()
+    return requested_offering.pk in rules_locked_ids([requested_offering])
+
+
+def rules_locked_ids(requested_offerings) -> set[int]:
+    """The ids of those of ``requested_offerings`` whose rules are fixed."""
+    return set(
+        models.RequestedResource.objects.filter(
+            requested_offering_id__in=[offering.pk for offering in requested_offerings],
+            proposal__submitted_at__isnull=False,
+        )
+        .order_by()
+        .values_list("requested_offering_id", flat=True)
+        .distinct()
+    )
 
 
 def offering_dependents(requested_offering) -> list[str]:

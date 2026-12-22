@@ -3736,11 +3736,12 @@ class ProviderOfferingDetailsSerializer(
         """
         plugin_limits = plugins.manager.get_available_limits(offering.type)
         builtin_types = {c.type for c in plugins.manager.get_components(offering.type)}
-        custom_limit_types = list(
-            offering.components.filter(billing_type=BillingTypes.LIMIT)
-            .exclude(type__in=builtin_types)
-            .values_list("type", flat=True)
-        )
+        custom_limit_types = [
+            component.type
+            for component in offering.components.all()
+            if component.billing_type == BillingTypes.LIMIT
+            and component.type not in builtin_types
+        ]
         return list(set(plugin_limits + custom_limit_types))
 
 
