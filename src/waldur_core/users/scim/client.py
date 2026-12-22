@@ -37,24 +37,6 @@ class ScimClient:
     def get_user(self, user_id: str) -> dict:
         return self._request("GET", f"Users/{user_id}")
 
-    def add_entitlement(
-        self, user_id: str, urn_namespace: str, ssh_login_node: str, ssh_username: str
-    ) -> dict:
-        entitlement = self.build_entitlement(
-            urn_namespace, ssh_login_node, ssh_username
-        )
-        payload = {
-            "schemas": [self.PATCH_SCHEMA],
-            "Operations": [
-                {
-                    "op": "add",
-                    "path": "entitlements",
-                    "value": [{"value": entitlement}],
-                }
-            ],
-        }
-        return self._request("PATCH", f"Users/{user_id}", json=payload)
-
     def add_entitlements(self, user_id: str, entitlements: list[str]) -> dict:
         """Add multiple entitlements in a single PATCH operation."""
         payload = {
@@ -64,23 +46,6 @@ class ScimClient:
                     "op": "add",
                     "path": "entitlements",
                     "value": [{"value": entitlement} for entitlement in entitlements],
-                }
-            ],
-        }
-        return self._request("PATCH", f"Users/{user_id}", json=payload)
-
-    def remove_entitlement(
-        self, user_id: str, urn_namespace: str, ssh_login_node: str, ssh_username: str
-    ) -> dict:
-        entitlement = self.build_entitlement(
-            urn_namespace, ssh_login_node, ssh_username
-        )
-        payload = {
-            "schemas": [self.PATCH_SCHEMA],
-            "Operations": [
-                {
-                    "op": "remove",
-                    "path": f'entitlements[value eq "{entitlement}"]',
                 }
             ],
         }

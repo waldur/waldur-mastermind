@@ -149,21 +149,6 @@ def run_once_task(takeover_timeout, include_args=False):
     return task_exc
 
 
-def is_task_running(func):
-    """
-    Check if a task associated with the passed function is currently running.
-    """
-    try:
-        lock_id = "openportal-run-once-" + func.__name__
-
-        task = models.OnceTask.objects.get(task_name=lock_id)
-        if task.last_run is not None:
-            return True
-    except models.OnceTask.DoesNotExist:
-        return False
-    return False
-
-
 def get_structure_allocations(structure):
     """
     Return all of the allocations associated with the passed object

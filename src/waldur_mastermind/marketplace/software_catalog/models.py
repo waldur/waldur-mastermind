@@ -235,10 +235,6 @@ class SoftwareVersion(core_models.UuidMixin, TimeStampedModel):
         """Return the catalog type for this version."""
         return self.package.catalog.catalog_type
 
-    def get_metadata_field(self, field_name, default=None):
-        """Helper to get version metadata fields."""
-        return self.metadata.get(field_name, default)
-
 
 class SoftwareTarget(core_models.UuidMixin, TimeStampedModel):
     """

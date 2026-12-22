@@ -1,12 +1,9 @@
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.access import has_lookup, requires_object
 from waldur_core.core.auth_utils import is_pat_auth
-from waldur_core.core.exceptions import IncompleteProfileException
 from waldur_core.core.models import TokenScopedUser
-from waldur_core.core.user_attributes import get_user_missing_mandatory_attributes
 from waldur_core.permissions.utils import check_pat_staff_scope, check_pat_support_scope
 
 
@@ -336,38 +333,3 @@ def can_read_constance_secrets(request):
     """
     user = getattr(request, "user", None)
     return bool(user and user.is_staff and check_pat_staff_scope(request))
-
-
-class RequiresCompleteProfile(BasePermission):
-    """
-    Permission class that requires users to have a complete profile.
-
-    When ENFORCE_MANDATORY_USER_ATTRIBUTES is True, users with missing
-    mandatory attributes will be blocked from accessing the view.
-    Staff users bypass this check.
-
-    Note: This permission class is created for future use but is not
-    applied to any ViewSets by default. To enable enforcement, add it
-    to the permission_classes of specific ViewSets.
-    """
-
-    @classmethod
-    def describe_access(cls, view, method, requires_authentication):
-        # Narrows how a request may be made, not who may make it.
-        return []
-
-    def has_permission(self, request, view):
-        if not config.ENFORCE_MANDATORY_USER_ATTRIBUTES:
-            return True
-
-        if not request.user.is_authenticated:
-            return True
-
-        if request.user.is_staff:
-            return True
-
-        missing = get_user_missing_mandatory_attributes(request.user)
-        if missing:
-            raise IncompleteProfileException(missing_fields=missing)
-
-        return True

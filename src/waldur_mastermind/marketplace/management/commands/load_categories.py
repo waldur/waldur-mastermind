@@ -259,12 +259,6 @@ security_sections = {
     ],
 }
 
-network_section = {
-    "Technology": [
-        ("computing_network", "Connected network", "list"),
-        ("vpn_technology", "VPN technology", "list"),
-    ]
-}
 
 specific_sections = {
     "collocation": collocation_sections,

@@ -2547,23 +2547,6 @@ class CallWorkflowStep(
             == enums.AutomaticDecisionGuards.PROVIDER_FULFILMENT
         )
 
-    @classmethod
-    def unguarded_automatic_decision(cls, call_id):
-        """The call's enabled automatic allocation decision guarded by an
-        earlier step when no enabled step before it can reject a proposal,
-        else None: every submission would award itself. One relying on the
-        provider fulfilment is checked on the call's offerings
-        (``utils.provider_fulfilment_refusal``)."""
-        steps = list(
-            cls.objects.filter(call_id=call_id, is_enabled=True).order_by("order", "id")
-        )
-        for step in steps:
-            if step.is_allocation_decision and step.decides_automatically:
-                return None if step.relies_on_provider_fulfilment else step
-            if step.can_end_negatively:
-                return None
-        return None
-
     def apply_kind_defaults(self):
         """Fill in what the kind decides when the caller left it out.
 

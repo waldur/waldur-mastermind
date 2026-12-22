@@ -1819,16 +1819,6 @@ class VMwareBackend(ServiceBackend):
         )
         domain_events.publish(events.VirtualMachineUpdated(vm=disk.vm))
 
-    def get_backend_vm(self, vm):
-        """
-        Get virtual machine object from SOAP client.
-
-        :param vm: Virtual machine.
-        :type vm: :class:`waldur_vmware.models.VirtualMachine`
-        :rtype: :class:`pyVmomi.VmomiSupport.vim.VirtualMachine`
-        """
-        return self._get_vm_moref(vm.backend_id)
-
     def get_vm_tools_state(self, backend_id):
         """
         Get running status of VMware Tools.

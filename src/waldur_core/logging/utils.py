@@ -476,10 +476,6 @@ def get_scope_types_mapping():
     return {str(m._meta): m for m in get_loggable_models()}
 
 
-def get_reverse_scope_types_mapping():
-    return {m: str(m._meta) for m in get_loggable_models()}
-
-
 # Per-model guards on reading a scope's event feed, registered by apps from
 # their AppConfig.ready(). Being able to read an object does not always mean
 # being able to read the audit trail about it.

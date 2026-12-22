@@ -42,8 +42,6 @@ from .options import S3BrowserPluginOptions
 
 logger = logging.getLogger(__name__)
 
-PLUGIN_OPTION = "enable_s3_browser"
-FLAVOR_OPTION = "s3_browser_flavor"
 
 # The configuration reads behind bucket and object details, by response field.
 BUCKET_PARTS = (

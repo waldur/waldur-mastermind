@@ -145,7 +145,3 @@ class SramProjectRule(TimeStampedModel, core_models.UuidMixin, core_models.NameM
 
     def __str__(self):
         return self.name
-
-    @property
-    def grant_source_prefix(self) -> str:
-        return f"sram-rule:{self.uuid.hex}:"

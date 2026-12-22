@@ -1,7 +1,6 @@
 """LLM-as-judge primitives for the nightly session-review task."""
 
 import json
-import logging
 import re
 from collections import deque
 from collections.abc import Iterable
@@ -17,9 +16,6 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
     strip_html_to_text,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-
-logger = logging.getLogger(__name__)
-
 
 # Char-based caps as a ~4-char/token proxy — keeps the judge prompt small and cost predictable.
 TRANSCRIPT_CHAR_CAP = 12_000
@@ -47,9 +43,6 @@ _GENERIC_INTENT_RUBRIC: list[tuple[str, str]] = [
     ("unclear", "user's intent is genuinely ambiguous OR off-topic"),
 ]
 
-# Slugs that are always allowed alongside the deployment-derived ones
-# so the model can fall back when no specific category fits.
-_RESERVED_INTENTS: set[str] = {"unclear"}
 
 # Per-category intent hint truncation — keeps the rubric block short
 # even when category descriptions are long, preventing the system

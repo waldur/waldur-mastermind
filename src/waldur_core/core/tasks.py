@@ -449,20 +449,6 @@ class ErrorStateTransitionTask(ErrorMessageTask, StateTransitionTask):
         self.state_transition(instance, "set_erred", action="", action_details={})
 
 
-class RecoverTask(StateTransitionTask):
-    """Change instance state from ERRED to OK and clear error_message"""
-
-    @classmethod
-    def get_description(cls, instance, *args, **kwargs):
-        return 'Recover instance "%s".' % instance
-
-    def execute(self, instance):
-        self.state_transition(instance, "recover")
-        instance.error_message = ""
-        instance.error_traceback = ""
-        instance.save(update_fields=["error_message", "error_traceback"])
-
-
 class PreApplyExecutorTask(Task):
     """Run executor as a task"""
 
@@ -763,26 +749,6 @@ class PollBackendCheckTask(Task):
                 (retries + 1) * self.default_retry_delay,
             )
         return instance
-
-
-class ExtensionTaskMixin(CeleryTask, metaclass=TaskType):
-    """
-    This mixin allows to skip task scheduling if extension is disabled.
-    Subclasses should implement "is_extension_disabled" method which returns boolean value.
-    """
-
-    def is_extension_disabled(self):
-        return False
-
-    def apply_async(self, args=None, kwargs=None, **options):
-        if self.is_extension_disabled():
-            message = (
-                "Task %s is not scheduled, because its extension is disabled."
-                % self.name
-            )
-            logger.info(message)
-            return self.AsyncResult(options.get("task_id") or str(uuid4()))
-        return super().apply_async(args=args, kwargs=kwargs, **options)
 
 
 @shared_task(name="waldur_core.core.cleanup_expired_personal_access_tokens")

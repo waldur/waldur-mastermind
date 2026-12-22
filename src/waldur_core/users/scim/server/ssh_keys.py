@@ -187,10 +187,6 @@ def remove_ssh_keys(user, match_values: list[str]) -> None:
             key.delete()
 
 
-def remove_all_ssh_keys(user) -> None:
-    SshPublicKey.objects.filter(user=user).delete()
-
-
 def _save_key(key: SshPublicKey) -> None:
     """Persist a key, translating model-level failures into SCIM 400s."""
     try:

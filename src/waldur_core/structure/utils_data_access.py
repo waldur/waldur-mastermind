@@ -166,30 +166,3 @@ def bulk_log_user_data_access(entries, accessor, request):
                 UserDataAccessLog.objects.bulk_create(logs)
         except Exception as e:
             logger.warning("Failed to bulk log user data access: %s", e)
-
-
-# Backwards compatibility alias
-log_user_data_access_async = log_user_data_access_sync
-
-
-def log_user_data_access_on_commit(
-    target_user, accessor, request, accessed_fields, context=None
-):
-    """
-    Log user data access after database commit.
-
-    This ensures the log is only created after the current transaction commits,
-    preventing issues if the transaction is rolled back.
-
-    Args:
-        target_user: The user whose data was accessed
-        accessor: The user who accessed the data
-        request: The HTTP request
-        accessed_fields: List of field names that were accessed
-        context: Additional context dict (optional)
-    """
-    transaction.on_commit(
-        lambda: log_user_data_access_sync(
-            target_user, accessor, request, accessed_fields, context
-        )
-    )

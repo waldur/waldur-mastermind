@@ -143,20 +143,6 @@ class SmaxBackend:
 
         return result
 
-    def _smax_response_to_categories(self, response):
-        entities = response.json()["entities"]
-        result = []
-
-        for e in entities:
-            result.append(
-                Category(
-                    id=e["properties"]["Id"],
-                    name=e["properties"]["DisplayLabel"],
-                )
-            )
-
-        return result
-
     def _smax_response_to_issue(self, response):
         entities = response.json()["entities"]
         result = []
@@ -426,10 +412,6 @@ class SmaxBackend:
         response = self.get(f"ems/Person/?layout=FULL_LAYOUT&filter=Upn='{upn}'")
         users = self._smax_response_to_user(response)
         return users[0] if users else None
-
-    def get_all_users(self):
-        response = self.get("ems/Person/?layout=FULL_LAYOUT")
-        return self._smax_response_to_user(response)
 
     def get_user_by_email(self, email):
         response = self.get(f"ems/Person/?layout=FULL_LAYOUT&filter=Email='{email}'")
@@ -706,34 +688,6 @@ class SmaxBackend:
             "operation": "CREATE",
         }
         self.post(url, json=payload)
-
-    def add_category_to_issue(self, issue_id, category_id):
-        url = "ems/bulk"
-        payload = {
-            "entities": [
-                {
-                    "entity_type": "Request",
-                    "properties": {
-                        "Id": issue_id,
-                        "Category": category_id,
-                    },
-                }
-            ],
-            "operation": "UPDATE",
-        }
-
-        self.post(url, json=payload)
-
-    def get_all_categories(self):
-        url = "ems/ITProcessRecordCategory?layout=DisplayLabel"
-        response = self.get(url)
-        return self._smax_response_to_categories(response)
-
-    def get_category_by_name(self, name):
-        url = f"ems/ITProcessRecordCategory?filter=DisplayLabel+%3D+%27{name}%27&layout=DisplayLabel"
-        response = self.get(url)
-        categories = self._smax_response_to_categories(response)
-        return categories[0] if categories else None
 
     def wait_result(self, func, *args, **kwargs):
         result = None

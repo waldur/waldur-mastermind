@@ -165,16 +165,6 @@ class JiraBackendError(ServiceBackendError):
     pass
 
 
-def check_captcha(e):
-    if e.response is None:
-        return False
-    if not hasattr(e.response, "headers"):
-        return False
-    if "X-Seraph-LoginReason" not in e.response.headers:
-        return False
-    return e.response.headers["X-Seraph-LoginReason"] == "AUTHENTICATED_FAILED"
-
-
 def reraise_exceptions(func):
     @functools.wraps(func)
     def wrapped(self, *args, **kwargs):
@@ -229,9 +219,6 @@ class AttachmentSynchronizer:
                 self.current_issue, self.get_backend_attachment(attachment_id)
             )
 
-    def get_current_attachment(self, attachment_id):
-        return self.current_attachments_map[attachment_id]
-
     def get_backend_attachment(self, attachment_id):
         return self.backend_attachments_map[attachment_id]
 
@@ -277,16 +264,6 @@ class AttachmentSynchronizer:
     @cached_property
     def new_attachment_ids(self):
         return self.backend_attachments_ids - self.current_attachments_ids
-
-    @cached_property
-    def updated_attachments_ids(self):
-        return filter(self._is_attachment_updated, self.backend_attachments_ids)
-
-    def _is_attachment_updated(self, attachment_id):
-        if attachment_id not in self.current_attachments_ids:
-            return False
-
-        return True
 
     def _download_file(self, url):
         """
@@ -530,14 +507,6 @@ class ServiceDeskBackend(SupportBackend):
         logger.info("Using OAuth 2.0 authentication for Atlassian ServiceDesk")
         return ServiceDesk(oauth2=oauth2_dict, **base_kwargs)
 
-    def _get_oauth2_client_credentials_token(self):
-        """Return the current access token for the configured client credentials."""
-        return get_client_credentials_token(
-            self.settings.oauth2_client_id,
-            self.settings.oauth2_client_secret,
-            self.verify,
-        )
-
     def _create_pat_client(self, base_kwargs):
         """Create ServiceDesk client with Personal Access Token."""
         logger.info(
@@ -651,21 +620,9 @@ class ServiceDeskBackend(SupportBackend):
         endpoint = f"/rest/servicedeskapi/servicedesk/{project_id}/requesttype"
         return self._make_jira_request(endpoint)
 
-    def _get_request_type_fields_fallback(self, project_id, request_type_id):
-        """Fallback to get request type fields via Jira REST API"""
-        endpoint = f"/rest/servicedeskapi/servicedesk/{project_id}/requesttype/{request_type_id}/field"
-        return self._make_jira_request(endpoint)
-
     def _search_users_fallback(self, query, max_results=50):
         """Fallback to search users via Jira REST API"""
         endpoint = f"/rest/api/2/user/search?query={requests.utils.quote(query)}&maxResults={max_results}"
-        return self._make_jira_request(endpoint)
-
-    def _get_issue_metadata_fallback(self, project_key=None):
-        """Get issue creation metadata via Jira REST API"""
-        endpoint = "/rest/api/2/issue/createmeta"
-        if project_key:
-            endpoint += f"?projectKeys={project_key}"
         return self._make_jira_request(endpoint)
 
     def _search_customers_hybrid(self, project_id, user_email, start=0, limit=50):

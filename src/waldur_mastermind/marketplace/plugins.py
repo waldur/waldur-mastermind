@@ -521,13 +521,6 @@ class PluginManager:
     def supports_order_retry(self, offering_type: str) -> bool:
         return self.get_spec(offering_type).supports_order_retry
 
-    def list_retryable_offerings(self) -> list[str]:
-        return [
-            offering_type
-            for offering_type, spec in self.backends.items()
-            if spec.supports_order_retry
-        ]
-
     def list_interruptible_offerings(self) -> list[str]:
         return [
             offering_type

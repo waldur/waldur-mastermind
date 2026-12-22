@@ -68,10 +68,6 @@ TOTAL = SpendingLimitPeriods.TOTAL
 WITHOUT_DAILY_USAGE = (MONTH, TOTAL)
 
 
-LIMITS_OPTION = "api_key_limits"
-DAILY_USAGE_OPTION = "api_key_daily_usage"
-
-
 def limits_offered(offering) -> bool:
     """Whether consumers may set limits on the offering's keys; on unless turned off."""
     return ApiKeysPluginOptions.of(offering).api_key_limits

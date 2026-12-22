@@ -1,10 +1,5 @@
 from typing import Literal
 
-
-class GlobalRoles:
-    user_base = "user-base"
-
-
 RANCHER_TEMPLATE_QUESTION_TYPE = ["boolean", "string", "enum", "secret"]
 
 NodeRoleType = Literal["agent", "server"]

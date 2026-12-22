@@ -128,11 +128,6 @@ def get_deactivation_reason(user: User) -> str | None:
     return reason
 
 
-def should_deactivate_user(user: User) -> bool:
-    """Check if a user should be deactivated based on the current policy."""
-    return get_deactivation_reason(user) is not None
-
-
 def should_reactivate_user(user: User) -> bool:
     """
     Check if a user should be reactivated based on the current policy.

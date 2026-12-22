@@ -125,10 +125,6 @@ def waldur_to_scim_user(user: User, location: str | None = None) -> dict:
     return body
 
 
-def get_scim_external_id(user: User) -> str | None:
-    return _get_external_id(user)
-
-
 def set_scim_external_id(user: User, external_id: str, source: str) -> None:
     """Store SCIM externalId in attribute_sources without a schema migration.
 

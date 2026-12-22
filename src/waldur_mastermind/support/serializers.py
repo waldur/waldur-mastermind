@@ -762,11 +762,6 @@ class IssueSerializer(
         ).strip()
         return super().create(validated_data)
 
-    def _render_template(self, config_name, issue):
-        raw = self.issue_settings[config_name]
-        template = Template(raw)
-        return template.render(Context({"issue": issue}))
-
 
 class PrioritySerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer

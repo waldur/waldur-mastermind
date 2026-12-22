@@ -374,14 +374,6 @@ def offering_role_holder_ids(offering_id):
     ).values("user_id")
 
 
-def is_on_offering_team(user, requested_offering) -> bool:
-    return (
-        offering_ids_managed_by(user)
-        .filter(object_id=requested_offering.offering_id)
-        .exists()
-    )
-
-
 def oversees_step(user, proposal) -> bool:
     """Staff and the call's managers, who may act on any contribution."""
     return Access(user).oversees(proposal)

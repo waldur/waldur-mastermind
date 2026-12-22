@@ -279,15 +279,6 @@ class ArrowClient:
         """
         return self._get("billing/erp/exports/types")
 
-    def list_export_columns(self) -> dict:
-        """
-        List available columns for billing exports.
-
-        Returns:
-            dict with available column definitions
-        """
-        return self._get("billing/erp/exports/columns")
-
     def export_billing_sync(
         self,
         export_type_reference: str,
@@ -394,39 +385,6 @@ class ArrowClient:
         }
 
     # -------------------- Subscriptions --------------------
-
-    def list_subscriptions(
-        self,
-        page: int = 1,
-        per_page: int | None = None,
-    ) -> dict:
-        """
-        List subscriptions.
-
-        Args:
-            page: Page number (1-indexed)
-            per_page: Number of results per page
-
-        Returns:
-            dict with subscription data
-        """
-        params = {
-            "page": page,
-            "per_page": per_page or self.DEFAULT_PER_PAGE,
-        }
-        return self._get("subscriptions", params=params)
-
-    def get_subscription(self, reference: str) -> dict:
-        """
-        Get a specific subscription by reference.
-
-        Args:
-            reference: Subscription reference
-
-        Returns:
-            dict with subscription details
-        """
-        return self._get(f"subscriptions/{reference}")
 
     # -------------------- Licenses --------------------
 

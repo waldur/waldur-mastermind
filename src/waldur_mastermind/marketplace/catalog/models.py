@@ -1258,12 +1258,6 @@ class OfferingTermsOfService(TimeStampedModel, core_models.UuidMixin):
             return None
         return self.created + timedelta(days=self.grace_period_days)
 
-    def is_grace_period_active(self):
-        end_date = self.grace_period_end
-        if not end_date:
-            return False
-        return timezone.now() < end_date
-
     @property
     def collected_attributes(self):
         """Return list of user attributes that will be collected for this offering."""

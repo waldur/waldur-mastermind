@@ -629,10 +629,6 @@ class RancherBackend(ServiceBackend):
         nodes = self.client.get_cluster_nodes(backend_id)
         return [self._backend_node_to_node(node) for node in nodes]
 
-    def node_is_active(self, backend_id):
-        backend_node = self.client.get_node(backend_id)
-        return backend_node["state"] == models.Node.RuntimeStates.ACTIVE
-
     def pull_node(self, node: models.Node):
         if not node.backend_id:
             return

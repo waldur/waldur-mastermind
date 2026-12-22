@@ -1,7 +1,6 @@
 import base64
 import datetime
 import json
-import logging
 import re
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
@@ -27,7 +26,7 @@ from modeltranslation.settings import AVAILABLE_LANGUAGES
 from modeltranslation.utils import build_localized_fieldname
 from rest_framework import serializers
 from rest_framework import serializers as rf_serializers
-from rest_framework.fields import Field, ReadOnlyField, empty, lazy_format
+from rest_framework.fields import Field, empty, lazy_format
 from rest_framework.serializers import ListSerializer
 
 from waldur_core.configuration import config, registry
@@ -64,8 +63,6 @@ from waldur_mastermind.common.serializers import StringListSerializer
 
 from . import fields as core_fields
 from . import hooks as core_hooks
-
-logger = logging.getLogger(__name__)
 
 
 class DictField(forms.CharField):
@@ -414,20 +411,6 @@ class BasicInfoSerializer(serializers.HyperlinkedModelSerializer):
         extra_kwargs = {
             "url": {"lookup_field": "uuid"},
         }
-
-
-class UnboundSerializerMethodField(ReadOnlyField):
-    """
-    A field that gets its value by calling a provided filter callback.
-    """
-
-    def __init__(self, filter_function, *args, **kwargs):
-        self.filter_function = filter_function
-        super().__init__(*args, **kwargs)
-
-    def to_representation(self, value):
-        request = self.context.get("request")
-        return self.filter_function(value, request)
 
 
 class GenericRelatedField(Field):
@@ -1971,14 +1954,6 @@ class DatabaseStatsResponseSerializer(serializers.Serializer):
     replication = ReplicationStatsSerializer(
         read_only=True, help_text="Replication status (if applicable)"
     )
-
-
-class VersionHistoryUserSerializer(serializers.Serializer):
-    """Serializer for user information in version history."""
-
-    uuid = serializers.UUIDField(help_text="User UUID")
-    username = serializers.CharField(help_text="Username")
-    full_name = serializers.CharField(help_text="Full name of the user")
 
 
 # Field names stripped from version history payloads. A version holds the raw

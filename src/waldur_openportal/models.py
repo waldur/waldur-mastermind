@@ -1989,27 +1989,6 @@ class ProjectTemplate(core_models.UuidMixin, models.Model):
 
         return mappings
 
-    def add_role_mapping(self, remote_role: str, local_role: Role):
-        """
-        Add a role mapping for this project class.
-        This maps a role name from the remote portal to a role name in this portal
-        for users in projects created in this class.
-        """
-        local_role = self._get_role(local_role)
-
-        if remote_role in self.role_mapping:
-            logger.warning(
-                f"Role mapping for {remote_role} already exists. Overwriting with {local_role.name}."
-            )
-
-        # We save both the name and UUID in case the role name changes in the future.
-        # We search for UUID first, then name
-        self.role_mapping[remote_role] = {
-            "name": local_role.name,
-            "uuid": local_role.uuid,
-        }
-        self.save(update_fields=["role_mapping"])
-
     def get_local_role_for(self, remote_role: str) -> Role:
         """
         Get the local role for a given remote role in this project class.
@@ -2058,41 +2037,6 @@ class ProjectTemplate(core_models.UuidMixin, models.Model):
             return self.allocation_units_mapping[canonical_unit]
         else:
             return self.allocation_units_mapping[allocation_unit]
-
-    def create_allocation_mappings_from_node(self, node: openportal.Node):
-        """
-        Create allocation mappings for a given node.
-        This will create a mapping for each allocation unit in the node's
-        allocation units, using the credit value from the project class.
-        """
-        if not isinstance(node, openportal.Node):
-            raise ValueError("Node must be an instance of openportal.Node")
-
-        mappings = {
-            "NHR": 1.0,
-            "GPUHR": 1.0 / node.gpus if node.gpus > 0 else 1.0,
-            "CPUHR": 1.0 / node.cpus if node.cpus > 0 else 1.0,
-            "COREHR": 1.0 / node.cores if node.cores > 0 else 1.0,
-            "GBHR": 1.0 / node.memory_gb if node.memory_gb > 0 else 1.0,
-        }
-
-        self.allocation_units_mapping = mappings
-        self.save(update_fields=["allocation_units_mapping"])
-
-    def add_allocation_mapping(self, allocation_unit: str, credit_value: float):
-        """
-        Add an allocation mapping for this project class.
-        This maps an allocation unit name to a credit value.
-        If the allocation unit already exists, it will be overwritten.
-        """
-        if not isinstance(allocation_unit, str):
-            raise ValueError("Allocation unit must be a string.")
-
-        if not isinstance(credit_value, int | float):
-            raise ValueError("Credit value must be a number.")
-
-        self.allocation_units_mapping[allocation_unit] = float(credit_value)
-        self.save(update_fields=["allocation_units_mapping"])
 
     def convert_to_credits(self, allocation: openportal.Allocation | None) -> float:
         """
@@ -2471,21 +2415,6 @@ class ManagedProject(ReviewMixin, models.Model):
             raise ValueError("Local identifier is not set for this project.")
         return openportal.ProjectIdentifier(self.local_identifier)
 
-    def set_local_identifier(self, identifier: openportal.ProjectIdentifier):
-        """
-        Set the local ProjectIdentifier for this project.
-        If the identifier is not an instance of ProjectIdentifier, raise an error.
-        """
-        if not isinstance(identifier, openportal.ProjectIdentifier):
-            raise ValueError("Identifier must be an instance of ProjectIdentifier.")
-
-        if self.local_identifier and self.local_identifier != str(identifier):
-            logger.warning(
-                f"Local identifier for project {self.project} is being changed from {self.local_identifier} to {identifier}."
-            )
-
-        self.local_identifier = str(identifier)
-
     def has_remote_identifier(self) -> bool:
         """
         Check if this project has a remote identifier set.
@@ -2502,21 +2431,6 @@ class ManagedProject(ReviewMixin, models.Model):
         if not self.identifier:
             raise ValueError("Remote identifier is not set for this project.")
         return openportal.ProjectIdentifier(self.identifier)
-
-    def set_remote_identifier(self, identifier: openportal.ProjectIdentifier):
-        """
-        Set the remote ProjectIdentifier for this project.
-        If the identifier is not an instance of ProjectIdentifier, raise an error.
-        """
-        if not isinstance(identifier, openportal.ProjectIdentifier):
-            raise ValueError("Identifier must be an instance of ProjectIdentifier.")
-
-        if self.identifier and self.identifier != str(identifier):
-            logger.warning(
-                f"Remote identifier for project {self.project} is being changed from {self.identifier} to {identifier}."
-            )
-
-        self.identifier = str(identifier)
 
     def get_mapping(self) -> openportal.ProjectMapping:
         """
@@ -2926,9 +2840,6 @@ class ManagedProject(ReviewMixin, models.Model):
                 f"Failed to send {action!r} notification for ManagedProject "
                 f"{self.identifier!r} to {self.destination!r}: {e}"
             )
-
-    def notify_added(self):
-        self._notify("award_added")
 
     def notify_changed(self):
         self._notify("award_changed")

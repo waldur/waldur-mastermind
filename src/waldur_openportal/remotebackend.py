@@ -1308,6 +1308,3 @@ class RemoteOpenPortalBackend(ServiceBackend):
     def get_allocation_queryset(self):
         logger.debug("Getting OpenPortal allocation queryset")
         return models.RemoteAllocation.objects.filter(service_settings=self.settings)
-
-    def _update_allocation_associations(self, allocation):
-        logger.debug(f"Updating associations for allocation {allocation}")

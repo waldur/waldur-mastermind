@@ -1223,13 +1223,6 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         except self.__class__.scope.RelatedObjectDoesNotExist:
             return None
 
-    def _get_limit_based_component(self):
-        """Return the offering's limit-based component, or None."""
-        offering = self._get_offering()
-        if not offering:
-            return None
-        return offering.components.filter(billing_type=BillingTypes.LIMIT).first()
-
     def _get_component_limit_period(self):
         """Return the single limit_period string from this offering's limit-based components.
 

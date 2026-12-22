@@ -1145,20 +1145,6 @@ def room_of(discussion):
     ).first()
 
 
-def closing_export(room):
-    """The history export of the room's closing: while it is being closed,
-    the room's own; once archived, its latest export on closing."""
-    if room is None:
-        return None
-    if room.closing_export_id:
-        return room.closing_export
-    return (
-        room.exports.filter(export_type=matrix_models.ExportTypes.ON_DELETION)
-        .order_by("-created")
-        .first()
-    )
-
-
 # =============================================================================
 # Opening
 # =============================================================================

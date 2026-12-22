@@ -43,7 +43,6 @@ logger = logging.getLogger(__name__)
 CHECKS_SCHEMA = 1
 MAX_SCENARIOS = 20
 MAX_ASSERTIONS = 60
-MAX_SCENARIO_OFFERINGS = 10
 
 PASSED = "passed"
 FAILED = "failed"
@@ -80,13 +79,6 @@ ASSERTION_KINDS = (
     "visible",
     "hidden",
     "ends_at",
-)
-
-STEP_RESULT_STATUSES = (
-    WorkflowStepInstanceStatuses.ACTIVE,
-    WorkflowStepInstanceStatuses.SKIPPED,
-    WorkflowStepInstanceStatuses.EXPIRED,
-    WorkflowStepInstanceStatuses.WITHDRAWN,
 )
 
 

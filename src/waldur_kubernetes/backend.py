@@ -119,17 +119,6 @@ class KubernetesBackend:
             name=name, namespace=namespace, body=secret_object
         )
 
-    def create_or_update_k8s_secret(self, name, namespace, data, labels):
-        import kubernetes as k8s
-
-        existing_secret: k8s.client.V1Secret | None = cast(
-            k8s.client.V1Secret | None, self.get_k8s_secret(name, namespace)
-        )
-        if existing_secret:
-            self.update_k8s_secret(name, namespace, None, labels)
-        else:
-            self.create_k8s_secret(name, namespace, data, labels)
-
     def create_k8s_config_map(self, name, namespace, data, labels=None):
         import kubernetes as k8s
 

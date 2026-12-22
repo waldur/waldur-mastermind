@@ -421,20 +421,6 @@ class EventStatsSerializer(serializers.Serializer):
     count = serializers.IntegerField(read_only=True)
 
 
-class RmqConnectionSerializer(serializers.Serializer):
-    source_ip = serializers.IPAddressField(read_only=True)
-    vhost = serializers.CharField(read_only=True)
-
-
-class RmqUserStatsItemSerializer(serializers.Serializer):
-    username = serializers.CharField(read_only=True)
-    connections = RmqConnectionSerializer(many=True, read_only=True)
-
-
-class RmqUserStatsSerializer(serializers.ListSerializer):
-    child = RmqUserStatsItemSerializer()
-
-
 class RmqWaldurUserSerializer(serializers.Serializer):
     full_name = serializers.CharField(read_only=True)
     username = serializers.CharField(read_only=True)

@@ -225,15 +225,6 @@ class AWSBackend(ServiceBackend):
         else:
             return True
 
-    def ping_resource(self, instance):
-        try:
-            manager = self.get_manager(instance)
-            manager.get_node(instance.backend_id)
-        except LibcloudError:
-            return False
-        else:
-            return True
-
     def pull_service_properties(self):
         self.pull_regions()
         self.pull_sizes()
@@ -420,18 +411,6 @@ class AWSBackend(ServiceBackend):
                     else:
                         image.name = name
                         image.save(update_fields=["name"])
-
-    def get_all_nodes(self):
-        """
-        Fetch nodes from all regions
-        """
-        try:
-            for region in models.Region.objects.all():
-                manager = self._get_api(region.backend_id)
-                for node in manager.list_nodes():
-                    yield region, node
-        except LibcloudError as e:
-            raise AWSBackendError(e)
 
     def create_instance(
         self, instance, backend_image_id=None, backend_size_id=None, ssh_key_uuid=None
@@ -651,27 +630,6 @@ class AWSBackend(ServiceBackend):
                 ssh_key.name, ssh_key.public_key
             )
 
-    def get_instances_for_import(self):
-        cur_instances = models.Instance.objects.all().values_list(
-            "backend_id", flat=True
-        )
-
-        return [
-            self.to_instance(instance, region)
-            for region, instance in self.get_all_nodes()
-            if instance.id not in cur_instances
-            and instance.state != NodeState.TERMINATED
-        ]
-
-    def get_volumes_for_import(self):
-        cur_volumes = models.Volume.objects.all().values_list("backend_id", flat=True)
-        return [
-            self.to_volume(volume)
-            for region, volume in self.get_all_volumes()
-            if volume.id not in cur_volumes
-            and volume.state != StorageVolumeState.DELETED
-        ]
-
     def find_instance(self, instance_id):
         for region in models.Region.objects.all():
             manager = self._get_api(region.backend_id)
@@ -725,30 +683,6 @@ class AWSBackend(ServiceBackend):
             service_settings=self.settings,
             project=project,
         )
-
-    def get_managed_instances(self):
-        try:
-            ids = [instance.id for region, instance in self.get_all_nodes()]
-            return models.Instance.objects.filter(backend_id__in=ids)
-        except LibcloudError:
-            return []
-
-    def get_managed_volumes(self):
-        try:
-            ids = [volume.id for region, volume in self.get_all_volumes()]
-            return models.Volume.objects.filter(backend_id__in=ids)
-        except LibcloudError:
-            return []
-
-    def get_all_volumes(self):
-        try:
-            for region in models.Region.objects.all():
-                manager = self._get_api(region.backend_id)
-                for node in manager.list_volumes():
-                    yield region, node
-        except Exception as e:
-            logger.exception("Unable to list EC2 volumes")
-            raise AWSBackendError(e)
 
     def to_volume(self, volume):
         return {

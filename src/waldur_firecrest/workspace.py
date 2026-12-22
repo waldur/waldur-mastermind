@@ -40,7 +40,6 @@ from .client import FirecrestClient, FirecrestException
 from .options import FirecrestPluginOptions
 
 API_URL_OPTION = "firecrest_api_url"
-SYSTEM_NAME_OPTION = "firecrest_system_name"
 
 # How long a user's cluster identity, once it agrees with Waldur's, is
 # trusted before FirecREST is asked again.

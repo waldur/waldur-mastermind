@@ -89,9 +89,6 @@ class ServiceBackend(ABC):
     def pull_resources(self):
         pass
 
-    def has_global_properties(self):
-        return False
-
     @staticmethod
     def gb2mb(val):
         return int(val * 1024) if val else 0
@@ -103,14 +100,6 @@ class ServiceBackend(ABC):
     @staticmethod
     def mb2gb(val):
         return int(val / 1024) if val else 0
-
-    @staticmethod
-    def mb2tb(val):
-        return int(val / 1024 / 1024) if val else 0
-
-    @staticmethod
-    def b2gb(val):
-        return int(val / 1024 / 1024 / 1024) if val else 0
 
     def get_importable_resources(self, resource_model, remote_resources):
         remote_resources = list(remote_resources)

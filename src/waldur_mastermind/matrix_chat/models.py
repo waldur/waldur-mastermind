@@ -1,5 +1,3 @@
-import logging
-
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -16,8 +14,6 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
 
 from . import scopes
-
-logger = logging.getLogger(__name__)
 
 
 class CryptoLeaseKinds:
@@ -265,10 +261,6 @@ class MatrixRoom(core_models.UuidMixin, TimeStampedModel):
         # error keeps one.
         if self.state == RoomStates.ACTIVE:
             self.closing_export = None
-
-    @transition(field=state, source=RoomStates.DISABLING, target=RoomStates.ARCHIVED)
-    def set_archived(self):
-        pass
 
     @transition(field=state, source="*", target=RoomStates.ERROR)
     def set_erred(self):

@@ -1,4 +1,3 @@
-import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -7,7 +6,6 @@ from typing import Any
 from django.contrib.auth import get_user_model
 
 User = get_user_model()
-logger = logging.getLogger(__name__)
 
 # Every dashboard endpoint is hit on each page load, so none of them returns an
 # unbounded list: a reviewer carrying hundreds of assignments, or an owner with
@@ -126,10 +124,6 @@ class BaseActionProvider(ABC):
                 return "medium"
         return "low"
 
-    def should_create_action(self, user: User, obj) -> bool:
-        """Override to add conditions for action creation"""
-        return True
-
 
 class BaseDashboardProvider(ABC):
     """Base class for providers contributing items to the dashboard feed.
@@ -191,12 +185,6 @@ def get_all_providers() -> dict[str, BaseActionProvider]:
     return _providers.copy()
 
 
-def clear_providers():
-    """Clear all providers (mainly for testing)"""
-    global _providers
-    _providers = {}
-
-
 # Registry for dashboard providers
 _dashboard_providers = {}
 
@@ -215,9 +203,3 @@ def register_dashboard_provider(provider_class: BaseDashboardProvider):
 def get_all_dashboard_providers() -> dict[str, BaseDashboardProvider]:
     """Get all registered dashboard providers"""
     return _dashboard_providers.copy()
-
-
-def clear_dashboard_providers():
-    """Clear all dashboard providers (mainly for testing)"""
-    global _dashboard_providers
-    _dashboard_providers = {}

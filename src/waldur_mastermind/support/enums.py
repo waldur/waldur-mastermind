@@ -20,10 +20,4 @@ class SupportWebhookEvent(models.IntegerChoices):
     COMMENT_DELETE = 7, "comment_deleted"
 
 
-COMMENT_ACTIONS = (
-    SupportWebhookEvent.COMMENT_CREATE,
-    SupportWebhookEvent.COMMENT_UPDATE,
-    SupportWebhookEvent.COMMENT_DELETE,
-)
-
 JIRA_WEBHOOK_EVENT_MAP = {label: value for value, label in SupportWebhookEvent.choices}

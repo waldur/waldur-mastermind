@@ -898,11 +898,6 @@ class BaseSecurityGroupRuleSerializer(serializers.ModelSerializer):
         )
 
 
-class DebugSecurityGroupRuleSerializer(BaseSecurityGroupRuleSerializer):
-    class Meta(BaseSecurityGroupRuleSerializer.Meta):
-        model = models.SecurityGroupRule
-
-
 def validate_security_group_rule(rule: dict):
     ethertype = rule.get("ethertype", models.SecurityGroupRule.IPv4)
     protocol = rule.get("protocol")

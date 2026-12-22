@@ -34,7 +34,6 @@ from .options import FirecrestPluginOptions
 logger = logging.getLogger(__name__)
 
 API_URL_OPTION = "slurm_monitor_api_url"
-CLUSTER_OPTION = "slurm_monitor_cluster_name"
 
 DEFAULT_TIMEOUT = 30
 # slurm-monitor refuses longer queries ("job length" limit).
