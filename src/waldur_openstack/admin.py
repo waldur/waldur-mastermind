@@ -2,7 +2,6 @@ from django import forms
 from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.forms import ModelForm
-from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core.admin import (
@@ -15,13 +14,6 @@ from waldur_core.structure import admin as structure_admin
 from waldur_openstack.utils import get_no_ipv4_external_network_message
 
 from . import executors, models
-
-
-def _get_obj_admin_url(obj):
-    return reverse(
-        f"admin:{obj._meta.app_label}_{obj._meta.model_name}_change",
-        args=[obj.id],
-    )
 
 
 class TenantAdminForm(ModelForm):
@@ -130,23 +122,6 @@ class ImageAdmin(structure_admin.BackendModelAdmin):
         "min_disk",
         "min_ram",
     )
-
-
-class TenantResourceAdmin(structure_admin.ResourceAdmin):
-    """Admin model for resources that are connected to tenant.
-
-    Expects that resource has attribute `tenant`.
-    """
-
-    list_display = structure_admin.ResourceAdmin.list_display + ("get_tenant",)
-    list_filter = structure_admin.ResourceAdmin.list_filter + ("tenant",)
-
-    def get_tenant(self, obj):
-        tenant = obj.tenant
-        return f'<a href="{_get_obj_admin_url(tenant)}">{tenant.name}</a>'
-
-    get_tenant.short_description = _("Tenant")
-    get_tenant.allow_tags = True
 
 
 class NetworkAdmin(structure_admin.ResourceAdmin):

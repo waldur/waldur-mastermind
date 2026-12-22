@@ -2125,11 +2125,6 @@ class RemoteProjectDataListPushTask(BackgroundListPullTask):
         return catalog_models.Offering.objects.filter(type=REMOTE_OFFERING)
 
 
-class RemoteResourcePermissionsPushTask(BackgroundPullTask):
-    def pull(self, instance: catalog_models.Offering):
-        pass
-
-
 @shared_task(name="waldur_mastermind.marketplace_remote.remote_offerings_sync")
 def remote_offerings_sync() -> None:
     """Synchronize remote offerings based on RemoteSynchronisation configurations.

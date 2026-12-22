@@ -10,7 +10,6 @@ import threading
 import time
 import traceback
 
-from celery import current_app
 from django.db import connection
 
 from waldur_core.configuration import config
@@ -80,19 +79,6 @@ class RequireNotEvent(logging.Filter):
 
     def filter(self, record):
         return not getattr(record, "is_event", False)
-
-
-class RequireNotBackgroundTask(logging.Filter):
-    """Filter out messages from background tasks"""
-
-    def filter(self, record):
-        try:
-            name = getattr(record, "data", {})["name"]
-            task = current_app.tasks[name]
-        except KeyError:
-            return True
-        is_background = getattr(task, "is_background", False)
-        return not is_background
 
 
 class TCPEventHandler(logging.handlers.SocketHandler):

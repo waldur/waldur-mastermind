@@ -874,16 +874,9 @@ class Customer(
             .exclude(notifications_enabled=False)
         )
 
-    def get_owner_mails(self):
-        return self.get_mailable_owners().values_list("email", flat=True)
-
-    def get_invoice_mails(self):
-        """Explicit invoice recipients when configured, otherwise the owners."""
-        return parse_email_list(self.invoice_emails) or list(self.get_owner_mails())
-
     def get_invoice_recipients(self) -> list:
-        """As ``get_invoice_mails``, with the owners as users: explicit
-        invoice addresses when configured, otherwise the owners."""
+        """Explicit invoice addresses when configured, otherwise the owners, as
+        users."""
         return parse_email_list(self.invoice_emails) or list(
             self.get_mailable_owners().order_by("email", "id")
         )

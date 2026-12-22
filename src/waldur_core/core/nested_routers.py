@@ -35,14 +35,6 @@ from rest_framework.routers import DefaultRouter, SimpleRouter
 IDENTIFIER_REGEX = re.compile(r"^[^\d\W]\w*$", re.UNICODE)
 
 
-class LookupMixin:
-    """
-    Deprecated.
-
-    No method override is needed since Django Rest Framework 2.4.
-    """
-
-
 class NestedMixin:
     """Mixin for creating nested routers that handle hierarchical URL structures."""
 

@@ -105,15 +105,6 @@ def resolve(display_name: str) -> ResolvedGroup:
     return ResolvedGroup(display_name=display_name, scope=scope_obj, role=role)
 
 
-def render_group_id(display_name: str) -> str:
-    """Group SCIM ``id`` is the displayName itself.
-
-    Groups are virtual (no DB row), so the displayName uniquely identifies
-    them across reads/writes.
-    """
-    return display_name
-
-
 def parse_group_id(group_id: str) -> ResolvedGroup:
     """Inverse of :func:`render_group_id`: decode the SCIM ``id`` back."""
     return resolve(group_id)

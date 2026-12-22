@@ -714,9 +714,6 @@ class SAPReportSerializer(serializers.Serializer):
         date = invoice_item.invoice.invoice_date
         return self.format_date(date)
 
-    def get_sales_off_field(self, invoice_item):
-        return ""
-
     def get_purch_no_c(self, invoice_item: models.InvoiceItem):
         customer = invoice_item.invoice.customer
         return customer.agreement_number
@@ -765,9 +762,6 @@ class SAPReportSerializer(serializers.Serializer):
                 "Article code is in unexpected format. Cannot extract kulukont! %s"
                 % invoice_item.article_code
             )
-
-    def get_lisainfo_field(self, invoice_item):
-        return ""
 
     def get_saaja_info(self, invoice_item):
         return invoice_item.invoice.customer.contact_details

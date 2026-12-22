@@ -638,10 +638,6 @@ class ResourceAdmin(BackendModelAdmin):
     get_settings_shared.short_description = _("Are service settings shared")
 
 
-class PublishableResourceAdmin(ResourceAdmin):
-    list_display = ResourceAdmin.list_display + ("publishing_state",)
-
-
 class VirtualMachineAdmin(ResourceAdmin):
     readonly_fields = ResourceAdmin.readonly_fields + ("image_name",)
 

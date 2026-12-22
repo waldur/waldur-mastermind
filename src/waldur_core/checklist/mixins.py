@@ -53,15 +53,6 @@ class BaseChecklistMixin:
         """
         return getattr(obj, "checklist_completion", None)
 
-    def get_checklist_for_object(self, obj):
-        """Get checklist for the given object.
-
-        Default implementation uses completion.checklist.
-        Can be overridden if needed.
-        """
-        completion = self.get_checklist_completion(obj)
-        return completion.checklist if completion else None
-
 
 class UserChecklistMixin(BaseChecklistMixin):
     """Mixin for ViewSets that provide checklist functionality to end users.

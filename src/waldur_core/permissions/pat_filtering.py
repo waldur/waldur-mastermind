@@ -65,11 +65,6 @@ def ids_q(field: str, ids: set[int] | None) -> Q | None:
     return Q(**{f"{field}__in": ids})
 
 
-# Backward-compatible aliases for internal callers.
-_or = combine_or
-_ids_q = ids_q
-
-
 def _bindings_by_type(auth) -> dict[str, set[int]]:
     """Group the PAT's bindings into ``{type_key: {object_ids}}``."""
     by_type: dict[str, set[int]] = {}

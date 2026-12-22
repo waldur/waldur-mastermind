@@ -43,6 +43,7 @@ side take turns at those (see :class:`PriorityLock`).
 import asyncio
 import contextlib
 import dataclasses
+import enum
 import heapq
 import itertools
 import json
@@ -93,18 +94,27 @@ SPOOL_BYTES = 1024 * 1024
 MAX_ARCHIVE_NAME = 120
 MAX_EXTENSION = 16
 
-# What Waldur can say of a decrypted message's sender's identity, beyond
-# ``verified`` (which trusts the master key the homeserver publishes now):
-# - escrowed: the recovery key Waldur holds for the user unlocks that master
-#   key, so the homeserver cannot have swapped it;
-# - pinned: Waldur holds no recovery key, and the master key is the one the bot
-#   pinned when it first saw it;
-# - changed: the master key is neither: the user reset their identity, or the
-#   homeserver replaced it;
-# - bot: the bot's own messages;
-# - unknown: not a Waldur user, no published master key, nothing pinned yet, or
-#   the check failed.
-SENDER_IDENTITIES = ("escrowed", "pinned", "changed", "bot", "unknown")
+
+class SenderIdentity(enum.StrEnum):
+    """What Waldur can say of a decrypted message's sender's identity, beyond
+    ``verified`` (which trusts the master key the homeserver publishes now)."""
+
+    # The recovery key Waldur holds for the user unlocks that master key, so the
+    # homeserver cannot have swapped it.
+    ESCROWED = "escrowed"
+    # Waldur holds no recovery key, and the master key is the one the bot pinned
+    # when it first saw it.
+    PINNED = "pinned"
+    # The master key is neither: the user reset their identity, or the
+    # homeserver replaced it.
+    CHANGED = "changed"
+    # The bot's own messages.
+    BOT = "bot"
+    # Not a Waldur user, no published master key, nothing pinned yet, or the
+    # check failed.
+    UNKNOWN = "unknown"
+
+
 # Carries a decrypted entry's signing key from _message to the identity check.
 SIGNING_KEY = "_signing_key"
 
@@ -119,11 +129,11 @@ def event_identity(identity, device_id, curve25519, ed25519):
     its own, which it has nio trust, with the user's genuine identity.
     """
     label, vouched = identity
-    if label == "unknown":
+    if label == SenderIdentity.UNKNOWN:
         return label
     if ed25519 and vouched.get(device_id) == (ed25519, curve25519):
         return label
-    return "changed"
+    return SenderIdentity.CHANGED
 
 
 # How nio says a Megolm message index was used by another event already.
@@ -379,7 +389,7 @@ class RoomExporter:
         # by side.
         self._memory_lock = memory_lock or PriorityLock()
         # How far Waldur can vouch for a sender's identity (see
-        # SENDER_IDENTITIES), asked once per sender and export.
+        # SenderIdentity), asked once per sender and export.
         self._identity_of = identity_of
         self._identities = {}
         self._priority = priority

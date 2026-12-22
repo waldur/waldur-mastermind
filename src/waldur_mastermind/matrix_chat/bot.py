@@ -1279,17 +1279,19 @@ class MatrixBot:
             )
 
     async def sender_identity(self, matrix_user_id):
-        """``(label, vouched)`` for a message's sender: one of
-        ``bot_export.SENDER_IDENTITIES``, and the devices the identity it was
+        """``(label, vouched)`` for a message's sender: a
+        ``bot_export.SenderIdentity``, and the devices the identity it was
         judged on signs, from the same ``/keys/query`` answer
         (see ``bot_export.event_identity``)."""
         if matrix_user_id == self.user_id:
             own = self.client.olm.account.identity_keys
-            return "bot", {self.client.device_id: (own["ed25519"], own["curve25519"])}
+            return bot_export.SenderIdentity.BOT, {
+                self.client.device_id: (own["ed25519"], own["curve25519"])
+            }
         try:
             profile = await _db(_identity_profile)(matrix_user_id)
             if profile is None:
-                return "unknown", {}
+                return bot_export.SenderIdentity.UNKNOWN, {}
             recovery_key, pinned = profile
             del profile  # the recovery key is kept under its own name only
             keys = await self.query_keys([matrix_user_id])
@@ -1298,24 +1300,35 @@ class MatrixBot:
                 master_key, matrix_user_id, cross_signing.MASTER
             )
             if published is None:
-                return "unknown", {}
+                return bot_export.SenderIdentity.UNKNOWN, {}
             vouched = _vouched_devices(matrix_user_id, keys)
             if recovery_key:
                 opens = await self._escrow_unlocks(
                     matrix_user_id, recovery_key, master_key
                 )
                 del recovery_key  # keep key material out of error reports
-                return ("escrowed" if opens else "changed"), vouched
+                label = (
+                    bot_export.SenderIdentity.ESCROWED
+                    if opens
+                    else bot_export.SenderIdentity.CHANGED
+                )
+                return label, vouched
             if pinned:
-                return ("pinned" if pinned == published else "changed"), vouched
-            return "unknown", {}
+                same = pinned == published
+                label = (
+                    bot_export.SenderIdentity.PINNED
+                    if same
+                    else bot_export.SenderIdentity.CHANGED
+                )
+                return label, vouched
+            return bot_export.SenderIdentity.UNKNOWN, {}
         except Exception as error:  # noqa: BLE001 - a label, never a failed export
             logger.warning(
                 "Could not check the identity of %s for an export: %s",
                 matrix_user_id,
                 type(error).__name__,
             )
-            return "unknown", {}
+            return bot_export.SenderIdentity.UNKNOWN, {}
 
     async def _escrow_unlocks(self, matrix_user_id, recovery_key, master_key):
         """Whether the escrowed recovery key opens the user's secret storage and

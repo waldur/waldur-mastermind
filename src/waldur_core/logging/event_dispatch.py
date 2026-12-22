@@ -176,7 +176,7 @@ def build_messages(
     consumer matches, so a system with no consumers pays nothing.
 
     ``include_global`` opts bindingless (global) consumers into the match. The
-    core path (``dispatch_global_event``) always sets it; the marketplace path
+    core path (``dispatch_user_event``) always sets it; the marketplace path
     sets it for every object type except USER_ROLE — see the module docstring.
     """
     consumers = {}
@@ -404,19 +404,6 @@ def delivery_blocked_reason(consumer) -> str | None:
     return "Owner holds no role on any scope this consumer is bound to."
 
 
-def dispatch_global_event(
-    payload_builder,
-    object_type: ObservableObjectType,
-    event_type: str | None = None,
-) -> None:
-    """Fire-and-forget delivery of a user-centric event to global consumers."""
-    result = build_messages(
-        [], payload_builder, object_type, event_type, include_global=True
-    )
-    if result.messages:
-        logging_tasks.publish_messages.delay(result.messages)
-
-
 def _user_ct_id() -> int:
     # Lazy import: this module deliberately keeps its import surface minimal
     # (see the module docstring); ContentType.get_for_model is cached.
@@ -434,8 +421,7 @@ def dispatch_user_event(
     """Deliver a user-centric event to global consumers AND to the affected
     user's self-bound consumers (the self-referential ``user`` scope).
 
-    Global consumers keep receiving everything exactly as with
-    ``dispatch_global_event``; the ``(user_ct, user_id)`` scope-key
+    Global consumers receive everything; the ``(user_ct, user_id)`` scope-key
     additionally matches consumers bound to the affected user, authorized by
     identity rather than by role in ``build_messages``.
     """

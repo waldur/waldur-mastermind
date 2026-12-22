@@ -44,7 +44,6 @@ from waldur_core.core.utils import (
     fold_address_case,
     fold_address_case_sql,
     normalize_unicode,
-    send_mail,
 )
 from waldur_core.core.validators import (
     is_potentially_dangerous_regex,
@@ -735,12 +734,6 @@ class User(
     def get_short_name(self):
         # This method is used in django-reversion as name of revision creator.
         return self.full_name
-
-    def email_user(self, subject, message, from_email=None):
-        """
-        Sends an email to this User.
-        """
-        send_mail(subject, message, [self.email], from_email)
 
     @classmethod
     def get_permitted_objects(cls, user):

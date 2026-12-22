@@ -39,7 +39,6 @@ from waldur_mastermind.marketplace.resources.utils import (
 )
 from waldur_mastermind.marketplace.usage.utils import import_current_usages
 from waldur_mastermind.marketplace_openstack import (
-    BILLING_SOURCE_PLACEMENT,
     CORES_TYPE,
     INACTIVE_INSTANCE_STATES,
     RAM_TYPE,
@@ -49,6 +48,7 @@ from waldur_mastermind.marketplace_openstack import (
 )
 from waldur_mastermind.marketplace_openstack import models as openstack_billing_models
 from waldur_mastermind.marketplace_openstack.options import (
+    BillingSource,
     OpenStackPluginOptions,
     OpenStackSecretOptions,
 )
@@ -252,7 +252,7 @@ def compute_usage_values(
             **quota_usages,
             **active_server_compute(servers, idle_ids),
         }
-    if billing_source != BILLING_SOURCE_PLACEMENT:
+    if billing_source != BillingSource.PLACEMENT:
         return filtered_quota_usages, servers
 
     try:

@@ -466,12 +466,6 @@ def filter_queryset_by_user_ip(queryset, request):
 class ServiceSettingsManager(GenericKeyMixin, models.Manager):
     """Allows to filter and get service settings by generic key"""
 
-    def get_available_models(self):
-        """Return list of models that are acceptable"""
-        from waldur_core.structure.models import BaseResource
-
-        return BaseResource.get_all_models()
-
 
 class SharedServiceSettingsManager(ServiceSettingsManager):
     def get_queryset(self):

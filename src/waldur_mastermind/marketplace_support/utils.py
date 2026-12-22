@@ -225,10 +225,6 @@ def format_structured_option(label, value):
     return f"{label}:\n" + textwrap.indent(dumped, "  ")
 
 
-#: Offering plugin option value: the create-order ticket is one YAML document.
-TICKET_DESCRIPTION_FORMAT_YAML = "yaml"
-
-
 def _uuid(instance):
     return instance.uuid.hex
 

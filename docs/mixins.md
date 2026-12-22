@@ -67,7 +67,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`UserDetailsMatchMixin`](#userdetailsmatchmixin) | `waldur_core.core.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`UserDetailsMixin`](#userdetailsmixin) | `waldur_core.core.models` | This mixin is shared by User and Invitation model |
 | [`UuidMixin`](#uuidmixin) | `waldur_core.core.models` | Mixin to identify models by UUID |
-| [`LookupMixin`](#lookupmixin) | `waldur_core.core.nested_routers` | Deprecated |
 | [`NestedMixin`](#nestedmixin) | `waldur_core.core.nested_routers` | Mixin for creating nested routers that handle hierarchical URL structures |
 | [`ThrottledGrantEndpointMixin`](#throttledgrantendpointmixin) | `waldur_core.core.reauthentication` | The per-user rate limit of the endpoints that issue grants |
 | [`AccessSubnetMixin`](#accesssubnetmixin) | `waldur_core.core.serializers` | Shared mask and provenance rules for the access-subnet serializers |
@@ -1009,16 +1008,6 @@ Provides a UUID field for unique model identification.
 The UUID is automatically generated and used as a primary identifier.
 
 **Base classes:** `Model`
-
-### LookupMixin
-
-**Module:** `waldur_core.core.nested_routers`
-
-**Description:**
-
-Deprecated.
-
-No method override is needed since Django Rest Framework 2.4.
 
 ### NestedMixin
 

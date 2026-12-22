@@ -1,3 +1,5 @@
+from waldur_core.core import service_access
+
 LANGUAGE_CHOICES = [
     "en",
     "et",
@@ -113,9 +115,9 @@ OFFERING_VISIBILITY_CHOICES = [
 # How an applicant reaches services. Governs navigation and entry points only;
 # the API keeps serving everything in every mode.
 SERVICE_ACCESS_MODE_CHOICES = [
-    ("calls", "Calls only"),
-    ("marketplace", "Marketplace only"),
-    ("both", "Marketplace and calls"),
+    (service_access.CALLS_ONLY, "Calls only"),
+    (service_access.MARKETPLACE_ONLY, "Marketplace only"),
+    (service_access.BOTH, "Marketplace and calls"),
 ]
 
 # Day names, not numbers: a choice_field stores a string, and the project
@@ -444,7 +446,7 @@ CONSTANCE_CONFIG = {
         "choice_field",
     ),
     "SERVICE_ACCESS_MODE": (
-        "both",
+        service_access.BOTH,
         "How users reach services. "
         "'calls': only through calls for proposals, no marketplace navigation. "
         "'marketplace': the marketplace is the single entry point; calls are "

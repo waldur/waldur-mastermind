@@ -12313,10 +12313,13 @@ class NotifyProposalsSerializer(serializers.Serializer):
     selected proposals."""
 
     RECIPIENT_CHOICES = (
-        ("applicant", "The applicant, with the roles the call copies"),
-        ("team", "Everyone on the proposal team"),
         (
-            "reviewers",
+            notification_rules.MANAGER_MESSAGE_APPLICANT,
+            "The applicant, with the roles the call copies",
+        ),
+        (notification_rules.MANAGER_MESSAGE_TEAM, "Everyone on the proposal team"),
+        (
+            notification_rules.MANAGER_MESSAGE_REVIEWERS,
             "The reviewers of its reviews in progress or submitted, each "
             "written to separately",
         ),
@@ -12330,7 +12333,7 @@ class NotifyProposalsSerializer(serializers.Serializer):
     )
     recipients = serializers.ChoiceField(
         choices=RECIPIENT_CHOICES,
-        default="applicant",
+        default=notification_rules.MANAGER_MESSAGE_APPLICANT,
         help_text="Who receives the message on each proposal",
     )
     subject = serializers.CharField(max_length=255)
