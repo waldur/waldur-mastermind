@@ -476,7 +476,7 @@ class InvoiceSerializer(
 
 class InvoiceItemCostsForPeriodSerializer(serializers.Serializer):
     period = serializers.ChoiceField(
-        choices=models.PeriodMixin.Periods.CHOICES,
+        choices=models.PeriodMixin.Periods.choices,
         default=models.PeriodMixin.Periods.TOTAL,
         help_text="Period for which statistics should be calculated.",
     )

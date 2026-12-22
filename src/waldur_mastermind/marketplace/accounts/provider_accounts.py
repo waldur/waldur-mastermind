@@ -16,6 +16,7 @@ from waldur_mastermind.marketplace.enums import (
     AccountScopes,
     OfferingStates,
     OfferingUserStates,
+    PosixIdSources,
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
@@ -85,7 +86,7 @@ def _known_uid(offering, account) -> int | None:
     posix_options = GLAuthPluginOptions.of(offering)
     if not posix_options.enable_posix_account:
         return None
-    if posix_options.uid_source == "user_attribute":
+    if posix_options.uid_source == PosixIdSources.USER_ATTRIBUTE:
         return account.user.uid_number
     pool = posix_ids.resolve(offering)
     if pool is None or not pool.manages(posix_ids.UID):
@@ -131,7 +132,7 @@ def _example(offering, settings) -> dict:
         uid = None
         if (
             posix_options.enable_posix_account
-            and posix_options.uid_source != "user_attribute"
+            and posix_options.uid_source != PosixIdSources.USER_ATTRIBUTE
         ):
             uid = posix_ids.peek_next_value(posix_ids.resolve(offering), posix_ids.UID)
         username = f"{prefix}{uid}" if uid is not None else f"{prefix}<UID>"

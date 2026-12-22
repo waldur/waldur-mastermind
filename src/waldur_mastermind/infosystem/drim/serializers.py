@@ -12,6 +12,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
 from waldur_core.core import access, contributions
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import has_permission
@@ -1244,7 +1245,7 @@ class DRRecoveryStageSerializer(serializers.Serializer):
     key = serializers.CharField(
         help_text="transfer, restore, boot-<n>, checks, handover, or gate-<id>."
     )
-    kind = serializers.ChoiceField(choices=[("step", "step"), ("gate", "gate")])
+    kind = serializers.ChoiceField(choices=enums.DRPlanRowTypes.choices)
     title = serializers.CharField()
     components = serializers.ListField(child=serializers.CharField())
     estimate_seconds = serializers.IntegerField()
@@ -1291,7 +1292,7 @@ class DRRecoveryPlanSerializer(serializers.Serializer):
 
 class DRPlanFindingSerializer(serializers.Serializer):
     code = serializers.ChoiceField(choices=[(c, c) for c in dr_plan.FINDING_CODES])
-    severity = serializers.ChoiceField(choices=[(s, s) for s in dr_plan.SEVERITIES])
+    severity = serializers.ChoiceField(choices=FindingSeverities.choices)
     message = serializers.CharField()
     gate = serializers.CharField(
         allow_null=True, help_text="The uuid of the gate it is about, if any."
@@ -1564,12 +1565,7 @@ class DRGateCompleteSerializer(DRGateApproveSerializer):
 class DRPlanRowSerializer(serializers.Serializer):
     """A step of the operation or a gate between steps, in run order."""
 
-    type = serializers.ChoiceField(
-        choices=[
-            (dr_plan.ROW_STEP, dr_plan.ROW_STEP),
-            (dr_plan.ROW_GATE, dr_plan.ROW_GATE),
-        ]
-    )
+    type = serializers.ChoiceField(choices=enums.DRPlanRowTypes.choices)
     key = serializers.CharField(
         help_text="A step's key (freeze, capture, transfer, restore, boot-<n>, "
         "checks, switchover, handover, teardown, decommission) or gate:<uuid>."

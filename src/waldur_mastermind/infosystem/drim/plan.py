@@ -23,6 +23,7 @@ from __future__ import annotations
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.permissions.enums import PermissionEnum
 
 from .. import enums, models
@@ -53,13 +54,12 @@ STAGES = (
     DECOMMISSION,
 )
 
-ROW_STEP = "step"
-ROW_GATE = "gate"
+ROW_STEP = enums.DRPlanRowTypes.STEP
+ROW_GATE = enums.DRPlanRowTypes.GATE
 
-ERROR = "error"
-WARNING = "warning"
-INFO = "info"
-SEVERITIES = (ERROR, WARNING, INFO)
+ERROR = FindingSeverities.ERROR
+WARNING = FindingSeverities.WARNING
+INFO = FindingSeverities.INFO
 
 NO_APPROVER = "no-approver"
 NO_CUSTODIAN = "no-custodian"
@@ -251,12 +251,13 @@ def _estimates(manifest, descriptor, rto_seconds, measured):
     steps = {
         stage["key"]: stage["estimate_seconds"]
         for stage in derived["stages"]
-        if stage["kind"] == "step"
+        if stage["kind"] == enums.DRPlanRowTypes.STEP
     }
     boots = [
         stage["estimate_seconds"]
         for stage in derived["stages"]
-        if stage["kind"] == "step" and stage["key"].startswith("boot-")
+        if stage["kind"] == enums.DRPlanRowTypes.STEP
+        and stage["key"].startswith("boot-")
     ]
     return steps, boots
 

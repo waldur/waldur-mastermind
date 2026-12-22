@@ -39,7 +39,11 @@ from waldur_core.configuration.models import (
 from waldur_core.core import contributions
 from waldur_core.core import utils as core_utils
 from waldur_core.core.clean_html import clean_html_text
-from waldur_core.core.enums import ReauthenticationAction, ReauthenticationMethod
+from waldur_core.core.enums import (
+    ReauthenticationAction,
+    ReauthenticationMethod,
+    TableGrowthPeriods,
+)
 from waldur_core.core.models import PersonalAccessToken, User, UserDetailsMatchMixin
 from waldur_core.core.validators import (
     normalize_network_acl,
@@ -2089,7 +2093,7 @@ class TableGrowthAlertSerializer(serializers.Serializer):
         help_text="Name of the table triggering the alert"
     )
     period = serializers.ChoiceField(
-        choices=["weekly", "monthly"],
+        choices=TableGrowthPeriods.choices,
         help_text="Growth period that exceeded the threshold",
     )
     growth_percent = serializers.FloatField(

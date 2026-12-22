@@ -29,6 +29,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import project_billing_q, project_credit_q
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
+from waldur_mastermind.invoices.enums import PolicyPeriods
 from waldur_mastermind.invoices.structures import InvoiceDetailsDict
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -1460,20 +1461,9 @@ class AffiliateFeeAccrual(core_models.UuidMixin, core_models.TimeStampedModel):
 
 
 class PeriodMixin(models.Model):
-    class Periods:
-        TOTAL = 1
-        MONTH_1 = 2
-        MONTH_3 = 3
-        MONTH_12 = 4
+    Periods = PolicyPeriods
 
-        CHOICES = (
-            (TOTAL, "Total"),
-            (MONTH_1, "1 month"),
-            (MONTH_3, "3 month"),
-            (MONTH_12, "12 month"),
-        )
-
-    period = FSMIntegerField(default=Periods.MONTH_1, choices=Periods.CHOICES)
+    period = FSMIntegerField(default=Periods.MONTH_1, choices=Periods.choices)
 
     def get_start_date(self):
         if self.period in (

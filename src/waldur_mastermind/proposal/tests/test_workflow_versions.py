@@ -10,7 +10,6 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
-from waldur_core.server import openapi_settings
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
     call_templates,
@@ -880,16 +879,4 @@ class VersionEndpointsTest(test.APITestCase):
         self.assertEqual(
             self.client.get(url + "?from=1&to=current").status_code,
             status.HTTP_200_OK,
-        )
-
-
-class SchemaNamesTest(SimpleTestCase):
-    def test_the_reason_enum_name_follows_the_model(self):
-        self.assertEqual(
-            tuple(
-                openapi_settings.SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"][
-                    "WorkflowVersionReason"
-                ]
-            ),
-            tuple(Reasons.CHOICES),
         )

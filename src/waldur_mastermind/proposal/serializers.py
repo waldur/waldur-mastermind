@@ -32,6 +32,7 @@ from waldur_core.configuration import config
 from waldur_core.core import contributions as field_contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import DESCRIPTION_LENGTH
@@ -146,12 +147,15 @@ from waldur_mastermind.proposal.enums import (
     ReviewerStandings,
     ReviewRejectionCauses,
     RoundStatuses,
+    ScenarioStatuses,
     ScheduleSources,
     ScheduleWarnings,
     StepContributionStatuses,
     StepKinds,
     SuggestionSourceTypes,
     TeamScopes,
+    WorkflowChangeKinds,
+    WorkflowChangeTypes,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
@@ -18368,8 +18372,7 @@ class WorkflowCheckFindingSerializer(serializers.Serializer):
     title = serializers.CharField(
         help_text="The rule's name in a few words, for a list of findings."
     )
-    # Alphabetical: the schema names this set WorkflowCheckSeverity.
-    severity = serializers.ChoiceField(choices=["error", "info", "warning"])
+    severity = serializers.ChoiceField(choices=FindingSeverities.choices)
     step = serializers.CharField(
         allow_null=True, help_text="Key of the step; null for the call."
     )
@@ -18465,7 +18468,7 @@ class WorkflowVersionDetailSerializer(WorkflowVersionSerializer):
 
 class WorkflowFieldChangeSerializer(serializers.Serializer):
     field = serializers.CharField()
-    kind = serializers.ChoiceField(choices=["behaviour", "cosmetic"])
+    kind = serializers.ChoiceField(choices=WorkflowChangeKinds.choices)
     old = serializers.JSONField(allow_null=True)
     new = serializers.JSONField(allow_null=True)
     added = serializers.ListField(child=serializers.JSONField())
@@ -18476,8 +18479,8 @@ class WorkflowEntityChangeSerializer(serializers.Serializer):
     key = serializers.CharField()
     name = serializers.CharField()
     old_name = serializers.CharField(allow_null=True)
-    change = serializers.ChoiceField(choices=["added", "removed", "changed", "moved"])
-    kind = serializers.ChoiceField(choices=["behaviour", "cosmetic"])
+    change = serializers.ChoiceField(choices=WorkflowChangeTypes.choices)
+    kind = serializers.ChoiceField(choices=WorkflowChangeKinds.choices)
     moved = serializers.BooleanField(
         help_text="Whether the step's place relative to the others changed."
     )
@@ -19441,7 +19444,7 @@ class ScenarioAssertionResultSerializer(serializers.Serializer):
 class ScenarioResultSerializer(serializers.Serializer):
     key = serializers.CharField(allow_null=True)
     name = serializers.CharField(allow_blank=True)
-    status = serializers.ChoiceField(choices=["passed", "failed", "error"])
+    status = serializers.ChoiceField(choices=ScenarioStatuses.choices)
     error = serializers.CharField(allow_null=True)
     action = serializers.IntegerField(
         allow_null=True, help_text="Index of the action the run stopped at."

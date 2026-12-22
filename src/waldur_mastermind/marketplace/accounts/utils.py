@@ -38,6 +38,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import role_scopes
 from waldur_mastermind.marketplace.enums import (
     OfferingUserStates,
+    PosixIdSources,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
@@ -124,7 +125,7 @@ def setup_linux_related_data(
     ):
         if instance.backend_metadata.get(key):
             continue
-        if sources[namespace] == "user_attribute":
+        if sources[namespace] == PosixIdSources.USER_ATTRIBUTE:
             value = getattr(user, user_attr, None) if user is not None else None
             if value is None:
                 logger.warning(
@@ -193,7 +194,7 @@ def resolve_posix_uid(user, offering, account=None) -> int | None:
     posix_options = GLAuthPluginOptions.of(offering)
     if not posix_options.enable_posix_account:
         return None
-    if posix_options.uid_source == "user_attribute":
+    if posix_options.uid_source == PosixIdSources.USER_ATTRIBUTE:
         return user.uid_number
     # The allocator only needs the principal behind the consumer, which for a
     # user account is the Waldur user -- so an unsaved row is enough to ask with.

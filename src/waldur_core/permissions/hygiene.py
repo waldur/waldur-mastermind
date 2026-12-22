@@ -18,6 +18,7 @@ from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.permissions import models
 from waldur_core.permissions.enums import (
     CREATE_PERMISSIONS,
@@ -31,11 +32,11 @@ from waldur_core.permissions.enums import (
 )
 from waldur_core.permissions.utils import build_org_role_name
 
-ERROR = "error"
-WARNING = "warning"
-INFO = "info"
+ERROR = FindingSeverities.ERROR
+WARNING = FindingSeverities.WARNING
+INFO = FindingSeverities.INFO
 
-SEVERITY_ORDER = (ERROR, WARNING, INFO)
+SEVERITY_ORDER = tuple(FindingSeverities)
 
 # Severity decides the command's exit code: an error fails the run. Only the
 # checks that cannot be legitimately deployment-specific carry it. A name this

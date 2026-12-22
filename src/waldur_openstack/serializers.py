@@ -51,7 +51,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS
+from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS, RbacPolicyDirections
 from waldur_openstack.utils import (
     FEDERATED_USER_FIELDS,
     FEDERATED_USER_MATCHES,
@@ -2792,9 +2792,6 @@ class OpenStackPortSerializer(structure_serializers.BaseResourceActionSerializer
 class NetworkRBACPolicySerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
-    DIRECTION_OUTBOUND = "outbound"
-    DIRECTION_INBOUND = "inbound"
-
     network = serializers.HyperlinkedRelatedField(
         view_name="openstack-network-detail",
         lookup_field="uuid",
@@ -2847,9 +2844,7 @@ class NetworkRBACPolicySerializer(
     def get_target_label(self, obj: models.NetworkRBACPolicy) -> str:
         return obj.target_tenant.name if obj.target_tenant_id else _("All projects")
 
-    @extend_schema_field(
-        serializers.ChoiceField(choices=[DIRECTION_OUTBOUND, DIRECTION_INBOUND])
-    )
+    @extend_schema_field(serializers.ChoiceField(choices=RbacPolicyDirections.choices))
     def get_direction(self, obj: models.NetworkRBACPolicy) -> str:
         """Direction relative to the requesting user.
 
@@ -2861,17 +2856,17 @@ class NetworkRBACPolicySerializer(
         request = self.context.get("request") if self.context else None
         user = getattr(request, "user", None) if request else None
         if user is None or not user.is_authenticated:
-            return self.DIRECTION_OUTBOUND
+            return RbacPolicyDirections.OUTBOUND
         if user.is_staff or user.is_support:
-            return self.DIRECTION_OUTBOUND
+            return RbacPolicyDirections.OUTBOUND
         source_project = obj.network.tenant.project
         if (
             source_project.has_user(user, ProjectRole.ADMIN)
             or source_project.has_user(user, ProjectRole.MANAGER)
             or source_project.customer.has_user(user, CustomerRole.OWNER)
         ):
-            return self.DIRECTION_OUTBOUND
-        return self.DIRECTION_INBOUND
+            return RbacPolicyDirections.OUTBOUND
+        return RbacPolicyDirections.INBOUND
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

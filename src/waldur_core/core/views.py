@@ -76,6 +76,7 @@ from waldur_core.core.enums import (
     LogoutFailureCode,
     ReauthenticationAction,
     ReauthenticationMethod,
+    TableGrowthPeriods,
 )
 from waldur_core.core.exceptions import (
     ExtensionDisabled,
@@ -2072,7 +2073,7 @@ Requires support user permissions.""",
                 alerts.append(
                     {
                         "table_name": table["table_name"],
-                        "period": "weekly",
+                        "period": TableGrowthPeriods.WEEKLY,
                         "growth_percent": weekly_growth,
                         "threshold": weekly_threshold,
                     }
@@ -2082,7 +2083,7 @@ Requires support user permissions.""",
                 alerts.append(
                     {
                         "table_name": table["table_name"],
-                        "period": "monthly",
+                        "period": TableGrowthPeriods.MONTHLY,
                         "growth_percent": monthly_growth,
                         "threshold": monthly_threshold,
                     }

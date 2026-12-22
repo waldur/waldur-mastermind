@@ -31,14 +31,15 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import QuestionTypes
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal import workflow_description as wd
+from waldur_mastermind.proposal.enums import WorkflowChangeKinds, WorkflowChangeTypes
 
-BEHAVIOUR = "behaviour"
-COSMETIC = "cosmetic"
+BEHAVIOUR = WorkflowChangeKinds.BEHAVIOUR
+COSMETIC = WorkflowChangeKinds.COSMETIC
 
-ADDED = "added"
-REMOVED = "removed"
-CHANGED = "changed"
-MOVED = "moved"
+ADDED = WorkflowChangeTypes.ADDED
+REMOVED = WorkflowChangeTypes.REMOVED
+CHANGED = WorkflowChangeTypes.CHANGED
+MOVED = WorkflowChangeTypes.MOVED
 
 COSMETIC_FIELDS = frozenset(
     {"name", "description", "help_text", "user_guidance", "external_url"}

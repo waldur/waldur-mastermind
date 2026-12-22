@@ -2,20 +2,40 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.core.enums import (
     GENDER_CHOICES,
     CoreStates,
+    FindingSeverities,
     ReauthenticationAction,
     ReauthenticationMethod,
+    TableGrowthPeriods,
 )
 from waldur_core.core.features import SCOPES as FEATURE_SCOPES
 from waldur_core.logging.enums import ObservableObjectType, QueueKind
 from waldur_core.onboarding.enums import VerificationStatus
 from waldur_core.permissions.enums import TYPE_MAP
 from waldur_core.server.constance_settings import (
+    AI_ASSISTANT_ENABLED_ROLES_CHOICES,
+    DEACTIVATION_POLICY_CHOICES,
+    FONT_FAMILY_CHOICES,
+    LOGIN_PAGE_LAYOUT_CHOICES,
+    MARKETPLACE_CARD_STYLE_CHOICES,
+    MARKETPLACE_LAYOUT_MODE_CHOICES,
     MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
     NOTIFY_SYSTEM_CHOICES,
     OFFERING_TYPE_CHOICES,
+    OFFERING_VISIBILITY_CHOICES,
     ONBOARDING_VALIDATION_CHOICES,
+    OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES,
+    OPERATOR_REPORT_DAY_OF_WEEK_CHOICES,
     PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
+    PROVIDER_CHOICES,
+    REPORTING_SCREEN_CHOICES,
+    SCIM_USER_MATCH_ATTRIBUTE_CHOICES,
+    SCRIPT_RUN_MODE_CHOICES,
+    SERVICE_ACCESS_MODE_CHOICES,
+    SIDEBAR_STYLE_CHOICES,
+    SSH_KEY_TYPE_CHOICES,
+    SUPPORT_BACKEND_CHOICES,
     USER_ATTRIBUTE_CHOICES,
+    ZAMMAD_ARTICLE_TYPE_CHOICES,
 )
 from waldur_core.users.enums import InvitationState, MicroAppModes
 from waldur_mastermind.chat.enums import FeedbackCategory
@@ -23,7 +43,11 @@ from waldur_mastermind.chat.input_guards.base import SeverityLevel
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.infosystem import availability as infosystem_availability
 from waldur_mastermind.infosystem import enums as infosystem_enums
-from waldur_mastermind.invoices.enums import CompensateIn, CreditTransactionChannel
+from waldur_mastermind.invoices.enums import (
+    CompensateIn,
+    CreditTransactionChannel,
+    PolicyPeriods,
+)
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.enums import (
     AccountScopes,
@@ -35,6 +59,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderFlowChoices,
     OrderStates,
     OrderTypes,
+    PosixIdSources,
     ReleaseStabilities,
     ReleaseUpgradePolicies,
     RenewalLimitDecreasePolicies,
@@ -73,6 +98,7 @@ from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     EligibilityReasonCodes,
     ExpertAvailabilityAnswers,
+    ManagerMessageRecipients,
     MatchingAlgorithms,
     NonWorkingDayKinds,
     PickApprovalStates,
@@ -84,17 +110,21 @@ from waldur_mastermind.proposal.enums import (
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
     RoundStatuses,
+    ScenarioStatuses,
     ScheduleSources,
     ScheduleWarnings,
     StepContributionStatuses,
     StepDiscussionStates,
     StepKinds,
     SuggestionSourceTypes,
+    WorkflowChangeKinds,
+    WorkflowChangeTypes,
     WorkflowPhases,
     WorkflowStepOutcomes,
+    WorkflowVersionReasons,
 )
 from waldur_mastermind.support.enums import ISSUE_STATUS_TYPE_CHOICES
-from waldur_openstack.enums import Ipv6Modes
+from waldur_openstack.enums import Ipv6Modes, RbacPolicyDirections
 from waldur_rancher.enums import (
     RANCHER_TEMPLATE_QUESTION_TYPE,
     ROLE_CHOICES,
@@ -181,10 +211,10 @@ SPECTACULAR_SETTINGS = {
         # A DR operation's kind keeps the name it had before the gates'
         # operation joined the schema.
         "OperationEnum": infosystem_enums.DROperations.CHOICES,
-        "DRPlanRowTypeEnum": ["step", "gate"],
-        # DR plan findings grade by the same three severities as role hygiene
-        # findings, so the two share one enum, under the name it had first.
-        "RoleHygieneFindingSeverityEnum": ["error", "warning", "info"],
+        "DRPlanRowTypeEnum": infosystem_enums.DRPlanRowTypes,
+        # Shared by the findings of the role hygiene, call workflow and DR plan
+        # checks.
+        "FindingSeverityEnum": FindingSeverities,
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,
@@ -304,33 +334,16 @@ SPECTACULAR_SETTINGS = {
         "ResourceState": ResourceStates.VALUES,
         "CallStates": CallStates.CHOICES,
         "ProposalStates": ProposalStates.CHOICES,
-        # A call workflow check finding's severity -- in alphabetical order,
-        # which keeps the set apart from the role hygiene findings' severity
-        # and the variant of a notice, which list the same values in other
-        # orders -- and whether a change between two versions of a workflow
-        # alters its behaviour.
-        "WorkflowCheckSeverity": ["error", "info", "warning"],
-        "WorkflowChangeKind": ["behaviour", "cosmetic"],
-        "WorkflowChangeType": ["added", "removed", "changed", "moved"],
+        "WorkflowChangeKind": WorkflowChangeKinds,
+        "WorkflowChangeType": WorkflowChangeTypes,
         # A call template's saved scenario results.
-        "WorkflowScenarioStatus": ["passed", "failed", "error"],
+        "WorkflowScenarioStatus": ScenarioStatuses,
         # The result notice a proposal is due, in a round's
-        # missing-result-notices: proposal.sent_mails.ResultNotices.choices,
-        # labels included.
-        "ResultNoticeEnum": (
-            ("decision", "Decision"),
-            ("award_response", "Award response"),
-        ),
-        # proposal.models.WorkflowVersion.Reasons.CHOICES, labels included.
-        "WorkflowVersionReason": (
-            ("created", "Created"),
-            ("created_from_template", "Created from a template"),
-            ("applied_template", "Applied a template"),
-            ("imported", "Imported"),
-            ("duplicated", "Duplicated"),
-            ("edited", "Edited"),
-            ("activated", "Activated"),
-        ),
+        # missing-result-notices. A path, because the module loads models.
+        "ResultNoticeEnum": "waldur_mastermind.proposal.sent_mails.ResultNotices",
+        "WorkflowVersionReason": WorkflowVersionReasons,
+        # Whom a call manager's own message reaches.
+        "ManagerMessageRecipientsEnum": ManagerMessageRecipients,
         "RequestedOfferingStates": RequestedOfferingStates.CHOICES,
         "RoundStatus": RoundStatuses.VALUES,
         "RequestTypes": OrderTypes.VALUES,
@@ -403,17 +416,13 @@ SPECTACULAR_SETTINGS = {
         # same way; name the set once so drf-spectacular does not emit a
         # collision-suffixed Kind<n>Enum for the second one.
         "QueueKindEnum": QueueKind.choices(),
-        "GlauthGroupKind": [
-            "project",
-            "provider_project",
-            "resource_role",
-            "resource_project_role",
-            "personal",
-        ],
+        "GlauthGroupKind": (
+            "waldur_mastermind.marketplace.posix.serializers.GLAUTH_GROUP_KIND_CHOICES"
+        ),
         # GLAuth uid_source and gid_source share the same choice set; give it a
         # single enum name so drf-spectacular doesn't emit clashing
         # Uid/GidSourceEnum names for the identical choices.
-        "PosixIdSourceEnum": ["pool", "user_attribute"],
+        "PosixIdSourceEnum": PosixIdSources,
         # A merge preview entry's area and effect. "Area" and "Effect" are
         # words another serializer could easily want; name these two sets after
         # what they classify so the SDK's names stay put.
@@ -422,25 +431,41 @@ SPECTACULAR_SETTINGS = {
         "GenderEnum": GENDER_CHOICES,
         "InjectionSeverityEnum": SeverityLevel.choices(),
         "FeedbackCategoryEnum": FeedbackCategory.choices,
-        "GrowthPeriodEnum": ["weekly", "monthly"],
+        "GrowthPeriodEnum": TableGrowthPeriods,
         # The term a prepaid line of a renewal estimate covers.
         "RenewalTermEnum": RenewalTerms.CHOICES,
         # An offering's choice for renewals that only lower prepaid limits.
         "RenewalLimitDecreasePolicyEnum": RenewalLimitDecreasePolicies.CHOICES,
         # Shared by the spending limit status of resources and of API keys.
         "SpendingLimitPeriodEnum": SpendingLimitPeriods.CHOICES,
-        "PolicyPeriodEnum": (
-            (1, "Total"),
-            (2, "1 month"),
-            (3, "3 month"),
-            (4, "12 month"),
-        ),
+        "PolicyPeriodEnum": PolicyPeriods,
         "UserAttributeEnum": USER_ATTRIBUTE_CHOICES,
         # Shared by the two DEFAULT_PROPOSAL_*_FIELDS Constance settings.
         "ProposalConfigurableFieldEnum": PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
         "OfferingTypeEnum": OFFERING_TYPE_CHOICES,
         "OnboardingValidationEnum": ONBOARDING_VALIDATION_CHOICES,
         "NotifySystemEnum": NOTIFY_SYSTEM_CHOICES,
+        # The other Constance settings with choices. Without an entry here a
+        # setting's enum is named after its key, e.g. "SIDEBARSTYLEEnum".
+        "AiAssistantEnabledRolesEnum": AI_ASSISTANT_ENABLED_ROLES_CHOICES,
+        "DefaultIdpEnum": PROVIDER_CHOICES,
+        "FontFamilyEnum": FONT_FAMILY_CHOICES,
+        "IdentityDeactivationPolicyEnum": DEACTIVATION_POLICY_CHOICES,
+        "LoginPageLayoutEnum": LOGIN_PAGE_LAYOUT_CHOICES,
+        "MarketplaceCardStyleEnum": MARKETPLACE_CARD_STYLE_CHOICES,
+        "MarketplaceLayoutModeEnum": MARKETPLACE_LAYOUT_MODE_CHOICES,
+        "OfferingVisibilityModeEnum": OFFERING_VISIBILITY_CHOICES,
+        "OpenPortalMembershipSyncModeEnum": OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES,
+        "OperatorReportDayOfWeekEnum": OPERATOR_REPORT_DAY_OF_WEEK_CHOICES,
+        "ReportingScreenEnum": REPORTING_SCREEN_CHOICES,
+        "ScimUserMatchAttributeEnum": SCIM_USER_MATCH_ATTRIBUTE_CHOICES,
+        "ScriptRunModeEnum": SCRIPT_RUN_MODE_CHOICES,
+        "ServiceAccessModeEnum": SERVICE_ACCESS_MODE_CHOICES,
+        "SidebarStyleEnum": SIDEBAR_STYLE_CHOICES,
+        "SshKeyTypeEnum": SSH_KEY_TYPE_CHOICES,
+        # Also the backend of a support issue, user, priority and the like.
+        "SupportBackendTypeEnum": SUPPORT_BACKEND_CHOICES,
+        "ZammadArticleTypeEnum": ZAMMAD_ARTICLE_TYPE_CHOICES,
         # Protocol fields - avoid collision between Pool/Listener (TCP/UDP) and SecurityGroupRule (tcp/udp/icmp)
         # Pool and Listener share the same TCP/UDP choices - use single enum name to avoid duplication
         # Lazy import path (no waldur_openstack.models at settings load — AppRegistryNotReady)
@@ -455,13 +480,13 @@ SPECTACULAR_SETTINGS = {
         #  - SecurityGroupRule field (ingress / egress)
         #  - NetworkRBACPolicy filter param (outbound / inbound / all)
         #  - NetworkRBACPolicy serializer field (outbound / inbound)
-        "SecurityGroupRuleDirectionEnum": ["ingress", "egress"],
-        "RbacPolicyDirectionFilterEnum": (
-            ("outbound", "Outbound"),
-            ("inbound", "Inbound"),
-            ("all", "All"),
+        "SecurityGroupRuleDirectionEnum": (
+            "waldur_openstack.models.BaseSecurityGroupRule.DIRECTIONS"
         ),
-        "RbacPolicyDirectionEnum": ["outbound", "inbound"],
+        "RbacPolicyDirectionFilterEnum": (
+            "waldur_openstack.filters.NetworkRBACPolicyFilter.DIRECTION_CHOICES"
+        ),
+        "RbacPolicyDirectionEnum": RbacPolicyDirections,
         # Network options (cidr, ipsec_vpn_config): their policies and values.
         "CidrIpVersionEnum": "waldur_mastermind.common.cidr.IP_VERSIONS",
         "IpsecEncryptionEnum": (

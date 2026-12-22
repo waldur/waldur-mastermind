@@ -1,3 +1,5 @@
+from django.db import models
+
 # Neutron's device_owner values for a port that is a router's interface on a
 # subnet. Kept here so that both the backend and the serializers can name them
 # without one importing the other.
@@ -27,3 +29,11 @@ class Ipv6Modes:
         (DHCPV6_STATEFUL, "DHCPv6 stateful"),
         (DHCPV6_STATELESS, "DHCPv6 stateless"),
     )
+
+
+class RbacPolicyDirections(models.TextChoices):
+    """A network RBAC policy as the requesting user sees it: shared by them or
+    with them."""
+
+    OUTBOUND = "outbound", "Outbound"
+    INBOUND = "inbound", "Inbound"

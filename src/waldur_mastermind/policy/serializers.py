@@ -893,8 +893,8 @@ def period_for_limit_periods(limit_periods: set[str], period, creating: bool):
                 )
                 % {
                     "limit_period": limit_period,
-                    "expected": dict(PeriodMixin.Periods.CHOICES).get(expected_period),
-                    "actual": dict(PeriodMixin.Periods.CHOICES).get(period),
+                    "expected": dict(PeriodMixin.Periods.choices).get(expected_period),
+                    "actual": dict(PeriodMixin.Periods.choices).get(period),
                 }
             }
         )

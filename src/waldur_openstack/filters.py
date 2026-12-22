@@ -22,6 +22,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
 )
 from waldur_mastermind.marketplace.catalog.models import Offering
+from waldur_openstack.enums import RbacPolicyDirections
 from waldur_openstack.utils import get_valid_availability_zones, provider_binding_path
 
 from . import models
@@ -973,11 +974,7 @@ class NetworkRBACPolicyFilter(django_filters.FilterSet):
         label="Target tenant URL",
     )
 
-    DIRECTION_CHOICES = (
-        ("outbound", "Outbound"),
-        ("inbound", "Inbound"),
-        ("all", "All"),
-    )
+    DIRECTION_CHOICES = (*RbacPolicyDirections.choices, ("all", "All"))
     direction = django_filters.ChoiceFilter(
         choices=DIRECTION_CHOICES,
         method="filter_direction",
@@ -998,12 +995,12 @@ class NetworkRBACPolicyFilter(django_filters.FilterSet):
 
         connected_projects = get_connected_projects(user)
         connected_customers = get_connected_customers(user)
-        if value == "outbound":
+        if value == RbacPolicyDirections.OUTBOUND:
             return queryset.filter(
                 Q(network__tenant__project__in=connected_projects)
                 | Q(network__tenant__project__customer__in=connected_customers)
             )
-        if value == "inbound":
+        if value == RbacPolicyDirections.INBOUND:
             return queryset.filter(
                 Q(target_tenant__project__in=connected_projects)
                 | Q(target_tenant__project__customer__in=connected_customers)

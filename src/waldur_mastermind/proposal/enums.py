@@ -2228,3 +2228,39 @@ class ReportStates:
         (DUE, "Due"),
         (SUBMITTED, "Submitted"),
     )
+
+
+class WorkflowChangeKinds(models.TextChoices):
+    """Whether a change between two versions of a workflow alters its behaviour."""
+
+    BEHAVIOUR = "behaviour", "Behaviour"
+    COSMETIC = "cosmetic", "Cosmetic"
+
+
+class WorkflowChangeTypes(models.TextChoices):
+    """What happened to a part of a workflow between two of its versions."""
+
+    ADDED = "added", "Added"
+    REMOVED = "removed", "Removed"
+    CHANGED = "changed", "Changed"
+    MOVED = "moved", "Moved"
+
+
+class ScenarioStatuses(models.TextChoices):
+    """How a run of a call template's scenario ended."""
+
+    PASSED = "passed", "Passed"
+    FAILED = "failed", "Failed"
+    ERROR = "error", "Error"
+
+
+class WorkflowVersionReasons(models.TextChoices):
+    """What made a version of a call's or a call template's workflow."""
+
+    CREATED = "created", "Created"
+    CREATED_FROM_TEMPLATE = "created_from_template", "Created from a template"
+    APPLIED_TEMPLATE = "applied_template", "Applied a template"
+    IMPORTED = "imported", "Imported"
+    DUPLICATED = "duplicated", "Duplicated"
+    EDITED = "edited", "Edited"
+    ACTIVATED = "activated", "Activated"

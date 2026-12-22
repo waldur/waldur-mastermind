@@ -33,6 +33,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates
@@ -75,10 +76,10 @@ from waldur_mastermind.proposal.enums import (
 )
 from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
-ERROR = "error"
-WARNING = "warning"
-INFO = "info"
-SEVERITIES = (ERROR, WARNING, INFO)
+ERROR = FindingSeverities.ERROR
+WARNING = FindingSeverities.WARNING
+INFO = FindingSeverities.INFO
+SEVERITIES = tuple(FindingSeverities)
 
 # Call-level fields a finding can point at, besides the call's own settings.
 CALL_ROUNDS = "rounds"
