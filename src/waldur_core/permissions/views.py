@@ -460,7 +460,8 @@ class RoleViewSet(ActionsViewSet):
         summary="Role hygiene report",
         description="Staff-only. Reports roles whose name is not a machine "
         "code, whose scope or organization binding is wrong, that are silently "
-        "global, or that carry permissions inert for their scope. Read-only.",
+        "global, that carry permissions inert for their scope, or that can add "
+        "people to a project but not grant the member role. Read-only.",
         responses=serializers.RoleHygieneReportSerializer,
     )
     # IsStaff rather than a local is_staff test: it also rejects a deactivated

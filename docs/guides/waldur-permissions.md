@@ -844,7 +844,9 @@ multiplies into one query per ancestor per check.
 `waldur_core/permissions/hygiene.py` checks the role catalogue for names that
 are not machine codes, system roles this release does not define, clones whose
 name or organization binding drifted, custom roles that are silently offered in
-every organization, and permissions that can never apply to a role's scope.
+every organization, permissions that can never apply to a role's scope, and
+project roles that can add people but lack a permission of `PROJECT.MEMBER`, so
+their holders cannot grant it.
 Offering catalog roles (`resource` / `resource_project`) are exempt — their
 names are the provider's to choose.
 

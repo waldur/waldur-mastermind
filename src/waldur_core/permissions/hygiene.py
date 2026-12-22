@@ -8,8 +8,8 @@ names taken from foreign data, and role editing validates that a permission
 exists but not that it means anything for the role's scope.
 
 Every check here is computed from ``Role``, ``RoleAvailability``,
-``CustomerRoleConcealment`` and ``UserRole`` alone — nothing is written, and no
-plugin models are imported.
+``CustomerRoleConcealment``, ``RolePermission`` and ``UserRole`` alone — nothing
+is written, and no plugin models are imported.
 """
 
 import dataclasses
@@ -20,11 +20,13 @@ from django.contrib.contenttypes.models import ContentType
 
 from waldur_core.permissions import models
 from waldur_core.permissions.enums import (
+    CREATE_PERMISSIONS,
     GLOBAL_DENIED_PERMISSIONS,
     ROLE_TEMPLATES,
     SCOPE_NAME_PREFIXES,
     SYSTEM_ROLE_SCOPES,
     TYPE_KEY_BY_CT,
+    RoleEnum,
     get_permission_scope_types,
 )
 from waldur_core.permissions.utils import build_org_role_name
@@ -53,6 +55,7 @@ CHECK_SEVERITIES: dict[str, str] = {
     "scope-prefix-mismatch": WARNING,
     "cross-scope-permission": WARNING,
     "global-denied-permission": ERROR,
+    "cannot-grant-member": WARNING,
     "label-missing": INFO,
     "label-equals-name": INFO,
 }
@@ -134,9 +137,15 @@ def _count_organizations(role: models.Role, scope_ids: list[int]) -> int | None:
 class RoleHygieneChecker:
     """Runs every check over one role, reusing state loaded once per report."""
 
-    def __init__(self, customer_slugs: dict[int, str], customer_content_type_id: int):
+    def __init__(
+        self,
+        customer_slugs: dict[int, str],
+        customer_content_type_id: int,
+        member_permissions: frozenset[str],
+    ):
         self.customer_slugs = customer_slugs
         self.customer_content_type_id = customer_content_type_id
+        self.member_permissions = member_permissions
 
     def check(self, role: models.Role) -> list[Finding]:
         scope_type = _scope_type(role)
@@ -159,6 +168,7 @@ class RoleHygieneChecker:
             role, scope_type, customer_ids, has_any_availability
         )
         findings += self._check_permissions(role, scope_type)
+        findings += self._check_can_grant_member(role, scope_type)
         findings += self._check_label(role, scope_type)
         return findings
 
@@ -380,6 +390,34 @@ class RoleHygieneChecker:
             )
         return findings
 
+    def _check_can_grant_member(self, role, scope_type) -> list[Finding]:
+        """Whoever manages a project's team through a role on it grants no role
+        that allows more than their own (see guard_project_role_escalation).
+
+        Falling short of a stronger role is what that rule is for. Falling short
+        of the plain member role leaves a role that is meant to add people
+        unable to add ordinary ones.
+        """
+        if scope_type != "project" or not role.is_active:
+            return []
+        permissions = {p.permission for p in role.permissions.all()}
+        if CREATE_PERMISSIONS["project"] not in permissions:
+            return []
+        missing = sorted(self.member_permissions - permissions)
+        if not missing:
+            return []
+        return [
+            self._finding(
+                "cannot-grant-member",
+                role,
+                scope_type,
+                f"Can add people to a project but cannot grant "
+                f"{RoleEnum.PROJECT_MEMBER.value}, which carries {len(missing)} "
+                f"permission(s) this role lacks: {', '.join(missing)}.",
+                permissions=missing,
+            )
+        ]
+
     def _check_label(self, role, scope_type) -> list[Finding]:
         description = (role.description or "").strip()
         if not description:
@@ -403,6 +441,22 @@ class RoleHygieneChecker:
                 )
             ]
         return []
+
+
+def _member_permissions() -> frozenset[str]:
+    """Permissions of the project member role; empty when it is not offered.
+
+    Matched on scope too: a provider may give a catalog role any name.
+    """
+    return frozenset(
+        models.RolePermission.objects.filter(
+            role__name=RoleEnum.PROJECT_MEMBER,
+            role__content_type=ContentType.objects.get_by_natural_key(
+                *SYSTEM_ROLE_SCOPES[RoleEnum.PROJECT_MEMBER]
+            ),
+            role__is_active=True,
+        ).values_list("permission", flat=True)
+    )
 
 
 def collect_findings(queryset=None) -> list[Finding]:
@@ -430,7 +484,9 @@ def collect_findings(queryset=None) -> list[Finding]:
         else {}
     )
 
-    checker = RoleHygieneChecker(customer_slugs, customer_content_type.id)
+    checker = RoleHygieneChecker(
+        customer_slugs, customer_content_type.id, _member_permissions()
+    )
 
     findings: list[Finding] = []
     for role in roles:

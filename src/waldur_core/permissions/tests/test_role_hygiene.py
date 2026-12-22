@@ -1,9 +1,12 @@
 import json
 from io import StringIO
+from pathlib import Path
 
+from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from rest_framework import status, test
+from rest_framework.exceptions import ValidationError
 from rest_framework.reverse import reverse
 
 from waldur_core.permissions import hygiene
@@ -11,9 +14,12 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role, RoleAvailability
 from waldur_core.permissions.serializers import clone_role_for_customer
+from waldur_core.permissions.utils import RoleChange, guard_project_role_escalation
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
+
+SHIPPED_ROLES = Path(settings.BASE_DIR) / "docker/rootfs/etc/waldur/permissions.yaml"
 
 
 def content_type(app_label, model):
@@ -272,6 +278,125 @@ class PermissionScopeCheckTest(test.APITestCase):
 
         self.assertIn("cross-scope-permission", checks_for("PROJECT.PUBLISHER"))
         self.assertNotIn("cross-scope-permission", checks_for("CUSTOMER.PUBLISHER"))
+
+
+class GrantMemberCheckTest(test.APITestCase):
+    CHECK = "cannot-grant-member"
+    MEMBER_PERMISSIONS = (
+        PermissionEnum.LIST_PROJECTS,
+        PermissionEnum.LIST_RESOURCES,
+        PermissionEnum.REVEAL_RESOURCE_API_KEY,
+    )
+
+    def setUp(self):
+        self.member = ProjectRole.MEMBER
+        self.member.is_active = True
+        self.member.save()
+        self.member.permissions.all().delete()
+        for permission in self.MEMBER_PERMISSIONS:
+            self.member.add_permission(permission)
+
+    def create_role(
+        self, *permissions, name="PROJECT.DEPUTY", scope="project", **kwargs
+    ):
+        role = Role.objects.create(
+            name=name,
+            description="Deputy",
+            content_type=content_type("structure", scope),
+            **kwargs,
+        )
+        for permission in permissions:
+            role.add_permission(permission)
+        return role
+
+    def test_missing_member_permissions_are_reported(self):
+        self.create_role(
+            PermissionEnum.CREATE_PROJECT_PERMISSION, PermissionEnum.LIST_PROJECTS
+        )
+        finding = finding_for("PROJECT.DEPUTY", self.CHECK)
+        self.assertEqual(finding.severity, hygiene.WARNING)
+        self.assertEqual(
+            finding.details["permissions"],
+            ["RESOURCE.LIST", "RESOURCE.REVEAL_API_KEY"],
+        )
+        self.assertIn("RESOURCE.LIST, RESOURCE.REVEAL_API_KEY", finding.message)
+
+    def test_reported_role_is_the_one_refused_when_granting(self):
+        # The check has to agree with the guard it warns about.
+        role = self.create_role(
+            PermissionEnum.CREATE_PROJECT_PERMISSION, PermissionEnum.LIST_PROJECTS
+        )
+        project = structure_factories.ProjectFactory()
+        deputy = structure_factories.UserFactory()
+        project.add_user(deputy, role)
+
+        with self.assertRaises(ValidationError):
+            guard_project_role_escalation(
+                project, self.member, deputy, RoleChange.GRANT
+            )
+        for permission in finding_for(role.name, self.CHECK).details["permissions"]:
+            role.add_permission(permission)
+        guard_project_role_escalation(project, self.member, deputy, RoleChange.GRANT)
+        self.assertNotIn(self.CHECK, checks_for(role.name))
+
+    def test_role_unable_to_grant_only_a_stronger_role_is_not_reported(self):
+        ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_PROJECT)
+        self.create_role(
+            PermissionEnum.CREATE_PROJECT_PERMISSION, *self.MEMBER_PERMISSIONS
+        )
+        self.assertNotIn(self.CHECK, checks_for("PROJECT.DEPUTY"))
+
+    def test_role_that_cannot_add_people_is_not_reported(self):
+        self.create_role(PermissionEnum.LIST_PROJECTS)
+        self.assertNotIn(self.CHECK, checks_for("PROJECT.DEPUTY"))
+
+    def test_inactive_role_is_not_reported(self):
+        self.create_role(PermissionEnum.CREATE_PROJECT_PERMISSION, is_active=False)
+        self.assertNotIn(self.CHECK, checks_for("PROJECT.DEPUTY"))
+
+    def test_role_of_another_scope_is_not_reported(self):
+        # The organization's team managers are not narrowed by their own role.
+        self.create_role(
+            PermissionEnum.CREATE_PROJECT_PERMISSION,
+            name="CUSTOMER.DEPUTY",
+            scope="customer",
+        )
+        self.assertNotIn(self.CHECK, checks_for("CUSTOMER.DEPUTY"))
+
+    def test_nothing_is_reported_when_the_member_role_is_inactive(self):
+        self.member.is_active = False
+        self.member.save()
+        self.create_role(PermissionEnum.CREATE_PROJECT_PERMISSION)
+        self.assertNotIn(self.CHECK, checks_for("PROJECT.DEPUTY"))
+
+    def test_catalog_role_named_like_the_member_role_is_ignored(self):
+        catalog_role = Role.objects.create(
+            name=self.member.name,
+            content_type=content_type("marketplace", "resource"),
+        )
+        catalog_role.add_permission(PermissionEnum.UPDATE_PROJECT)
+        self.create_role(
+            PermissionEnum.CREATE_PROJECT_PERMISSION, *self.MEMBER_PERMISSIONS
+        )
+        self.assertNotIn(self.CHECK, checks_for("PROJECT.DEPUTY"))
+
+    def test_shipped_roles_are_not_reported(self):
+        call_command("import_roles", str(SHIPPED_ROLES), stdout=StringIO())
+        self.assertTrue(
+            ProjectRole.MANAGER.permissions.filter(
+                permission=PermissionEnum.CREATE_PROJECT_PERMISSION
+            ).exists()
+        )
+        self.assertNotIn(
+            self.CHECK, {finding.check for finding in hygiene.collect_findings()}
+        )
+
+    def test_command_can_report_only_this_check(self):
+        self.create_role(PermissionEnum.CREATE_PROJECT_PERMISSION)
+        out = StringIO()
+        call_command("check_role_names", "--check", self.CHECK, stdout=out)
+        self.assertIn(self.CHECK, out.getvalue())
+        self.assertNotIn("global-custom-role", out.getvalue())
 
 
 class RoleLabelCheckTest(test.APITestCase):
