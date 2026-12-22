@@ -192,10 +192,15 @@ def _record_daily_usages(
         )
 
 
+# Erred is reportable: a failed update, backend error or failed unlink leaves a
+# resource Erred while it still runs and is used, and invoices already bill it.
+# Only a resource that does not exist yet or any more is refused, and an Erred
+# one that was never activated (see check_usage_report_invariants).
 REPORTABLE_RESOURCE_STATES = (
     ResourceStates.OK,
     ResourceStates.UPDATING,
     ResourceStates.TERMINATING,
+    ResourceStates.ERRED,
 )
 
 
@@ -289,6 +294,22 @@ def check_usage_report_invariants(
     if resource.state not in REPORTABLE_RESOURCE_STATES:
         raise rf_exceptions.ValidationError(
             {"resource": _("Resource is not in valid state.")}
+        )
+    # A resource erred during creation never went into service and has no plan
+    # period. Its usage would be stored but never invoiced, and could be billed
+    # later by a plan-period backfill, so it is refused.
+    if (
+        resource.state == ResourceStates.ERRED
+        and not resources_models.ResourcePlanPeriod.objects.filter(
+            resource=resource
+        ).exists()
+    ):
+        raise rf_exceptions.ValidationError(
+            {
+                "resource": _(
+                    "Usage cannot be reported for an erred resource that was never activated."
+                )
+            }
         )
 
     plan_components_map = get_reportable_components_map(resource.plan.offering)
