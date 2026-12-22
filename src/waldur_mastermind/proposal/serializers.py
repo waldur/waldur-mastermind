@@ -11,7 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models as django_models
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch
 from django.db.models.manager import BaseManager
 from django.template.defaultfilters import filesizeformat
 from django.urls import reverse as django_reverse
@@ -180,7 +180,6 @@ from . import (
 from . import status_labels as step_status_labels
 from .applicant_visibility import ApplicantVisibility
 from .managers import (
-    round_open_q,
     round_overlaps,
 )
 
@@ -2641,12 +2640,43 @@ class CallPanelSerializer(
 CALL_IMAGE_MAX_BYTES = 2 * 1024 * 1024
 
 
+def _load_call_component_rules(calls, ctx: field_contributions.RenderContext):
+    """Batch-load the component rules of the accepted offerings of every call."""
+    by_call: dict[int, list[models.CallOfferingComponent]] = {}
+    for rule in models.CallOfferingComponent.objects.filter(
+        requested_offering__call_id__in=[call.pk for call in calls],
+        requested_offering__state=RequestedOfferingStates.ACCEPTED,
+    ).select_related("requested_offering__offering", "requested_offering__plan"):
+        by_call.setdefault(rule.requested_offering.call_id, []).append(rule)
+    return by_call
+
+
 class PublicCallSerializer(
     core_serializers.SlugSerializerMixin,
     core_serializers.RestrictedSerializerMixin,
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    batch_fields = (
+        field_contributions.FieldBatch(
+            key="component_rules",
+            load=_load_call_component_rules,
+            fields={
+                "component_rules": field_contributions.Projection(
+                    CallOfferingComponentBoundsSerializer(
+                        many=True,
+                        read_only=True,
+                        help_text=(
+                            "What a proposal may request of each component of "
+                            "the call's accepted offerings, in the component's "
+                            "unit and per its limit period."
+                        ),
+                    ),
+                    default=(),
+                ),
+            },
+        ),
+    )
     state = serializers.ReadOnlyField()
     # Read-only here, writable on the protected serializer: the applicant's form
     # renders from this, the call manager configures it.
@@ -2669,13 +2699,6 @@ class PublicCallSerializer(
     end_date = serializers.SerializerMethodField()
     documents = CallDocumentSerializer(many=True, read_only=True)
     resource_templates = serializers.SerializerMethodField()
-    component_rules = serializers.SerializerMethodField(
-        help_text=(
-            "What a proposal may request of each component of the call's "
-            "accepted offerings, in the component's unit and per its limit "
-            "period."
-        ),
-    )
     fixed_duration_in_days = serializers.ReadOnlyField()
     allowed_duration_months = serializers.ListField(
         child=serializers.IntegerField(),
@@ -2724,7 +2747,6 @@ class PublicCallSerializer(
             "rounds",
             "documents",
             "resource_templates",
-            "component_rules",
             "fixed_duration_in_days",
             "allowed_duration_months",
             "max_prepaid_duration_months",
@@ -2767,8 +2789,7 @@ class PublicCallSerializer(
         }
 
     def get_start_date(self, obj) -> datetime:
-        first_round = obj.round_set.order_by("start_time").first()
-        return first_round.start_time if first_round else None
+        return min((r.start_time for r in obj.round_set.all()), default=None)
 
     @extend_schema_field(serializers.DateTimeField(allow_null=True))
     def get_end_date(self, obj) -> datetime | None:
@@ -2800,11 +2821,18 @@ class PublicCallSerializer(
 
     @extend_schema_field(NestedRequestedOfferingSerializer(many=True))
     def get_offerings(self, obj):
-        queryset = self._open_to_round(
-            obj.requestedoffering_set.filter(state=RequestedOfferingStates.ACCEPTED)
-        )
+        # Loaded for the whole page by with_call_serialization_hints.
+        offerings = getattr(obj, "accepted_offerings", None)
+        if offerings is None or self._round_uuid() is not None:
+            offerings = models.with_requested_offering_serialization_hints(
+                self._open_to_round(
+                    obj.requestedoffering_set.filter(
+                        state=RequestedOfferingStates.ACCEPTED
+                    )
+                )
+            )
         serializer = NestedRequestedOfferingSerializer(
-            queryset,
+            offerings,
             many=True,
             read_only=True,
             context=self.context,
@@ -2813,17 +2841,18 @@ class PublicCallSerializer(
 
     @extend_schema_field(NestedRoundSerializer(many=True))
     def get_rounds(self, obj):
-        queryset = obj.round_set.all()
+        # Sorted in Python: the rounds are preloaded for a whole page of calls.
+        rounds = list(obj.round_set.all())
         now = timezone.now()
-        all_open_rounds = queryset.filter(round_open_q(now=now))
-
-        all_scheduled_rounds = queryset.filter(Q(start_time__gt=now))
-
-        all_closed_rounds = queryset.filter(Q(cutoff_time__lt=now))
-
-        sorted_queryset = (
-            list(all_open_rounds) + list(all_scheduled_rounds) + list(all_closed_rounds)
-        )
+        # As round_open_q has it: a round without a cut-off stays open.
+        all_open_rounds = [
+            r
+            for r in rounds
+            if r.start_time <= now and (r.cutoff_time is None or r.cutoff_time >= now)
+        ]
+        all_scheduled_rounds = [r for r in rounds if r.start_time > now]
+        all_closed_rounds = [r for r in rounds if r.cutoff_time and r.cutoff_time < now]
+        sorted_queryset = all_open_rounds + all_scheduled_rounds + all_closed_rounds
         serializer = NestedRoundSerializer(
             sorted_queryset,
             many=True,
@@ -2836,10 +2865,15 @@ class PublicCallSerializer(
     def get_resource_templates(self, obj):
         queryset = obj.resource_templates.all()
         if self._round_uuid() is not None:
-            queryset = queryset.filter(
-                requested_offering__in=self._open_to_round(
-                    models.RequestedOffering.objects.filter(call=obj)
-                )
+            queryset = models.with_requested_offering(
+                # Not from obj.resource_templates: preloaded, it already carries
+                # this prefetch, and Django refuses the same lookup twice.
+                models.CallResourceTemplate.objects.filter(
+                    call=obj,
+                    requested_offering__in=self._open_to_round(
+                        models.RequestedOffering.objects.filter(call=obj)
+                    ),
+                ).select_related("created_by")
             )
         serializer = CallResourceTemplateSerializer(
             queryset,
@@ -2848,16 +2882,6 @@ class PublicCallSerializer(
             context=self.context,
         )
         return serializer.data
-
-    @extend_schema_field(CallOfferingComponentBoundsSerializer(many=True))
-    def get_component_rules(self, obj):
-        rules = models.CallOfferingComponent.objects.filter(
-            requested_offering__call=obj,
-            requested_offering__state=RequestedOfferingStates.ACCEPTED,
-        ).select_related("requested_offering__offering", "requested_offering__plan")
-        return CallOfferingComponentBoundsSerializer(
-            rules, many=True, context=self.context
-        ).data
 
     def get_has_eligibility_restrictions(self, obj) -> bool:
         """Check if call has any eligibility restrictions configured."""
@@ -2892,11 +2916,33 @@ def validate_requested_offering_rounds(rounds, call):
         )
 
 
+def _load_rules_locked(requested_offerings, ctx: field_contributions.RenderContext):
+    return dict.fromkeys(budgets.rules_locked_ids(requested_offerings), True)
+
+
 class RequestedOfferingSerializer(
     CallNotArchivedCreateMixin,
     core_serializers.AugmentedSerializerMixin,
     NestedRequestedOfferingSerializer,
 ):
+    batch_fields = (
+        field_contributions.FieldBatch(
+            key="rules_locked",
+            load=_load_rules_locked,
+            fields={
+                "rules_locked": field_contributions.Projection(
+                    serializers.BooleanField(
+                        read_only=True,
+                        help_text=(
+                            "Whether a submitted proposal requests the "
+                            "offering: its component rules can no longer change."
+                        ),
+                    ),
+                    default=False,
+                ),
+            },
+        ),
+    )
     url = serializers.SerializerMethodField()
     created_by_name = serializers.ReadOnlyField(source="created_by.full_name")
     approved_by_name = serializers.ReadOnlyField(source="approved_by.full_name")
@@ -2907,12 +2953,6 @@ class RequestedOfferingSerializer(
         help_text=(
             "The components a rule can be set for: billed by their limit and "
             "priced by the call's plan."
-        )
-    )
-    rules_locked = serializers.SerializerMethodField(
-        help_text=(
-            "Whether a submitted proposal requests the offering: its component "
-            "rules can no longer change."
         )
     )
     request_checklist = CallFormField(
@@ -2947,7 +2987,6 @@ class RequestedOfferingSerializer(
             "description",
             "component_rules",
             "requestable_components",
-            "rules_locked",
         ]
         read_only_fields = (
             "created_by",
@@ -3013,9 +3052,6 @@ class RequestedOfferingSerializer(
         return RequestableComponentSerializer(
             requested_offering.requestable_components().values(), many=True
         ).data
-
-    def get_rules_locked(self, requested_offering) -> bool:
-        return budgets.rules_locked(requested_offering)
 
     def validate_attributes(self, attributes):
         if not attributes:

@@ -392,7 +392,9 @@ class ChecklistEditGuardMixin(ChecklistEditorMixin):
 
 
 class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
-    queryset = models.Checklist.objects.all().order_by("-created")
+    queryset = models.Checklist.objects.select_related("organization").order_by(
+        "-created"
+    )
     serializer_class = serializers.ChecklistSerializer
     filter_backends = [
         DjangoFilterBackend,
@@ -604,7 +606,7 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     queryset = (
         models.Question.objects.all()
         .order_by("-checklist__created", "order", "id")
-        .select_related("section", "parent", "required_when_question")
+        .select_related("checklist", "section", "parent", "required_when_question")
         .prefetch_related("sum_of")
     )
     serializer_class = serializers.QuestionAdminSerializer
@@ -732,7 +734,9 @@ class QuestionOptionAdminViewSet(ChecklistEditGuardMixin, core_views.ActionsView
 class QuestionDependencyViewSet(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     serializer_class = serializers.QuestionDependencySerializer
     lookup_field = "uuid"
-    queryset = models.QuestionDependency.objects.all()
+    queryset = models.QuestionDependency.objects.select_related(
+        "question", "depends_on_question"
+    )
     filterset_class = filters.QuestionDependencyFilter
     # A condition names the question it depends on, which staff may have
     # picked in another form.

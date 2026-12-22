@@ -174,7 +174,7 @@ def validate_scope_not_soft_deleted(scope):
     ),
 )
 class RoleViewSet(ActionsViewSet):
-    queryset = models.Role.objects.all()
+    queryset = models.Role.objects.select_related("content_type")
     serializer_class = serializers.RoleDetailsSerializer
     lookup_field = "uuid"
     permission_classes = [IsAdminOrReadOnly]
@@ -1359,7 +1359,9 @@ def filter_user_permissions_by_ip_address(
     ),
 )
 class UserPermissionViewSet(ReadOnlyModelViewSet):
-    queryset = models.UserRole.objects.all()
+    queryset = models.UserRole.objects.select_related(
+        "user", "role", "created_by", "revoked_by"
+    )
     serializer_class = serializers.PermissionSerializer
     lookup_field = "uuid"
     permission_classes = (rf_permissions.IsAuthenticated, ActionsPermission)

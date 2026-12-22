@@ -67,7 +67,8 @@ def offering_has_builtin_components(offering: catalog_models.Offering) -> bool:
     the registry made it change under an offering whenever a plugin changed
     the types it registers.
     """
-    return offering.components.filter(billed_per_plan=True).exists()
+    # In Python, so that a list which prefetched the components asks nothing.
+    return any(component.billed_per_plan for component in offering.components.all())
 
 
 def measured_unit_for(

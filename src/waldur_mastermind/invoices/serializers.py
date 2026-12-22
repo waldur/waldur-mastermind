@@ -5,7 +5,7 @@ from operator import attrgetter, itemgetter
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db.models import F, Sum
+from django.db.models import F, Prefetch, Q, Sum
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
@@ -343,9 +343,59 @@ class CustomerDetailsSerializer(serializers.ModelSerializer):
         )
 
 
+def _load_item_totals(invoices, ctx: contributions.RenderContext):
+    """Sum up the items of every invoice of the page, by what they are."""
+
+    def total(condition: Q) -> Sum:
+        return Sum(F("quantity") * F("unit_price"), filter=condition, default=0)
+
+    rows = (
+        models.InvoiceItem.objects.filter(
+            invoice_id__in=[invoice.pk for invoice in invoices]
+        )
+        .order_by()
+        .values("invoice_id")
+        .annotate(
+            compensations=total(Q(credit__isnull=False)),
+            incurred_costs=total(Q(credit__isnull=True)),
+            volume_discounts=total(Q(details__is_discount=True)),
+        )
+    )
+    return {row["invoice_id"]: row for row in rows}
+
+
+def _item_total(name: str, help_text: str | None = None) -> contributions.Projection:
+    return contributions.Projection(
+        contributions.ValueField(
+            schema={"type": "number", "format": "double"}, help_text=help_text
+        ),
+        get=itemgetter(name),
+        default=Decimal(0),
+    )
+
+
 class InvoiceSerializer(
-    core_serializers.RestrictedSerializerMixin, serializers.HyperlinkedModelSerializer
+    core_serializers.RestrictedSerializerMixin,
+    contributions.BatchFieldsMixin,
+    serializers.HyperlinkedModelSerializer,
 ):
+    batch_fields = (
+        contributions.FieldBatch(
+            key="item_totals",
+            load=_load_item_totals,
+            fields={
+                "compensations": _item_total("compensations"),
+                "incurred_costs": _item_total("incurred_costs"),
+                "volume_discounts": _item_total(
+                    "volume_discounts",
+                    "What the volume discount lines take off, as a negative "
+                    "amount like `compensations`. Already part of `price` and "
+                    "`incurred_costs`; on an open invoice the lines are "
+                    "estimates.",
+                ),
+            },
+        ),
+    )
     price = serializers.DecimalField(
         max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES
     )
@@ -359,9 +409,6 @@ class InvoiceSerializer(
     issuer_details = serializers.SerializerMethodField()
     customer_details = CustomerDetailsSerializer(source="customer")
     due_date = serializers.DateField(read_only=True, allow_null=True)
-    compensations = serializers.SerializerMethodField()
-    incurred_costs = serializers.SerializerMethodField()
-    volume_discounts = serializers.SerializerMethodField()
 
     class Meta:
         model = models.Invoice
@@ -386,9 +433,6 @@ class InvoiceSerializer(
             "payment_url",
             "reference_number",
             "notification_sent_at",
-            "compensations",
-            "incurred_costs",
-            "volume_discounts",
         )
         read_only_fields = ("notification_sent_at",)
         extra_kwargs = {
@@ -396,43 +440,38 @@ class InvoiceSerializer(
             "customer": {"lookup_field": "uuid"},
         }
 
+    # Fields the model computes from the invoice's items.
+    ITEM_TOTALS = {"price", "tax", "total"}
+
+    @staticmethod
+    def eager_load(queryset, request=None):
+        """Load the items once per page, and only for the fields that read
+        them: ``?field=`` may ask for none."""
+        queryset = queryset.select_related("customer")
+        fields = set(request.query_params.getlist("field")) if request else set()
+        items = models.InvoiceItem.objects.order_by("project_name", "name")
+        if not fields or "items" in fields:
+            return queryset.prefetch_related(
+                Prefetch("items", models.with_item_serialization_hints(items))
+            )
+        if fields & InvoiceSerializer.ITEM_TOTALS:
+            return queryset.prefetch_related(Prefetch("items", items))
+        return queryset
+
     @extend_schema_field(CustomerDetailsSerializer)
     def get_issuer_details(self, invoice):
         return settings.WALDUR_INVOICES["ISSUER_DETAILS"]
 
     @extend_schema_field(InvoiceItemSerializer(many=True))
     def get_items(self, invoice: models.Invoice):
-        qs = invoice.items.all().order_by("project_name", "name")
+        if "items" in getattr(invoice, "_prefetched_objects_cache", {}):
+            # Prefetched by eager_load, in this order.
+            qs = invoice.items.all()
+        else:
+            qs = invoice.items.order_by("project_name", "name")
         items = utils.filter_invoice_items(qs)
         serializer = InvoiceItemSerializer(items, many=True, context=self.context)
         return serializer.data
-
-    @extend_schema_field(Decimal)
-    def get_compensations(self, invoice: models.Invoice):
-        items = invoice.items.filter(credit__isnull=False)
-        compensations = items.aggregate(
-            compensations=Sum(F("quantity") * F("unit_price"), default=0)
-        ).get("compensations", 0)
-        return Decimal(compensations)
-
-    @extend_schema_field(Decimal)
-    def get_incurred_costs(self, invoice: models.Invoice):
-        items = invoice.items.filter(credit__isnull=True)
-        incurred_costs = items.aggregate(
-            incurred=Sum(F("quantity") * F("unit_price"), default=0)
-        ).get("incurred", 0)
-        return Decimal(incurred_costs)
-
-    @extend_schema_field(Decimal)
-    def get_volume_discounts(self, invoice: models.Invoice):
-        """What the volume discount lines take off, as a negative amount like
-        `compensations`. Already part of `price` and `incurred_costs`; on an
-        open invoice the lines are estimates."""
-        items = invoice.items.filter(details__is_discount=True)
-        discounts = items.aggregate(
-            discounts=Sum(F("quantity") * F("unit_price"), default=0)
-        ).get("discounts", 0)
-        return Decimal(discounts)
 
 
 class InvoiceItemCostsForPeriodSerializer(serializers.Serializer):

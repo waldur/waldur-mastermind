@@ -32,6 +32,13 @@ from waldur_mastermind.marketplace.shared.public_access import PublicViewsetMixi
 from . import filters, models, reservations, serializers
 
 
+def with_announcement_serialization_hints(queryset):
+    """Preload the provider and the affected offerings of every announcement."""
+    return queryset.select_related("service_provider__customer").prefetch_related(
+        "affected_offerings__offering"
+    )
+
+
 @extend_schema_view(
     list=extend_schema(
         summary="List maintenance announcements",
@@ -64,6 +71,12 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     filterset_class = filters.MaintenanceAnnouncementFilter
     serializer_class = serializers.MaintenanceAnnouncementSerializer
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in ("list", "retrieve"):
+            queryset = with_announcement_serialization_hints(queryset)
+        return queryset
 
     create_permissions = [
         maintenance_permissions.check_maintenance_announcement_create_permissions
@@ -493,7 +506,9 @@ class MaintenanceAnnouncementOfferingViewSet(core_views.ActionsViewSet):
     """
 
     lookup_field = "uuid"
-    queryset = models.MaintenanceAnnouncementOffering.objects.all().order_by("-created")
+    queryset = models.MaintenanceAnnouncementOffering.objects.select_related(
+        "maintenance", "offering"
+    ).order_by("-created")
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     serializer_class = serializers.MaintenanceAnnouncementOfferingSerializer
 
@@ -649,12 +664,14 @@ class PublicMaintenanceAnnouncementViewSet(
 
     def get_queryset(self):
         """Filter to only show scheduled, in-progress, and completed maintenance announcements."""
-        return models.MaintenanceAnnouncement.objects.filter(
-            state__in=[
-                MaintenanceState.SCHEDULED,
-                MaintenanceState.IN_PROGRESS,
-                MaintenanceState.COMPLETED,
-            ]
+        return with_announcement_serialization_hints(
+            models.MaintenanceAnnouncement.objects.filter(
+                state__in=[
+                    MaintenanceState.SCHEDULED,
+                    MaintenanceState.IN_PROGRESS,
+                    MaintenanceState.COMPLETED,
+                ]
+            )
         ).order_by("-scheduled_start")
 
 

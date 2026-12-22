@@ -635,6 +635,21 @@ class Payment(core_models.UuidMixin, core_models.TimeStampedModel):
         return "payment"
 
 
+def with_item_serialization_hints(queryset):
+    """Preload what InvoiceItemSerializer reads of every invoice item.
+
+    Prefetched rather than joined: the items of an invoice share a few
+    resources, projects and plan components, each of which is loaded once.
+    """
+    return queryset.prefetch_related(
+        "resource",
+        "project",
+        "credit",
+        "plan_component__plan",
+        "plan_component__component__offering",
+    )
+
+
 def creditable_items(
     invoice, credit, project=None
 ) -> tuple[list["InvoiceItem"], dict[str, decimal.Decimal]]:
@@ -862,7 +877,7 @@ class CustomerCredit(BaseCredit):
             invoice=invoice,
             credit=self,
             compensated_period__isnull=True,
-        )
+        ).select_related("invoice")
         consumption = sum([i.total for i in items]) or 0
 
         return consumption * -1
@@ -986,7 +1001,7 @@ class ProjectCredit(BaseCredit):
             credit=credit,
             project=self.project,
             compensated_period__isnull=True,
-        )
+        ).select_related("invoice")
         consumption = sum([i.total for i in items]) or 0
         return consumption * -1
 
