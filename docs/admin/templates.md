@@ -491,18 +491,6 @@ Owner of
 
 ```
 
-### notifications_profile_changes.html (waldur_core.structure)
-
-```html
-
-User {{user.full_name}} (id={{ user.id }}) profile has been updated:
-
-{% for f in fields %}
-    {{ f.name }} from {{ f.old_value }} to {{ f.new_value }}{% if not forloop.last %}, {% else %}.{% endif %}
-{% endfor %}
-
-```
-
 ### operator_report_followup.txt (waldur_core.structure)
 
 ```txt

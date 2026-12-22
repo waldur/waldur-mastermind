@@ -79,7 +79,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of... |
 | [`UserClaimsValidatorMixin`](#userclaimsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_claims for serializers with a user_claims field |
 | [`UserEmailPatternsValidatorMixin`](#useremailpatternsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_email_patterns for serializers with a... |
-| [`ExtensionTaskMixin`](#extensiontaskmixin) | `waldur_core.core.tasks` | This mixin allows to skip task scheduling if extension is disabled |
 | [`ExportMixin`](#exportmixin) | `waldur_core.core.tests.test_access` | No description available |
 | [`BackfillMixin`](#backfillmixin) | `waldur_core.core.tests.test_email_changed_at_migration` | No description available |
 | [`ActionMethodMixin`](#actionmethodmixin) | `waldur_core.core.views` | Implements helper methods for viewset when use separate nested endpoints for... |
@@ -1248,17 +1247,6 @@ since it would match every value the claim carries.
 **Description:**
 
 Provides validate_user_email_patterns for serializers with a user_email_patterns field.
-
-### ExtensionTaskMixin
-
-**Module:** `waldur_core.core.tasks`
-
-**Description:**
-
-This mixin allows to skip task scheduling if extension is disabled.
-Subclasses should implement "is_extension_disabled" method which returns boolean value.
-
-**Base classes:** `Task`
 
 ### ExportMixin
 
