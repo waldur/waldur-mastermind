@@ -230,13 +230,24 @@ Run Semgrep:
         - src/**/*
         - semgrep/**/*
         - scripts/check_nosemgrep.py
+        - scripts/check_enum_baseline.py
+        - scripts/tests/test_check_enum_baseline.py
+        - docs/architecture/enum-baseline.json
         - .gitlab-ci.yml
   script:
     # Keep version in sync with .pre-commit-config.yaml `semgrep` hooks.
-    - pip install --quiet semgrep==1.189.0
+    - pip install --quiet semgrep==1.189.0 pytest
     - semgrep --test --metrics=off semgrep/
-    - semgrep scan --config semgrep/ --max-target-bytes 5000000 --metrics=off --error src/
+    # The enum rules have a baseline of what predates them (#1823), so they are
+    # left to scripts/check_enum_baseline.py. No timeout: on a busy runner Semgrep
+    # skips the largest files after five seconds a rule and still passes.
+    - >-
+      semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off
+      --exclude-rule semgrep.literal-choices --exclude-rule semgrep.plain-choices-class
+      --error src/
     - python scripts/check_nosemgrep.py src/
+    - python -m pytest -o addopts= --noconftest scripts/tests/test_check_enum_baseline.py
+    - python scripts/check_enum_baseline.py
 
 Check module boundaries:
   image: registry.hpc.ut.ee/mirror/library/python:3.13-bookworm

@@ -1,0 +1,43 @@
+rules:
+  - id: literal-choices
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `choices=` is a list of literals. Define the set once, as
+      `models.TextChoices` in the app's `enums.py`, and pass its `.choices`
+      (see "Enums" in CLAUDE.md).
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern: $FIELD(..., choices=$CHOICES, ...)
+      # An option of a management command is not a field.
+      - pattern-not: $PARSER.add_argument(...)
+      # A list or tuple whose first item is a string or a number, or that has a
+      # pair starting with one. Members of an enum, picked as a subset, pass.
+      - metavariable-regex:
+          metavariable: $CHOICES
+          regex: '(?s)^[\[(](\s|#[^\n]*\n)*(["\x27\d-]|(.*[\[(,])?(\s|#[^\n]*\n)*[\[(]\s*["\x27\d-])'
+
+  - id: plain-choices-class
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `$CLS` lists its `CHOICES` by hand. Inherit from `models.TextChoices` and
+      use its `.choices` and `.values` (see "Enums" in CLAUDE.md).
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern-either:
+      - pattern: |
+          class $CLS(...):
+            ...
+            CHOICES = $VALUE
+            ...
+      - pattern: |
+          class $CLS(...):
+            ...
+            CHOICES: $TYPE = $VALUE
+            ...

@@ -159,11 +159,63 @@ Cross-app imports under `src/` are enforced statically via `tach.toml`
 - See `docs/guides/modularization.md` for target layers, the neighbouring-app
   context map, and the cross-context glossary.
 
+### Enums
+
+Define a set of values once, in the `enums.py` of the app that owns it, and use
+it for the choices, the defaults and the comparisons.
+
+| Values | Type |
+|--------|------|
+| Strings in the database, the API or Constance | `models.TextChoices` |
+| Integer states that already exist | `models.IntegerChoices`; add no new integer states |
+| Strings outside Django (queue names, an external API) | `StrEnum` |
+| Values that never leave the process | `Enum` |
+
+```python
+class ReviewStates(models.TextChoices):
+    IN_REVIEW = "in_review", _("In review")
+    SUBMITTED = "submitted", _("Submitted")
+    REJECTED = "rejected", _("Rejected")
+
+
+# A group of states goes after the class, not in its body.
+CLOSED_REVIEW_STATES = frozenset({ReviewStates.SUBMITTED, ReviewStates.REJECTED})
+
+state = models.CharField(
+    max_length=10, choices=ReviewStates.choices, default=ReviewStates.IN_REVIEW
+)
+# A subset is picked from the enum, not typed out again.
+decision = serializers.ChoiceField(
+    choices=[c for c in ReviewStates.choices if c[0] in CLOSED_REVIEW_STATES]
+)
+```
+
+Semgrep rejects a new class that lists `CHOICES` by hand and a literal list
+passed as `choices=` (`semgrep/enums.yaml`). The older ones are recorded in
+`docs/architecture/enum-baseline.json`: do not copy them, and do not add to it.
+After converting one, drop it from the baseline:
+
+```bash
+uv run --no-project --with semgrep==1.189.0 python scripts/check_enum_baseline.py --write
+```
+
+**Converting a class with `CHOICES`:**
+
+- **State groups.** In the body of an enum, `SUBMITTED` is still the tuple
+  `("submitted", "Submitted")`. A group defined there raises `TypeError`
+  or, under `nonmember()`, holds tuples, so that `state in GROUP` is always
+  false. Move groups after the class.
+- **`VALUES`.** In some classes it holds the values, in others the labels.
+  Look at how it is built before replacing it with `.values` or `.labels`.
+- **Migrations.** None is needed while the values, the labels and their order
+  stay the same; `makemigrations --check` tells.
+
 ### Static guardrails (`semgrep`)
 
 Repository-local Semgrep rules live in `semgrep/` (`locking.yaml`,
-`http_layer.yaml`, `services.yaml`, `drf_openapi.yaml`, `security.yaml`), each
-with colocated `# ruleid:` / `# ok:` unit tests (`semgrep/*.py`). They enforce:
+`http_layer.yaml`, `services.yaml`, `drf_openapi.yaml`, `security.yaml`,
+`enums.yaml`), each with colocated `# ruleid:` / `# ok:` unit tests
+(`semgrep/*.py`). They enforce:
 
 - ORM locking & transaction safety (`select_for_update(of=("self",))` with
   `select_related()`, no `Exists()` inside `FOR UPDATE`, `.order_by("pk")` on
@@ -186,12 +238,17 @@ with colocated `# ruleid:` / `# ok:` unit tests (`semgrep/*.py`). They enforce:
 - Security invariants (no `.raw()`/`.extra()`/`RawSQL()`, `mark_safe()`,
   `eval()`/`exec()`, `pickle.load(s)`, `subprocess(..., shell=True)`, unsafe
   `yaml.load()`, or hardcoded `verify=False`).
+- One way to define an enum (see [Enums](#enums)). These two rules have a
+  baseline, so `scripts/check_enum_baseline.py` runs them.
 
 Commands:
 
 ```bash
 uvx semgrep --test --metrics=off semgrep/
-uvx semgrep scan --config semgrep/ --max-target-bytes 5000000 --metrics=off --error src/
+uvx semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off \
+  --exclude-rule semgrep.literal-choices --exclude-rule semgrep.plain-choices-class \
+  --error src/
+uv run --no-project --with semgrep==1.189.0 python scripts/check_enum_baseline.py
 uv run python scripts/check_nosemgrep.py src/
 ```
 
