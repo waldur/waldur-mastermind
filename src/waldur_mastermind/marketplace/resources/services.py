@@ -77,11 +77,12 @@ import datetime
 import logging
 from collections.abc import Callable, Collection, Sequence
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import reversion
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
+from django.db.models import Model
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_fsm import TransitionNotAllowed
@@ -127,7 +128,7 @@ type ChangeRequest = (
     | resources_models.ResourceEndDateChangeRequest
 )
 
-_ALREADY_DECIDED = {
+_ALREADY_DECIDED: dict[type[Model], str] = {
     resources_models.ResourceLimitChangeRequest: _(
         "This limit change request has already been %(state)s."
     ),
@@ -144,7 +145,9 @@ def _lock_pending[R: ChangeRequest](change_request: R) -> R:
     locked the resource first.
     """
     model = type(change_request)
-    locked = model.objects.select_for_update(of=("self",)).get(pk=change_request.pk)
+    locked = cast(
+        R, model.objects.select_for_update(of=("self",)).get(pk=change_request.pk)
+    )
     if locked.state != ReviewStates.PENDING:
         raise IncorrectStateException(
             _ALREADY_DECIDED[model] % {"state": getattr(locked, "get_state_display")()}

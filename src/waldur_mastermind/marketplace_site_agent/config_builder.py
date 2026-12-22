@@ -534,7 +534,11 @@ class GeneratedAgentConfig(_SecretList):
         super().__init__()
         self.secret_format = secret_format
         self.configuration_source = configuration_source
-        self.config = {"sentry_dsn": "", "timezone": "UTC", "offerings": []}
+        self.config: dict[str, Any] = {
+            "sentry_dsn": "",
+            "timezone": "UTC",
+            "offerings": [],
+        }
         self._placeholders = []
         self._env_prefixes = {}
         self._token_prefix = f"__waldur_agent_secret_{token_hex(16)}_"

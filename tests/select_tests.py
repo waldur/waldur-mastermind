@@ -133,7 +133,7 @@ PYPROJECT_IRRELEVANT_KEYS = (
     ("project", "description"),
     ("project", "readme"),
     ("tool", "ruff"),
-    ("tool", "pyright"),
+    ("tool", "ty"),
     ("tool", "mypy"),
 )
 
@@ -373,11 +373,11 @@ E2E_PRESET_FILE = re.compile(
 # .gitlab-ci.yml is treated specially — see ci_diff_affects_tests(). Only a
 # change that reaches the unit-suite pipeline forces a full run: a global key,
 # or one of the keys that generate and run the child pipeline (and whatever
-# they `extends:`). Any other job -- pyright, the migration and lock checks,
+# they `extends:`). Any other job -- ty, the migration and lock checks,
 # image builds, docs, deploys -- runs on its own in the merge request pipeline,
 # which is what validates it; a full pytest run says nothing about it. The old
 # rule ("any job in a test/build stage") caused 33 of 86 full runs in 375 MR
-# pipelines, 30 of them for edits to the pyright file list (#1778).
+# pipelines, 30 of them for edits to the type checker's file list (#1778).
 
 # Top-level keys in .gitlab-ci.yml whose changes affect every job globally.
 # Conservative — any touch triggers a full run.

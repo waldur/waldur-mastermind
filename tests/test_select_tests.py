@@ -386,7 +386,7 @@ EXTENDS_YAML = textwrap.dedent("""\
     Run type checkings:
       extends: .Unit test runner
       script:
-        - uv run pyright src/a.py
+        - uv run ty check src/a.py
     Test Multi-arch docker image build:
       stage: test
       script:
@@ -433,14 +433,14 @@ def _edit(fake_diff_inputs, old, new, line):
     return ci_diff_affects_tests("BASE", "HEAD")
 
 
-def test_no_full_run_when_pyright_file_list_changes(fake_diff_inputs):
-    """30 of 86 full runs in the #1778 sample: a file added to pyright's list
+def test_no_full_run_when_type_checked_file_list_changes(fake_diff_inputs):
+    """30 of 86 full runs in the #1778 sample: a file added to the type checker's list
     (e.g. !7750). The job checks itself; the unit suite is unchanged."""
     assert (
         _edit(
             fake_diff_inputs,
-            "- uv run pyright src/a.py",
-            "- uv run pyright src/a.py src/b.py",
+            "- uv run ty check src/a.py",
+            "- uv run ty check src/a.py src/b.py",
             19,
         )
         is False
@@ -1854,7 +1854,7 @@ ANCHOR_YAML = textwrap.dedent("""\
     Run type checkings:
       stage: test
       script:
-        - pyright
+        - ty check
     """)
 
 
@@ -1888,11 +1888,11 @@ def test_full_run_when_a_referenced_section_changes(fake_diff_inputs):
 
 def test_no_full_run_beside_anchors_the_suite_does_not_use(fake_diff_inputs):
     fake_diff_inputs["base"] = ANCHOR_YAML
-    fake_diff_inputs["head"] = ANCHOR_YAML.replace("- pyright", "- pyright src/")
+    fake_diff_inputs["head"] = ANCHOR_YAML.replace("- ty check", "- ty check src/")
     fake_diff_inputs["diff"] = textwrap.dedent("""\
         @@ -16,1 +16,1 @@
-        -    - pyright
-        +    - pyright src/
+        -    - ty check
+        +    - ty check src/
         """)
     from select_tests import ci_diff_affects_tests
 

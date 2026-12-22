@@ -93,7 +93,7 @@
       },
       "info": {
         "read_model_imports": 468,
-        "public_imports": 532
+        "public_imports": 539
       }
     },
     "M6": {
@@ -172,10 +172,10 @@
       "info": {}
     },
     "M11": {
-      "title": "Marketplace files pyright checks in CI",
+      "title": "Marketplace files ty checks in CI",
       "target": "all services, events, pricing",
       "ratchet": {
-        "pyright_files": {
+        "type_checked_files": {
           "value": 56,
           "better": "higher"
         }

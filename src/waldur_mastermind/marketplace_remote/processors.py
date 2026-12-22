@@ -116,9 +116,9 @@ class RemoteCreateResourceProcessor(processors.BaseOrderProcessor):
             body=OrderCreateRequest(
                 project=f"{client._base_url}/api/projects/{remote_project_uuid}/",
                 offering=f"{client._base_url}/api/marketplace-public-offerings/{self.order.offering.backend_id}/",
-                plan=self.order.plan
-                and f"{client._base_url}/api/marketplace-public-offerings/{self.order.offering.backend_id}/plans/{self.order.plan.backend_id}/"
-                or UNSET,
+                plan=f"{client._base_url}/api/marketplace-public-offerings/{self.order.offering.backend_id}/plans/{self.order.plan.backend_id}/"
+                if self.order.plan
+                else UNSET,
                 attributes=converted_attributes,  # type: ignore
                 limits=OrderCreateRequestLimits.from_dict(self.order.limits),
                 callback_url=build_callback_url(self.order),

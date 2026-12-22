@@ -4,7 +4,6 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from typing import cast
 
 from dateutil.relativedelta import relativedelta
 from django.core.exceptions import ObjectDoesNotExist
@@ -910,7 +909,6 @@ def allocate_proposal(proposal: proposal_models.Proposal, approved_by=None):
         start_date=start_date,
         end_date=end_date,
     )
-    project = cast(structure_models.Project, project)
 
     if start_date:
         logger.info(

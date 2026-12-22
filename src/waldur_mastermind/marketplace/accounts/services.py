@@ -27,7 +27,7 @@ import logging
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, cast
+from typing import Any, Final
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -1051,9 +1051,8 @@ def create_course_accounts_bulk(
     # then enqueue one Celery task per record on commit.
     created_accounts: list[accounts_models.CourseAccount] = []
     with transaction.atomic():
-        locked_project = cast(
-            structure_models.Project,
-            structure_models.Project.objects.select_for_update().get(pk=project.pk),
+        locked_project = structure_models.Project.objects.select_for_update().get(
+            pk=project.pk
         )
         if locked_project.is_removed:
             raise rf_exceptions.ValidationError(

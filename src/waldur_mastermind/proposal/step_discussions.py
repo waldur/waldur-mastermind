@@ -1082,11 +1082,7 @@ def _token_reach(who):
 
     def bound(queryset):
         # Applied outside a view, as matrix_chat's export filter does.
-        return (
-            PATScopeListFilter()
-            .filter_queryset(who, queryset, None)  # pyright: ignore[reportArgumentType]
-            .values("id")
-        )
+        return PATScopeListFilter().filter_queryset(who, queryset, None).values("id")
 
     return bound(models.Call.objects.all()), bound(models.Proposal.objects.all())
 

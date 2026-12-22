@@ -495,7 +495,7 @@ def _row_key(row: UserRole) -> tuple[int, int]:
     """The scope key of a grant, from its own columns (no query)."""
     # ScopeMixin declares the content_type foreign key; Django adds its
     # content_type_id column attribute, which the stubs do not declare.
-    content_type_id = row.content_type_id  # pyright: ignore[reportAttributeAccessIssue]
+    content_type_id = row.content_type_id
     return content_type_id, int(row.object_id or 0)
 
 

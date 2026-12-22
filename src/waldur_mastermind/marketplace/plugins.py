@@ -350,7 +350,7 @@ class PluginManager:
 
     def get_secret_attributes(self, offering_type: str) -> list[str]:
         secret_attributes = self.get_spec(offering_type).secret_attributes
-        if callable(secret_attributes):
+        if not isinstance(secret_attributes, Sequence):
             secret_attributes = secret_attributes()
         return list(secret_attributes or [])
 

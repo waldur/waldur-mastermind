@@ -7,6 +7,7 @@ to remain independent of ``waldur_mastermind.invoices``.
 import datetime
 import logging
 from decimal import Decimal
+from typing import Any
 
 from dateutil.relativedelta import relativedelta
 from django.db.models import (
@@ -156,7 +157,7 @@ def _get_historical_allocated_for_component(
 
         # We need to map {resource_id: latest_quantity}
         # because a resource limit might have been updated during the cycle.
-        latest_allocations = {}
+        latest_allocations: dict[int | None, dict[str, Any]] = {}
         for item in items:
             item_date = datetime.date(item.invoice.year, item.invoice.month, 1)
 

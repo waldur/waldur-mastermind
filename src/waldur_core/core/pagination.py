@@ -169,7 +169,7 @@ class DeferredRowsPaginator(Paginator):
         top = bottom + self.per_page
         if top + self.orphans >= self.count:
             top = self.count
-        return self._get_page(self._rows(bottom, top), number, self)  # pyright: ignore[reportAttributeAccessIssue]
+        return self._get_page(self._rows(bottom, top), number, self)  # ty: ignore[missing-attribute]
 
     def _rows(self, bottom, top):
         queryset = self.object_list

@@ -267,11 +267,17 @@ section-order = [
   "local-folder",
 ]
 
-[tool.pyright]
+[tool.ty.src]
 include = ["src"]
-typeCheckingMode = "standard"
-reportIncompatibleMethodOverride = "none"
-reportIncompatibleVariableOverride = "none"
+
+[tool.ty.rules]
+# Django and DRF override attributes and methods incompatibly by design: every
+# nested Meta class, for one.
+incompatible-attribute-override = "ignore"
+incompatible-method-override = "ignore"
+lost-keyword-for-regular-parameter = "ignore"
+# mypy-style `type: ignore` comments from before ty.
+unused-type-ignore-comment = "ignore"
 
 [dependency-groups]
 dev = [
@@ -285,12 +291,12 @@ dev = [
     "prek>=0.3.9",
     "pytest-split-tests>=1.0.9,<2.0.0",
     "respx>=0.22.0,<1.0.0",
-    # 0.23+ types field defaults more strictly; the CI pyright subset fails on
+    # 0.23+ types field defaults more strictly; the CI ty subset fails on
     # it. A type-checking upgrade of its own [#1652].
     "django-types>=0.22.0,<0.23.0",
-    # 1.1.408+ reports two new errors in the CI subset; upgraded with their
-    # fixes, not in a dependency refresh [#1652].
-    "pyright[nodejs]>=1.1.399,<1.1.408",
+    # Pinned: ty's minor releases may report new errors; upgraded with their
+    # fixes, not in a dependency refresh.
+    "ty==1.5.0",
     "djangorestframework-types @ git+https://github.com/waldur/djangorestframework-types.git@a244bb689e07b1a5cf7aa13e890f2f9f652abc71",
     "celery-types>=0.26.0,<1.0.0",
     "django-stubs-ext>=5.2.2,<6.0.0",

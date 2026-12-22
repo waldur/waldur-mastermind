@@ -23,7 +23,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 import functools
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from types import UnionType
 from typing import Any
@@ -120,7 +120,7 @@ def subscriptions(event_type: EventType | None = None) -> list[Subscription]:
 
 
 @contextmanager
-def captured() -> Iterator[list[object]]:
+def captured() -> Generator[list[object]]:
     """Record, for the block, every event that is dispatched."""
     seen: list[object] = []
     uid = f"{__name__}.captured.{id(seen)}"

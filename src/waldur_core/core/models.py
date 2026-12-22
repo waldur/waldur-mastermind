@@ -676,7 +676,7 @@ class User(
 
     tracker = cast(FieldInstanceTracker, FieldTracker())
     objects: UserManager = core_managers.UserActiveManager()
-    all_objects = UserManager()
+    all_objects: "UserManager[User]" = UserManager()
     auth_token: Token | None
 
     USERNAME_FIELD = "username"

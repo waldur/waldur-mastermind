@@ -3,7 +3,6 @@ from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_kubernetes.backend import KubernetesBackend
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -72,7 +71,7 @@ def update_argocd_secret_when_resource_options_changed(
     import kubernetes as k8s
 
     resource = instance
-    tracker = cast(FieldInstanceTracker, resource.tracker)
+    tracker = resource.tracker
     if not tracker.has_changed("options"):
         return
 
@@ -108,7 +107,7 @@ def create_public_cluster_ip_for_floating_ip(
     sender, instance: openstack_models.FloatingIP, created=False, **kwargs
 ):
     floating_ip = instance
-    tracker = cast(FieldInstanceTracker, floating_ip.tracker)
+    tracker = floating_ip.tracker
 
     if not (
         tracker.has_changed("runtime_state") and floating_ip.runtime_state == "ACTIVE"
