@@ -1463,6 +1463,42 @@ class ProjectRecoveryTest(test.APITestCase):
         restored_permissions = get_permissions(self.project)
         self.assertEqual(restored_permissions.count(), 0)
 
+    def recover_expired(self, grace_period_days=None, days_ago=0, **payload):
+        self.project.end_date = timezone.localdate() - timedelta(days=days_ago)
+        self.project.grace_period_days = grace_period_days
+        self.project.save(update_fields=["end_date", "grace_period_days"])
+        self.client.force_authenticate(self.staff_user)
+        response = self.client.post(self.url, payload)
+        self.project.refresh_from_db()
+        return response
+
+    def test_expired_project_is_not_recovered_without_a_later_end_date(self):
+        today = timezone.localdate().isoformat()
+        for payload in ({}, {"end_date": today}):
+            with self.subTest(payload=payload):
+                response = self.recover_expired(**payload)
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("end_date", response.data)
+                self.assertTrue(self.project.is_removed)
+
+    def test_expired_project_is_recovered_with_a_later_end_date(self):
+        end_date = timezone.localdate() + timedelta(days=1)
+        response = self.recover_expired(end_date=end_date.isoformat())
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(self.project.is_removed)
+        self.assertEqual(self.project.end_date, end_date)
+        self.assertFalse(self.project.is_expired)
+
+    def test_project_in_its_grace_period_is_recovered_without_an_end_date(self):
+        response = self.recover_expired(grace_period_days=5, days_ago=4)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(self.project.is_removed)
+
+    def test_project_is_not_recovered_on_the_last_day_of_its_grace_period(self):
+        response = self.recover_expired(grace_period_days=5, days_ago=5)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(self.project.is_removed)
+
     def test_staff_can_recover_project_with_team_restoration(self):
         self.client.force_authenticate(self.staff_user)
 

@@ -986,7 +986,11 @@ class ProjectViewSet(
         DjangoFilterBackend,
     )
     filterset_class = filters.ProjectFilter
-    partial_update_validators = [utils.check_customer_blocked_or_archived]
+    update_validators = [utils.check_project_not_removed]
+    partial_update_validators = [
+        utils.check_customer_blocked_or_archived,
+        utils.check_project_not_removed,
+    ]
     destroy_validators = [
         utils.check_customer_blocked_or_archived,
         utils.project_is_empty,
@@ -1273,7 +1277,7 @@ class ProjectViewSet(
         request=serializers.ProjectRecoverySerializer,
         responses=serializers.ProjectSerializer,
         summary="Recover a soft-deleted project",
-        description="Recovers a soft-deleted (terminated) project, making it active again. Provides options to restore previous team members automatically (staff-only) or send them new invitations.",
+        description="Recovers a soft-deleted (terminated) project, making it active again. A project whose end date, with its grace period, has passed needs a later end_date. Provides options to restore previous team members automatically (staff-only) or send them new invitations.",
     )
     @action(detail=True, methods=["post"])
     def recover(self, request, uuid=None):
@@ -1302,10 +1306,22 @@ class ProjectViewSet(
                 "Team member restoration and invitations require projects deleted after the metadata feature was implemented."
             )
 
+        if end_date is not None:
+            project.end_date = end_date
+        # The daily end date task would remove the project again.
+        if project.is_expired:
+            raise ValidationError(
+                {
+                    "end_date": _(
+                        "The project's end date has passed. Set a later end date "
+                        "to recover the project."
+                    )
+                }
+            )
+
         # Recover the project
         project.is_removed = False
         if end_date is not None:
-            project.end_date = end_date
             project.save(update_fields=["is_removed", "end_date"])
         else:
             project.save(update_fields=["is_removed"])
