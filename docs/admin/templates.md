@@ -3929,6 +3929,31 @@ This is an automated message from the {{ site_name }}. Please do not reply to th
 
 ```
 
+### expert_assignments_activated_message.html (waldur_mastermind.proposal)
+
+```html
+
+<html>
+<head>
+    <meta charset="UTF-8">
+</head>
+<body>
+<p>Dear {{ expert_name }},</p>
+
+<p>Your expert contract for {% if round_name %}the round "<strong>{{ round_name }}</strong>" of {% endif %}call "<strong>{{ call_name }}</strong>" is now signed by both parties. What you were named for is open to you:</p>
+<ul>
+{% for assignment in assignments %}<li>{{ assignment }}</li>
+{% endfor %}</ul>
+<p>Open the call:</p>
+
+<a href="{{ call_url }}">{{ call_url }}</a>
+
+<p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
+</body>
+</html>
+
+```
+
 ### proposal_submission_deadline_approaching_message.txt (waldur_mastermind.proposal)
 
 ```txt
@@ -4273,6 +4298,24 @@ Decision made: Proposal {{ proposal_state }} - {{ proposal_name }}
 
 ```
 
+### expert_assignments_activated_message.txt (waldur_mastermind.proposal)
+
+```txt
+
+Dear {{ expert_name }},
+
+Your expert contract for {% if round_name %}the round "{{ round_name }}" of {% endif %}call "{{ call_name }}" is now signed by both parties. What you were named for is open to you:
+{% for assignment in assignments %}
+- {{ assignment }}{% endfor %}
+
+Open the call:
+
+{{ call_url }}
+
+This is an automated message from {{ site_name }}. Please do not reply to this email.
+
+```
+
 ### proposal_withdrawn_message.html (waldur_mastermind.proposal)
 
 ```html
@@ -4396,6 +4439,14 @@ Your offering's team acts in these steps of the call: {{ team_steps }}. You will
 Your calls: {{ calls_url }}
 
 This is an automated message from {{ site_name }}.
+
+```
+
+### award_items_declined_subject.txt (waldur_mastermind.proposal)
+
+```txt
+
+{{ proposal_name }}: the applicant declined the award on {{ offering_name }}
 
 ```
 
@@ -4680,6 +4731,14 @@ This is an automated message from the {{ site_name }}. Please do not reply to th
 
 ```
 
+### expert_assignments_activated_subject.txt (waldur_mastermind.proposal)
+
+```txt
+
+Your expert contract for call {{ call_name }} is signed
+
+```
+
 ### new_review_submitted_subject.txt (waldur_mastermind.proposal)
 
 ```txt
@@ -4943,6 +5002,21 @@ All reviews complete for proposal: {{ proposal_name }}
     <p>
         This is an automated message from the {{ site_name }}. Please do not reply to this email.
     </p>
+</body>
+</html>
+
+```
+
+### award_items_declined_message.html (waldur_mastermind.proposal)
+
+```html
+
+<html>
+<body>
+    <p>Hello,</p>
+    <p>The applicant of proposal "<strong>{{ proposal_name }}</strong>" of call "<strong>{{ call_name }}</strong>" accepted the award but declined {% if item_count == 1 %}the item{% else %}the {{ item_count }} items{% endif %} awarded on "<strong>{{ offering_name }}</strong>". Nothing is provisioned on that offering for this proposal; the rest of the award is.</p>
+    <p>The proposal: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
+    <p><em>This is an automated message from {{ site_name }}.</em></p>
 </body>
 </html>
 
@@ -5516,6 +5590,21 @@ Conflict of interest reported: {{ proposal_name }}
 ```txt
 
 {{ call_name }}: a round opened, with {{ offering_name }}
+
+```
+
+### award_items_declined_message.txt (waldur_mastermind.proposal)
+
+```txt
+
+Hello,
+
+The applicant of proposal "{{ proposal_name }}" of call "{{ call_name }}" accepted the award but declined {% if item_count == 1 %}the item{% else %}the {{ item_count }} items{% endif %} awarded on "{{ offering_name }}". Nothing is provisioned on that offering for this proposal; the rest of the award is.
+
+The proposal:
+{{ proposal_url }}
+
+This is an automated message from {{ site_name }}.
 
 ```
 

@@ -17,6 +17,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`LatestAnswerTestMixin`](#latestanswertestmixin) | `waldur_core.checklist.tests.test_latest_answers` | No description available |
 | [`LayoutMixin`](#layoutmixin) | `waldur_core.checklist.tests.test_layout_elements` | No description available |
 | [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_core.checklist.tests.test_pdf_page_limit` | Each test counts afresh: the page counts of a process are kept |
+| [`SumMixin`](#summixin) | `waldur_core.checklist.tests.test_question_sums` | No description available |
 | [`RepeatingGroupMixin`](#repeatinggroupmixin) | `waldur_core.checklist.tests.test_repeating_group` | No description available |
 | [`TopLevelRuleMixin`](#toplevelrulemixin) | `waldur_core.checklist.tests.test_repeating_group` | A group whose required "Cores" column is shown only while the top-level... |
 | [`RowRuleMixin`](#rowrulemixin) | `waldur_core.checklist.tests.test_row_rules` | A group whose required "GPU model" column is asked only in a row whose kind... |
@@ -29,6 +30,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`HideAdminOriginalMixin`](#hideadminoriginalmixin) | `waldur_core.core.admin` | Encapsulate all admin options and functionality for a given model |
 | [`ReadOnlyAdminMixin`](#readonlyadminmixin) | `waldur_core.core.admin` | Disables all editing capabilities |
 | [`CopyButtonMixin`](#copybuttonmixin) | `waldur_core.core.admin_widgets` | Mixin to add copy-to-clipboard functionality to form fields in Django admin |
+| [`BatchFieldsMixin`](#batchfieldsmixin) | `waldur_core.core.contributions` | Serializer mixin enabling class-level ``batch_fields`` declarations |
 | [`DeleteExecutorMixin`](#deleteexecutormixin) | `waldur_core.core.executors` | Delete object on success or if force flag is enabled |
 | [`ErrorExecutorMixin`](#errorexecutormixin) | `waldur_core.core.executors` | Set object as erred on fail |
 | [`SuccessExecutorMixin`](#successexecutormixin) | `waldur_core.core.executors` | Set object as OK on success, cleanup action and its details |
@@ -238,6 +240,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`DelegationActionsMixin`](#delegationactionsmixin) | `waldur_mastermind.proposal.tests.test_contribution_delegation` | No description available |
 | [`CalendarMixin`](#calendarmixin) | `waldur_mastermind.proposal.tests.test_dry_run_working_calendar` | No description available |
 | [`FormIsolationMixin`](#formisolationmixin) | `waldur_mastermind.proposal.tests.test_form_isolation` | No description available |
+| [`ExtendedStepMixin`](#extendedstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | The individual report step due in two days; the call's manager gives one... |
 | [`HeldStepMixin`](#heldstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | A call with a rapporteur role, picked from its panel members in... |
 | [`LeadOnlyStepMixin`](#leadonlystepmixin) | `waldur_mastermind.proposal.tests.test_lead_only_contributions` | A call with a rapporteur role, picked from its panel members in... |
 | [`OverrideApiMixin`](#overrideapimixin) | `waldur_mastermind.proposal.tests.test_notification_overrides` | No description available |
@@ -259,8 +262,10 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |
+| [`ExtendedContributionMixin`](#extendedcontributionmixin) | `waldur_mastermind.proposal.tests.test_step_contributions` | Two holders of an evaluator role each assess the proposal in a step with a... |
 | [`StepInputsTestMixin`](#stepinputstestmixin) | `waldur_mastermind.proposal.tests.test_step_inputs` | No description available |
 | [`StepWordingApiMixin`](#stepwordingapimixin) | `waldur_mastermind.proposal.tests.test_step_mail_wording` | No description available |
+| [`ExtendedExpiryMixin`](#extendedexpirymixin) | `waldur_mastermind.proposal.tests.test_workflow` | The first evaluator given more time, past the step's deadline |
 | [`DryRunMixin`](#dryrunmixin) | `waldur_mastermind.proposal.tests.test_workflow_dry_run` | No description available |
 | [`InvitationAcceptanceMixin`](#invitationacceptancemixin) | `waldur_mastermind.proposal.views` | Mixin providing common logic for accepting/declining reviewer pool invitations |
 | [`BackendNameMixin`](#backendnamemixin) | `waldur_mastermind.support.models` | Make subclasses preserve the alters_data attribute on overridden methods |
@@ -433,6 +438,12 @@ options, a section and a repeating group with rules across rows.
 
 Each test counts afresh: the page counts of a process are kept.
 
+### SumMixin
+
+**Module:** `waldur_core.checklist.tests.test_question_sums`
+
+**Description:** No description available.
+
 ### RepeatingGroupMixin
 
 **Module:** `waldur_core.checklist.tests.test_repeating_group`
@@ -560,6 +571,20 @@ Please ensure that readonly_fields is specified in derived class.
 **Description:**
 
 Mixin to add copy-to-clipboard functionality to form fields in Django admin.
+
+### BatchFieldsMixin
+
+**Module:** `waldur_core.core.contributions`
+
+**Description:**
+
+Serializer mixin enabling class-level ``batch_fields`` declarations.
+
+``AugmentedSerializerMixin`` inherits this mixin, so serializers using
+``AugmentedSerializerMixin`` get ``batch_fields`` automatically. Plain
+``Serializer`` / ``ModelSerializer`` subclasses can inherit
+``BatchFieldsMixin`` directly (place it after ``RestrictedSerializerMixin``
+in the base list so ``?field=`` filtering sees the batch fields).
 
 ### DeleteExecutorMixin
 
@@ -1129,6 +1154,8 @@ Example:
 1. This mixin overrides "get_extra_kwargs" method and puts "view_name" to extra_kwargs
 
 or uses URL name specified in a model of serialized object.
+
+**Base classes:** `BatchFieldsMixin`
 
 ### ConditionalUniqueValidatedInSerializerMixin
 
@@ -2975,6 +3002,17 @@ from one organisation.
 
 **Description:** No description available.
 
+### ExtendedStepMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_held_steps`
+
+**Description:**
+
+The individual report step due in two days; the call's manager gives
+one report more time than that (#1711).
+
+**Base classes:** `HeldStepMixin`
+
 ### HeldStepMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_held_steps`
@@ -3143,6 +3181,18 @@ a draft proposal in the open round.
 
 **Description:** No description available.
 
+### ExtendedContributionMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_step_contributions`
+
+**Description:**
+
+Two holders of an evaluator role each assess the proposal in a step
+with a deadline, whose outcome their contributions decide; the call's
+manager gives the first of them more time.
+
+**Base classes:** `EvaluatorRoleTestMixin`
+
 ### StepInputsTestMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_step_inputs`
@@ -3156,6 +3206,16 @@ a draft proposal in the open round.
 **Module:** `waldur_mastermind.proposal.tests.test_step_mail_wording`
 
 **Description:** No description available.
+
+### ExtendedExpiryMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_workflow`
+
+**Description:**
+
+The first evaluator given more time, past the step's deadline.
+
+**Base classes:** `ExtendedContributionMixin`
 
 ### DryRunMixin
 

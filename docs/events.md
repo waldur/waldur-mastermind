@@ -70,6 +70,7 @@
 
 - call_document_added
 - call_document_removed
+- expert_assignments_activated
 - review_assignment_force_unblocked
 - review_assignments_closed_on_leaving_pool
 - reviewer_invitation_force_accepted
@@ -684,6 +685,7 @@
 - auth_login_failed_with_saml2
 - auth_login_failed_with_username
 - auth_login_failed_with_valimo
+- cookie_consent_updated
 - dedicated_user_created
 - event_consumer_registered_with_broad_credential
 - event_consumer_resync_requested

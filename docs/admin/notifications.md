@@ -3892,6 +3892,50 @@ Reminds a reviewer that their assignment batch expires soon; the lead time is se
 
 ```
 
+### proposal.award_items_declined
+
+Tells a call's managers and an offering's managers that the applicant accepted the award but declined what it grants on the offering, which is therefore not provisioned.
+
+#### Templates
+
+=== "proposal/award_items_declined_subject.txt"
+
+```txt
+
+    {{ proposal_name }}: the applicant declined the award on {{ offering_name }}
+
+```
+
+=== "proposal/award_items_declined_message.txt"
+
+```txt
+
+    Hello,
+
+    The applicant of proposal "{{ proposal_name }}" of call "{{ call_name }}" accepted the award but declined {% if item_count == 1 %}the item{% else %}the {{ item_count }} items{% endif %} awarded on "{{ offering_name }}". Nothing is provisioned on that offering for this proposal; the rest of the award is.
+
+    The proposal:
+    {{ proposal_url }}
+
+    This is an automated message from {{ site_name }}.
+
+```
+
+=== "proposal/award_items_declined_message.html"
+
+```txt
+
+    <html>
+    <body>
+        <p>Hello,</p>
+        <p>The applicant of proposal "<strong>{{ proposal_name }}</strong>" of call "<strong>{{ call_name }}</strong>" accepted the award but declined {% if item_count == 1 %}the item{% else %}the {{ item_count }} items{% endif %} awarded on "<strong>{{ offering_name }}</strong>". Nothing is provisioned on that offering for this proposal; the rest of the award is.</p>
+        <p>The proposal: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
+        <p><em>This is an automated message from {{ site_name }}.</em></p>
+    </body>
+    </html>
+
+```
+
 ### proposal.award_provision_failed
 
 Tells a call's managers that allocation could not order an awarded item, and why.
@@ -4121,6 +4165,63 @@ Tells an evaluator or provider that a contribution slot of a workflow step -- a 
     <p>The proposal:</p>
     {% endif %}
     <a href="{{ proposal_url }}">{{ proposal_url }}</a>
+
+    <p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
+    </body>
+    </html>
+
+```
+
+### proposal.expert_assignments_activated
+
+Tells an expert named on a call ahead of their contract that it is signed by both parties, and what they may now work on.
+
+#### Templates
+
+=== "proposal/expert_assignments_activated_subject.txt"
+
+```txt
+
+    Your expert contract for call {{ call_name }} is signed
+
+```
+
+=== "proposal/expert_assignments_activated_message.txt"
+
+```txt
+
+    Dear {{ expert_name }},
+
+    Your expert contract for {% if round_name %}the round "{{ round_name }}" of {% endif %}call "{{ call_name }}" is now signed by both parties. What you were named for is open to you:
+    {% for assignment in assignments %}
+    - {{ assignment }}{% endfor %}
+
+    Open the call:
+
+    {{ call_url }}
+
+    This is an automated message from {{ site_name }}. Please do not reply to this email.
+
+```
+
+=== "proposal/expert_assignments_activated_message.html"
+
+```txt
+
+    <html>
+    <head>
+        <meta charset="UTF-8">
+    </head>
+    <body>
+    <p>Dear {{ expert_name }},</p>
+
+    <p>Your expert contract for {% if round_name %}the round "<strong>{{ round_name }}</strong>" of {% endif %}call "<strong>{{ call_name }}</strong>" is now signed by both parties. What you were named for is open to you:</p>
+    <ul>
+    {% for assignment in assignments %}<li>{{ assignment }}</li>
+    {% endfor %}</ul>
+    <p>Open the call:</p>
+
+    <a href="{{ call_url }}">{{ call_url }}</a>
 
     <p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
     </body>
