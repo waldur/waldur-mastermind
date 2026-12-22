@@ -417,8 +417,34 @@ def _steps(steps: list, timeline: dict | None, completer_names: dict) -> dict:
     )
 
 
+def _assessed_offering(item: dict) -> str:
+    """The offering an assessment is of, a further one of it marked, with
+    its author where the reader may know them."""
+    offering = _text(item.get("offering_name"))
+    if not offering or not item.get("is_additional"):
+        return offering
+    author = _text(item.get("contributor_full_name"))
+    if author:
+        return _("%(offering)s (additional assessment by %(author)s)") % {
+            "offering": offering,
+            "author": author,
+        }
+    return _("%(offering)s (additional assessment)") % {"offering": offering}
+
+
+def _assessed_offering_lines(item: dict) -> list:
+    """As ``_assessed_offering``, on lines of their own for a table's cell."""
+    lines = [_or_empty(item.get("offering_name"))]
+    if item.get("is_additional"):
+        lines.append(_("Additional assessment"))
+        author = _text(item.get("contributor_full_name"))
+        if author:
+            lines.append(author)
+    return lines
+
+
 def _contribution_entry(item: dict) -> dict:
-    who = _text(item.get("offering_name")) or _text(
+    who = _assessed_offering(item) or _text(
         item.get("contributor_full_name") or item.get("user_full_name")
     )
     title = _text(item.get("step_name"))
@@ -460,7 +486,7 @@ def _assessments(items: list) -> dict | None:
         return None
     rows = [
         [
-            [_or_empty(item.get("offering_name"))],
+            _assessed_offering_lines(item),
             [_or_empty(item.get("step_name"))],
             [
                 _label("outcome", item.get("outcome"))

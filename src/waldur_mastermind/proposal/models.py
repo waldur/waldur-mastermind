@@ -9363,6 +9363,16 @@ class StepContribution(
         related_name="step_contributions",
         help_text="The offering this slot assesses, for a per-offering slot.",
     )
+    is_additional = models.BooleanField(
+        default=False,
+        help_text=(
+            "Per-offering slot: a further assessment of an offering whose own "
+            "slot holds another. It is its contributor's rather than the "
+            "offering team's, and is kept and shown without deciding "
+            "anything: the step's outcome, gates and recommended amounts "
+            "read the offering's own slot."
+        ),
+    )
     contributor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -9496,8 +9506,13 @@ class StepContribution(
         constraints = [
             models.UniqueConstraint(
                 fields=["proposal_step", "requested_offering"],
-                condition=Q(requested_offering__isnull=False),
+                condition=Q(requested_offering__isnull=False, is_additional=False),
                 name="proposal_unique_contribution_per_requested_offering",
+            ),
+            models.UniqueConstraint(
+                fields=["proposal_step", "requested_offering", "contributor"],
+                condition=Q(is_additional=True),
+                name="proposal_unique_additional_assessment_per_person",
             ),
             models.UniqueConstraint(
                 fields=["proposal_step", "contributor"],

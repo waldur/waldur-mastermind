@@ -382,6 +382,11 @@ def _report_as_written(instance) -> str:
                     f"{answer['question_description']}: {answer['answer_display']}"
                 )
         if lines:
+            if item["is_additional"]:
+                # Not the assessment that counts for its offering.
+                lines.insert(
+                    0, _("Additional assessment of %s:") % item["offering_name"]
+                )
             paragraphs.append("\n".join(lines))
     return "\n\n".join(paragraphs)
 
@@ -3305,7 +3310,8 @@ def _change_request_audiences(change_request, event):
             and contribution.contributor_id == contribution.delegate_id
         ):
             ids.add(contribution.contributor_id)
-        if contribution.requested_offering_id:
+        # An additional assessment is its author's, not the offering team's.
+        if contribution.requested_offering_id and not contribution.is_additional:
             ids |= set(
                 proposal_permissions.offering_manager_ids(
                     [contribution.requested_offering.offering_id]

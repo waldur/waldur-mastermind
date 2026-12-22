@@ -13071,6 +13071,7 @@ class ProposalViewSet(
                 request.user, proposal, access=contributions.access_for(request)
             ),
             many=True,
+            context=self.get_serializer_context(),
         )
         return response.Response(serializer.data)
 

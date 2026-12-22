@@ -3,6 +3,7 @@ step filters, and who reads what in them."""
 
 import csv
 import io
+from datetime import timedelta
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -654,6 +655,41 @@ class ReviewFindingsTest(PanelExportTestMixin, test.APITestCase):
         self.assertEqual(len(header), len(set(header)))
         self.assertEqual(body[0][header.index("HPC")], "Conditionally accepted")
         self.assertEqual(body[0][header.index("HPC (2)")], "Rejected")
+
+    def test_every_assessment_of_an_offering_is_in_its_columns(self):
+        factories.StepContributionFactory(
+            proposal_step=self.technical,
+            requested_offering=self.requested_offering,
+            is_additional=True,
+            contributor=structure_factories.UserFactory(),
+            status=StepContributionStatuses.SUBMITTED,
+            outcome=ContributionOutcomes.REJECTED,
+        )
+        header, *body = self.rows(
+            self.fixture.call_manager,
+            "export-panel-sheet",
+            panel_uuid=self.physics.uuid.hex,
+        )
+        column = header.index("HPC")
+        self.assertEqual(
+            body[0][column : column + 2],
+            [
+                "Conditionally accepted; Rejected",
+                "Conditionally accepted: GPU partition only",
+            ],
+        )
+        header, *body = self.rows(self.fixture.call_manager, "export-evaluations")
+        column = header.index("Additional assessment")
+        self.assertEqual([row[column] for row in body].count("Yes"), 1)
+        # Listed after the offering's own, though it was made before it.
+        models.StepContribution.objects.filter(is_additional=True).update(
+            created=timezone.now() - timedelta(days=30)
+        )
+        header, *body = self.rows(self.fixture.call_manager, "export-evaluations")
+        offering = header.index("Offering")
+        self.assertEqual(
+            [row[column] for row in body if row[offering] == "HPC"], ["", "Yes"]
+        )
 
     def test_repeated_question_text_is_told_apart(self):
         checklist_factories.QuestionFactory(

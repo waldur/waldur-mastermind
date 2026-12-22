@@ -1007,7 +1007,9 @@ def enforce_closed_scored_work(instance):
     """
     if instance.call_step.min_score_threshold is None:
         return
-    if instance.contributions.filter(status__in=StepContributionStatuses.OPEN).exists():
+    if instance.contributions.filter(
+        status__in=StepContributionStatuses.OPEN, is_additional=False
+    ).exists():
         raise ValueError(
             f"Cannot complete {_step_label(instance)} while its evaluations "
             "are still open."
@@ -1032,7 +1034,11 @@ def is_ready_to_complete(user, instance, reads_score=True) -> bool:
         return False
     if open_change_request(instance) is not None:
         return False
-    statuses = set(instance.contributions.values_list("status", flat=True))
+    statuses = set(
+        instance.contributions.filter(is_additional=False).values_list(
+            "status", flat=True
+        )
+    )
     if statuses & set(StepContributionStatuses.OPEN):
         return False
     if StepContributionStatuses.SUBMITTED not in statuses:
@@ -1083,7 +1089,7 @@ def complete_from_contributions(proposal, instance, completed_by):
         or instance.status != WorkflowStepInstanceStatuses.ACTIVE
         or instance.proposal_id != proposal.pk
         or instance.contributions.filter(
-            status__in=StepContributionStatuses.OPEN
+            status__in=StepContributionStatuses.OPEN, is_additional=False
         ).exists()
     ):
         return False, None
@@ -1166,7 +1172,9 @@ def _last_contributor(instance):
     """Who submitted the step's last counted contribution: the completer of
     a step its contributions decide. The system, when nobody did."""
     contribution = (
-        instance.contributions.filter(status=StepContributionStatuses.SUBMITTED)
+        instance.contributions.filter(
+            status=StepContributionStatuses.SUBMITTED, is_additional=False
+        )
         .exclude(submitted_at=None)
         .select_related("delegate", "contributor")
         .order_by("-submitted_at", "-pk")
@@ -2363,6 +2371,12 @@ def reopen_contribution(proposal, instance, contribution, user, message):
             "moved on: its contributions can no longer be reopened."
         )
     if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
+        if contribution.is_additional:
+            # It decides nothing, so it does not undo what the step decided.
+            raise ChangeRequestError(
+                f"The step {_step_label(instance)} is completed: an additional "
+                "assessment does not reopen it."
+            )
         _reactivate(proposal, instance)
     contribution.proposal_step = instance
     # A slot handed to someone who took it over goes back to them, accepted:
