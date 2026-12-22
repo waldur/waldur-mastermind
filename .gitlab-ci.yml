@@ -416,7 +416,8 @@ Check marketplace architecture metrics:
   variables:
     DJANGO_SETTINGS_MODULE: waldur_core.server.base_settings
 
-# Functions, classes, methods and constants nothing in the repository refers to.
+# Functions, classes, methods and constants that nothing in the repository, or
+# only tests, refer to.
 # New ones fail the job. An entry of docs/architecture/unused-code.json that is
 # used or gone exits 2, a warning: two merge requests that each pass may cause it
 # together. `scripts/check_unused_code.py --write` drops such entries. The whole

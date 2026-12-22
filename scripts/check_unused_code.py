@@ -25,14 +25,18 @@ not reported:
   is what calls it. The class is imported to find out, so this step needs the
   project's environment and only runs for the methods still in question.
 
-The match is by name alone. A definition that shares its name with a used one
-is missed, and so is code only tests use. A report is a candidate for a person
-to look at, never something to delete unseen.
+A definition that only tests refer to is reported too, apart from the rest: a
+test does not make code needed. ``tests/`` directories, ``conftest.py``,
+``testing.py`` and test settings count as tests.
 
-``docs/architecture/unused-code.json`` holds two sections. ``allowed`` maps a
+The match is by name alone, so a definition that shares its name with a used
+one is missed. A report is a candidate for a person to look at, never something
+to delete unseen.
+
+``docs/architecture/unused-code.json`` holds three sections. ``allowed`` maps a
 definition that must stay to the reason, and is edited by hand. ``baseline``
-lists the ones found when the check was added. ``--check`` exits 1 on a
-definition in neither. It exits 2 when the only problem is an entry that is
+and ``tests_only`` list the ones found when each check was added, used nowhere
+and by tests only. ``--check`` exits 1 on a definition in none of them. It exits 2 when the only problem is an entry that is
 used or gone, which CI shows as a warning: another merge request may have
 caused it. Rerun with ``--write`` to drop such entries. ``--write`` only
 removes entries; ``--accept-new`` also records new ones, so that growing the
@@ -44,6 +48,8 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import dataclasses
+import gc
 import importlib
 import json
 import os
@@ -65,6 +71,9 @@ NOT_A_USE = re.compile(
     r"\.(md|lock|po|mo|pdf|svg)$|^docs/|(^|/)tests/.*\.json$"
     r"|(^|/)(test_)?check_unused_code\.py$",
 )
+
+# Tests and what only supports them. A use here does not make code needed.
+TEST_CODE = re.compile(r"(^|/)tests/|(^|/)(conftest|testing|test_settings\w*)\.py$")
 
 # Decorators that leave a function reachable by its name only. Any other
 # decorator may register what it decorates, so it counts as a use.
@@ -117,9 +126,11 @@ DUCK_TYPED = {
     "has_module_perms",
     "has_perm",
     "process_exception",
+    "process_request",
     "process_response",
     "process_template_response",
     "process_view",
+    "route_for_task",  # by Celery
 }
 
 # Read by Django from any module that defines them.
@@ -138,6 +149,8 @@ class Definition:
     line: int
     kind: str  # function, class, method or constant
     qualname: str
+    # Whether tests refer to it. Nothing else does.
+    tests_only: bool = False
 
     @property
     def key(self) -> str:
@@ -167,6 +180,8 @@ class Module:
 
 @dataclass
 class Corpus:
+    """What the files say: the uses in them, and the ways around a name."""
+
     modules: list[Module] = field(default_factory=list)
     uses: collections.Counter[str] = field(default_factory=collections.Counter)
     # Dotted strings, such as mock.patch targets.
@@ -178,6 +193,15 @@ class Corpus:
     bases: dict[str, set[str]] = field(
         default_factory=lambda: collections.defaultdict(set)
     )
+
+    def add_uses(self, other: Corpus) -> Corpus:
+        """This corpus with the uses of ``other`` counted too."""
+        return dataclasses.replace(
+            self,
+            uses=self.uses + other.uses,
+            dotted=self.dotted | other.dotted,
+            strings=self.strings + other.strings,
+        )
 
     def is_collected(self, name: str) -> bool:
         """Whether a class descends from one that collects its subclasses."""
@@ -208,7 +232,8 @@ def is_reportable(path: str) -> bool:
     return (
         path.startswith("src/")
         and path.endswith(".py")
-        and not re.search(r"(^|/)(tests|migrations)/|(^|/)conftest\.py$", path)
+        and not TEST_CODE.search(path)
+        and "/migrations/" not in path
     )
 
 
@@ -341,13 +366,14 @@ def build_corpus(files: Iterable[tuple[str, str]]) -> Corpus:
                 if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
             },
         )
-        corpus.modules.append(module)
+        # Syntax trees are large: keep only those searched for definitions.
+        if is_reportable(path):
+            corpus.modules.append(module)
         corpus.uses.update(module.uses)
         corpus.strings.update(module.strings)
         corpus.dotted.update(s for s in module.strings if "." in s)
-        if "/tests/" not in path:
-            corpus.built_names.update(built_names(nodes))
-            corpus.collecting.update(collecting_classes(nodes))
+        corpus.built_names.update(built_names(nodes))
+        corpus.collecting.update(collecting_classes(nodes))
         for node in nodes:
             if isinstance(node, ast.ClassDef):
                 corpus.bases[node.name].update(last_name(b) for b in node.bases)
@@ -476,16 +502,31 @@ def find_unused(
     files: Iterable[tuple[str, str]],
     is_override: Callable[[Definition], bool] = overrides_library,
 ) -> list[Definition]:
-    corpus = build_corpus(files)
+    code, tests = [], []
+    for path, text in files:
+        (tests if TEST_CODE.search(path) else code).append((path, text))
+    corpus = build_corpus(code)
     built = re.compile("|".join(sorted(corpus.built_names)) or r"(?!)")
-    return sorted(
-        (
-            definition
+
+    def scan(corpus: Corpus) -> dict[str, Definition]:
+        return {
+            definition.key: definition
             for module in corpus.modules
-            if is_reportable(module.path)
             for definition in unused_in(module, corpus, built)
-            if definition.kind != "method" or not is_override(definition)
+        }
+
+    unused = scan(corpus.add_uses(build_corpus(tests)))
+    without_tests = scan(corpus)
+    found = [
+        *unused.values(),
+        *(
+            dataclasses.replace(definition, tests_only=True)
+            for key, definition in without_tests.items()
+            if key not in unused
         ),
+    ]
+    return sorted(
+        (d for d in found if d.kind != "method" or not is_override(d)),
         key=lambda d: (d.path, d.line),
     )
 
@@ -505,14 +546,15 @@ def repository_files(root: Path = ROOT) -> Iterator[tuple[str, str]]:
 
 @dataclass
 class Comparison:
+    # Definitions in no section of the record.
     new: list[Definition]
     stale: list[str]
     moved: list[Definition]
 
 
 def compare(found: list[Definition], record: dict) -> Comparison:
-    allowed, baseline = record["allowed"], record["baseline"]
-    recorded = {*allowed, *baseline}
+    baseline = {*record["baseline"], *record["tests_only"]}
+    recorded = {*record["allowed"], *baseline}
     stale = sorted(recorded - {d.key for d in found})
     new = [d for d in found if d.key not in recorded]
     # Moving code to another file neither adds unused code nor removes it.
@@ -529,7 +571,7 @@ def compare(found: list[Definition], record: dict) -> Comparison:
 
 def load_record(path: Path) -> dict:
     record = json.loads(path.read_text()) if path.exists() else {}
-    record = {"allowed": {}, "baseline": [], **record}
+    record = {"allowed": {}, "baseline": [], "tests_only": [], **record}
     for key, reason in record["allowed"].items():
         if not isinstance(reason, str) or not reason.strip():
             raise SystemExit(f"{path}: {key} is allowed without a reason.")
@@ -560,6 +602,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--accept-new needs --write")
 
     record = load_record(args.record)
+    # The syntax trees are millions of objects that live until the end.
+    # Collecting garbage among them doubles the run time and frees nothing.
+    gc.disable()
 
     sys.path.insert(0, str(ROOT / "src"))
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "waldur_core.server.base_settings")
@@ -570,19 +615,23 @@ def main(argv: list[str] | None = None) -> int:
     result = compare(found, record)
 
     if args.write:
-        kept = set(record["baseline"]) - set(result.stale)
-        kept.update(d.key for d in result.moved)
-        if args.accept_new:
-            kept.update(d.key for d in result.new)
+        dropped = {d.key for d in result.new} if not args.accept_new else set()
         allowed = {
             key: reason
             for key, reason in sorted(record["allowed"].items())
             if key not in result.stale
         }
-        args.record.write_text(
-            json.dumps({"allowed": allowed, "baseline": sorted(kept)}, indent=2) + "\n"
+        kept = [d for d in found if d.key not in dropped and d.key not in allowed]
+        updated = {
+            "allowed": allowed,
+            "baseline": sorted(d.key for d in kept if not d.tests_only),
+            "tests_only": sorted(d.key for d in kept if d.tests_only),
+        }
+        args.record.write_text(json.dumps(updated, indent=2) + "\n")
+        print(
+            f"Recorded {len(updated['baseline'])} unused definitions,"
+            f" {len(updated['tests_only'])} only tests use, {len(allowed)} allowed."
         )
-        print(f"Recorded {len(kept)} unused definitions, {len(allowed)} allowed.")
         if result.new and not args.accept_new:
             print("\nNew unused code, not recorded:\n")
             print("\n".join(f"  {d}" for d in result.new))
@@ -591,15 +640,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not args.check:
-        print("\n".join(map(str, found)))
+        print("\n".join(f"{d}{' (tests only)' if d.tests_only else ''}" for d in found))
         print(f"\n{len(found)} unused definitions", file=sys.stderr)
         return 0
 
+    for tests_only, title in (
+        (False, "Nothing in the repository refers to:"),
+        (True, "Only tests refer to:"),
+    ):
+        listed = [d for d in result.new if d.tests_only == tests_only]
+        if listed:
+            print(f"{title}\n")
+            print("\n".join(f"  {d}" for d in listed), end="\n\n")
     if result.new:
-        print("Nothing in the repository refers to:\n")
-        print("\n".join(f"  {d}" for d in result.new))
         print(
-            "\nRemove it. If something outside the repository or a framework uses it,"
+            "Remove it, with its tests. If something outside the repository or a"
+            "\nframework uses it, or tests need it to be there,"
             f'\nadd "path::name": "reason" to "allowed" in {args.record.name}.'
         )
     if result.stale:
