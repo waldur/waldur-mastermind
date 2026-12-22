@@ -625,7 +625,7 @@ class ScheduleTest(SimpleTestCase):
         data = base()
         data["call"]["target_decision_days"] = 10
         finding = found(data, "durations_exceed_decision_date")[0]
-        self.assertIn("14 days", finding["message"])
+        self.assertIn("14 calendar days", finding["message"])
         self.assertIn("Administrative check (7)", finding["message"])
         data["call"]["target_decision_days"] = 30
         self.assertFalse(found(data, "durations_exceed_decision_date"))

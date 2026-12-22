@@ -942,14 +942,18 @@ for the call) and the `field` that fixes it, so the UI can open that setting.
   missing or later step or an outcome that ends the proposal first, an input
   read from the same or a later stage, a decision or applicant step inside a
   parallel stage, and a notification rule that can never reach anyone.
-- **Warnings** never block: durations up to the decision longer than the
-  round's time to decision (allocation date minus cut-off, else the call's
-  `target_decision_days`, else the review duration), steps without a duration,
+- **Warnings** never block: a decision due after the round's decision date
+  (its allocation date, else the call's `target_decision_days` or the review
+  duration counted from the cut-off), steps without a duration,
   a negative outcome that changes nothing, blind review released with reviewer
   identities shown, an empty reviewer pool, notification gaps, and the
   domain-panel and round-step rules once those features are configured.
 - **Info**: roles the call managers assign by hand, and each step that differs
   from the template the call was created from.
+
+The decision's due date comes from each round's own step schedule: its
+durations and fixed dates on the call's working calendar. A template, or a call
+without rounds, has no schedule, so its durations are added up as calendar days.
 
 The form rules read the questions of the call's forms: a file question that
 accepts every file type, a multi-select offering only Yes and No, two questions
