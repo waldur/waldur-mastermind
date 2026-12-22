@@ -289,6 +289,18 @@ def check_customer_blocked_or_archived(obj):
         raise ValidationError(_("Archived organization is not available."))
 
 
+def check_project_not_removed(project):
+    """Refuse to edit a removed project instead of ignoring the changes.
+
+    Its fields are read-only in the serializer, which alone would answer such an
+    edit with success and drop it.
+    """
+    if project.is_removed:
+        raise ValidationError(
+            _("A removed project cannot be changed. Recover the project first.")
+        )
+
+
 def project_is_empty(obj):
     if structure_hooks.project_has_active_resources(obj):
         raise ValidationError(

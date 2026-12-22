@@ -4,7 +4,7 @@ from rest_framework.test import APIRequestFactory, APITestCase
 from waldur_core.core.models import User
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure import serializers, views
-from waldur_core.structure.tests import fixtures
+from waldur_core.structure.tests import factories, fixtures
 
 
 class TerminatedProjectsTest(TestCase):
@@ -451,37 +451,41 @@ class ProjectSerializerIsRemovedTest(APITestCase):
         # Check that is_removed is in read_only_fields
         self.assertIn("is_removed", serializer.Meta.read_only_fields)
 
-    def test_terminated_project_fields_are_read_only(self):
-        """Test that all fields become read-only for terminated projects"""
+    def test_terminated_project_cannot_be_edited(self):
+        """An edit is refused, not accepted and ignored"""
         # Soft delete the project
         self.project.delete()
 
         self.client.force_authenticate(user=self.staff_user)
 
-        # Try to update a terminated project
-        update_data = {
-            "name": "Updated Project Name",
-            "description": "Updated description",
-        }
+        name = self.project.name
+        url = f"/api/projects/{self.project.uuid}/?include_terminated=true"
+        customer_url = factories.CustomerFactory.get_url(self.project.customer)
+        for method, data in (
+            (self.client.patch, {"name": "Updated"}),
+            (self.client.patch, {"end_date": "2100-01-01"}),
+            (self.client.put, {"name": "Updated", "customer": customer_url}),
+        ):
+            with self.subTest(method=method.__name__, data=data):
+                response = method(url, data)
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertIn("Recover the project first", str(response.data))
+
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, name)
+        self.assertIsNone(self.project.end_date)
+
+    def test_user_without_access_learns_nothing_about_a_terminated_project(self):
+        """The refusal comes after the permission check"""
+        self.project.delete()
+        self.client.force_authenticate(user=factories.UserFactory())
+
         response = self.client.patch(
-            f"/api/projects/{self.project.uuid}/?include_terminated=true", update_data
+            f"/api/projects/{self.project.uuid}/", {"name": "Updated"}
         )
 
-        # Should fail or return validation errors indicating fields are read-only
-        # The exact behavior may depend on how DRF handles read-only fields
-        if response.status_code == 400:
-            # Check that fields are marked as read-only in the error
-            self.assertTrue(
-                any(
-                    "read-only" in str(error).lower()
-                    or "read only" in str(error).lower()
-                    for error in response.data.values()
-                )
-            )
-        else:
-            # If update appears to succeed, verify the values didn't actually change
-            self.project.refresh_from_db()
-            self.assertNotEqual(self.project.name, update_data["name"])
+        self.assertIn(response.status_code, (403, 404))
+        self.assertNotIn("Recover", str(response.data))
 
     def test_active_project_remains_editable(self):
         """Test that active projects can still be edited normally"""
