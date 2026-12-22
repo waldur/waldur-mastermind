@@ -22,4 +22,6 @@ class TestConfig(AppConfig):
     service_name = "Test"
 
     def ready(self):
-        SupportedServices.register_backend(TestBackend)
+        from .serializers import TestServiceSerializer
+
+        SupportedServices.register_backend(TestBackend, TestServiceSerializer)

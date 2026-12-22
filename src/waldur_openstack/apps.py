@@ -45,7 +45,9 @@ class OpenStackConfig(AppConfig):
         # structure
         from .backend import OpenStackBackend
 
-        SupportedServices.register_backend(OpenStackBackend)
+        SupportedServices.register_backend(
+            OpenStackBackend, openstack_serializers.OpenStackServiceSerializer
+        )
 
         from . import quotas
 

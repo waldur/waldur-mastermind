@@ -10,5 +10,8 @@ class DigitalOceanConfig(AppConfig):
         from waldur_core.structure.registry import SupportedServices
 
         from .backend import DigitalOceanBackend
+        from .serializers import DigitalOceanServiceSerializer
 
-        SupportedServices.register_backend(DigitalOceanBackend)
+        SupportedServices.register_backend(
+            DigitalOceanBackend, DigitalOceanServiceSerializer
+        )

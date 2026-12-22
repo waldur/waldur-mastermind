@@ -365,6 +365,13 @@ class OpenStackServiceSerializer(structure_serializers.ServiceOptionsSerializer)
     external_network_id = serializers.CharField(source="options.external_network_id")
 ```
 
+Register the serializer together with the backend in the app's `ready()`. A
+subclass that is not registered has no effect:
+
+```python
+SupportedServices.register_backend(OpenStackBackend, OpenStackServiceSerializer)
+```
+
 ### Secret Field Management
 
 Protect sensitive configuration data:

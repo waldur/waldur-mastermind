@@ -19,8 +19,11 @@ class OpenPortalConfig(AppConfig):
 
         from . import handlers, models, utils
         from .backend import OpenPortalBackend
+        from .serializers import OpenPortalServiceSerializer
 
-        SupportedServices.register_backend(OpenPortalBackend)
+        SupportedServices.register_backend(
+            OpenPortalBackend, OpenPortalServiceSerializer
+        )
 
         signals.post_save.connect(
             handlers.update_user,

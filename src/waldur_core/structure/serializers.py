@@ -68,21 +68,17 @@ from waldur_core.structure.managers import (
 )
 from waldur_core.structure.models import CUSTOMER_DETAILS_FIELDS
 from waldur_core.structure.notifications import NOTIFICATIONS
-from waldur_core.structure.registry import get_resource_type, get_service_type
+from waldur_core.structure.registry import (
+    SupportedServices,
+    get_resource_type,
+    get_service_type,
+)
 from waldur_core.structure.utils_data_access import log_user_data_access_sync
 from waldur_core.user_actions import serializers as user_action_serializers
 from waldur_core.users import feature_rules
 from waldur_core.users import serializers as users_serializers
 
 logger = logging.getLogger(__name__)
-
-
-def get_options_serializer_class(service_type):
-    return next(
-        cls
-        for cls in ServiceOptionsSerializer.get_subclasses()
-        if get_service_type(cls) == service_type
-    )
 
 
 class PermissionFieldFilteringMixin:
@@ -3252,14 +3248,14 @@ class ProjectRecoverySerializer(serializers.Serializer):
 
 
 class ServiceOptionsSerializer(serializers.Serializer):
+    """Base of the serializers of service settings options.
+
+    A subclass takes effect once its app passes it to
+    ``SupportedServices.register_backend``.
+    """
+
     class Meta:
         secret_fields = ()
-
-    @classmethod
-    def get_subclasses(cls):
-        for subclass in cls.__subclasses__():
-            yield from subclass.get_subclasses()
-            yield subclass
 
 
 # Read from the options serializer of a service type, to hide its secrets.
@@ -3358,7 +3354,9 @@ class ServiceSettingsSerializer(
         if self.can_read_credentials(service):
             return options
 
-        options_serializer_class = get_options_serializer_class(service.type)
+        options_serializer_class = SupportedServices.get_options_serializer(
+            service.type
+        )
         secret_fields = options_serializer_class.Meta.secret_fields
         return {k: v for (k, v) in options.items() if k not in secret_fields}
 

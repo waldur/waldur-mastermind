@@ -13,8 +13,9 @@ class VMwareConfig(AppConfig):
 
         from . import handlers, models, sessions
         from .backend import VMwareBackend
+        from .serializers import VmwareServiceSerializer
 
-        SupportedServices.register_backend(VMwareBackend)
+        SupportedServices.register_backend(VMwareBackend, VmwareServiceSerializer)
 
         # vCenter sessions outlive the task that opened them, so a worker
         # process that stops between pulls would leave them for vCenter to

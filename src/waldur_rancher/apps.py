@@ -23,7 +23,9 @@ class RancherConfig(AppConfig):
             subclasses=False,
         )
 
-        SupportedServices.register_backend(RancherBackend)
+        SupportedServices.register_backend(
+            RancherBackend, serializers.RancherServiceSettingsSerializer
+        )
 
         signals.post_delete.connect(
             handlers.delete_node_if_related_instance_has_been_deleted,
