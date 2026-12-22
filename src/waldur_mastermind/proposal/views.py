@@ -153,6 +153,7 @@ from waldur_mastermind.proposal import (
     step_inputs,
     submission_checks,
     tasks,
+    template_apply,
     utils,
     workflow_checks,
     workflow_description,
@@ -860,8 +861,9 @@ class CallTemplateViewSet(ActionsViewSet):
     """Call templates: call configurations a new call starts from.
 
     Staff author them. Anyone who may create a call in some call managing
-    organisation lists and retrieves the published ones, without their
-    document, and creates a call from one through import_call.
+    organisation, or update a call, lists and retrieves the published ones,
+    without their document. They create a call from one through import_call,
+    or give it to a call through apply_template.
     """
 
     queryset = models.CallTemplate.objects.all().select_related("created_by")
@@ -880,15 +882,16 @@ class CallTemplateViewSet(ActionsViewSet):
 
     @access.shows(
         "Users with the staff flag see every template, whatever their token's "
-        "scopes; those holding CALL.CREATE on a call managing organisation see "
-        "the published ones; anyone else sees none."
+        "scopes; those holding CALL.CREATE on a call managing organisation, or "
+        "CALL.UPDATE on one or on a call, see the published ones; anyone else "
+        "sees none."
     )
     def get_queryset(self):
         queryset = super().get_queryset()
         user = self.request.user
         if user.is_staff:
             return queryset
-        if proposal_permissions.may_create_calls(user):
+        if proposal_permissions.may_use_call_templates(user):
             return queryset.filter(is_published=True)
         return queryset.none()
 
@@ -2136,7 +2139,14 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         }
     )
     VERSION_SELF_RECORDING_ACTIONS = frozenset(
-        {"create", "activate", "import_call", "duplicate", "save_as_template"}
+        {
+            "create",
+            "activate",
+            "import_call",
+            "apply_template",
+            "duplicate",
+            "save_as_template",
+        }
     )
     VERSION_EXEMPT_ACTIONS = frozenset(
         {
@@ -4008,6 +4018,45 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     # split as create_permissions above.
     import_call_permissions = []
     import_call_serializer_class = serializers.CallImportParametersSerializer
+
+    @extend_schema(
+        summary="Replace the call's workflow with a template's",
+        description=(
+            "Replace the call's evaluator roles, workflow steps, their "
+            "notification rules and the steps' forms with those of a call "
+            "template, as creating a call from it does. The call's settings, "
+            "rounds, offerings, documents, application form and team stay; "
+            "the settings that differ from the template's are listed. A "
+            "round's own dates stay for the steps the template has too. "
+            "A form replaced is deleted when it was the call's own, nothing "
+            "else uses it and it holds no answers. Refused on an archived "
+            "call, once the call has any proposal, drafts included, and when "
+            "an active call could not run with the template. Throttled per "
+            "user together with imports."
+        ),
+        request=serializers.ApplyCallTemplateSerializer,
+        responses={200: serializers.ApplyCallTemplateResponseSerializer},
+    )
+    @decorators.action(
+        detail=True, methods=["post"], throttle_classes=[CallImportThrottle]
+    )
+    def apply_template(self, request, uuid=None):
+        call = self.get_object()
+        params = serializers.ApplyCallTemplateSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        params.is_valid(raise_exception=True)
+        applied = template_apply.apply_template(
+            call,
+            params.validated_data["template"],
+            request.user,
+            set_evaluation_start=params.validated_data["set_evaluation_start"],
+        )
+        return response.Response(
+            serializers.ApplyCallTemplateResponseSerializer(applied).data
+        )
+
+    apply_template_serializer_class = serializers.ApplyCallTemplateSerializer
 
     @extend_schema(
         summary="Save call configuration as a template",

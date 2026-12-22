@@ -986,6 +986,9 @@ commits, only when the document changed. While the call is a draft, one user's
 versions within 15 minutes merge into one; after activation every version is
 kept. A call created from a template starts with the template's document as
 version 1 and its own export as version 2, so import normalisation shows once.
+Applying a template to a call later records the same pair, the template's
+document with the reason `applied_template`, and `from=template` then means the
+template last applied.
 Calls created before versions were kept get their current state as version 1
 the first time they are written to or their history is read.
 
@@ -996,6 +999,30 @@ the first time they are written to or their history is read.
   relative to the other steps changed.
 
 The same pair exists on `call-templates/{uuid}/` for staff.
+
+### Applying a template to an existing call
+
+`POST /api/proposal-protected-calls/{uuid}/apply_template/` with `template`
+replaces the call's evaluator roles, steps, notification rules, criteria,
+per-step mail wording and step forms with the template's, as `import_call`
+creates them. It needs the permission to update the call.
+
+- **Stays**: the call's settings, its call-wide mail wording, panels, rounds,
+  offerings, documents, application form and team. `settings` and `panels` in
+  the response list what differs from the template's (`old` is the template's
+  value, `new` the call's).
+- **Round dates**: a round's own due dates and durations stay for steps whose
+  key the template has too; the others are removed, each with a warning.
+- **Forms**: a replaced step form is deleted when it was the call's own,
+  nothing else uses it and it holds no answers.
+- **Evaluation start**: a template with steps run once per round needs the call
+  to start evaluation at the cut-off. A call that starts it on submission gets a
+  400 on `set_evaluation_start`, unless the request sends it as `true`: the call
+  is then changed, and `evaluation_start_changed` is true. A call with a round
+  without a cut-off cannot take such a template.
+- **Refused** with a 400 on an archived call, once the call has any proposal
+  (drafts included), and on an active call when the result would fail the
+  workflow check.
 
 ## Resource Template System
 

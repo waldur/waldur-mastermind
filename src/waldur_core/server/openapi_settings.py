@@ -324,6 +324,7 @@ SPECTACULAR_SETTINGS = {
         "WorkflowVersionReason": (
             ("created", "Created"),
             ("created_from_template", "Created from a template"),
+            ("applied_template", "Applied a template"),
             ("imported", "Imported"),
             ("duplicated", "Duplicated"),
             ("edited", "Edited"),

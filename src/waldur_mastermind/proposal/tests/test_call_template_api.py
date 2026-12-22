@@ -219,6 +219,23 @@ class CallTemplateVisibilityTest(CallTemplateTestBase):
     def test_who_can_not_create_calls_sees_no_template(self, user):
         self.assertEqual(self.list_names(user), [])
 
+    def test_who_can_update_a_call_sees_published_templates(self):
+        # They may not create calls, but may apply a template to theirs.
+        self.assertEqual(self.list_names("call_manager"), ["Published"])
+        response = self.client.get(detail_url(self.draft))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    @data("call_manager", "organizer")
+    def test_update_call_held_on_the_customer_alone_does_not_count(self, name):
+        role = {
+            "call_manager": CallRole.MANAGER,
+            "organizer": self.fixture.call_organizer_role,
+        }[name]
+        holder = structure_factories.UserFactory()
+        self.fixture.customer.add_user(holder, role)
+        self.client.force_authenticate(holder)
+        self.assertEqual(self.client.get(list_url()).data, [])
+
     def test_create_call_held_on_the_customer_alone_does_not_count(self):
         # import_call checks CREATE_CALL on the call managing organisation
         # itself; listing templates follows the same rule.

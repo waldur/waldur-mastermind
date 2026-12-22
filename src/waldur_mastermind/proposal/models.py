@@ -814,13 +814,13 @@ class Call(
         blank=True,
         on_delete=models.SET_NULL,
         related_name="calls",
-        help_text="The call template the call was created from.",
+        help_text="The call template the call was created from, or last given.",
     )
     template_version = models.PositiveIntegerField(
         null=True,
         blank=True,
         editable=False,
-        help_text="Version of the template the call was created from.",
+        help_text="Version of the template the call was created from, or last given.",
     )
 
     budget_enforcement = models.CharField(
@@ -883,6 +883,7 @@ class Call(
 
     coi_configuration: "CallCOIConfiguration"
     round_set: models.Manager["Round"]
+    workflow_steps: models.Manager["CallWorkflowStep"]
 
     objects = managers.CallManager()
     tracker = cast(FieldInstanceTracker, FieldTracker())
@@ -2023,6 +2024,9 @@ class CallWorkflowStep(
 
     class Permissions:
         customer_path = "call__manager__customer"
+
+    checklist_id: int | None
+    completer_proposal_role_id: int | None
 
     call = models.ForeignKey(
         Call,
@@ -10251,6 +10255,7 @@ class WorkflowVersion(TimeStampedModel):
     class Reasons:
         CREATED = "created"
         CREATED_FROM_TEMPLATE = "created_from_template"
+        APPLIED_TEMPLATE = "applied_template"
         IMPORTED = "imported"
         DUPLICATED = "duplicated"
         EDITED = "edited"
@@ -10259,6 +10264,7 @@ class WorkflowVersion(TimeStampedModel):
         CHOICES = (
             (CREATED, "Created"),
             (CREATED_FROM_TEMPLATE, "Created from a template"),
+            (APPLIED_TEMPLATE, "Applied a template"),
             (IMPORTED, "Imported"),
             (DUPLICATED, "Duplicated"),
             (EDITED, "Edited"),

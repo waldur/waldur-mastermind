@@ -882,13 +882,23 @@ class _Importer:
         """Whether ``section`` is requested and the document carries it."""
         return self.sections[section] and any(k in self.data for k in keys)
 
-    def run(self):
+    def _check_schema_version(self):
         version = self.data.get("schema_version")
         if version not in SUPPORTED_SCHEMA_VERSIONS:
             raise serializers.ValidationError(
                 {"schema_version": f"Unsupported schema version: {version!r}."}
             )
 
+    def run_workflow(self, call):
+        """Import the document's workflow alone, into ``call``."""
+        self._check_schema_version()
+        self._import_proposal_roles(call)
+        self._import_workflow_steps(call)
+        if "notification_overrides" in self.data:
+            self._import_notification_overrides(call, steps_only=True)
+
+    def run(self):
+        self._check_schema_version()
         call = self._import_call()
         if self.data.get("tracks"):
             # A call has no application tracks: a document that carries
@@ -1019,12 +1029,13 @@ class _Importer:
         call.save()
         return call
 
-    def _import_notification_overrides(self, call, with_steps=True):
+    def _import_notification_overrides(self, call, with_steps=True, steps_only=False):
         """The call's own wording of its mail. One the portal cannot word --
         an unknown mail type, a template the sandbox refuses, a step the call
         does not have -- is left out with a warning, and the portal's wording
         is sent instead. Its names are not checked: wording a call sends
-        today, unknown names and all, is carried as it is."""
+        today, unknown names and all, is carried as it is. ``steps_only``
+        takes the steps' own wording and leaves out the call's."""
         steps = (
             {step.key: step for step in call.workflow_steps.all()} if with_steps else {}
         )
@@ -1047,6 +1058,8 @@ class _Importer:
                 self._text(values.get("body_html"), f"{context}.body_html") or ""
             )
             step_key = self._text(values.get("step"), f"{context}.step") or ""
+            if steps_only and not step_key:
+                continue
             definition = notification_overrides.get_type(mail_type, variant)
             key = notification_overrides.mail_key(mail_type, variant)
             if step_key:
@@ -2299,3 +2312,18 @@ def import_call(
     )
     call = importer.run()
     return call, importer.imported, importer.warnings
+
+
+@transaction.atomic
+def import_workflow(call, data, user) -> list[str]:
+    """Give ``call`` the evaluator roles, workflow steps and step forms of an
+    exported document, and its wording of the steps' own mail, as
+    ``import_call`` gives them to the call it creates. Returns the warnings.
+
+    ``call`` has no evaluator roles and the default steps of a new call.
+    """
+    if not isinstance(data, dict):
+        raise serializers.ValidationError({"call_data": "Expected a mapping."})
+    importer = _Importer(data, call.manager, user, None)
+    importer.run_workflow(call)
+    return importer.warnings

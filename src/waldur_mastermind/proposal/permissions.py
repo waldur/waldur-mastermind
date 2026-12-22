@@ -195,9 +195,8 @@ def may_create_call_in(request_or_user, manager) -> bool:
 
 def may_create_calls(user) -> bool:
     """Whether ``user`` may create a call in some call managing organisation,
-    by the rule of ``may_create_call_in``: the people a published call
-    template is for. CREATE_CALL held only on the customer does not count,
-    as import_call would refuse it."""
+    by the rule of ``may_create_call_in``. CREATE_CALL held only on the
+    customer does not count, as import_call would refuse it."""
     if not user.is_active:
         return False
     if user.is_staff:
@@ -207,6 +206,25 @@ def may_create_calls(user) -> bool:
         ContentType.objects.get_for_model(proposal_models.CallManagingOrganisation),
         permission=PermissionEnum.CREATE_CALL,
     ).exists()
+
+
+def may_use_call_templates(user) -> bool:
+    """Whether a published call template is for ``user``: they may create a
+    call from it, or apply it to a call. UPDATE_CALL held only on the customer
+    does not count, as apply_template would refuse it."""
+    if may_create_calls(user):
+        return True
+    return user.is_active and any(
+        get_scope_ids(
+            user,
+            ContentType.objects.get_for_model(model),
+            permission=PermissionEnum.UPDATE_CALL,
+        ).exists()
+        for model in (
+            proposal_models.Call,
+            proposal_models.CallManagingOrganisation,
+        )
+    )
 
 
 def may_configure_calls(user) -> bool:
