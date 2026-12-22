@@ -312,6 +312,13 @@ class AccountScopes(models.TextChoices):
     PROVIDER = "provider", "Per service provider"
 
 
+class PosixIdSources(models.TextChoices):
+    """Where an offering user's UID or primary GID comes from."""
+
+    POOL = "pool", "POSIX ID pool"
+    USER_ATTRIBUTE = "user_attribute", "User attribute"
+
+
 class AccountSettingSources:
     """Where an offering's effective account setting comes from."""
 

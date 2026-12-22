@@ -1,3 +1,4 @@
+from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 FEATURE = "infosystem.enabled"
@@ -665,3 +666,10 @@ class DRGateActionKinds:
         (CONFIRM, _("Confirmed a secret")),
         (COMPLETE, _("Completed")),
     )
+
+
+class DRPlanRowTypes(models.TextChoices):
+    """A row of an operation's plan, or a stage of a recovery plan."""
+
+    STEP = "step", "Step"
+    GATE = "gate", "Gate"

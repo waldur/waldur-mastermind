@@ -1,3 +1,6 @@
+from django.db import models
+
+
 class CompensateIn:
     """Which invoice a project credit's payment of an earlier invoice goes on.
 
@@ -37,3 +40,12 @@ class CreditTransactionChannel:
         (API, "API"),
         (GATEWAY, "Payment gateway"),
     )
+
+
+class PolicyPeriods(models.IntegerChoices):
+    """The period a policy's limit covers."""
+
+    TOTAL = 1, "Total"
+    MONTH_1 = 2, "1 month"
+    MONTH_3 = 3, "3 month"
+    MONTH_12 = 4, "12 month"

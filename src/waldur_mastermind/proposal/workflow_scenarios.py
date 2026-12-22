@@ -35,6 +35,7 @@ from waldur_mastermind.proposal.enums import (
     CheckRunStatuses,
     ProposalStates,
     RequestedOfferingStates,
+    ScenarioStatuses,
     WorkflowStepInstanceStatuses,
 )
 
@@ -44,9 +45,9 @@ CHECKS_SCHEMA = 1
 MAX_SCENARIOS = 20
 MAX_ASSERTIONS = 60
 
-PASSED = "passed"
-FAILED = "failed"
-ERROR = "error"
+PASSED = ScenarioStatuses.PASSED
+FAILED = ScenarioStatuses.FAILED
+ERROR = ScenarioStatuses.ERROR
 
 # Whether a call's scenarios asked for on demand are still running.
 RUNNING = CheckRunStatuses.RUNNING

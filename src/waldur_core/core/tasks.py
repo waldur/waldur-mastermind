@@ -24,7 +24,7 @@ from model_utils.fields import AutoLastModifiedField
 
 from waldur_core.configuration import config
 from waldur_core.core import models, utils
-from waldur_core.core.enums import CoreStates
+from waldur_core.core.enums import CoreStates, TableGrowthPeriods
 from waldur_core.core.exceptions import RuntimeStateException, ServiceBackendRateLimited
 
 logger = logging.getLogger(__name__)
@@ -930,7 +930,7 @@ def check_table_growth_alerts():
                     alerts.append(
                         {
                             "table_name": table_name,
-                            "period": "weekly",
+                            "period": TableGrowthPeriods.WEEKLY,
                             "growth_percent": round(weekly_growth, 1),
                             "threshold": weekly_threshold,
                             "old_size": week_ago_entry.total_size,
@@ -953,7 +953,7 @@ def check_table_growth_alerts():
                     alerts.append(
                         {
                             "table_name": table_name,
-                            "period": "monthly",
+                            "period": TableGrowthPeriods.MONTHLY,
                             "growth_percent": round(monthly_growth, 1),
                             "threshold": monthly_threshold,
                             "old_size": month_ago_entry.total_size,

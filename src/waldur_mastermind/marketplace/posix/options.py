@@ -2,16 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
 
+from waldur_mastermind.marketplace.enums import PosixIdSources
 from waldur_mastermind.marketplace.plugin_options import (
     EMPTY_MAPPING,
     PluginOptions,
     option,
 )
 from waldur_mastermind.marketplace.secret_options import SecretOptions
-
-PosixIdSource = Literal["pool", "user_attribute"]
 
 
 @dataclass(frozen=True)
@@ -60,9 +58,9 @@ class GLAuthPluginOptions(PluginOptions):
             "to the variables available for resource-scope templates."
         ),
     )
-    uid_source: PosixIdSource = option(
-        default="pool",
-        api_default="pool",
+    uid_source: PosixIdSources = option(
+        default=PosixIdSources.POOL,
+        api_default=PosixIdSources.POOL.value,
         help_text=(
             "Where each offering user's UID comes from: allocated from the "
             "POSIX ID pool (default), or taken from the user's uid_number "
@@ -70,9 +68,9 @@ class GLAuthPluginOptions(PluginOptions):
             "GID-only pool to avoid UID collisions."
         ),
     )
-    gid_source: PosixIdSource = option(
-        default="pool",
-        api_default="pool",
+    gid_source: PosixIdSources = option(
+        default=PosixIdSources.POOL,
+        api_default=PosixIdSources.POOL.value,
         help_text=(
             "Where each offering user's primary GID comes from: the POSIX ID "
             "pool (default), or the user's primary_gid attribute."

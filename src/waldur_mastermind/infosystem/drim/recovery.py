@@ -92,7 +92,7 @@ def _stage(
     basis,
     components=(),
     notes=(),
-    kind="step",
+    kind=enums.DRPlanRowTypes.STEP,
     gate=None,
     phase=None,
 ):
@@ -139,7 +139,7 @@ def _gate_stage(entry: dict) -> dict:
         DEFAULT_GATE_SECONDS,
         DEFAULT,
         notes=notes,
-        kind="gate",
+        kind=enums.DRPlanRowTypes.GATE,
         gate=entry.get("id"),
     )
 
@@ -646,7 +646,7 @@ def rto_row(plan: dict) -> dict | None:
         + ", ".join(
             f"{stage['key']} {stage['basis']}"
             for stage in plan["stages"]
-            if stage["kind"] == "step"
+            if stage["kind"] == enums.DRPlanRowTypes.STEP
         ),
     }
 

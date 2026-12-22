@@ -8,6 +8,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from waldur_core.core import access
 from waldur_core.core import hooks as core_hooks
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.core.models import User
 from waldur_core.core.serializers import (
     RestrictedSerializerMixin,
@@ -15,7 +16,6 @@ from waldur_core.core.serializers import (
     get_localized_field_names,
 )
 from waldur_core.core.utils import is_uuid_like
-from waldur_core.permissions import hygiene
 from waldur_core.permissions.enums import (
     CREATE_PERMISSIONS,
     DELETE_PERMISSIONS,
@@ -970,7 +970,7 @@ class RoleHygieneFindingSerializer(serializers.Serializer):
     """One problem found with one role. See waldur_core.permissions.hygiene."""
 
     check = serializers.CharField()
-    severity = serializers.ChoiceField(choices=hygiene.SEVERITY_ORDER)
+    severity = serializers.ChoiceField(choices=FindingSeverities.choices)
     role_uuid = serializers.CharField()
     role_name = serializers.CharField()
     role_description = serializers.CharField(allow_blank=True)

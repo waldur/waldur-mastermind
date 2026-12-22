@@ -4,9 +4,6 @@
       "ChangelogReleaseSummarySerializer.status",
       "ChangelogUpgradeReportSerializer.announcement_type"
     ],
-    "src/waldur_core/core/serializers.py": [
-      "TableGrowthAlertSerializer.period"
-    ],
     "src/waldur_core/logging/filters.py": [
       "SystemLogFilter.level"
     ],
@@ -38,8 +35,7 @@
     ],
     "src/waldur_mastermind/infosystem/drim/serializers.py": [
       "DRPolicySerializer.get_report_key",
-      "DRRecoveryPlanSerializer.source",
-      "DRRecoveryStageSerializer.kind"
+      "DRRecoveryPlanSerializer.source"
     ],
     "src/waldur_mastermind/infosystem/serializers.py": [
       "EstimateChangeSerializer.action",
@@ -119,19 +115,14 @@
       "RoundReportRowSerializer.status",
       "RoundScheduleSerializer.anchor_source",
       "RoundScheduleSerializer.decision_date_source",
-      "ScenarioResultSerializer.status",
       "TriggerCOIDetectionSerializer.job_type",
-      "WorkflowCheckFindingSerializer.severity",
       "WorkflowDescriptionActorSerializer.kind",
       "WorkflowDescriptionApplicantSerializer.label_kind",
       "WorkflowDescriptionCoiDeclarationSerializer.source",
       "WorkflowDescriptionFlagSerializer.kind",
       "WorkflowDescriptionFlagSerializer.severity",
       "WorkflowDescriptionOutcomeSerializer.polarity",
-      "WorkflowDescriptionRefSerializer.source",
-      "WorkflowEntityChangeSerializer.change",
-      "WorkflowEntityChangeSerializer.kind",
-      "WorkflowFieldChangeSerializer.kind"
+      "WorkflowDescriptionRefSerializer.source"
     ],
     "src/waldur_mastermind/waldur_arrow/serializers.py": [
       "BillingChangesJobSerializer.state",
@@ -236,8 +227,7 @@
       "CreditLot.Kinds",
       "CreditTransaction.Types",
       "Invoice.States",
-      "PaymentType",
-      "PeriodMixin.Periods"
+      "PaymentType"
     ],
     "src/waldur_mastermind/marketplace/accounts/warnings.py": [
       "AccountWarnings"
@@ -440,8 +430,7 @@
       "AssignmentKinds"
     ],
     "src/waldur_mastermind/proposal/models.py": [
-      "StepContributionCoiConfirmation.Sources",
-      "WorkflowVersion.Reasons"
+      "StepContributionCoiConfirmation.Sources"
     ],
     "src/waldur_mastermind/proposal/my_tasks.py": [
       "Due",

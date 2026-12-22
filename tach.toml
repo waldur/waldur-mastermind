@@ -120,6 +120,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.offering_merge",
+    "waldur_mastermind.marketplace.posix",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace_k8s",
     "waldur_mastermind.marketplace_metrics",

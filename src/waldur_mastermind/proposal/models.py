@@ -103,6 +103,7 @@ from waldur_mastermind.proposal.enums import (
     SuggestionSourceTypes,
     TeamScopes,
     UndecidedAtRoundCompletion,
+    WorkflowVersionReasons,
 )
 
 from . import (
@@ -10252,24 +10253,7 @@ class WorkflowVersion(TimeStampedModel):
     the latest; from activation on, every version is kept.
     """
 
-    class Reasons:
-        CREATED = "created"
-        CREATED_FROM_TEMPLATE = "created_from_template"
-        APPLIED_TEMPLATE = "applied_template"
-        IMPORTED = "imported"
-        DUPLICATED = "duplicated"
-        EDITED = "edited"
-        ACTIVATED = "activated"
-
-        CHOICES = (
-            (CREATED, "Created"),
-            (CREATED_FROM_TEMPLATE, "Created from a template"),
-            (APPLIED_TEMPLATE, "Applied a template"),
-            (IMPORTED, "Imported"),
-            (DUPLICATED, "Duplicated"),
-            (EDITED, "Edited"),
-            (ACTIVATED, "Activated"),
-        )
+    Reasons = WorkflowVersionReasons
 
     call = models.ForeignKey(
         Call,
@@ -10295,7 +10279,7 @@ class WorkflowVersion(TimeStampedModel):
         on_delete=models.SET_NULL,
         related_name="+",
     )
-    reason = models.CharField(max_length=32, choices=Reasons.CHOICES)
+    reason = models.CharField(max_length=32, choices=Reasons.choices)
     summary = models.JSONField(
         default=dict,
         blank=True,

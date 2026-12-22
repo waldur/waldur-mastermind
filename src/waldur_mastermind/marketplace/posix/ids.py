@@ -33,6 +33,7 @@ from waldur_core.configuration import config
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.enums import PosixIdSources
 from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
 
@@ -711,7 +712,11 @@ def pool_sourced_namespaces(offering) -> set:
     if not glauth_options.enable_posix_account:
         return set()
     sources = {UID: glauth_options.uid_source, GID: glauth_options.gid_source}
-    return {namespace for namespace in NAMESPACES if sources[namespace] == "pool"}
+    return {
+        namespace
+        for namespace in NAMESPACES
+        if sources[namespace] == PosixIdSources.POOL
+    }
 
 
 def _pool_ids_still_in_use_by(user_id: int) -> set:

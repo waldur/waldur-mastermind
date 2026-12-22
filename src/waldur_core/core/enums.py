@@ -23,6 +23,25 @@ class IdentityDeactivationPolicies(models.TextChoices):
     ANY_ISD_REMOVED = "any_isd_removed", "Any ISD removal"
 
 
+class FindingSeverities(models.TextChoices):
+    """How serious a finding of a check is, most serious first.
+
+    Shared by the role hygiene, call workflow and DR plan checks, which sort
+    their findings in this order.
+    """
+
+    ERROR = "error", "Error"
+    WARNING = "warning", "Warning"
+    INFO = "info", "Info"
+
+
+class TableGrowthPeriods(models.TextChoices):
+    """The period a database table's growth is measured over."""
+
+    WEEKLY = "weekly", "Weekly"
+    MONTHLY = "monthly", "Monthly"
+
+
 class CoreStates(models.IntegerChoices):
     CREATION_SCHEDULED = 5, "CREATION_SCHEDULED"
     CREATING = 6, "CREATING"
