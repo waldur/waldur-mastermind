@@ -57,8 +57,19 @@ repos:
 
       - id: semgrep
         name: run Semgrep static guardrails
-        entry: semgrep scan --config semgrep/ --max-target-bytes 5000000 --metrics=off --no-git-ignore --error --quiet
+        entry: semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off --no-git-ignore --exclude-rule semgrep.literal-choices --exclude-rule semgrep.plain-choices-class --error --quiet
         language: python
+        files: '^src/.*\.py$'
+        exclude: '(^|/)(tests|migrations)/'
+        additional_dependencies:
+          # Keep in sync with .gitlab-ci.yml `Run Semgrep` job.
+          - 'semgrep==1.189.0'
+
+      - id: semgrep-enums
+        name: check enums against the standard (Semgrep, with a baseline)
+        entry: python scripts/check_enum_baseline.py
+        language: python
+        require_serial: true
         files: '^src/.*\.py$'
         exclude: '(^|/)(tests|migrations)/'
         additional_dependencies:

@@ -1,0 +1,490 @@
+{
+  "literal-choices": {
+    "src/waldur_core/changelog/serializers.py": [
+      "ChangelogReleaseSummarySerializer.status",
+      "ChangelogUpgradeReportSerializer.announcement_type"
+    ],
+    "src/waldur_core/core/serializers.py": [
+      "TableGrowthAlertSerializer.period"
+    ],
+    "src/waldur_core/logging/filters.py": [
+      "SystemLogFilter.level"
+    ],
+    "src/waldur_core/onboarding/views.py": [
+      "OnboardingVerificationViewSet.available_checklists",
+      "OnboardingVerificationViewSet.checklist",
+      "OnboardingVerificationViewSet.completion_status"
+    ],
+    "src/waldur_core/structure/serializers.py": [
+      "AccessSubnetImpactAddressSerializer.source",
+      "DashboardPendingActionSerializer.variant"
+    ],
+    "src/waldur_core/users/serializers.py": [
+      "UserFeatureStateSerializer.source"
+    ],
+    "src/waldur_firecrest/serializers.py": [
+      "HpcOutputSeriesSerializer.kind",
+      "HpcSuggestionSerializer.kind"
+    ],
+    "src/waldur_mastermind/chat/block_schemas.py": [
+      "_BaseBlockSerializer.status"
+    ],
+    "src/waldur_mastermind/chat/views.py": [
+      "ThreadSessionFilter.scope"
+    ],
+    "src/waldur_mastermind/demo_presets/serializers.py": [
+      "DemoPresetPreviewFeatureChangeSerializer.source",
+      "DemoPresetPreviewSettingChangeSerializer.source"
+    ],
+    "src/waldur_mastermind/infosystem/drim/serializers.py": [
+      "DRPolicySerializer.get_report_key",
+      "DRRecoveryPlanSerializer.source",
+      "DRRecoveryStageSerializer.kind"
+    ],
+    "src/waldur_mastermind/infosystem/serializers.py": [
+      "EstimateChangeSerializer.action",
+      "TemplateExtendRequestSerializer.tier",
+      "TemplateQuoteRequestSerializer.tier"
+    ],
+    "src/waldur_mastermind/marketplace/catalog/serializers.py": [
+      "CascadeStepSerializer.type",
+      "OfferingRoleSerializer.content_type_input",
+      "OptionValidatorSerializer.type"
+    ],
+    "src/waldur_mastermind/marketplace/offering_merge/serializers.py": [
+      "OfferingMergeVerificationSerializer.stage"
+    ],
+    "src/waldur_mastermind/marketplace/orders/serializers.py": [
+      "OrderDetailsSerializer.get_auto_approved_by_rule_scope",
+      "OrderFlowSourceSerializer.kind",
+      "OrderFlowStepSerializer.mode",
+      "OrderFlowStepSerializer.status"
+    ],
+    "src/waldur_mastermind/marketplace/posix/filters.py": [
+      "PosixIdentityFilter.consumer_type"
+    ],
+    "src/waldur_mastermind/marketplace/posix/serializers.py": [
+      "GlauthTreeScopeSerializer.type",
+      "OfferingUserPosixGroupSerializer.kind",
+      "ProjectPosixGroupSerializer.kind"
+    ],
+    "src/waldur_mastermind/marketplace/s3_browser/serializers.py": [
+      "S3GrantSerializer.group",
+      "S3QuotasSerializer.scope"
+    ],
+    "src/waldur_mastermind/marketplace/site_agent/serializers.py": [
+      "SiteAgentConfigGenerationSerializer.configuration_source",
+      "SiteAgentConfigGenerationSerializer.secret_format",
+      "SiteAgentConfigSecretSerializer.requirement"
+    ],
+    "src/waldur_mastermind/marketplace/software_catalog/serializers.py": [
+      "SoftwareCatalogImportSerializer.name"
+    ],
+    "src/waldur_mastermind/marketplace/usage/serializers.py": [
+      "PlanUsageRequestSerializer.o"
+    ],
+    "src/waldur_mastermind/marketplace_metrics/serializers.py": [
+      "MetricSeriesQuerySerializer.aggregate",
+      "MetricSeriesQuerySerializer.granularity"
+    ],
+    "src/waldur_mastermind/marketplace_site_agent/serializers.py": [
+      "AgentCompatibilitySerializer.status"
+    ],
+    "src/waldur_mastermind/matrix_chat/serializers.py": [
+      "MatrixCryptoConflictSerializer.state"
+    ],
+    "src/waldur_mastermind/mcp/serializers.py": [
+      "ConsentDetailsSerializer.elevated_access"
+    ],
+    "src/waldur_mastermind/policy/models.py": [
+      "SlurmCommandHistory.execution_mode",
+      "SlurmPeriodicUsagePolicy.limit_type",
+      "SlurmPeriodicUsagePolicy.qos_strategy"
+    ],
+    "src/waldur_mastermind/policy/serializers.py": [
+      "SlurmCommandResultSerializer.mode",
+      "SlurmPolicyDateProjectionSerializer.status",
+      "SlurmPolicyPreviewResponseSerializer.current_qos_status"
+    ],
+    "src/waldur_mastermind/proposal/filters.py": [
+      "StepDiscussionFilter.state"
+    ],
+    "src/waldur_mastermind/proposal/serializers.py": [
+      "AllocationPlanRowSerializer.planned_outcome",
+      "ImportPublicationsSerializer.source",
+      "NotificationPreviewSerializer.deadline_source",
+      "NotificationPreviewSerializer.source",
+      "ProposalWorkflowStepInstanceSerializer.get_skipped_reason",
+      "RoundReportRowSerializer.current_stage",
+      "RoundReportRowSerializer.status",
+      "RoundScheduleSerializer.anchor_source",
+      "RoundScheduleSerializer.decision_date_source",
+      "ScenarioResultSerializer.status",
+      "TriggerCOIDetectionSerializer.job_type",
+      "WorkflowCheckFindingSerializer.severity",
+      "WorkflowDescriptionActorSerializer.kind",
+      "WorkflowDescriptionApplicantSerializer.label_kind",
+      "WorkflowDescriptionCoiDeclarationSerializer.source",
+      "WorkflowDescriptionFlagSerializer.kind",
+      "WorkflowDescriptionFlagSerializer.severity",
+      "WorkflowDescriptionOutcomeSerializer.polarity",
+      "WorkflowDescriptionRefSerializer.source",
+      "WorkflowEntityChangeSerializer.change",
+      "WorkflowEntityChangeSerializer.kind",
+      "WorkflowFieldChangeSerializer.kind"
+    ],
+    "src/waldur_mastermind/waldur_arrow/serializers.py": [
+      "BillingChangesJobSerializer.state",
+      "BillingChangesRequestSerializer.action",
+      "BillingItemChangeSerializer.change"
+    ],
+    "src/waldur_openstack/discovery_serializers.py": [
+      "OpenStackCredentialsSerializer.auth_type"
+    ],
+    "src/waldur_openstack/serializers.py": [
+      "AvailableExternalNetworkSerializer.source",
+      "DiagnoseCheckSerializer.status",
+      "EffectiveRouteSerializer.source",
+      "OpenStackServiceSerializer.auth_type",
+      "OpenStackTenantSerializer.get_default_external_network_source",
+      "TopologyEdgeSerializer.kind",
+      "TopologyNodeSerializer.type"
+    ]
+  },
+  "plain-choices-class": {
+    "src/waldur_auth_valimo/models.py": [
+      "AuthResult.States"
+    ],
+    "src/waldur_core/changelog/models.py": [
+      "ChangelogImpactAnalysis.Status"
+    ],
+    "src/waldur_core/checklist/enums.py": [
+      "AutofillSources",
+      "ChecklistTypes",
+      "DependencyLogicOperators",
+      "LikertScaleLengths",
+      "QuestionTypes",
+      "RichTextToolbarLevels"
+    ],
+    "src/waldur_core/core/enums.py": [
+      "ProviderChoices",
+      "ReviewStates"
+    ],
+    "src/waldur_core/logging/models.py": [
+      "UserDataAccessLog.AccessorType",
+      "WebHook.ContentTypeChoices"
+    ],
+    "src/waldur_core/onboarding/enums.py": [
+      "ReviewDecision",
+      "ValidationMethod",
+      "VerificationStatus"
+    ],
+    "src/waldur_core/structure/models.py": [
+      "UserAgreement.UserAgreements"
+    ],
+    "src/waldur_core/structure/serializers_data_access.py": [
+      "AccessTypeEnum"
+    ],
+    "src/waldur_core/users/models.py": [
+      "Invitation.ExecutionState"
+    ],
+    "src/waldur_lexis/models.py": [
+      "LexisLink.States"
+    ],
+    "src/waldur_mastermind/common/enums.py": [
+      "Units"
+    ],
+    "src/waldur_mastermind/feedback/models.py": [
+      "FeedbackAudienceRule.UserKinds",
+      "FeedbackReport.Sentiments",
+      "FeedbackReport.States",
+      "FeedbackRequest.States"
+    ],
+    "src/waldur_mastermind/infosystem/enums.py": [
+      "BindingOrigins",
+      "ComponentKinds",
+      "ComponentRoles",
+      "DRAddressModes",
+      "DRCheckVerdicts",
+      "DRConsistency",
+      "DREncryption",
+      "DREventSources",
+      "DRGateActionKinds",
+      "DRGateKinds",
+      "DRGateOperations",
+      "DRGatePositions",
+      "DRGateRunStates",
+      "DROperations",
+      "DRStates",
+      "DRValidationLevels",
+      "DRValidationVerdicts",
+      "DependencyCriticalities",
+      "DependencyOrigins",
+      "DependencyTypes",
+      "EnvironmentKinds",
+      "InfosystemStates",
+      "PromiseSources",
+      "SelectorTypes",
+      "TemplateStates"
+    ],
+    "src/waldur_mastermind/invoices/enums.py": [
+      "CompensateIn",
+      "CreditTransactionChannel"
+    ],
+    "src/waldur_mastermind/invoices/models.py": [
+      "BaseCredit.MinimalConsumptionLogic",
+      "CreditLot.Kinds",
+      "CreditTransaction.Types",
+      "Invoice.States",
+      "PaymentType",
+      "PeriodMixin.Periods"
+    ],
+    "src/waldur_mastermind/marketplace/accounts/warnings.py": [
+      "AccountWarnings"
+    ],
+    "src/waldur_mastermind/marketplace/enums.py": [
+      "AccountSettingSources",
+      "BillingModes",
+      "BillingTypes",
+      "CategoryColumnWidget",
+      "DiscountAggregations",
+      "ImpactLevel",
+      "LimitDecreasePolicies",
+      "LimitPeriods",
+      "MaintenanceState",
+      "MaintenanceTimingBucket",
+      "MaintenanceType",
+      "MissingUsagePolicies",
+      "OfferingReleaseStatuses",
+      "OfferingStates",
+      "OfferingUserRuntimeStates",
+      "OfferingUserStates",
+      "OrderStates",
+      "OrderTypes",
+      "RemoteResourceSyncStatus",
+      "RenewalLimitDecreasePolicies",
+      "RenewalTerms",
+      "ResourceAction",
+      "ResourceApiKeyActions",
+      "ResourceApiKeyStates",
+      "ResourceStates",
+      "RobotAccountStates",
+      "S3VersioningStatuses",
+      "ServiceAccountState",
+      "SiteAgentDeliveryProblems",
+      "SpendingLimitPeriods",
+      "SwitchBillingModes",
+      "UsageLimitAction"
+    ],
+    "src/waldur_mastermind/marketplace/models.py": [
+      "DemoPresetLoad.States"
+    ],
+    "src/waldur_mastermind/marketplace/offering_merge/models.py": [
+      "OfferingMerge.InvoicePolicies",
+      "OfferingMerge.States"
+    ],
+    "src/waldur_mastermind/marketplace/resource_projects/models.py": [
+      "ResourceMemberSyncStatus.ScopeTypes",
+      "ResourceMemberSyncStatus.States"
+    ],
+    "src/waldur_mastermind/marketplace/resources/models.py": [
+      "ResourceOptionSecret.Sources"
+    ],
+    "src/waldur_mastermind/marketplace/site_agent/models.py": [
+      "BackendResourceRequest.States",
+      "IntegrationStatus.AgentTypes",
+      "IntegrationStatus.States"
+    ],
+    "src/waldur_mastermind/marketplace_metrics/enums.py": [
+      "Comparators",
+      "DefinitionStates",
+      "GoalPeriods",
+      "GoodDirections",
+      "Granularities",
+      "MetricKinds",
+      "OfferingMetricStates",
+      "ProjectAggregations"
+    ],
+    "src/waldur_mastermind/marketplace_remote/models.py": [
+      "RemoteSynchronisation.States"
+    ],
+    "src/waldur_mastermind/marketplace_script/models.py": [
+      "DryRun.States"
+    ],
+    "src/waldur_mastermind/marketplace_script/serializers.py": [
+      "DryRunTypes"
+    ],
+    "src/waldur_mastermind/marketplace_site_agent/enums.py": [
+      "AgentHealthProblems",
+      "AgentServiceState",
+      "LogLevel"
+    ],
+    "src/waldur_mastermind/matrix_chat/models.py": [
+      "AskKinds",
+      "CryptoLeaseKinds",
+      "EmailLevels",
+      "ExportStates",
+      "ExportTypes",
+      "MembershipStates",
+      "OutboxStates",
+      "RoomStates",
+      "TicketDraftStates"
+    ],
+    "src/waldur_mastermind/notifications/models.py": [
+      "AdminAnnouncement.Type",
+      "BroadcastMessage.States"
+    ],
+    "src/waldur_mastermind/policy/structures.py": [
+      "PolicyGates"
+    ],
+    "src/waldur_mastermind/promotions/models.py": [
+      "Campaign.States",
+      "DiscountType"
+    ],
+    "src/waldur_mastermind/proposal/assignments.py": [
+      "ImportStatuses"
+    ],
+    "src/waldur_mastermind/proposal/call_calendar.py": [
+      "EventKinds"
+    ],
+    "src/waldur_mastermind/proposal/contribution_deadlines.py": [
+      "BulkResults"
+    ],
+    "src/waldur_mastermind/proposal/enums.py": [
+      "AdministrativeCheckStatuses",
+      "AffinityMatrixScopes",
+      "AffinityMatrixSources",
+      "AllocationTimes",
+      "ApplicantVisibilityTimings",
+      "AssignmentBatchStatuses",
+      "AssignmentItemStatuses",
+      "AssignmentSources",
+      "AutomaticDecisionGuards",
+      "AwardedItemResponses",
+      "BudgetEnforcement",
+      "BulkRoundCadence",
+      "BulkStepDecisionResults",
+      "BulkStepDecisionStates",
+      "COIDetectionJobStates",
+      "COIDetectionJobTypes",
+      "COIDetectionMethods",
+      "COISeverityLevels",
+      "COIStatuses",
+      "COITypes",
+      "CallStates",
+      "ChangeRequestResolutions",
+      "CheckRunStatuses",
+      "ContractStates",
+      "ContributionOutcomes",
+      "ContributorSources",
+      "DeadlineRules",
+      "DelegationTargets",
+      "EligibilityReasonCodes",
+      "EvaluationStart",
+      "ExpertAvailabilityAnswers",
+      "ExpertiseProficiencyLevels",
+      "FinancialInterestAmountRanges",
+      "FinancialInterestEntityTypes",
+      "FinancialInterestRelationshipTypes",
+      "KeywordSearchModes",
+      "MatchingAffinityMethods",
+      "MatchingAlgorithms",
+      "NonWorkingDayKinds",
+      "NotificationRuleRecipients",
+      "NotificationRuleTriggers",
+      "OnDeadline",
+      "OnDepletedBudget",
+      "OnNegativeOutcomes",
+      "OrderAuthors",
+      "OutcomeSets",
+      "PanelReads",
+      "PickApprovalStates",
+      "PostAwardStatuses",
+      "ProposalDisclosureLevels",
+      "ProposalFieldStates",
+      "ProposalFieldUsages",
+      "ProposalReviewerSuggestionStatuses",
+      "ProposalRoleEligibility",
+      "ProposalRunStates",
+      "ProposalStates",
+      "PublicationVenueTypes",
+      "ReportStates",
+      "RequestedOfferingStates",
+      "ResourceTemplateSelectionModes",
+      "ResponsibleRoles",
+      "ResultsPublication",
+      "ReviewRejectionCauses",
+      "ReviewStates",
+      "ReviewerAffiliationTypes",
+      "ReviewerBidChoices",
+      "ReviewerInvitationOutcomes",
+      "ReviewerPoolInvitationStatuses",
+      "ReviewerStandings",
+      "ReviewerSuggestionStatuses",
+      "RoundLifecycleStates",
+      "RoundStatuses",
+      "ScheduleSources",
+      "ScheduleWarnings",
+      "StepContributionStatuses",
+      "StepDiscussionStates",
+      "StepKinds",
+      "SuggestionSourceTypes",
+      "TeamScopes",
+      "TransitionModes",
+      "UndecidedAtRoundCompletion",
+      "WorkflowPhases",
+      "WorkflowStepInstanceStatuses",
+      "WorkflowStepOutcomes"
+    ],
+    "src/waldur_mastermind/proposal/expert_activation.py": [
+      "AssignmentKinds"
+    ],
+    "src/waldur_mastermind/proposal/models.py": [
+      "StepContributionCoiConfirmation.Sources",
+      "WorkflowVersion.Reasons"
+    ],
+    "src/waldur_mastermind/proposal/my_tasks.py": [
+      "Due",
+      "Needs",
+      "ProgressStatuses",
+      "Targets",
+      "Views"
+    ],
+    "src/waldur_mastermind/proposal/offering_demand.py": [
+      "DemandGroups"
+    ],
+    "src/waldur_mastermind/proposal/provider_calls.py": [
+      "TeamParts"
+    ],
+    "src/waldur_mastermind/support/models.py": [
+      "IssueLink.LinkTypes",
+      "ProviderHelpdesk.BackendTypes",
+      "ProviderSupportUser.Roles",
+      "Template.IssueTypes"
+    ],
+    "src/waldur_mastermind/waldur_arrow/models.py": [
+      "ArrowBillingChangesJob.States",
+      "ArrowBillingSync.States",
+      "PriceSources"
+    ],
+    "src/waldur_openportal/models.py": [
+      "MembershipControlChoices",
+      "RemoteProjectState"
+    ],
+    "src/waldur_openstack/enums.py": [
+      "Ipv6Modes"
+    ],
+    "src/waldur_openstack/models.py": [
+      "NetworkRBACPolicy.NetworkShareType"
+    ],
+    "src/waldur_rancher/enums.py": [
+      "KeycloakUserGroupMembershipState",
+      "RoleScopeType"
+    ],
+    "src/waldur_vmware/models.py": [
+      "VirtualMachine.GuestPowerStates",
+      "VirtualMachine.RuntimeStates",
+      "VirtualMachine.ToolsStates"
+    ]
+  }
+}
