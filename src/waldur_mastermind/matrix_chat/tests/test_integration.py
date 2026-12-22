@@ -4,26 +4,51 @@ Integration tests for the Matrix chat module.
 These tests hit the real Tuwunel homeserver at localhost:6167
 (from docker/matrix-dev/) with NO mocking of matrix_client.
 
-All tests are automatically skipped when the homeserver is not reachable.
+All tests are skipped unless the run selects them with -m matrix_integration;
+CI never does, so run them after changing how Waldur talks to the homeserver.
+
 To run:
-    cd docker/matrix-dev && docker compose up -d
+    (cd docker/matrix-dev && docker compose up -d tuwunel)
+    MATRIX_TEST_REGISTER_APPSERVICE=1 \
     DJANGO_SETTINGS_MODULE=waldur_core.server.test_settings_local \
-      uv run pytest src/waldur_mastermind/matrix_chat/tests/test_integration.py -v
+      uv run pytest --no-migrations -m matrix_integration \
+      src/waldur_mastermind/matrix_chat/tests/test_integration.py
+
+MATRIX_TEST_REGISTER_APPSERVICE registers the appservice with the tokens below,
+which a new homeserver needs once. It replaces a registration the homeserver
+already has, so register a dev stack that uses the same homeserver again after.
 """
 
+import asyncio
 import logging
+import os
 import time
 from uuid import uuid4
 
 import httpx
 import pytest
+from asgiref.sync import async_to_sync
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
 from django.test import TestCase
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.matrix_chat import matrix_client, models, tasks
+from waldur_mastermind.matrix_chat import (
+    appservice_registration,
+    bot,
+    bot_state,
+    matrix_client,
+    models,
+    tasks,
+)
+from waldur_mastermind.matrix_chat.crypto import store as crypto_store
+from waldur_mastermind.matrix_chat.tests.test_crypto_store import (
+    nio_models_unqualified,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +64,11 @@ pytestmark = pytest.mark.matrix_integration
 HOMESERVER_URL = "http://localhost:6167"
 AS_TOKEN = "dev-as-token-0000000000000000"
 HS_TOKEN = "dev-hs-token-0000000000000000"
+REGISTRATION_SECRET = "devregistrationsecret"
+
+# How long the bot gets to start, sync and post. Below CONFIG_CHECK_SECONDS, when
+# it would notice that the settings name another bot than the one it runs as.
+BOT_TIMEOUT_SECONDS = 25
 
 # ---------------------------------------------------------------------------
 # Shared config — mirrors docker/matrix-dev/tuwunel.toml
@@ -52,11 +82,31 @@ MATRIX_CONFIG = dict(
     MATRIX_APPSERVICE_HS_TOKEN=HS_TOKEN,
     MATRIX_APPSERVICE_SENDER_LOCALPART="waldur-bot",
     MATRIX_EXTERNAL_LOGIN_METHOD="none",
-    MATRIX_USER_REGISTRATION_SECRET="devsecret",
+    MATRIX_USER_REGISTRATION_SECRET=REGISTRATION_SECRET,
     MATRIX_USER_ID_FORMAT="username",
     MATRIX_HISTORY_EXPORT_ENABLED=False,
     MATRIX_EXPORT_MEDIA=False,
 )
+
+
+def setUpModule():
+    if not os.environ.get("MATRIX_TEST_REGISTER_APPSERVICE"):
+        return
+    appservice_registration.register_appservice_on_homeserver(
+        homeserver_url=HOMESERVER_URL,
+        homeserver_domain="localhost",
+        registration=appservice_registration.build_registration(
+            # No API listens for the tests; the homeserver's events go nowhere.
+            url="http://localhost:1",
+            as_token=AS_TOKEN,
+            hs_token=HS_TOKEN,
+            sender_localpart="waldur-bot",
+            homeserver_domain="localhost",
+        ),
+        registration_token=REGISTRATION_SECRET,
+        bootstrap_password="matrix-integration-tests",
+    )
+
 
 # Track whether the bot has been registered (idempotent, but save HTTP calls)
 _bot_registered = False
@@ -111,7 +161,7 @@ class MatrixClientBotTest(TestCase):
 
 @override_config(**MATRIX_CONFIG)
 class MatrixClientRoomLifecycleTest(TestCase):
-    """Test room creation, messaging, and replies against the real homeserver."""
+    """Test room creation against the real homeserver."""
 
     def setUp(self):
         super().setUp()
@@ -156,17 +206,97 @@ class MatrixClientRoomLifecycleTest(TestCase):
         )
         self.assertEqual(response.json()["room_id"], second)
 
-    def test_send_message(self):
-        room_id, _ = matrix_client.create_room(_unique_name("msgroom"))
-        event_id = matrix_client.send_message(room_id, "Hello from integration test")
-        self.assertTrue(event_id.startswith("$"))
 
-    def test_send_reply(self):
-        room_id, _ = matrix_client.create_room(_unique_name("reply"))
-        event_id = matrix_client.send_message(room_id, "original")
-        reply_event_id = matrix_client.send_reply(room_id, event_id, "reply text")
-        self.assertTrue(reply_event_id.startswith("$"))
-        self.assertNotEqual(event_id, reply_event_id)
+@override_config(**MATRIX_CONFIG)
+class MatrixBotPostingIntegrationTest(TestCase):
+    """What Waldur posts goes out through the bot process, encrypted."""
+
+    def setUp(self):
+        super().setUp()
+        _ensure_bot()
+        # The bot's crypto store has a database connection of its own, so the
+        # test's transaction does not undo what it writes.
+        self.enterContext(nio_models_unqualified())
+        self.addCleanup(self._drop_crypto_store)
+        room_id, _ = matrix_client.create_room(_unique_name("botroom"))
+        self.room = _make_room_for_project(
+            structure_factories.ProjectFactory(),
+            room_id=room_id,
+            state=models.RoomStates.ACTIVE,
+        )
+        # A bot of the test's own. The homeserver keeps a bot's cross-signing
+        # keys, and a bot refuses to start without the seeds they came from,
+        # which go away with the test: waldur-bot could run once only, and a
+        # dev stack on the same homeserver could not run it any more.
+        with override_config(
+            MATRIX_APPSERVICE_SENDER_LOCALPART=_unique_name("testbot")
+        ):
+            matrix_client.ensure_bot_user_exists()
+            self.bot_settings = bot.BotSettings.from_config()
+        self.bot_user_id = self.bot_settings.user_id
+        matrix_client.invite_user(room_id, self.bot_user_id)
+        matrix_client.join_room_as_user(room_id, self.bot_user_id)
+
+    def _drop_crypto_store(self):
+        with connection.cursor() as cursor:
+            cursor.execute(f'DROP SCHEMA IF EXISTS "{crypto_store.SCHEMA}" CASCADE')
+
+    def _run_bot_until_sent(self, *messages):
+        """Run the bot as the matrix_bot command does, until it has posted
+        ``messages``."""
+        holder = uuid4().hex
+        bot_state.acquire_lease(self.bot_user_id, holder)
+        pending = models.MatrixOutboxMessage.objects.filter(
+            pk__in=[message.pk for message in messages]
+        ).exclude(state=models.OutboxStates.SENT)
+
+        async def run():
+            stop = asyncio.Event()
+            running = asyncio.create_task(
+                bot.MatrixBot(holder, self.bot_settings).run(stop)
+            )
+            try:
+                async with asyncio.timeout(BOT_TIMEOUT_SECONDS):
+                    while not running.done() and await pending.aexists():
+                        await asyncio.sleep(0.2)
+            finally:
+                stop.set()
+                await running
+
+        try:
+            async_to_sync(run)()
+        finally:
+            bot_state.release_lease(self.bot_user_id, holder)
+        for message in messages:
+            message.refresh_from_db()
+
+    def _event(self, event_id):
+        response = matrix_client._homeserver_call(
+            "GET",
+            f"/_matrix/client/v3/rooms/{self.room.room_id}/event/{event_id}",
+            AS_TOKEN,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_message_and_reply_reach_the_room_encrypted(self):
+        tasks.post_as_bot(self.room, "Hello from integration test")
+        message = self.room.outbox_messages.get()
+        self._run_bot_until_sent(message)
+
+        tasks.post_as_bot(self.room, "reply text", reply_to=message.event_id)
+        reply = self.room.outbox_messages.exclude(pk=message.pk).get()
+        self._run_bot_until_sent(reply)
+
+        for sent in (message, reply):
+            event = self._event(sent.event_id)
+            self.assertEqual(event["type"], "m.room.encrypted")
+            self.assertEqual(event["sender"], self.bot_user_id)
+            self.assertNotIn(sent.body, str(event))
+        self.assertEqual(
+            self._event(reply.event_id)["content"]["m.relates_to"],
+            {"m.in_reply_to": {"event_id": message.event_id}},
+        )
 
 
 @override_config(**MATRIX_CONFIG)
@@ -417,8 +547,6 @@ class MatrixDisableRoomIntegrationTest(test.APITestCase):
         """Create a real active room with one member."""
         project = structure_factories.ProjectFactory(name=_unique_name("disproj"))
         user = structure_factories.UserFactory(username=_unique_name("disuser"))
-        from waldur_core.permissions.fixtures import CustomerRole
-
         project.customer.add_user(user, CustomerRole.OWNER)
 
         room_id, _ = matrix_client.create_room(_unique_name("disroom"))
@@ -480,9 +608,9 @@ class MatrixDisableRoomIntegrationTest(test.APITestCase):
 
     def test_disable_via_api_endpoint(self):
         """POST /api/matrix/rooms/<uuid>/disable/ should trigger the full flow."""
-        room, owner, project = self._create_active_room_with_member()
+        room, _, _ = self._create_active_room_with_member()
 
-        self.client.force_authenticate(owner)
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
         url = f"/api/matrix/rooms/{room.uuid.hex}/disable/"
         response = self.client.post(url, {"delete_history": False}, format="json")
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
@@ -499,7 +627,7 @@ class MatrixDisableRoomIntegrationTest(test.APITestCase):
 
 @override_config(**MATRIX_CONFIG)
 class MatrixRoomAPIIntegrationTest(test.APITestCase):
-    """Test the full room API flow: create via POST → task → send message → retrieve."""
+    """Test the room API flow: create via POST → task → retrieve."""
 
     def setUp(self):
         super().setUp()
@@ -512,8 +640,7 @@ class MatrixRoomAPIIntegrationTest(test.APITestCase):
             customer=customer, name=_unique_name("apiproj")
         )
         owner = structure_factories.UserFactory(username=_unique_name("apiowner"))
-        from waldur_core.permissions.fixtures import CustomerRole
-
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_MATRIX_ROOM)
         customer.add_user(owner, CustomerRole.OWNER)
 
         self.client.force_authenticate(owner)
@@ -565,17 +692,17 @@ class MatrixRoomAPIIntegrationTest(test.APITestCase):
 
 
 @override_config(**MATRIX_CONFIG)
-class MatrixMessageFlowIntegrationTest(TestCase):
+class MatrixMembershipFlowIntegrationTest(TestCase):
     """
-    Complete message lifecycle: create room → provision user → invite →
-    join → set power level → send message → retrieve → kick.
+    Complete membership lifecycle: create room → provision user → invite →
+    join → set power level → kick.
     """
 
     def setUp(self):
         super().setUp()
         _ensure_bot()
 
-    def test_complete_message_lifecycle(self):
+    def test_complete_membership_lifecycle(self):
         # 1. Create room
         room_id, _ = matrix_client.create_room(_unique_name("lifecycle"))
 
@@ -592,11 +719,7 @@ class MatrixMessageFlowIntegrationTest(TestCase):
         # 5. Set power level
         matrix_client.set_power_level(room_id, matrix_user_id, 50)
 
-        # 6. Send message as bot
-        event_id = matrix_client.send_message(room_id, "Bot says hello")
-        self.assertTrue(event_id.startswith("$"))
-
-        # 7. Kick user
+        # 6. Kick user
         result = matrix_client.kick_user(room_id, matrix_user_id, reason="test done")
         self.assertTrue(result)
 
