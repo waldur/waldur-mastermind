@@ -8,7 +8,7 @@ import zoneinfo
 
 from django.db import transaction
 from django.test import SimpleTestCase
-from django.urls import reverse
+from django.urls import get_resolver, reverse
 from django.utils.dateparse import parse_datetime
 from freezegun import freeze_time
 from rest_framework import status, test
@@ -20,6 +20,7 @@ from waldur_mastermind.proposal import (
     call_transfer,
     models,
     round_schedule,
+    workflow_checks,
     workflow_description,
     workflow_service,
 )
@@ -38,6 +39,10 @@ from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
 LU = zoneinfo.ZoneInfo("Europe/Luxembourg")
 UTC = datetime.UTC
+
+# The URLconf is loaded before time is frozen: a library it imports
+# (pydantic, for the SCIM views) cannot build a schema of freezegun's datetime.
+get_resolver().url_patterns
 
 
 def organisation(**values):
@@ -359,6 +364,177 @@ class RoundScheduleTest(RoundScheduleTestBase):
         rounds = {r["uuid"]: r for r in normalise(response.data)["call"]["rounds"]}
         steps = {s["key"]: s for s in rounds[self.round.uuid.hex]["schedule"]["steps"]}
         self.assertEqual(steps["check"]["due_at"], end_of(2027, 1, 11))
+
+
+class DecisionDateCheckTest(RoundScheduleTestBase):
+    """The workflow check against each round's own schedule. The steps up to
+    the decision add up to 25 days: with working days on, the first round's
+    decision is due 1 Feb 2027, else 18 Jan."""
+
+    DAY = datetime.timedelta(days=1)
+
+    def findings(self):
+        self.call.refresh_from_db()
+        return [
+            f["message"]
+            for f in workflow_checks.check_call(self.call)
+            if f["code"] == "durations_exceed_decision_date"
+        ]
+
+    def allow(self, days, call_round=None):
+        call_round = call_round or self.round
+        call_round.allocation_date = call_round.cutoff_time + days * self.DAY
+        call_round.save(update_fields=["allocation_date"])
+
+    def working_days_off(self):
+        self.organisation.count_working_days = False
+        self.organisation.save(update_fields=["count_working_days"])
+
+    def plan(self, step, **values):
+        models.RoundStep.objects.update_or_create(
+            round=self.round, call_step=step, defaults=values
+        )
+
+    def test_working_days_can_outlast_a_date_the_plain_sum_fits(self):
+        self.allow(30)
+        self.assertEqual(
+            self.findings(),
+            [
+                "In round 1 the decision is due 1 February 2027, after the "
+                "round's decision date, 23 January 2027: Check (5 working days) → "
+                "Scientific_Assessment (15 working days) → "
+                "Allocation_Decision (5 working days)."
+            ],
+        )
+        self.working_days_off()
+        self.assertEqual(self.findings(), [])
+
+    def test_calendar_off_compares_days_as_before(self):
+        self.working_days_off()
+        self.allow(25)
+        self.assertEqual(self.findings(), [])
+        self.allow(24)
+        [message] = self.findings()
+        self.assertIn("Check (5 days)", message)
+
+    def test_a_round_duration_makes_that_round_late_only(self):
+        self.working_days_off()
+        self.allow(30)
+        self.allow(30, self.later_round)
+        self.assertEqual(self.findings(), [])
+        self.plan(self.check, duration_in_days=20)
+        [message] = self.findings()
+        self.assertIn("In round 1 ", message)
+        self.assertIn("Check (20 days)", message)
+
+    def test_a_round_duration_makes_that_round_on_time_only(self):
+        self.working_days_off()
+        self.allow(20)
+        self.allow(20, self.later_round)
+        self.assertEqual(len(self.findings()), 2)
+        self.plan(self.scientific, duration_in_days=1)
+        self.plan(self.technical, duration_in_days=1)
+        [message] = self.findings()
+        self.assertIn("In round 2 ", message)
+
+    def test_a_fixed_date_makes_the_round_late_or_on_time(self):
+        self.allow(30)
+        self.plan(self.decision, due_at=self.cutoff + 29 * self.DAY)
+        self.assertEqual(self.findings(), [])
+        self.plan(self.decision, due_at=self.cutoff + 32 * self.DAY)
+        [message] = self.findings()
+        # The steps before the fixed date do not move it.
+        self.assertTrue(
+            message.endswith(
+                "23 January 2027: Allocation_Decision (fixed: 25 January 2027)."
+            ),
+            message,
+        )
+
+    def test_the_path_starts_at_the_last_fixed_date_that_counts(self):
+        self.working_days_off()
+        self.allow(30)
+        self.plan(self.scientific, due_at=self.cutoff + 28 * self.DAY)
+        [message] = self.findings()
+        self.assertIn(
+            ": Scientific_Assessment (fixed: 21 January 2027) → "
+            "Allocation_Decision (5 days).",
+            message,
+        )
+
+    def test_a_date_fixed_before_the_earlier_steps_end_is_left_out(self):
+        self.working_days_off()
+        self.allow(20)
+        self.plan(self.check, duration_in_days=20)
+        for step in (self.technical, self.scientific):
+            self.plan(step, due_at=self.cutoff + 10 * self.DAY)
+        [message] = self.findings()
+        self.assertIn(": Check (20 days) → Allocation_Decision (5 days).", message)
+
+    def test_without_a_duration_the_message_names_no_path(self):
+        self.working_days_off()
+        self.call.workflow_steps.update(duration_in_days=None)
+        self.allow(5)
+        self.round.evaluation_started_at = self.cutoff + 10 * self.DAY
+        self.round.save(update_fields=["evaluation_started_at"])
+        self.assertEqual(
+            self.findings(),
+            [
+                "In round 1 the decision is due 3 January 2027, after the "
+                "round's decision date, 29 December 2026."
+            ],
+        )
+
+    def test_an_open_ended_round_uses_its_allocation_date(self):
+        self.later_round.delete()
+        self.working_days_off()
+        self.round.cutoff_time = None
+        self.round.allocation_date = self.round.start_time + 24 * self.DAY
+        self.round.save(update_fields=["cutoff_time", "allocation_date"])
+        self.assertEqual(len(self.findings()), 1)
+        self.round.allocation_date = self.round.start_time + 25 * self.DAY
+        self.round.save(update_fields=["allocation_date"])
+        self.assertEqual(self.findings(), [])
+
+    def test_the_time_is_named_when_both_fall_on_one_day(self):
+        self.round.allocation_date = datetime.datetime(2027, 2, 1, 12, 0, tzinfo=LU)
+        self.round.save(update_fields=["allocation_date"])
+        [message] = self.findings()
+        self.assertIn("1 February 2027, 23:59", message)
+        self.assertIn("1 February 2027, 12:00", message)
+
+    def test_a_review_duration_still_limits_a_round_without_a_date(self):
+        self.round.review_duration_in_days = 30
+        self.round.save(update_fields=["review_duration_in_days"])
+        self.assertEqual(len(self.findings()), 1)
+        self.working_days_off()
+        self.assertEqual(self.findings(), [])
+
+    def test_an_open_ended_round_is_held_to_the_target(self):
+        self.later_round.delete()
+        self.round.cutoff_time = None
+        self.round.save(update_fields=["cutoff_time"])
+        self.working_days_off()
+        for target, late in ((25, 0), (24, 1)):
+            self.call.target_decision_days = target
+            self.call.save(update_fields=["target_decision_days"])
+            self.assertEqual(len(self.findings()), late)
+
+    def test_an_evaluation_started_late_moves_the_decision(self):
+        self.working_days_off()
+        self.allow(30)
+        self.round.evaluation_started_at = self.cutoff + 10 * self.DAY
+        self.round.save(update_fields=["evaluation_started_at"])
+        self.assertEqual(len(self.findings()), 1)
+
+    def test_a_decision_without_a_duration_is_due_with_the_steps_before_it(self):
+        self.working_days_off()
+        self.decision.duration_in_days = None
+        self.decision.save(update_fields=["duration_in_days"])
+        self.allow(20)
+        self.assertEqual(self.findings(), [])
+        self.allow(19)
+        self.assertEqual(len(self.findings()), 1)
 
 
 class RunningDeadlinesTest(RoundScheduleTestBase):

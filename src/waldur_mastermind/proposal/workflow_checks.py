@@ -23,12 +23,14 @@ run on calls only.
 """
 
 import dataclasses
+import datetime
 from collections.abc import Callable
 from decimal import Decimal
 
 from django.db.models import Count
+from django.utils import formats
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, ngettext
 
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.structure import models as structure_models
@@ -42,6 +44,7 @@ from waldur_mastermind.proposal import (
     permissions,
     provider_calls,
     review_scale,
+    round_schedule,
     serializers,
     utils,
     workflow_diff,
@@ -63,12 +66,14 @@ from waldur_mastermind.proposal.enums import (
     ProposalRoleEligibility,
     RequestedOfferingStates,
     ResponsibleRoles,
+    ScheduleSources,
     StepKinds,
     TransitionModes,
     WorkflowPhases,
     WorkflowStepOutcomes,
     parse_delegation_target,
 )
+from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
 ERROR = "error"
 WARNING = "warning"
@@ -1506,11 +1511,141 @@ def notification_flags(context):
 )
 def durations_exceed_decision_date(context):
     """The longest path from evaluation to the decision -- a stage counts as
-    its longest step, a conditional step as taken -- against each round's
-    time to decision."""
+    its longest step, a conditional step as taken -- against the time to
+    decision: on a call each round's own schedule, elsewhere the durations
+    as calendar days."""
     decision = next((s for s in context.enabled if s["is_allocation_decision"]), None)
     if decision is None:
         return []
+    if context.call is not None and context.description["call"]["rounds"]:
+        return _rounds_past_decision_date(context, decision)
+    return _durations_past_target(context, decision)
+
+
+def _rounds_past_decision_date(context, decision):
+    """The call's rounds whose schedule (``round_schedule``) has the decision
+    due after the round's decision date."""
+    call = context.call
+    calendar = WorkingCalendar.for_call(call)
+    steps = round_schedule.evaluation_steps(call)
+    described = {r["uuid"]: r for r in context.description["call"]["rounds"]}
+    findings = []
+    # Numbered in the order the description lists them.
+    rounds = call.round_set.order_by("start_time", "id").prefetch_related("steps")
+    for number, call_round in enumerate(rounds, start=1):
+        schedule = round_schedule.schedule(
+            call_round, calendar=calendar, steps=steps, details=False
+        )
+        limit, source = schedule["decision_date"], schedule["decision_date_source"]
+        if limit is None:
+            # The schedule knows no decision date for a round with only a
+            # review duration, or an open-ended one with only a target.
+            entry = described[call_round.uuid.hex]
+            days = entry["time_to_decision_days"]
+            if days is None:
+                continue
+            counted_from = call_round.cutoff_time or schedule["anchor"]
+            limit = counted_from + datetime.timedelta(days=days)
+            source = entry["time_to_decision_source"]
+        planned = next(
+            (p for p in schedule["steps"] if p["call_step"].key == decision["key"]),
+            None,
+        )
+        if planned is None:
+            continue
+        # A decision without a duration is due when the steps before it end.
+        due = planned["due_at"] or next(
+            s["end"] for s in schedule["stages"] if s["stage"] == planned["stage"]
+        )
+        if due <= limit:
+            continue
+        path = _path_to_decision(schedule, planned)
+        due_text, limit_text = _two_dates(calendar, due, limit)
+        message = (
+            _(
+                "In round %(round)s the decision is due %(due)s, after the "
+                "round's decision date, %(limit)s: %(path)s."
+            )
+            if path
+            else _(
+                "In round %(round)s the decision is due %(due)s, after the "
+                "round's decision date, %(limit)s."
+            )
+        )
+        findings.append(
+            context.finding(
+                decision["key"],
+                "duration_in_days",
+                message
+                % {
+                    "round": number,
+                    "due": due_text,
+                    "limit": limit_text,
+                    "path": " → ".join(_planned_length(calendar, p) for p in path),
+                },
+                [_ref("call", source)]
+                + [
+                    _ref("step", "duration_in_days", p["call_step"].key)
+                    for p in path
+                    if p["source"] != ScheduleSources.FIXED
+                ],
+            )
+        )
+    return findings
+
+
+def _path_to_decision(schedule, decision):
+    """The steps of a round's schedule that set when ``decision`` is due:
+    the longest of each stage before it and itself, from the last fixed date
+    on, since nothing before a fixed date moves it."""
+    path, clock = [], schedule["anchor"]
+    for planned in schedule["steps"]:
+        if planned is not decision and not (
+            planned["critical"] and planned["stage"] < decision["stage"]
+        ):
+            continue
+        due = planned["due_at"]
+        # A step fixed before the stages ahead of it end holds nothing up.
+        if due is None or (planned is not decision and due < clock):
+            continue
+        if planned["source"] == ScheduleSources.FIXED:
+            path = []
+        path.append(planned)
+        clock = due
+    return path
+
+
+def _two_dates(calendar, first, second):
+    """Both moments as dates of the calendar's timezone, with the time when
+    they fall on the same day."""
+    same_day = calendar.local_date(first) == calendar.local_date(second)
+    pattern = "j F Y, H:i" if same_day else "j F Y"
+    return tuple(
+        formats.date_format(moment.astimezone(calendar.tz), pattern)
+        for moment in (first, second)
+    )
+
+
+def _planned_length(calendar, planned):
+    """A step of a round's schedule with what sets its due date."""
+    name = planned["call_step"].name
+    if planned["source"] == ScheduleSources.FIXED:
+        date = formats.date_format(calendar.local_date(planned["due_at"]), "j F Y")
+        return _("%(step)s (fixed: %(date)s)") % {"step": name, "date": date}
+    days = planned["duration_in_days"]
+    text = (
+        ngettext(
+            "%(step)s (%(days)s working day)", "%(step)s (%(days)s working days)", days
+        )
+        if calendar.enabled
+        else ngettext("%(step)s (%(days)s day)", "%(step)s (%(days)s days)", days)
+    )
+    return text % {"step": name, "days": days}
+
+
+def _durations_past_target(context, decision):
+    """The durations as calendar days against the time to decision, for a
+    document or a call without rounds, which have no schedule to read."""
     stages = context.description["schedule"]["stages"]
     path, days = [], 0
     for stage in stages:
@@ -1542,8 +1677,8 @@ def durations_exceed_decision_date(context):
                 decision["key"],
                 "duration_in_days",
                 _(
-                    "The steps up to the decision take %(days)s days, and %(where)s "
-                    "allows %(limit)s from cut-off to decision: %(path)s."
+                    "The steps up to the decision take %(days)s calendar days, and "
+                    "%(where)s allows %(limit)s from cut-off to decision: %(path)s."
                 )
                 % {
                     "days": days,
