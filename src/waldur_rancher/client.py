@@ -68,9 +68,6 @@ class RancherClient:
     def _post(self, endpoint, **kwargs):
         return self._request("post", endpoint, **kwargs)
 
-    def _patch(self, endpoint, **kwargs):
-        return self._request("patch", endpoint, **kwargs)
-
     def _delete(self, endpoint, **kwargs):
         return self._request("delete", endpoint, **kwargs)
 

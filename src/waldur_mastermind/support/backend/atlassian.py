@@ -1004,34 +1004,6 @@ class ServiceDeskBackend(SupportBackend):
         return self.manager.create_request_comment(issue_key, body, public=public)
 
     @reraise_exceptions
-    def _get_property(self, object_name, object_id, property_name):
-        """Get a property from a JIRA object using hybrid fallback.
-
-        This method provides compatibility with the old JIRA API for getting
-        properties like comment visibility settings.
-        """
-        try:
-            # Use hybrid Jira REST API fallback for properties
-            url = f"/rest/api/2/{object_name}/{object_id}/properties/{property_name}"
-            response = self._hybrid_jira_get(url)
-            return response
-        except Exception:
-            # Fallback to default behavior for Service Desk API
-            return {"value": {"internal": False}}
-
-    @reraise_exceptions
-    def get_backend_comment(self, issue_backend_id, comment_backend_id):
-        """Get a comment from the backend using Service Desk API."""
-        try:
-            # Use Service Desk API to get comment
-            return self.manager.get_request_comment_by_id(
-                issue_backend_id, comment_backend_id
-            )
-        except Exception:
-            # Fallback to empty structure if comment not found
-            return {"id": comment_backend_id, "body": "", "author": {"accountId": ""}}
-
-    @reraise_exceptions
     def create_confirmation_comment(self, issue, comment_tmpl=""):
         if not comment_tmpl:
             comment_tmpl = self.get_confirmation_comment_template(issue.type)
@@ -1277,26 +1249,6 @@ class ServiceDeskBackend(SupportBackend):
             issue.delete()
 
     @reraise_exceptions
-    def create_comment_from_jira(self, issue, comment_backend_id):
-        backend_comment = self.manager.get_request_comment_by_id(
-            issue.backend_id, comment_backend_id
-        )
-        comment = models.Comment(
-            issue=issue, backend_id=comment_backend_id, state=CoreStates.OK
-        )
-        self._backend_comment_to_comment(backend_comment, comment)
-
-        try:
-            comment.save()
-        except IntegrityError:
-            logger.debug(
-                "Unable to create comment issue_id=%s, backend_id=%s, "
-                "because it already exists  n Waldur.",
-                issue.id,
-                comment_backend_id,
-            )
-
-    @reraise_exceptions
     def update_comment(self, comment):
         try:
             if self._get_config("ATLASSIAN_USE_OLD_API"):
@@ -1316,15 +1268,6 @@ class ServiceDeskBackend(SupportBackend):
             )
 
     @reraise_exceptions
-    def update_comment_from_jira(self, comment: models.Comment):
-        backend_comment = self.get_backend_comment(
-            comment.issue.backend_id, comment.backend_id
-        )
-        comment.state = CoreStates.OK
-        self._backend_comment_to_comment(backend_comment, comment)
-        comment.save()
-
-    @reraise_exceptions
     def delete_comment(self, comment):
         try:
             self.manager.delete(
@@ -1336,20 +1279,6 @@ class ServiceDeskBackend(SupportBackend):
                 "because it has already been deleted on backend.",
                 comment.backend_id,
             )
-
-    @reraise_exceptions
-    def delete_comment_from_jira(self, comment: models.Comment):
-        try:
-            self.manager.get_request_comment_by_id(
-                comment.issue.backend_id, comment.backend_id
-            )
-            logger.debug(
-                "Skipping comment deletion with UUID=%s, "
-                "because it still exists on backend.",
-                comment.uuid.hex,
-            )
-        except requests.exceptions.HTTPError:
-            comment.delete()
 
     @reraise_exceptions
     def update_attachment_from_jira(self, issue):

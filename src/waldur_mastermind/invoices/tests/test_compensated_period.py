@@ -117,9 +117,9 @@ class CompensatedPeriodTest(test.APITestCase):
         self.assertEqual(estimate.total, decimal.Decimal(100))
         self.assertEqual(
             decimal.Decimal(
-                utils.get_billing_price_estimate_for_resources([self.resource])[
-                    "current"
-                ]
+                utils.get_billing_price_estimates_by_group({self.resource.id: "group"})[
+                    "group"
+                ]["current"]
             ),
             100,
         )

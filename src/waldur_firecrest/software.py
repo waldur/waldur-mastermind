@@ -229,11 +229,6 @@ def _setup_lines(links, partition) -> set[str]:
     return lines
 
 
-def offered_setup_lines(offering, partition=None) -> set[str]:
-    """Catalog setup lines (``module load EESSI/<ver>``) usable on ``partition``."""
-    return _setup_lines(_links(offering, partition), partition)
-
-
 def find_software(
     offering, query="", partition=None, limit=DEFAULT_LIMIT
 ) -> list[SoftwareMatch]:

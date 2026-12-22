@@ -981,13 +981,17 @@ class MixinQuestionVisibilityIntegrationTest(test.APITestCase):
             user=self.fixture.user,
             answer_data=False,
         )
-        self.assertFalse(self.dependency.question_is_visible(completion))
+        self.assertNotIn(
+            self.dependent_question, self.checklist.get_visible_questions(completion)
+        )
 
         # auto_now overwrites ``modified`` on save(), so bump it via update().
         models.Answer.objects.filter(pk=admin_answer.pk).update(
             modified=user_answer.modified + timedelta(hours=1)
         )
-        self.assertTrue(self.dependency.question_is_visible(completion))
+        self.assertIn(
+            self.dependent_question, self.checklist.get_visible_questions(completion)
+        )
 
     def test_visible_questions_follow_given_answers(self):
         """A caller-supplied answer map (e.g. one user's answers) drives visibility."""

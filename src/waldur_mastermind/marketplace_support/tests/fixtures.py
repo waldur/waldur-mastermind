@@ -1,3 +1,4 @@
+from django.contrib.contenttypes.models import ContentType
 from django.utils.functional import cached_property
 
 from waldur_core.permissions.fixtures import CustomerRole
@@ -10,7 +11,15 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support.tests.fixtures import SupportFixture
+
+
+def get_order_issue(order):
+    return support_models.Issue.objects.get(
+        resource_object_id=order.id,
+        resource_content_type=ContentType.objects.get_for_model(order),
+    )
 
 
 class MarketplaceSupportApprovedFixture(SupportFixture):

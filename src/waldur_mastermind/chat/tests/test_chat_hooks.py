@@ -30,8 +30,6 @@ class ChatIntegrationHooksTest(SimpleTestCase):
             self.assertIn(tool_name, tool_registry)
 
     def test_hpc_workspace_provider_delegates_and_respects_patches(self):
-        self.assertIsNotNone(chat_hooks.get_hpc_workspace_provider())
-
         with mock.patch.object(
             firecrest_workspace, "is_configured", return_value=True
         ) as configured_mock:

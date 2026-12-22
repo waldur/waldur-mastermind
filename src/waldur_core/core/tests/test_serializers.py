@@ -2,8 +2,10 @@ import json
 import time
 import unittest
 from collections import namedtuple
+from datetime import timedelta
 
 import ddt
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.generics import ListAPIView
 from rest_framework.request import Request
@@ -174,7 +176,7 @@ class TimestampSerializer(serializers.Serializer):
 
 class TimestampFieldTest(unittest.TestCase):
     def setUp(self):
-        self.datetime = utils.timeshift(days=-1)
+        self.datetime = timezone.now().replace(microsecond=0) - timedelta(days=1)
         self.timestamp = utils.datetime_to_timestamp(self.datetime)
 
     def test_datetime_serialized_as_timestamp(self):

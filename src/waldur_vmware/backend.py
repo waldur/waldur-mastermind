@@ -1830,21 +1830,6 @@ class VMwareBackend(ServiceBackend):
         properties = self._get_vm_properties(backend_id, ["guest.toolsRunningStatus"])
         return vim_utils.map_tools_state(properties.get("guest.toolsRunningStatus"))
 
-    def get_vm_tools_installed(self, backend_id):
-        """
-        Check if VMware Tools are installed.
-
-        :param backend_id: Virtual machine identifier.
-        :type backend_id: str
-        :rtype: bool
-        """
-        properties = self._get_vm_properties(
-            backend_id, ["config.tools.toolsInstallType"]
-        )
-        return vim_utils.map_tools_installed(
-            properties.get("config.tools.toolsInstallType")
-        )
-
     def get_backend_disk(self, disk):
         """
         Get virtual disk object from SOAP client.

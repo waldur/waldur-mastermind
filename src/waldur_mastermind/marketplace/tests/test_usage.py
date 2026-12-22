@@ -2,7 +2,9 @@ import datetime
 import decimal
 import warnings
 
+import jwt
 from ddt import data, ddt
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -34,6 +36,12 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.tests import factories
+
+
+def encode_jwt_token(data, api_secret_code):
+    return jwt.encode(
+        data, api_secret_code, algorithm="HS256", json_encoder=DjangoJSONEncoder
+    )
 
 
 @freeze_time("2019-06-19")
@@ -158,9 +166,7 @@ class SubmitUsageTest(test.APITestCase):
         )
         payload = dict(
             customer=other.customer.uuid.hex,
-            data=core_utils.encode_jwt_token(
-                data or self.get_usage_data(), other.api_secret_code
-            ),
+            data=encode_jwt_token(data or self.get_usage_data(), other.api_secret_code),
             **extra,
         )
         return self.client.post("/api/marketplace-public-api/set_usage/", payload)
@@ -881,7 +887,7 @@ class SubmitUsageTest(test.APITestCase):
         data = self.get_usage_data(**kwargs)
         payload = dict(
             customer=self.service_provider.customer.uuid.hex,
-            data=core_utils.encode_jwt_token(data, self.secret_code),
+            data=encode_jwt_token(data, self.secret_code),
         )
         return payload
 
@@ -922,7 +928,7 @@ class SubmitUsageTest(test.APITestCase):
 
         payload = {
             "customer": self.service_provider.customer.uuid.hex,
-            "data": core_utils.encode_jwt_token(usage_data, self.secret_code),
+            "data": encode_jwt_token(usage_data, self.secret_code),
         }
 
         response = self.client.post("/api/marketplace-public-api/set_usage/", payload)

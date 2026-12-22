@@ -160,7 +160,7 @@ class QuotaSourceInactiveInstanceBillingTest(InactiveInstanceBillingBase):
         ).delete()
 
     def get_usage_values(self):
-        return utils.get_usage_values(self.resource, self.tenant)
+        return utils.compute_usage_values(self.resource, self.tenant)[0]
 
     @data(*INACTIVE)
     def test_inactive_server_is_not_billed(self, status):
@@ -284,7 +284,7 @@ class PlacementSourceInactiveInstanceBillingTest(InactiveInstanceBillingBase):
         )
 
     def test_stopped_instance_allocations_are_left_out(self):
-        values = utils.get_usage_values(self.resource, self.tenant)
+        values = utils.compute_usage_values(self.resource, self.tenant)[0]
         self.assertEqual(values[CORES_TYPE], 2)
         self.assertEqual(values[RAM_TYPE], 2048)
         # The stopped server's vGPU is left out along with its cores and RAM.
@@ -300,7 +300,7 @@ class PlacementSourceInactiveInstanceBillingTest(InactiveInstanceBillingBase):
         with self.assertLogs(
             "waldur_mastermind.marketplace_openstack.utils", level="WARNING"
         ):
-            values = utils.get_usage_values(self.resource, self.tenant)
+            values = utils.compute_usage_values(self.resource, self.tenant)[0]
         self.assertEqual(values[CORES_TYPE], 6)
         self.assertEqual(values[RAM_TYPE], 6144)
         self.assertEqual(values["vgpu"], 1)
@@ -315,7 +315,7 @@ class PlacementSourceInactiveInstanceBillingTest(InactiveInstanceBillingBase):
         with self.assertLogs(
             "waldur_mastermind.marketplace_openstack.utils", level="WARNING"
         ):
-            values = utils.get_usage_values(self.resource, self.tenant)
+            values = utils.compute_usage_values(self.resource, self.tenant)[0]
         self.assertEqual(values[CORES_TYPE], 2)
         self.assertEqual(values[RAM_TYPE], 2048)
 
@@ -326,14 +326,14 @@ class PlacementSourceInactiveInstanceBillingTest(InactiveInstanceBillingBase):
             server("running", "ACTIVE", 2, 2048),
             server("stopped", "SHUTOFF", 4, 4096, updated="2026-11-27T10:00:00Z"),
         ]
-        values = utils.get_usage_values(self.resource, self.tenant)
+        values = utils.compute_usage_values(self.resource, self.tenant)[0]
         self.assertEqual(values["vgpu"], 1)
         self.assertEqual(values[CORES_TYPE], 6)
 
     def test_option_on_bills_stopped_allocations(self):
         self.set_options(bill_inactive_instances=True)
         self.list_servers.reset_mock()
-        values = utils.get_usage_values(self.resource, self.tenant)
+        values = utils.compute_usage_values(self.resource, self.tenant)[0]
         self.list_servers.assert_not_called()
         self.assertEqual(values[CORES_TYPE], 6)
         self.assertEqual(values[RAM_TYPE], 6144)

@@ -200,7 +200,7 @@ class VATRulesTest(APITestCase):
 
     def percent(self, **kwargs):
         customer = structure_factories.CustomerFactory(**kwargs)
-        return vat.get_vat_percent(customer)
+        return vat.explain_vat(customer, vat.get_rates())[0]
 
     def test_customer_outside_eu(self):
         self.assertEqual(self.percent(country="US"), 0)

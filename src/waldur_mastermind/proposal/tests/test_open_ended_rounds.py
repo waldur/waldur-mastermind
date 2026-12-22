@@ -63,7 +63,7 @@ class OpenEndedRoundCreateTest(OpenEndedRoundTestBase):
         self.assertIsNone(response.data["cutoff_time"])
         self.assertEqual(response.data["status"], RoundStatuses.OPEN)
         call_round = models.Round.objects.get(uuid=response.data["uuid"])
-        self.assertTrue(call_round.is_open_ended)
+        self.assertIsNone(call_round.cutoff_time)
         self.assertTrue(call_round.name.endswith("– open"))
 
     def test_omitted_cutoff_means_open_ended(self):

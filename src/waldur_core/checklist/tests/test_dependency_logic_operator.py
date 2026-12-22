@@ -25,6 +25,9 @@ class DependencyLogicOperatorTest(test.APITestCase):
             scope=self.project_fixture.project,
         )
 
+    def is_visible(self, question):
+        return question in self.fixture.checklist.get_visible_questions(self.completion)
+
     def test_default_and_logic_behavior(self):
         """Test that questions default to AND logic and work correctly."""
         # Create dependency questions
@@ -69,7 +72,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
         )
 
         # Test: No answers - should not be visible
-        self.assertFalse(target_question.is_visible_for_completion(self.completion))
+        self.assertFalse(self.is_visible(target_question))
 
         # Test: Only A answered - should not be visible (AND logic)
         Answer.objects.create(
@@ -78,7 +81,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
             completion=self.completion,
             answer_data=True,
         )
-        self.assertFalse(target_question.is_visible_for_completion(self.completion))
+        self.assertFalse(self.is_visible(target_question))
 
         # Test: A=True, B=True - should be visible
         Answer.objects.create(
@@ -87,7 +90,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
             completion=self.completion,
             answer_data=True,
         )
-        self.assertTrue(target_question.is_visible_for_completion(self.completion))
+        self.assertTrue(self.is_visible(target_question))
 
     def test_explicit_or_logic_behavior(self):
         """Test that questions with OR logic work correctly."""
@@ -129,7 +132,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
         )
 
         # Test: No answers - should not be visible
-        self.assertFalse(target_question.is_visible_for_completion(self.completion))
+        self.assertFalse(self.is_visible(target_question))
 
         # Test: Only A answered - should be visible (OR logic)
         Answer.objects.create(
@@ -138,7 +141,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
             completion=self.completion,
             answer_data=True,
         )
-        self.assertTrue(target_question.is_visible_for_completion(self.completion))
+        self.assertTrue(self.is_visible(target_question))
 
     def test_or_logic_with_mixed_conditions(self):
         """Test OR logic where one condition is met and another is not."""
@@ -192,7 +195,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
             completion=self.completion,
             answer_data=False,
         )
-        self.assertTrue(target_question.is_visible_for_completion(self.completion))
+        self.assertTrue(self.is_visible(target_question))
 
     def test_no_dependencies_always_visible(self):
         """Test that questions without dependencies are always visible regardless of logic operator."""
@@ -215,8 +218,8 @@ class DependencyLogicOperatorTest(test.APITestCase):
         )
 
         # Both should be visible
-        self.assertTrue(question_and.is_visible_for_completion(self.completion))
-        self.assertTrue(question_or.is_visible_for_completion(self.completion))
+        self.assertTrue(self.is_visible(question_and))
+        self.assertTrue(self.is_visible(question_or))
 
     def test_multi_user_answers_visibility(self):
         """Test that questions are visible based on answers from any user in the completion context."""
@@ -262,7 +265,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
         user2 = UserFactory()
 
         # Test: No answers - target should not be visible
-        self.assertFalse(target_question.is_visible_for_completion(self.completion))
+        self.assertFalse(self.is_visible(target_question))
 
         # User1 answers question A with True
         Answer.objects.create(
@@ -273,7 +276,7 @@ class DependencyLogicOperatorTest(test.APITestCase):
         )
 
         # Target should now be visible (A=True satisfies OR condition)
-        self.assertTrue(target_question.is_visible_for_completion(self.completion))
+        self.assertTrue(self.is_visible(target_question))
 
         # User2 answers question B with "testing"
         Answer.objects.create(
@@ -284,10 +287,10 @@ class DependencyLogicOperatorTest(test.APITestCase):
         )
 
         # Target should still be visible (both conditions satisfied)
-        self.assertTrue(target_question.is_visible_for_completion(self.completion))
+        self.assertTrue(self.is_visible(target_question))
 
         # Change user1's answer to False
         Answer.objects.filter(question=question_a, user=user1).update(answer_data=False)
 
         # Target should still be visible (B contains "test" satisfies OR condition)
-        self.assertTrue(target_question.is_visible_for_completion(self.completion))
+        self.assertTrue(self.is_visible(target_question))

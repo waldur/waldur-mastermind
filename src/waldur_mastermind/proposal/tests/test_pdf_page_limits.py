@@ -21,6 +21,7 @@ from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_mastermind.proposal import change_requests, models
 from waldur_mastermind.proposal.enums import ChangeRequestParts, ProposalStates
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.fixtures import ensure_checklist_completion
 from waldur_mastermind.proposal.tests.test_change_requests import ChangeRequestBase
 from waldur_mastermind.proposal.views import validate_submitted_changes
 
@@ -117,7 +118,7 @@ class CompliancePdfPagesTest(SubmitMixin, test.APITestCase):
         self.question = self.file_question("Project scope and plan", order=1)
         self.call.compliance_checklist = self.checklist
         self.call.save()
-        self.completion = self.proposal.ensure_checklist_completion_for(self.checklist)
+        self.completion = ensure_checklist_completion(self.proposal, self.checklist)
 
     def file_question(self, description, max_pdf_pages=3, **kwargs):
         kwargs.setdefault("question_type", checklist_enums.QuestionTypes.FILE)
@@ -478,7 +479,7 @@ class ResubmissionTest(PageCountCacheMixin, ChangeRequestBase):
         self.call.save()
         content = pdf(pages)
         checklist_models.Answer.objects.create(
-            completion=self.proposal.ensure_checklist_completion_for(checklist),
+            completion=ensure_checklist_completion(self.proposal, checklist),
             question=question,
             user=self.applicant,
             answer_data={

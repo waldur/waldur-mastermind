@@ -58,6 +58,7 @@ from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
+from waldur_mastermind.marketplace.tests.utils import get_renewal_cost
 from waldur_mastermind.marketplace.usage import filters as usage_filters
 from waldur_openstack.tests import factories as openstack_factories
 
@@ -1030,7 +1031,7 @@ class ResourceRenewCostWithFactorTest(test.APITestCase):
 
     def test_get_renewal_cost_divides_by_factor(self):
         """Renewal cost should use display units (GB), not internal units (MB)."""
-        cost = self.resource.get_renewal_cost(extension_months=1)
+        cost = get_renewal_cost(self.resource, extension_months=1)
         # cores: 1 * 23 * 1 = 23
         # ram: 2 * (3072/1024) * 1 = 2 * 3 = 6
         # storage: 3 * (125952/1024) * 1 = 3 * 123 = 369
@@ -1040,7 +1041,8 @@ class ResourceRenewCostWithFactorTest(test.APITestCase):
     def test_get_renewal_cost_with_new_limits(self):
         """Renewal cost with upgraded limits should also use display units."""
         with freeze_time(self.resource.end_date - relativedelta(days=30)):
-            cost = self.resource.get_renewal_cost(
+            cost = get_renewal_cost(
+                self.resource,
                 extension_months=6,
                 new_limits={"cores": 46, "ram": 6144, "storage": 251904},
             )

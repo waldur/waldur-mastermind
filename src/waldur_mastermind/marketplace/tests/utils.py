@@ -22,6 +22,12 @@ def real_on_commit():
     return patch.object(transaction, "on_commit", _django_on_commit)
 
 
+def get_renewal_cost(resource, extension_months, new_limits=None):
+    """What the renew action charges: the quoted lines less their discounts."""
+    quote = resource.get_renewal_quote(extension_months, new_limits)
+    return sum(line["total"] - line["discount_total"] for line in quote["lines"])
+
+
 class TestCreateProcessor(processors.BaseCreateResourceProcessor):
     __test__ = False
     viewset = TestNewInstanceViewSet

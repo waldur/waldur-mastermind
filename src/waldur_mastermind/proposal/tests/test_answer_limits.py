@@ -9,6 +9,7 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_mastermind.proposal.enums import ChangeRequestParts
+from waldur_mastermind.proposal.tests.fixtures import ensure_checklist_completion
 from waldur_mastermind.proposal.tests.test_pdf_page_limits import SubmitMixin
 
 
@@ -24,7 +25,7 @@ class ComplianceAnswerLimitsTest(SubmitMixin, test.APITestCase):
         self.abstract = self.question("Abstract", "text_area", min_length=10, order=1)
         self.call.compliance_checklist = self.checklist
         self.call.save()
-        self.completion = self.proposal.ensure_checklist_completion_for(self.checklist)
+        self.completion = ensure_checklist_completion(self.proposal, self.checklist)
 
     def question(self, description, question_type, **kwargs):
         return checklist_factories.QuestionFactory(

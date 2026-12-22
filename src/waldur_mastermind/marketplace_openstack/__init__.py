@@ -25,8 +25,6 @@ INACTIVE_INSTANCE_STATES = frozenset(
     ("SHUTOFF", "SUSPENDED", "SHELVED", "SHELVED_OFFLOADED")
 )
 
-# Custom metrics an OpenStack offering can collect for the instances in its
-# tenants, and for the volumes attached to them. Turned on, and chosen, in the
-# offering's plugin options.
-INSTANCE_METRICS_ENABLED_OPTION = "instance_metrics_enabled"
+# Custom metrics an OpenStack offering collects for the instances in its
+# tenants, and for the volumes attached to them, chosen in its plugin options.
 INSTANCE_METRICS_OPTION = "instance_metrics"

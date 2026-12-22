@@ -230,7 +230,12 @@ class TermsOfServicePreviewTest(OpenStackPreviewBase):
             "service_provider_can_create_offering_user": True
         }
         self.instance_offering.save()
-        self.instance_offering.update_terms_of_service("Terms", "1.0")
+        marketplace_models.OfferingTermsOfService.objects.create(
+            offering=self.instance_offering,
+            terms_of_service="Terms",
+            version="1.0",
+            is_active=True,
+        )
 
     def test_submittable_without_accepting_the_terms(self):
         # Ordering is not use: no order waits on consent.

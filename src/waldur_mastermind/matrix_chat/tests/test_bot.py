@@ -23,7 +23,14 @@ from nio.events.room_events import PowerLevels
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.fixtures import ProjectRole
-from waldur_mastermind.matrix_chat import asks, bot, bot_state, models, tasks
+from waldur_mastermind.matrix_chat import (
+    asks,
+    bot,
+    bot_state,
+    commands,
+    models,
+    tasks,
+)
 from waldur_mastermind.matrix_chat.crypto import cross_signing
 from waldur_mastermind.matrix_chat.management.commands import matrix_bot
 from waldur_mastermind.matrix_chat.tests import fixtures
@@ -201,7 +208,7 @@ class AnswerCommandTest(TestCase):
         tasks.answer_command(
             self.room.room_id, "@stranger:other.example.com", "$event", "!status"
         )
-        self.assertEqual(self._reply().body, tasks.ACCESS_DENIED_REPLY)
+        self.assertEqual(self._reply().body, commands.NO_ACCESS)
 
     def test_ignores_rooms_waldur_does_not_know(self, matrix_client):
         matrix_client.is_enabled.return_value = True

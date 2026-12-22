@@ -470,14 +470,6 @@ def _check_other_resources_triggered(
 
 
 @shared_task
-def check_other_resources_triggered(
-    policy_uuid: str, exclude_resource_uuid: str
-) -> bool:
-    """Celery task wrapper for _check_other_resources_triggered."""
-    return _check_other_resources_triggered(policy_uuid, exclude_resource_uuid)
-
-
-@shared_task
 def notify_about_resource_usage(
     resource_uuid: str, policy_uuid: str, usage_percentage: float
 ):

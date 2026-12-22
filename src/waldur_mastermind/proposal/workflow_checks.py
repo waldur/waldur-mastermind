@@ -2784,8 +2784,10 @@ def _phase_steps(context, phase):
 
 
 def _phase_structure(context, phase, label, needs_decision):
-    """What keeps ``phase`` from running, as
-    ``CallWorkflowStep.phase_structure_errors`` refuses it."""
+    """What keeps ``phase`` from running. An extension, if it has enabled
+    steps, opens with the applicant's request and ends with a decision that
+    approves or declines it. A closing opens with the applicant's final report
+    and ends with it or with a decision that approves it."""
     steps = _phase_steps(context, phase)
     if not steps:
         return []

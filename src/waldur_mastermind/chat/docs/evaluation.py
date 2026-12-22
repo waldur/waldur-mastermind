@@ -110,11 +110,6 @@ class Question:
     # The language the question is asked in, when the answer must be in it.
     language: str = ""
 
-    @property
-    def off_terms(self) -> list[str]:
-        off = {term for term, on in self.switches.items() if not on}
-        return sorted(off | set(self.assume_off))
-
 
 def load_questions(path: Path = QUESTIONS_FILE) -> list[Question]:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or []

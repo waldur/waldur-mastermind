@@ -79,63 +79,38 @@ class TestJiraWebHooks(APITestCase):
     def test_issue_update(self, mock_jira):
         self.request_data_issue_updated["issue_event_type_name"] = "issue_updated"
         self._post(self.request_data_issue_updated)
-        self.assertTrue(self._call_update_issue(mock_jira))
+        mock_jira.return_value.sync_single_issue.assert_called_once_with(self.issue)
 
     def test_generic_update(self, mock_jira):
         self.request_data_issue_updated["issue_event_type_name"] = "issue_generic"
         self._post(self.request_data_issue_updated)
-        self.assertTrue(self._call_update_issue(mock_jira))
+        mock_jira.return_value.sync_single_issue.assert_called_once_with(self.issue)
 
     def test_comment_create(self, mock_jira):
         self._post(self.request_data_comment_create)
-        self.assertTrue(self._call_create_comment(mock_jira))
+        mock_jira.return_value.sync_single_issue.assert_called_once_with(self.issue)
 
     def test_comment_update(self, mock_jira):
         comment = factories.CommentFactory(issue=self.issue)
         self.request_data_comment_update["comment"]["id"] = comment.backend_id
         self._post(self.request_data_comment_update)
-        self.assertTrue(self._call_update_comment(mock_jira))
+        mock_jira.return_value.sync_single_issue.assert_called_once_with(self.issue)
 
     def test_comment_delete(self, mock_jira):
         comment = factories.CommentFactory(issue=self.issue)
         self.request_data_comment_delete["comment"]["id"] = comment.backend_id
         self._post(self.request_data_comment_delete)
-        self.assertTrue(self._call_delete_comment(mock_jira))
+        mock_jira.return_value.sync_single_issue.assert_called_once_with(self.issue)
 
     def test_add_attachment(self, mock_jira):
         self.request_data_issue_updated["issue_event_type_name"] = "issue_updated"
         self._post(self.request_data_issue_updated)
-        self.assertTrue(self._call_update_attachment(mock_jira))
+        mock_jira.return_value.sync_single_issue.assert_called_once_with(self.issue)
 
     def test_delete_attachment(self, mock_jira):
         self.request_data_issue_updated["issue_event_type_name"] = "issue_updated"
         self._post(self.request_data_issue_updated)
-        self.assertTrue(self._call_update_attachment(mock_jira))
-
-    def _call_update_attachment(self, mock_jira):
-        return filter(
-            lambda x: x[0] == "().update_attachment_from_jira", mock_jira.mock_calls
-        )
-
-    def _call_create_comment(self, mock_jira):
-        return filter(
-            lambda x: x[0] == "().create_comment_from_jira", mock_jira.mock_calls
-        )
-
-    def _call_update_comment(self, mock_jira):
-        return filter(
-            lambda x: x[0] == "().update_comment_from_jira", mock_jira.mock_calls
-        )
-
-    def _call_delete_comment(self, mock_jira):
-        return filter(
-            lambda x: x[0] == "().delete_comment_from_jira", mock_jira.mock_calls
-        )
-
-    def _call_update_issue(self, mock_jira):
-        return filter(
-            lambda x: x[0] == "().update_issue_from_jira", mock_jira.mock_calls
-        )
+        mock_jira.return_value.sync_single_issue.assert_called_once_with(self.issue)
 
 
 MockSupportUser = collections.namedtuple("MockSupportUser", ["key"])
@@ -370,26 +345,14 @@ class TestUpdateCommentFromJira(APITestCase):
         self.sync_body_to_dict = sync_body_to_dict
         self.backend = ServiceDeskBackend()
 
-        self.internal = {"value": {"internal": False}}
-        path = mock.patch.object(
-            ServiceDeskBackend,
-            "_get_property",
-            new=mock.Mock(return_value=self.internal),
+    def update_comment(self):
+        self.backend._backend_comment_to_comment(
+            self.service_desk_comment, self.comment
         )
-        path.start()
-
-        path = mock.patch.object(
-            ServiceDeskBackend,
-            "get_backend_comment",
-            new=mock.Mock(return_value=self.service_desk_comment),
-        )
-        path.start()
-
-    def tearDown(self):
-        mock.patch.stopall()
+        self.comment.save()
 
     def test_update_comment_description(self):
-        self.backend.update_comment_from_jira(self.comment)
+        self.update_comment()
         self.comment.refresh_from_db()
         self.assertEqual(
             self.comment.description,
@@ -399,7 +362,7 @@ class TestUpdateCommentFromJira(APITestCase):
     def test_update_comment_is_public(self):
         # Update the Service Desk API format to set comment as internal (public=False)
         self.service_desk_comment["public"] = False
-        self.backend.update_comment_from_jira(self.comment)
+        self.update_comment()
         self.comment.refresh_from_db()
         self.assertEqual(self.comment.is_public, False)
 
@@ -407,7 +370,7 @@ class TestUpdateCommentFromJira(APITestCase):
         # REST API v2/v3 uses "jsdPublic" instead of "public"
         del self.service_desk_comment["public"]
         self.service_desk_comment["jsdPublic"] = False
-        self.backend.update_comment_from_jira(self.comment)
+        self.update_comment()
         self.comment.refresh_from_db()
         self.assertEqual(self.comment.is_public, False)
 
@@ -415,7 +378,7 @@ class TestUpdateCommentFromJira(APITestCase):
         # When neither "public" nor "jsdPublic" is present, default to public
         self.service_desk_comment.pop("public", None)
         self.service_desk_comment.pop("jsdPublic", None)
-        self.backend.update_comment_from_jira(self.comment)
+        self.update_comment()
         self.comment.refresh_from_db()
         self.assertEqual(self.comment.is_public, True)
 
@@ -426,7 +389,7 @@ class TestUpdateCommentFromJira(APITestCase):
         jira_comment_body = "[Luke Skywalker 19BBY-TA-T16]: %s" % expected_comment_body
         self.backend_comment.body = jira_comment_body
         self.sync_body_to_dict()  # Sync the attribute change to dictionary access
-        self.backend.update_comment_from_jira(self.comment)
+        self.update_comment()
         self.comment.refresh_from_db()
         self.assertEqual(self.comment.description, expected_comment_body)
 

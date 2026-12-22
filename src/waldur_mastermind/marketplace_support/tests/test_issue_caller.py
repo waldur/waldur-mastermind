@@ -14,7 +14,7 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_support import tasks as marketplace_support_tasks
-from waldur_mastermind.marketplace_support.utils import get_order_issue
+from waldur_mastermind.marketplace_support.tests.fixtures import get_order_issue
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal import utils as proposal_utils
 from waldur_mastermind.proposal.enums import ProposalStates

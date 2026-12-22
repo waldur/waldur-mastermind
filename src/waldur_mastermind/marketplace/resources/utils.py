@@ -100,7 +100,7 @@ def renewal_limits(resource, new_limits):
 
 
 def serialize_renewal_lines(lines):
-    """``Resource.get_renewal_lines`` as JSON for a renewal order's attributes."""
+    """The lines of ``Resource.get_renewal_quote`` as JSON for a renewal order's attributes."""
     return [
         {
             "component_type": line["component_type"],

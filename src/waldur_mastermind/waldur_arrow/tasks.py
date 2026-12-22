@@ -1629,38 +1629,6 @@ def _reconcile_sync(
     )
 
 
-def _group_billing_by_subscription(
-    billing_lines: list[dict],
-) -> dict[str, dict]:
-    """
-    Group billing lines by Vendor Subscription ID.
-
-    Returns a dict keyed by subscription ID with aggregated sell/buy totals
-    and the list of original lines.
-    """
-    result: dict[str, dict] = {}
-    for line in billing_lines:
-        sub_id = line.get("Vendor Subscription ID", "")
-        if not sub_id:
-            continue
-        if sub_id not in result:
-            result[sub_id] = {
-                "sell_total": Decimal("0"),
-                "buy_total": Decimal("0"),
-                "lines": [],
-            }
-        sell = _parse_decimal(
-            line.get("Sell Total Price") or line.get("Customer Total Price") or "0"
-        )
-        buy = _parse_decimal(
-            line.get("Buy Total Price") or line.get("Total Wholesale Price") or "0"
-        )
-        result[sub_id]["sell_total"] += sell
-        result[sub_id]["buy_total"] += buy
-        result[sub_id]["lines"].append(line)
-    return result
-
-
 def _parse_decimal(value: str | int | float | Decimal) -> Decimal:
     """Parse a value to Decimal, handling various formats."""
     if isinstance(value, Decimal):

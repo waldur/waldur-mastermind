@@ -148,10 +148,6 @@ def register_marketplace_provider(provider: MarketplaceProvider) -> None:
     _marketplace_provider = provider
 
 
-def get_marketplace_provider() -> MarketplaceProvider | None:
-    return _marketplace_provider
-
-
 def get_resource_role_project_ids(user: Any) -> Any:
     if _marketplace_provider is None:
         return None

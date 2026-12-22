@@ -298,7 +298,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
 
     def test_marketplace_and_proposal_structure_hooks_registered(self):
         self.assertIs(
-            structure_hooks.get_marketplace_provider(),
+            structure_hooks._marketplace_provider,
             marketplace_structure_hooks.MARKETPLACE_STRUCTURE_PROVIDER,
         )
 

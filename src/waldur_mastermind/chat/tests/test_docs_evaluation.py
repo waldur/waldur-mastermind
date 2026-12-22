@@ -232,16 +232,6 @@ class QuestionsTest(SimpleTestCase):
         with self.assertRaises(ValueError):
             evaluation.load_questions(path)
 
-    def test_off_terms_include_assumed_ones(self):
-        path = self.write(
-            "- id: a\n  question: x\n  switches: {setting:PAT_ENABLED: off, setting:MATRIX_ENABLED: on}\n"
-            "  assume_off: [offering_type:VMware.VirtualMachine]\n"
-        )
-        (q,) = evaluation.load_questions(path)
-        self.assertEqual(
-            q.off_terms, ["offering_type:VMware.VirtualMachine", "setting:PAT_ENABLED"]
-        )
-
 
 class SwitchedTest(TestCase):
     @override_config(PAT_ENABLED=True)

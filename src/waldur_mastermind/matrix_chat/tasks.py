@@ -1817,9 +1817,6 @@ COMMAND_HANDLERS = {
 }
 
 
-ACCESS_DENIED_REPLY = commands.NO_ACCESS
-
-
 @dataclasses.dataclass(frozen=True)
 class Command:
     """A ``!command`` as a member sent it.

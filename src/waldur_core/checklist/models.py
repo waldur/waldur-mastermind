@@ -808,27 +808,6 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             ),
         ]
 
-    def is_visible_for_completion(self, completion, answers=None):
-        """Whether the question's own dependency conditions are met.
-
-        It does not look at whether the questions it depends on are shown;
-        ``Checklist.get_visible_questions`` does.
-        """
-        # all() rather than exists(): it is served from a prefetch.
-        dependencies = self.dependencies.all()
-        if not dependencies:
-            return True
-
-        dependencies_results = [
-            dependency.question_is_visible(completion, answers)
-            for dependency in dependencies
-        ]
-
-        if self.dependency_logic_operator == enums.DependencyLogicOperators.OR:
-            return any(dependencies_results)
-        else:  # Default to AND logic
-            return all(dependencies_results)
-
     @property
     def is_repeating_group(self) -> bool:
         return self.question_type == enums.QuestionTypes.REPEATING_GROUP
@@ -2119,26 +2098,6 @@ class QuestionDependency(core_models.UuidMixin, TimeStampedModel):
 
         return False
 
-    def question_is_visible(self, completion, answers=None):
-        """Check if dependency condition is satisfied in the completion context.
-
-        ``answers`` maps question id to the answer that stands for it; it defaults
-        to the completion's latest answer per question.
-        """
-        if not completion.pk:
-            return False
-
-        if answers is None:
-            answers = completion.get_latest_answers()
-        answer_to_base_question = answers.get(self.depends_on_question_id)
-
-        if not answer_to_base_question:
-            return False
-
-        answer = answer_to_base_question.answer_data
-
-        return utils.apply_operator(answer, self.required_answer_value, self.operator)
-
     class Meta:
         verbose_name = "Question dependency"
         verbose_name_plural = "Question dependencies"
@@ -2412,10 +2371,6 @@ class ChecklistCompletion(
                         % {"question": question.description, "reason": error}
                     )
         return errors
-
-    def get_questions_requiring_review(self):
-        """Get ids of questions whose latest answer triggered review requirements."""
-        return [answer.question_id for answer in self._latest_review_answers()]
 
 
 class Answer(core_models.UuidMixin, TimeStampedModel):

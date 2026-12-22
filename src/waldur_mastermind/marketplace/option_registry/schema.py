@@ -73,14 +73,6 @@ class OptionSchema:
     def items(self):
         return self.options.items()
 
-    def of_type(self, option_type: str) -> dict[str, dict[str, Any]]:
-        """Options whose ``type`` equals ``option_type``."""
-        return {
-            name: option
-            for name, option in self.options.items()
-            if option.get("type") == option_type
-        }
-
     def matching(
         self, predicate: Callable[[dict[str, Any]], bool]
     ) -> dict[str, dict[str, Any]]:

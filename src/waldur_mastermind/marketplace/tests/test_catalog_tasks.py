@@ -23,7 +23,7 @@ from waldur_mastermind.marketplace.models import (
 from waldur_mastermind.marketplace.software_catalog.tasks import (
     _delete_if_unlinked,
     _stale_catalogs,
-    _update_catalog_with_error_handling,
+    _update_single_catalog_row,
     _validate_catalog_config,
     cleanup_old_software_catalogs,
     update_software_catalogs,
@@ -225,8 +225,8 @@ class CatalogTasksTest(TestCase):
     def test_all_catalogs_skipped_when_none_exist(self, mock_get):
         """Test that catalogs are skipped when no existing records found."""
         # All requests fail — but it doesn't matter because there are no
-        # existing catalogs to update so _update_catalog_with_error_handling
-        # returns None before attempting any network calls.
+        # existing catalogs to update so the task
+        # makes no network calls.
         mock_get.side_effect = requests.exceptions.ConnectionError(
             "Network unreachable"
         )
@@ -327,9 +327,7 @@ class CatalogTasksTest(TestCase):
 
         # Call the error handling function
         with self.assertRaises(Exception):
-            _update_catalog_with_error_handling(
-                loader=mock_loader, catalog_name="Test", catalog_type="binary_runtime"
-            )
+            _update_single_catalog_row(mock_loader, catalog)
 
         # Verify error was recorded in catalog
         catalog.refresh_from_db()
@@ -347,8 +345,6 @@ class CatalogTasksTest(TestCase):
         original_pk = existing_catalog.pk
 
         mock_loader = Mock()
-        # Loader may advertise a newer upstream stamp; the row version must stay.
-        mock_loader.catalog_version = "2026.01.25"
         mock_loader.load_catalog.return_value = {
             "packages_created": 10,
             "versions_created": 50,
@@ -356,13 +352,10 @@ class CatalogTasksTest(TestCase):
         }
 
         with override_config(SOFTWARE_CATALOG_UPDATE_EXISTING_PACKAGES=True):
-            result_catalog = _update_catalog_with_error_handling(
-                loader=mock_loader, catalog_name="Spack", catalog_type="source_package"
-            )
+            result_catalog = _update_single_catalog_row(mock_loader, existing_catalog)
 
         self.assertEqual(result_catalog.pk, original_pk)
         self.assertEqual(result_catalog.version, "2025.01.01")
-        self.assertEqual(mock_loader.catalog_version, "2025.01.01")
         self.assertEqual(
             SoftwareCatalog.objects.filter(
                 name="Spack", catalog_type="source_package"
@@ -373,23 +366,6 @@ class CatalogTasksTest(TestCase):
 
 class CatalogTaskSkipBehaviorTest(TestCase):
     """Test that the daily task skips catalogs that don't exist in the database."""
-
-    def test_update_returns_none_when_no_catalog_exists(self):
-        """Test that _update_catalog_with_error_handling returns None for missing catalogs."""
-        mock_loader = Mock()
-        mock_loader.catalog_version = "2026.01"
-
-        result = _update_catalog_with_error_handling(
-            loader=mock_loader,
-            catalog_name="NonExistent",
-            catalog_type="binary_runtime",
-        )
-
-        self.assertIsNone(result)
-        # Loader should never be called when there's no catalog to update
-        mock_loader.load_catalog.assert_not_called()
-        # No catalog should have been created
-        self.assertEqual(SoftwareCatalog.objects.count(), 0)
 
     @override_config(
         SOFTWARE_CATALOG_EESSI_UPDATE_ENABLED=True,

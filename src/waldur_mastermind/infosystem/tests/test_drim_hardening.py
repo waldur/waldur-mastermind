@@ -103,7 +103,8 @@ class AbortTest(AgentOperationBase):
     def test_a_live_service_is_asked_to_stop(self):
         data = self.abort(self.fixture.owner)
         self.assertEqual(data["state"], enums.DRStates.RUNNING)
-        self.assertTrue(protocol.abort_requested(self.operation))
+        self.operation.refresh_from_db()
+        self.assertTrue(self.operation.parameters["abortRequested"])
 
     def test_a_silent_service_is_not_waited_for(self):
         backdate(self.operation, timedelta(minutes=31))

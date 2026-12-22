@@ -24,7 +24,6 @@ from waldur_mastermind.marketplace_metrics import enums as metrics_enums
 from waldur_mastermind.marketplace_metrics import ingest
 from waldur_mastermind.marketplace_metrics import models as metrics_models
 from waldur_mastermind.marketplace_openstack import (
-    INSTANCE_METRICS_ENABLED_OPTION,
     INSTANCE_METRICS_OPTION,
     metrics,
     models,
@@ -110,8 +109,8 @@ class BaseInstanceMetricsTest(BaseOpenStackTest):
         self.provider = marketplace_factories.OfferingFactory(
             type=OPENSTACK_TENANT_OFFERING,
             plugin_options={
-                INSTANCE_METRICS_ENABLED_OPTION: True,
-                metrics.POLL_INTERVAL_OPTION: 15,
+                "instance_metrics_enabled": True,
+                "instance_metrics_poll_interval_minutes": 15,
                 INSTANCE_METRICS_OPTION: [
                     metrics.CPU_TIME,
                     metrics.CPU_UTILIZATION,
@@ -424,14 +423,16 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
         )
 
     def test_the_provider_sets_the_interval_on_its_tenant_offering(self):
-        self.configure(**{metrics.POLL_INTERVAL_OPTION: 60})
+        self.configure(instance_metrics_poll_interval_minutes=60)
 
         self.assertEqual(metrics.poll_interval(self.offering), 60)
         self.assertEqual(self.dispatched(60), [self.resource.id])
 
     def test_the_interval_stays_within_bounds(self):
         for configured, expected in ((None, 360), (1, 5), (10**6, 1440)):
-            self.provider.plugin_options[metrics.POLL_INTERVAL_OPTION] = configured
+            self.provider.plugin_options["instance_metrics_poll_interval_minutes"] = (
+                configured
+            )
             self.assertEqual(metrics.poll_interval(self.offering), expected)
 
     def test_a_tenant_adopts_the_metrics_its_provider_shows(self):
@@ -462,7 +463,7 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
         self.assertEqual(set(self.states()), set(metrics.INSTANCE_METRIC_KEYS))
 
     def test_turning_metrics_off_hides_them_and_stops_polling(self):
-        self.configure(**{INSTANCE_METRICS_ENABLED_OPTION: False})
+        self.configure(instance_metrics_enabled=False)
 
         self.assertEqual(
             set(self.states().values()),
@@ -486,7 +487,7 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
     )
     def test_changing_the_settings_resyncs_the_tenants(self, sync):
         with self.captureOnCommitCallbacks(execute=True):
-            self.provider.plugin_options[INSTANCE_METRICS_ENABLED_OPTION] = False
+            self.provider.plugin_options["instance_metrics_enabled"] = False
             self.provider.save()
 
         sync.delay.assert_called_once_with(self.provider.id)
@@ -1039,7 +1040,7 @@ class InstanceMetricsPollingApiTest(BaseInstanceMetricsTest):
         task.apply_async.assert_not_called()
 
     def test_nothing_to_speed_up_where_the_provider_collects_nothing(self):
-        self.configure(**{INSTANCE_METRICS_ENABLED_OPTION: False})
+        self.configure(instance_metrics_enabled=False)
 
         response, _ = self.post(
             "faster_updates", self.fixture.manager, {"interval_minutes": 5, "hours": 1}

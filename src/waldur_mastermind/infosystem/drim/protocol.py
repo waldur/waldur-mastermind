@@ -805,8 +805,3 @@ def fail_stale(now=None) -> list[models.DROperation]:
             timeline.emit_end(locked)
             failed.append(locked)
     return failed
-
-
-def abort_requested(operation: models.DROperation) -> bool:
-    operation.refresh_from_db(fields=["parameters"])
-    return bool((operation.parameters or {}).get("abortRequested"))

@@ -748,7 +748,7 @@ class HomeserverLookupTest(TestCase):
             return_value=httpx.Response(404, json={"errcode": "M_NOT_FOUND"})
         )
 
-        self.assertIsNone(matrix_client.get_secret_storage_key_info(MXID))
+        self.assertIsNone(matrix_client.get_secret_storage_state(MXID)[1])
 
     @respx.mock
     def test_a_query_failure_is_not_a_missing_identity(self):

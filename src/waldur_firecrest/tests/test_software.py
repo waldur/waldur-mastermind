@@ -135,7 +135,8 @@ class FindSoftwareTest(SoftwareTestBase):
 
         partition = self.partition("riscv64/generic")
         self.assertEqual(self.found(partition), [])
-        self.assertEqual(software.offered_setup_lines(self.offering, partition), set())
+        links = software._links(self.offering, partition)
+        self.assertEqual(software._setup_lines(links, partition), set())
 
     def test_gpu_partition_skips_builds_for_other_gpus(self):
         self.add_version("1-cpu", ("x86_64/amd/zen4", []))

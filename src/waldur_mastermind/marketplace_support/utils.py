@@ -44,14 +44,6 @@ from .options import SupportPluginOptions, TicketDescriptionFormat
 logger = logging.getLogger(__name__)
 
 
-def get_order_issue(order):
-    order_content_type = ContentType.objects.get_for_model(order)
-    return support_models.Issue.objects.get(
-        resource_object_id=order.id,
-        resource_content_type=order_content_type,
-    )
-
-
 def get_request_link(resource: resources_models.Resource):
     return format_homeport_link(
         "projects/{project_uuid}/support/{request_uuid}/",

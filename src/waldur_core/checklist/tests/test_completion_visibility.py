@@ -221,7 +221,7 @@ class CompletionVisibilityTest(test.APITestCase):
 
         self.answer(self.gate, False)
         self.assertFalse(self.completion.requires_review)
-        self.assertEqual(self.completion.get_questions_requiring_review(), [])
+        self.assertEqual(self.completion.get_review_trigger_summary(), [])
 
     def test_migration_recomputes_stored_status(self):
         self.hidden.review_answer_value = ["urgent"]

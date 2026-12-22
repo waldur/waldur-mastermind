@@ -45,6 +45,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.tests import factories
+from waldur_mastermind.proposal.tests.fixtures import phase_structure_errors
 from waldur_mastermind.proposal.tests.test_workflow_dry_run import DryRunMixin
 
 EXTREME_SCALE_STEPS = [
@@ -122,9 +123,7 @@ class CallTemplateImportTest(test.APITestCase):
                 self.assertEqual(
                     WorkflowPhases.EXTENSION in phases, name in with_extension
                 )
-                self.assertEqual(
-                    models.CallWorkflowStep.phase_structure_errors(call.pk), []
-                )
+                self.assertEqual(phase_structure_errors(call), [])
 
     def test_every_template_survives_a_round_trip(self):
         # Whatever a template sets is what the imported call exports: a field
@@ -274,7 +273,7 @@ class CallTemplateImportTest(test.APITestCase):
             [s.phase for s in steps[-5:]],
             [WorkflowPhases.EXTENSION] * 3 + [WorkflowPhases.CLOSING] * 2,
         )
-        self.assertEqual(models.CallWorkflowStep.phase_structure_errors(call.pk), [])
+        self.assertEqual(phase_structure_errors(call), [])
         self.assertEqual([s.order for s in steps], list(range(len(steps))))
         self.assertTrue(all(s.is_enabled for s in steps))
         step = {s.key: s for s in steps}
