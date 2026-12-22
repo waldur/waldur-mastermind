@@ -30,10 +30,6 @@ from . import (
 from .locks import lock_checklists
 
 
-def get_score(num, den):
-    return round(100 * num / max(1, den), 2)
-
-
 def validate_checklist_unanswered(checklist):
     """A form people have filled in keeps their answers: deleting it would
     delete those with it. Detach it from what uses it instead."""

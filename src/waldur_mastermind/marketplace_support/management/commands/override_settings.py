@@ -1,7 +1,6 @@
 import os
 
 import yaml
-from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
 from rest_framework.exceptions import ValidationError
@@ -13,14 +12,6 @@ from waldur_core.core import logos
 from waldur_core.core.serializers import ConstanceSettingsSerializer
 
 WHITELABELING_LOGOS = logos.LOGO_MAP.keys()
-
-
-def make_constance_file_value(image_path):
-    image_content = open(image_path, "rb")
-
-    filename = os.path.basename(image_path)
-    path = default_storage.save(filename, image_content)
-    return os.path.split(path)[1]
 
 
 class Command(BaseCommand):

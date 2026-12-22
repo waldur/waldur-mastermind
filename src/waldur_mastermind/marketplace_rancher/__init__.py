@@ -1,1 +1,0 @@
-NODES_COMPONENT_TYPE = "node"

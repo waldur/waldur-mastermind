@@ -63,7 +63,6 @@ import contextlib
 import dataclasses
 import decimal
 import json
-import logging
 import math
 import time
 import uuid
@@ -136,9 +135,6 @@ from waldur_mastermind.proposal.enums import (
 )
 from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
-logger = logging.getLogger(__name__)
-
-MAX_ACTIONS = 200
 MAX_OFFERINGS = 10
 # The most synthetic people a run makes for one step or one call role: what a
 # step may ask for. A call is validated as it is copied, so only a bound
@@ -329,10 +325,6 @@ class Collector:
 # =============================================================================
 # The run
 # =============================================================================
-
-
-def _day(value):
-    return None if value is None else int(value)
 
 
 @dataclasses.dataclass(frozen=True)

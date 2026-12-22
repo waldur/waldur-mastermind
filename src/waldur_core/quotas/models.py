@@ -7,7 +7,6 @@ And we use SUM function when we read quota usage.
 """
 
 import inspect
-import logging
 from typing import cast
 
 from django.contrib.contenttypes import fields as ct_fields
@@ -19,8 +18,6 @@ from model_utils import FieldTracker
 from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.quotas import exceptions, fields, managers
-
-logger = logging.getLogger(__name__)
 
 
 class QuotaLimit(models.Model):
@@ -113,11 +110,6 @@ class QuotaModelMixin(models.Model):
         if validate:
             self.validate_quota_change({quota_name: delta})
         QuotaUsage.objects.create(scope=self, name=quota_name, delta=delta)
-
-    def apply_quota_usage(self, quota_deltas):
-        for name, delta in quota_deltas.items():
-            if delta:
-                QuotaUsage.objects.create(scope=self, name=name, delta=delta)
 
     def validate_quota_change(self, quota_deltas):
         """

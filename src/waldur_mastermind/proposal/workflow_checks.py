@@ -343,10 +343,6 @@ class Context:
     def role(self, key):
         return self.roles.get(key) if key else None
 
-    def step_role(self, step):
-        """The evaluator role key a step's contributor source names."""
-        return wd._role_key(self.raw[step["key"]].get("contributor_source"))
-
     def earlier(self, step):
         """Enabled steps of stages before ``step``'s."""
         return [s for s in self.enabled if s["stage"] < step["stage"]]

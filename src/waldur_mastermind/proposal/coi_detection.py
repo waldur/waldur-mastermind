@@ -148,25 +148,6 @@ def get_proposal_organizations(proposal: "models.Proposal") -> list:
     return organizations
 
 
-def normalize_org_identifier(org) -> str | None:
-    """
-    Normalize organization identifier for comparison.
-
-    Handles both Customer objects and ReviewerAffiliation objects.
-    """
-    if hasattr(org, "uuid"):
-        return str(org.uuid)
-    if hasattr(org, "organization") and org.organization:
-        return str(org.organization.uuid)
-    if hasattr(org, "organization_identifier") and org.organization_identifier:
-        return org.organization_identifier.lower().strip()
-    if hasattr(org, "organization_name"):
-        return normalize_name(org.organization_name)
-    if hasattr(org, "name"):
-        return normalize_name(org.name)
-    return None
-
-
 def _normalize_doi(doi) -> str:
     return (doi or "").strip().lower()
 

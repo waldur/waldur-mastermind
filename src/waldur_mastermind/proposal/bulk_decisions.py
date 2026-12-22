@@ -83,8 +83,6 @@ logger = logging.getLogger(__name__)
 # A selection up to this size is decided, or previewed, within the request;
 # a larger one by a background task.
 BACKGROUND_THRESHOLD = 25
-# The most proposals one run takes.
-MAX_PROPOSALS = 2000
 # A run in the background that has recorded nothing for this long has
 # stopped moving: the sweeper dispatches it again.
 STALE_AFTER = timedelta(minutes=10)

@@ -18,7 +18,7 @@ from drf_spectacular.utils import (
     extend_schema_view,
 )
 from keystoneauth1.exceptions.connection import ConnectFailure
-from rest_framework import decorators, exceptions, generics, response, status
+from rest_framework import decorators, exceptions, response, status
 from rest_framework import permissions as rf_permissions
 
 from waldur_core.core import access
@@ -42,13 +42,11 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import views as structure_views
-from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.serializers import ConsoleUrlSerializer
 from waldur_mastermind.marketplace_openstack import (
     utils as marketplace_openstack_utils,
 )
 from waldur_openstack import routes, topology
-from waldur_openstack.apps import OpenStackConfig
 from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.exceptions import (
     OpenStackBackendError,
@@ -3417,19 +3415,6 @@ class InstanceViewSet(
     # Read actions that look the instance up as retrieve does.
     access_filtered_actions = ("ports", "floating_ips")
 
-    def _has_backups(instance):
-        if instance.backups.exists():
-            raise core_exceptions.IncorrectStateException(
-                _("Cannot delete instance that has backups.")
-            )
-
-    def _has_snapshots(instance):
-        for volume in instance.volumes.all():
-            if volume.snapshots.exists():
-                raise core_exceptions.IncorrectStateException(
-                    _("Cannot delete instance that has snapshots.")
-                )
-
     @extend_schema(
         summary="Change instance flavor",
         description="Change flavor of the instance",
@@ -4172,33 +4157,6 @@ class BackupViewSet(structure_views.ResourceViewSet):
 
     restore_validators = [core_validators.StateValidator(CoreStates.OK)]
     restore_serializer_class = serializers.OpenStackBackupRestorationCreateSerializer
-
-
-class SharedSettingsBaseView(generics.GenericAPIView):
-    def get_tenants(self):
-        service_settings_uuid = self.request.query_params.get("service_settings_uuid")
-        if not service_settings_uuid or not core_utils.is_uuid_like(
-            service_settings_uuid
-        ):
-            return structure_models.ServiceSettings.objects.none()
-
-        queryset = structure_models.ServiceSettings.objects.filter(
-            type=OpenStackConfig.service_name
-        )
-        queryset = filter_queryset_for_user(queryset, self.request.user)
-        try:
-            shared_settings = queryset.get(uuid=service_settings_uuid)
-        except structure_models.ServiceSettings.DoesNotExist:
-            return structure_models.ServiceSettings.objects.none()
-
-        tenants = models.Tenant.objects.filter(service_settings=shared_settings)
-        tenants = filter_queryset_for_user(tenants, self.request.user)
-        return tenants
-
-    def get(self, request, *args, **kwargs):
-        page = self.paginate_queryset(self.get_queryset())
-        serializer = self.get_serializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
 
 
 @extend_schema_view(

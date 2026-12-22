@@ -1014,37 +1014,6 @@ class BaseCatalogLoader(ABC):
 
         return created, deleted
 
-    def _create_or_update_package(
-        self,
-        catalog: SoftwareCatalog,
-        package_data: PackageData,
-        parent_packages: list[SoftwarePackage] | None,
-        update_existing: bool,
-    ) -> tuple[SoftwarePackage, bool]:
-        """Create or update a software package."""
-        defaults = {
-            "description": package_data.description,
-            "homepage": package_data.homepage,
-            "categories": package_data.categories,
-            "licenses": package_data.licenses,
-            "maintainers": package_data.maintainers,
-            "is_extension": package_data.is_extension,
-        }
-
-        package, created = SoftwarePackage.objects.get_or_create(
-            catalog=catalog, name=package_data.name, defaults=defaults
-        )
-
-        if not created and update_existing:
-            for field, value in defaults.items():
-                setattr(package, field, value)
-            package.save()
-
-        if parent_packages:
-            package.parent_softwares.set(parent_packages)
-
-        return package, created
-
 
 class CatalogLoadError(Exception):
     """Exception raised when catalog loading fails."""

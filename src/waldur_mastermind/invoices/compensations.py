@@ -1,6 +1,5 @@
 import datetime
 import decimal
-import logging
 
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -15,8 +14,6 @@ from waldur_mastermind.common.utils import quantize_price
 
 from . import ledger, log, lots, models
 from .audit import skip_credit_audit
-
-logger = logging.getLogger(__name__)
 
 
 class MonthlyCompensation:
@@ -659,20 +656,6 @@ class MonthlyCompensation:
         if not projects:
             return
         billing_handlers.update_estimates_for_scopes([self.customer, *projects])
-
-    def get_project_credit_consumption(self, project):
-        """Returns the value by which the project credit will be reduced next month."""
-
-        if [p for p in self.projects_credits if p.project == project]:
-            projects_credit = [
-                p for p in self.projects_credits if p.project == project
-            ][0]
-            new_project_value = projects_credit.value
-            projects_credit.refresh_from_db()
-            old_project_value = projects_credit.value
-            return old_project_value - new_project_value
-
-        return 0
 
     def get_project_compensation(self, project):
         """Returns the sum of compensation in the next month for the project."""

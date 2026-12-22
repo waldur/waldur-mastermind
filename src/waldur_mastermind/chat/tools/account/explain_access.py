@@ -137,14 +137,6 @@ OUTPUT_SCHEMA = obj(
     optional={"_truncated": BOOLEAN, "_total_count": INTEGER},
 )
 
-TARGET_ARGS = {
-    rules.TargetType.ORGANIZATION: "organization",
-    rules.TargetType.PROJECT: "project",
-    rules.TargetType.RESOURCE: "resource",
-    rules.TargetType.ORDER: "order",
-    rules.TargetType.OFFERING: "offering",
-}
-
 
 def _vocabulary() -> str:
     lines = []

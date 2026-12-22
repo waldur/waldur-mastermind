@@ -17,7 +17,6 @@ broker, see ``probe_broker_latency``.
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from django.core.management.base import BaseCommand
@@ -279,20 +278,3 @@ class Command(BaseCommand):
             out.write(self.style.WARNING(summary))
         else:
             out.write(self.style.ERROR(summary))
-
-
-def get_findings_for_settings(settings_obj) -> Iterable[Finding]:
-    """Public helper for programmatic use (e.g. tests)."""
-    # This function exists so tests can call the audit logic without
-    # going through Django's command runner.
-    from django.test.utils import override_settings
-
-    cmd = Command()
-    report = Report()
-    with override_settings():
-        cmd._check_heartbeat(report)
-        cmd._check_socket_settings(report)
-        cmd._check_confirm_publish(report)
-        cmd._check_worker_recycle(report)
-        cmd._check_queue_types(report)
-    return report.findings

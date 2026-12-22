@@ -1,24 +1,6 @@
 from rest_framework import serializers
 
 
-class SecurityAlertEntrySerializer(serializers.Serializer):
-    version = serializers.CharField()
-    max_urgency = serializers.CharField()
-
-
-class SecurityAlertSerializer(serializers.Serializer):
-    max_urgency = serializers.CharField()
-    count = serializers.IntegerField()
-    versions = SecurityAlertEntrySerializer(many=True)
-
-
-class ChangelogSummarySerializer(serializers.Serializer):
-    versions_behind = serializers.IntegerField()
-    breaking_release_count = serializers.IntegerField()
-    has_breaking_changes = serializers.BooleanField()
-    security_alert = SecurityAlertSerializer(required=False, allow_null=True)
-
-
 class ImpactSerializer(serializers.Serializer):
     risk = serializers.CharField()
     affected_scope = serializers.CharField(required=False)

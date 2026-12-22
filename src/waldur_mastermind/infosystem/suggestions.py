@@ -55,7 +55,6 @@ CHEAPER_PLAN = "cheaper_plan"
 PRICE_CHANGE = "price_change"
 UNPRICED = "unpriced"
 KINDS = (REDUNDANCY, PLANNED, CHEAPER_PLAN, PRICE_CHANGE, UNPRICED)
-INFORMATIONAL = (PRICE_CHANGE, UNPRICED)
 
 # Bounds the work: one simulation per actionable suggestion, and a few more
 # for candidates the simulation refuses.

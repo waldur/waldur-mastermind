@@ -31,15 +31,6 @@ class ArrowCredentialsValidationResponseSerializer(serializers.Serializer):
     )
 
 
-class ArrowExportTypeSerializer(serializers.Serializer):
-    """Serializer for Arrow export type."""
-
-    reference = serializers.CharField()
-    name = serializers.CharField()
-    description = serializers.CharField(required=False, allow_blank=True)
-    isDefault = serializers.BooleanField(required=False)
-
-
 class ArrowCustomerDiscoverySerializer(serializers.Serializer):
     """Serializer for discovered Arrow customer."""
 
@@ -544,17 +535,6 @@ class ArrowSyncErrorSerializer(serializers.Serializer):
     customer_id = serializers.CharField(required=False)
 
 
-class ArrowExportTypeSerializer(serializers.Serializer):  # noqa: F811  # distinct serializer reusing this name; neither definition is referenced, renaming is out of scope
-    """Serializer for Arrow export type."""
-
-    customers_created = serializers.IntegerField(required=False)
-    projects_created = serializers.IntegerField(required=False)
-    mappings_created = serializers.IntegerField(required=False)
-    invoices_created = serializers.IntegerField(required=False)
-    invoice_items_created = serializers.IntegerField(required=False)
-    errors = ArrowSyncErrorSerializer(many=True, required=False)
-
-
 # -------------------- Staff Maintenance Serializers --------------------
 
 
@@ -641,19 +621,6 @@ class PreviewPeriodSerializer(serializers.Serializer):
 
 class SyncResourceHistoricalConsumptionResponseSerializer(serializers.Serializer):
     """Response serializer for historical consumption sync."""
-
-    resource_uuid = serializers.UUIDField()
-    resource_name = serializers.CharField()
-    periods_synced = serializers.IntegerField()
-    periods_skipped = serializers.IntegerField()
-    periods_no_data = serializers.IntegerField(default=0)
-    errors = ArrowSyncErrorSerializer(many=True, required=False, default=list)
-    dry_run = serializers.BooleanField(default=False)
-    preview_periods = PreviewPeriodSerializer(many=True, required=False, default=list)
-
-
-class SyncStatsResponseSerializer(serializers.Serializer):
-    """Response serializer for sync actions."""
 
     resource_uuid = serializers.UUIDField()
     resource_name = serializers.CharField()
@@ -802,12 +769,6 @@ class FetchLicenseInfoResponseSerializer(serializers.Serializer):
     """Response serializer for fetch_license_info action."""
 
     data = serializers.DictField(help_text="Raw license data from Arrow API")
-
-
-class PendingRecordsResponseSerializer(serializers.Serializer):
-    """Response serializer for pending_records action - wraps list of records."""
-
-    records = PendingRecordSerializer(many=True)
 
 
 # -------------------- Arrow Consumption Record Serializers --------------------

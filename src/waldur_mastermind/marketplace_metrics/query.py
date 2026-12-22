@@ -28,8 +28,6 @@ from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import enums, models, retention
 
-GAUGE_AGGREGATES = ("mean", "last", "min", "max")
-
 
 def definition_manager_providers(user):
     """Ids of the service providers where the user may manage private definitions.

@@ -47,18 +47,6 @@ def get_admin_url(obj):
     )
 
 
-def render_to_readonly(value):
-    return f"<p>{value}</p>"
-
-
-class ReadonlyTextWidget(forms.TextInput):
-    def format_value(self, value):
-        return value
-
-    def render(self, name, value, attrs=None, renderer=None):
-        return render_to_readonly(self.format_value(value))
-
-
 class ReadOnlyAdminMixin:
     """
     Disables all editing capabilities.
@@ -104,13 +92,6 @@ def format_json_field(value):
         '<div><pre style="overflow: hidden">{}</pre></div>',
         json.dumps(value, indent=True, ensure_ascii=False),
     )
-
-
-class OptionalChoiceField(forms.ChoiceField):
-    def __init__(self, choices=(), *args, **kwargs):
-        empty = [("", "---------")]
-        choices = empty + sorted(choices, key=lambda pair: pair[1])
-        super().__init__(choices=choices, *args, **kwargs)
 
 
 class UserCreationForm(auth_forms.UserCreationForm):
@@ -639,18 +620,6 @@ admin.site.register(models.PersonalAccessToken, PersonalAccessTokenAdmin)
 # Please note that admin module should NOT be imported by other apps.
 if admin.site.is_registered(Group):
     admin.site.unregister(Group)
-
-
-class ReversionAdmin(VersionAdmin):
-    def add_view(self, request, form_url="", extra_context=None):
-        # Revision creation is ignored in this method because it has to be implemented in model.save method
-        return super(VersionAdmin, self).add_view(request, form_url, extra_context)
-
-    def change_view(self, request, object_id, form_url="", extra_context=None):
-        # Revision creation is ignored in this method because it has to be implemented in model.save method
-        return super(VersionAdmin, self).change_view(
-            request, object_id, form_url, extra_context
-        )
 
 
 class ExecutorAdminAction:

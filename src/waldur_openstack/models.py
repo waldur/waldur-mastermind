@@ -1,4 +1,3 @@
-import logging
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlparse
 
@@ -31,8 +30,6 @@ if TYPE_CHECKING:
 
     from waldur_openstack.backend import OpenStackBackend
 
-
-logger = logging.getLogger(__name__)
 
 # Octavia LBaaS choices (OVN supports TCP/UDP for protocol and health monitor type)
 PROTOCOL_CHOICES = [("TCP", "TCP"), ("UDP", "UDP")]
@@ -264,15 +261,6 @@ class Tenant(
         ).values_list("network_id", flat=True)
         shared_networks = Network.objects.filter(id__in=shared_network_ids)
         return (tenant_networks | shared_networks).distinct()
-
-    @property
-    def available_ports(self):
-        tenant_ports = Port.objects.filter(tenant=self)
-        shared_network_ids = NetworkRBACPolicy.objects.filter(
-            target_tenant=self
-        ).values_list("network_id", flat=True)
-        shared_ports = Port.objects.filter(network_id__in=shared_network_ids)
-        return (tenant_ports | shared_ports).distinct()
 
 
 class Flavor(structure_models.ServiceProperty):

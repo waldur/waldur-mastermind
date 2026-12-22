@@ -171,8 +171,6 @@ class DependencyOrigins:
 
 DRIM_API_VERSION = "drim/v1beta1"
 DRIM_PROTOCOL_VERSION = "1.0"
-# The package layout this implementation writes (spec §3.2, §4.2).
-DRIM_PACKAGE_FORMAT_VERSION = "2.0.0"
 
 
 class DROperations:

@@ -101,17 +101,6 @@ class StructureLoggableMixin(LoggableMixin):
         return filter_queryset_for_user(cls.objects.all(), user)  # type: ignore
 
 
-class VATException(Exception):
-    """
-    Custom exception for VAT-related errors.
-
-    Raised when VAT calculations or validations fail,
-    such as missing country codes or VAT service issues.
-    """
-
-    pass
-
-
 class VATMixin(models.Model):
     """
     Add country and VAT number fields for tax compliance and record keeping.
@@ -243,10 +232,6 @@ class BasePermission(models.Model):
     @classmethod
     def get_url_name(cls):
         raise NotImplementedError
-
-    @classmethod
-    def get_expired(cls):
-        return cls.objects.filter(expiration_time__lt=timezone.now(), is_active=True)
 
     @classmethod
     @lru_cache(maxsize=1)

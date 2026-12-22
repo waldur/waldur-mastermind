@@ -9,7 +9,6 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import SshPublicKey
 from waldur_core.structure.backend import ServiceBackend
 from waldur_core.structure.exceptions import ServiceBackendError
-from waldur_core.structure.registry import get_resource_type
 
 from . import models
 
@@ -150,22 +149,10 @@ class DigitalOceanBackend(ServiceBackend):
                 return True
         return False
 
-    def ping_resource(self, droplet):
-        try:
-            self.get_droplet(droplet.backend_id)
-        except NotFoundError:
-            return False
-        else:
-            return True
-
     def pull_service_properties(self):
         self.pull_regions()
         self.pull_images()
         self.pull_sizes()
-
-    def has_global_properties(self):
-        properties = (models.Region, models.Image, models.Size)
-        return all(model.objects.count() > 0 for model in properties)
 
     @transaction.atomic
     def pull_regions(self):
@@ -285,47 +272,6 @@ class DigitalOceanBackend(ServiceBackend):
     @digitalocean_error_handler
     def get_droplet(self, backend_droplet_id):
         return self.manager.get_droplet(backend_droplet_id)
-
-    def get_resources_for_import(self):
-        cur_droplets = models.Droplet.objects.all().values_list("backend_id", flat=True)
-        statuses = ("active", "off")
-        droplets = self.get_all_droplets()
-        return [
-            {
-                "id": droplet.id,
-                "name": droplet.name,
-                "created_at": droplet.created_at,
-                "cores": droplet.vcpus,
-                "ram": droplet.memory,
-                "disk": self.gb2mb(droplet.disk),
-                "flavor_name": droplet.size_slug,
-                "resource_type": get_resource_type(models.Droplet),
-            }
-            for droplet in droplets
-            if str(droplet.id) not in cur_droplets and droplet.status in statuses
-        ]
-
-    def import_droplet(self, backend_id, project=None, save=True):
-        backend_droplet = self.get_droplet(backend_id)
-        droplet = models.Droplet()
-        droplet.backend_id = backend_id
-        droplet.name = backend_droplet.name
-        droplet.image_name = self.format_image_name(backend_droplet.image)
-        droplet.size_name = backend_droplet.size_slug
-        droplet.cores = backend_droplet.vcpus
-        droplet.ram = backend_droplet.memory
-        droplet.disk = self.gb2mb(backend_droplet.disk)
-        droplet.transfer = self.tb2mb(backend_droplet.size["transfer"])
-        droplet.ip_address = backend_droplet.ip_address
-        droplet.created = dateparse.parse_datetime(backend_droplet.created_at)
-        state, runtime_state = self._get_droplet_states(backend_droplet)
-        droplet.runtime_state = runtime_state
-        if save:
-            droplet.state = state
-            droplet.service_settings = self.settings
-            droplet.project = project
-            droplet.save()
-        return droplet
 
     @digitalocean_error_handler
     def get_all_droplets(self):

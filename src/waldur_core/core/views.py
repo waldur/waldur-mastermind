@@ -31,7 +31,6 @@ from drf_spectacular.plumbing import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schema
 from packaging import version
 from rest_framework import exceptions, generics, mixins, serializers, status, viewsets
-from rest_framework import mixins as rf_mixins
 from rest_framework import permissions as rf_permissions
 from rest_framework.authtoken.models import Token
 from rest_framework.decorators import action, api_view, permission_classes
@@ -763,17 +762,6 @@ def exception_handler(exc, context):
             exc = IncorrectStateException(detail=detail)
 
     return rf_exception_handler(exc, context)
-
-
-class ProtectedViewSet(
-    rf_mixins.CreateModelMixin,
-    rf_mixins.RetrieveModelMixin,
-    rf_mixins.ListModelMixin,
-    viewsets.GenericViewSet,
-):
-    """All default operations except update and delete"""
-
-    pass
 
 
 class ActionsViewSet(viewsets.ModelViewSet):

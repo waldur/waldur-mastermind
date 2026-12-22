@@ -86,11 +86,6 @@ class MaintenanceAnnouncement(
     class Permissions:
         customer_path = "service_provider__customer"
 
-    @property
-    def affected_offerings_count(self):
-        """Count of affected offerings"""
-        return self.affected_offerings.count()
-
     # Start/end deviations within this window count as on-time (see timing_bucket).
     TIMING_TOLERANCE = timedelta(minutes=15)
 

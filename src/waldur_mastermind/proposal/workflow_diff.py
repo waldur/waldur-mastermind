@@ -827,12 +827,3 @@ def diff(old_document, new_document) -> dict:
         "forms": forms,
         "summary": summary,
     }
-
-
-def changed_step_keys(changes, behaviour_only=True) -> list[str]:
-    """Keys of the steps ``changes`` touches."""
-    return [
-        s["key"]
-        for s in changes["steps"]
-        if not behaviour_only or s["kind"] == BEHAVIOUR
-    ]

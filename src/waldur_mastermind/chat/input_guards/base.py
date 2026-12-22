@@ -38,17 +38,6 @@ class SeverityLevel(Enum):
         }
         return mapping.get(action, cls.NONE)
 
-    def get_score_range(self) -> tuple[float | None, float | None]:
-        """Return (min_inclusive, max_exclusive) score range for this severity."""
-        ranges = {
-            "critical": (0.9, None),
-            "high": (0.7, 0.9),
-            "medium": (0.5, 0.7),
-            "low": (0.3, 0.5),
-            "none": (None, 0.3),
-        }
-        return ranges[self.value]
-
     def __gt__(self, other):
         if not isinstance(other, SeverityLevel):
             return NotImplemented

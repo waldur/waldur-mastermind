@@ -19,10 +19,6 @@ class ResponseParseError(ClientError):
     pass
 
 
-class ResponseStatusError(ClientError):
-    pass
-
-
 class RequestError(ClientError):
     def __init__(self, message, response=None):
         super().__init__(message)

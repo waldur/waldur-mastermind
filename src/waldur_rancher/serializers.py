@@ -341,17 +341,6 @@ class RancherNestedNodeSerializer(RancherBaseNodeSerializer):
         )
 
 
-class RancherNestedSecurityGroupSerializer(
-    serializers.HyperlinkedModelSerializer,
-):
-    class Meta:
-        model = openstack_models.SecurityGroup
-        fields = ("url",)
-        extra_kwargs = {
-            "url": {"lookup_field": "uuid", "view_name": "openstack-sgp-detail"}
-        }
-
-
 class RancherSecurityGroupRequestSerializer(serializers.Serializer):
     url = serializers.HyperlinkedRelatedField(
         queryset=openstack_models.SecurityGroup.objects.all(),

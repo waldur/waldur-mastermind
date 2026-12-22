@@ -1355,14 +1355,6 @@ def import_offering_image(
         )
 
 
-def _download_image(url: str) -> bytes:
-    """Download image and return its content and hash"""
-    response = fetch_url(url)
-    response.raise_for_status()
-    content = response.content
-    return content
-
-
 def import_offering_screenshots(local_offering: catalog_models.Offering):
     """Import offering screenshots from remote offering"""
     from waldur_api_client.api.marketplace_screenshots import (

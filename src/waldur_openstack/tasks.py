@@ -368,9 +368,6 @@ class VolumeExtendErredTask(core_tasks.ErrorStateTransitionTask):
 class BaseDeleteExpiredResourcesTask(core_tasks.BackgroundTask):
     model = NotImplemented
 
-    def _get_executor(self):
-        raise NotImplementedError()
-
     @transaction.atomic
     def run(self):
         executor = self._get_delete_executor()

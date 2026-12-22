@@ -43,28 +43,6 @@ from .managers import (
 )
 
 
-class CallResourceTemplateFilter(django_filters.FilterSet):
-    call = core_filters.URLFilter(
-        view_name="proposal-protected-call-detail",
-        field_name="call__uuid",
-        label="Call",
-    )
-    call_uuid = core_filters.RelatedUUIDFilter(
-        view_name="proposal-public-call-detail", field_name="call__uuid"
-    )
-    requested_offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        field_name="requested_offering__uuid",
-    )
-    name = django_filters.CharFilter(lookup_expr="icontains")
-    is_required = django_filters.BooleanFilter()
-    o = django_filters.OrderingFilter(fields=("created", "name", "is_required"))
-
-    class Meta:
-        model = models.CallResourceTemplate
-        fields = []
-
-
 class CallManagingOrganisationFilter(django_filters.FilterSet):
     customer = core_filters.URLFilter(
         view_name="customer-detail", field_name="customer__uuid"

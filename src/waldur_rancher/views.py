@@ -10,7 +10,6 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from keycloak import exceptions as keycloak_exceptions
 from rest_framework import decorators, generics, mixins, response, status, viewsets
@@ -906,13 +905,6 @@ class KeycloakUserGroupMembershipViewSet(core_views.ActionsViewSet):
             )
         except keycloak_exceptions.KeycloakError as e:
             raise ValidationError(f"Unable to add a user to the Keycloak group: {e}")
-
-
-CLUSTER_UUID = OpenApiParameter(
-    name="cluster_uuid",
-    type=OpenApiTypes.UUID,
-    location=OpenApiParameter.PATH,
-)
 
 
 class RancherClusterSecurityGroupsViewSet(

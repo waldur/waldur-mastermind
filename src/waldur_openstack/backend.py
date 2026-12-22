@@ -24,7 +24,6 @@ from keystoneauth1.exceptions.http import NotFound
 from keystoneclient import exceptions as keystone_exceptions
 from neutronclient.client import exceptions as neutron_exceptions
 from novaclient import exceptions as nova_exceptions
-from requests import ConnectionError
 
 from waldur_core.core import events as domain_events
 from waldur_core.core import models as core_models
@@ -274,16 +273,6 @@ class OpenStackBackend(ServiceBackend):
         except keystone_exceptions.ClientException as e:
             if raise_exception:
                 raise OpenStackBackendError(e)
-            return False
-        else:
-            return True
-
-    def ping_resource(self, instance: models.Instance):
-        session = get_tenant_session(instance.tenant)
-        nova = get_nova_client(session)
-        try:
-            nova.servers.get(instance.backend_id)
-        except (ConnectionError, nova_exceptions.ClientException):
             return False
         else:
             return True
@@ -5217,15 +5206,6 @@ class OpenStackBackend(ServiceBackend):
             "Server group %s has been pulled from backend."
             % event_logger.literal(server_group.name),
             event_type=EventType.OPENSTACK_SERVER_GROUP_PULLED,
-            event_context={"server_group": server_group},
-            scopes=[server_group, server_group.tenant],
-        )
-
-    def _log_server_group_created(self, server_group: models.ServerGroup):
-        event_logger.emit(
-            'Server group "%s" has been created in the backend.'
-            % event_logger.literal(server_group.name),
-            event_type=EventType.OPENSTACK_SERVER_GROUP_CREATED,
             event_context={"server_group": server_group},
             scopes=[server_group, server_group.tenant],
         )

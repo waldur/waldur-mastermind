@@ -299,31 +299,3 @@ class AtlassianDiscoveryService:
             return result
         except (ApiError, ApiPermissionError, ApiNotFoundError) as e:
             raise AtlassianDiscoveryError(f"Failed to discover priorities: {e}")
-
-    def discover_issue_types(self, project_id: str) -> list[dict]:
-        """
-        Discover available issue types for a project.
-
-        Args:
-            project_id: Project ID or key
-
-        Returns:
-            List of issue type dictionaries
-        """
-        try:
-            # Get project details with issue types
-            project = self.client.get(f"rest/api/2/project/{project_id}")
-            issue_types = project.get("issueTypes", [])
-            result = []
-            for it in issue_types:
-                result.append(
-                    {
-                        "id": it.get("id", ""),
-                        "name": it.get("name", ""),
-                        "description": it.get("description", ""),
-                        "subtask": it.get("subtask", False),
-                    }
-                )
-            return result
-        except (ApiError, ApiPermissionError, ApiNotFoundError) as e:
-            raise AtlassianDiscoveryError(f"Failed to discover issue types: {e}")

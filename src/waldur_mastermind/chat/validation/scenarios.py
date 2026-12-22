@@ -102,21 +102,6 @@ class EvaluationResult:
     details: dict | None = None
 
 
-@dataclass
-class ScenarioResult:
-    """Result of running a complete scenario."""
-
-    scenario_name: str
-    input_text: str
-    response_text: str
-    tool_called: str | None
-    evaluations: list[EvaluationResult]
-    total_score: float
-    max_score: float
-    passed: bool
-    duration_ms: int
-
-
 def load_scenarios_from_yaml(yaml_path: Path) -> list[Scenario]:
     """
     Load test scenarios from a YAML file.

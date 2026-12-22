@@ -521,7 +521,7 @@ manager.register(
 **Executor Implementation** (in `marketplace_site_agent/executors.py`):
 
 ```python
-class AgentResourcePullExecutor(MarketplaceActionExecutor):
+class AgentResourcePullExecutor(BaseExecutor):
     @classmethod
     def get_task_signature(cls, instance, serialized_instance, **kwargs):
         return tasks.sync_resource.si(serialized_instance)

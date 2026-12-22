@@ -162,22 +162,6 @@ class RemoteAllocationSetLimitsSerializer(rf_serializers.ModelSerializer):
         fields = ["node_limit"]
 
 
-class AllocationUserUsageCreateSerializer(rf_serializers.HyperlinkedModelSerializer):
-    class Meta:
-        model = models.AllocationUserUsage
-        fields = (
-            "node_usage",
-            "user",
-            "username",
-        )
-        extra_kwargs = {
-            "user": {
-                "lookup_field": "uuid",
-                "view_name": "user-detail",
-            },
-        }
-
-
 class AllocationUserUsageSerializer(rf_serializers.HyperlinkedModelSerializer):
     full_name = rf_serializers.ReadOnlyField(source="user.full_name")
 
@@ -235,30 +219,6 @@ class RemoteAssociationSerializer(rf_serializers.HyperlinkedModelSerializer):
             "uuid",
             "allocation",
         )
-
-
-class HistoricalAllocationSerializer(rf_serializers.HyperlinkedModelSerializer):
-    class Meta:
-        model = models.HistoricalAllocation
-        fields = ("node_usage", "month", "year", "allocation", "is_complete")
-        extra_kwargs = {
-            "allocation": {
-                "lookup_field": "uuid",
-                "view_name": "openportal-allocation-detail",
-            },
-        }
-
-
-class HistoricalRemoteAllocationSerializer(rf_serializers.HyperlinkedModelSerializer):
-    class Meta:
-        model = models.HistoricalRemoteAllocation
-        fields = ("node_usage", "month", "year", "allocation", "is_complete")
-        extra_kwargs = {
-            "allocation": {
-                "lookup_field": "uuid",
-                "view_name": "openportal-allocation-detail",
-            },
-        }
 
 
 class UsageSerializer(rf_serializers.Serializer):

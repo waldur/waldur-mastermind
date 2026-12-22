@@ -1868,10 +1868,6 @@ def parse_command(body, content=None, bot_user_id=None):
     return Command(name, args, thread_root, reply_to)
 
 
-def _parse_command(body):
-    return parse_command(body).name
-
-
 def _command_reply(room_id, sender, event_id, command):
     handler = COMMAND_HANDLERS.get(command)
     if handler is None:

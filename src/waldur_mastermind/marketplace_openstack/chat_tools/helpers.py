@@ -477,59 +477,6 @@ def submit_order(
     return order
 
 
-def format_vm_form(name: str, project: Project, tenant: Tenant) -> dict:
-    """Format a VM configuration form with available options."""
-    flavors = [
-        {
-            "name": f.name,
-            "cores": f.cores,
-            "ram": f.ram,
-        }
-        for f in Flavor.objects.filter(tenants=tenant).order_by("cores", "ram")
-    ]
-
-    images = [
-        {
-            "name": i.name,
-            "min_disk": i.min_disk,
-            "min_ram": i.min_ram,
-        }
-        for i in Image.objects.filter(tenants=tenant).order_by("name")
-    ]
-
-    return {
-        "type": "success",
-        "summary": "VM configuration form ready",
-        "ui_component": "vm_order",
-        "ui_data": {
-            "name": name,
-            "status": "form",
-            "project": project.name,
-            "organization": project.customer.name,
-            "project_uuid": str(project.uuid),
-            "flavors": flavors,
-            "images": images,
-        },
-    }
-
-
-def format_vm_offering_form(name: str, project: Project, offerings) -> dict:
-    """Format an offering selection form when multiple offerings are available."""
-    return {
-        "type": "success",
-        "summary": "Multiple offerings available — please select one",
-        "ui_component": "vm_order",
-        "ui_data": {
-            "name": name,
-            "status": "offering_form",
-            "project": project.name,
-            "organization": project.customer.name,
-            "project_uuid": str(project.uuid),
-            "offerings": [{"uuid": str(o.uuid), "name": o.name} for o in offerings],
-        },
-    }
-
-
 def flavor_display(flavor: Flavor) -> str:
     ram_gb = flavor.ram / 1024  # Convert MiB to GB
     return f"{flavor.name} ({flavor.cores} vCPU, {ram_gb:.0f}GB RAM)"

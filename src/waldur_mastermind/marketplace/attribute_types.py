@@ -4,11 +4,6 @@ from django.utils.translation import gettext_lazy as _
 
 class AttributeType:
     @staticmethod
-    def available_values_validate(values):
-        if values:
-            raise ValidationError(_("Available values must be empty."))
-
-    @staticmethod
     def validate(values, available_values):
         raise NotImplementedError
 
@@ -36,14 +31,6 @@ class IntegerAttribute(AttributeType):
 
 class ChoiceAttribute(AttributeType):
     @staticmethod
-    def available_values_validate(values):
-        if not values:
-            raise ValidationError(_("Available values not must be empty."))
-
-        if not isinstance(values, list):
-            raise ValidationError(_("Available values must be a list."))
-
-    @staticmethod
     def validate(values, available_values):
         if not isinstance(values, str):
             raise ValidationError(_("Value must be a string."))
@@ -53,14 +40,6 @@ class ChoiceAttribute(AttributeType):
 
 
 class ListAttribute(AttributeType):
-    @staticmethod
-    def available_values_validate(values):
-        if not values:
-            raise ValidationError(_("Available values not must be empty."))
-
-        if not isinstance(values, list):
-            raise ValidationError(_("Available values must be a list."))
-
     @staticmethod
     def validate(values, available_values):
         if not isinstance(values, list):

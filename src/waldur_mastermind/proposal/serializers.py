@@ -1,6 +1,5 @@
 import hashlib
 import json
-import logging
 import os
 import re
 import types
@@ -185,9 +184,6 @@ from .managers import (
     round_overlaps,
 )
 
-logger = logging.getLogger(__name__)
-
-
 # Maps applicant attribute name (from CallApplicantVisibilityConfig.expose_*)
 # to ProposalSerializer field names that should be filtered when a reviewer
 # views a proposal and the attribute is not exposed. ``approved_by`` is who
@@ -348,12 +344,6 @@ class PanelVisibility:
         if self._oversees_call[call_id]:
             return True
         return proposal_permissions.user_can_view_proposal_panel(user, proposal)
-
-
-def _is_reviewer_only_view(user, proposal) -> bool:
-    """True if the user views this proposal solely as an evaluator; see
-    ``ApplicantVisibility``."""
-    return ApplicantVisibility(user).is_reviewer_only(proposal)
 
 
 # Maps applicant attribute name to the proposal team list (list_users) row
@@ -8324,14 +8314,6 @@ class ProposalProjectRoleMappingSerializer(serializers.HyperlinkedModelSerialize
         return fields
 
 
-# Checklist Integration Serializers
-# Backward compatibility aliases - use generic serializers from checklist app
-ProposalChecklistCompletionSerializer = (
-    checklist_serializers.ChecklistCompletionSerializer
-)
-ProposalChecklistAnswerSubmitSerializer = checklist_serializers.AnswerSubmitSerializer
-
-
 class ProposalChecklistAnswerSubmitResponseSerializer(serializers.Serializer):
     """Custom response serializer for proposal answer submission that includes review status."""
 
@@ -8881,13 +8863,6 @@ class OfferingAssessmentSerializer(serializers.Serializer):
         ):
             return None
         return obj.recommended_limits or {}
-
-
-# Response serializer is now handled generically by ChecklistResponseSerializer
-# Keep this for backward compatibility in call manager views
-ProposalComplianceChecklistResponseSerializer = (
-    checklist_serializers.ChecklistResponseSerializer
-)
 
 
 class CallComplianceChecklistInfoSerializer(serializers.Serializer):
@@ -9823,64 +9798,6 @@ class COIDisclosureFormSerializer(
         }
 
 
-class COIPersonalRelationshipSerializer(serializers.Serializer):
-    name = serializers.CharField()
-    relationship_type = serializers.CharField()
-    organization = serializers.CharField(required=False, allow_blank=True)
-    description = serializers.CharField(required=False, allow_blank=True)
-
-
-class COIDisclosureSubmitSerializer(serializers.Serializer):
-    """Serializer for submitting a COI disclosure."""
-
-    certification_statement = serializers.CharField()
-    has_financial_interests = serializers.BooleanField(default=False)
-    financial_interests = COIDisclosureFinancialInterestSerializer(
-        many=True, required=False, default=list
-    )
-    has_personal_relationships = serializers.BooleanField(default=False)
-    personal_relationships = COIPersonalRelationshipSerializer(
-        many=True, required=False, default=list
-    )
-    has_other_conflicts = serializers.BooleanField(default=False)
-    other_conflicts_description = serializers.CharField(
-        required=False, allow_blank=True, default=""
-    )
-
-    def validate(self, attrs):
-        if attrs.get("has_financial_interests") and not attrs.get(
-            "financial_interests"
-        ):
-            raise serializers.ValidationError(
-                {
-                    "financial_interests": _(
-                        "Financial interests are required when indicated."
-                    )
-                }
-            )
-        if attrs.get("has_personal_relationships") and not attrs.get(
-            "personal_relationships"
-        ):
-            raise serializers.ValidationError(
-                {
-                    "personal_relationships": _(
-                        "Personal relationships must be specified."
-                    )
-                }
-            )
-        if attrs.get("has_other_conflicts") and not attrs.get(
-            "other_conflicts_description"
-        ):
-            raise serializers.ValidationError(
-                {
-                    "other_conflicts_description": _(
-                        "Other conflicts description is required."
-                    )
-                }
-            )
-        return attrs
-
-
 class SelfDeclaredConflictSerializer(serializers.Serializer):
     """Serializer for reviewer self-declaring conflicts with specific proposals."""
 
@@ -10303,28 +10220,6 @@ class ReviewerInvitationSerializer(PoolRoundSerializerMixin):
     )
 
 
-class ReviewerInvitationResponseSerializer(serializers.Serializer):
-    """Serializer for responding to a reviewer invitation (via token)."""
-
-    accept = serializers.BooleanField()
-    decline_reason = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text="Reason for declining (required if accept=False)",
-    )
-
-    def validate(self, attrs):
-        if not attrs.get("accept") and not attrs.get("decline_reason"):
-            raise serializers.ValidationError(
-                {
-                    "decline_reason": _(
-                        "Reason is required when declining an invitation."
-                    )
-                }
-            )
-        return attrs
-
-
 class EmailInvitationSerializer(PoolRoundSerializerMixin):
     """Serializer for inviting a reviewer by email address."""
 
@@ -10532,45 +10427,6 @@ class MatchingConfigurationSerializer(
             "created",
             "modified",
         ]
-
-
-class ReviewerProposalAffinitySerializer(
-    core_serializers.AugmentedSerializerMixin,
-    serializers.HyperlinkedModelSerializer,
-):
-    """Serializer for reviewer-proposal affinity scores."""
-
-    reviewer_name = serializers.ReadOnlyField(source="reviewer.user.full_name")
-    reviewer_uuid = serializers.UUIDField(source="reviewer.uuid", read_only=True)
-    proposal_name = serializers.ReadOnlyField(source="proposal.name")
-    proposal_uuid = serializers.UUIDField(source="proposal.uuid", read_only=True)
-
-    class Meta:
-        model = models.ReviewerProposalAffinity
-        fields = [
-            "uuid",
-            "reviewer",
-            "reviewer_uuid",
-            "reviewer_name",
-            "proposal",
-            "proposal_uuid",
-            "proposal_name",
-            "affinity_score",
-            "keyword_score",
-            "text_score",
-            "created",
-        ]
-        read_only_fields = fields
-        extra_kwargs = {
-            "reviewer": {
-                "lookup_field": "uuid",
-                "view_name": "reviewer-profile-detail",
-            },
-            "proposal": {
-                "lookup_field": "uuid",
-                "view_name": "proposal-proposal-detail",
-            },
-        }
 
 
 class AffinityMatrixEntrySerializer(serializers.Serializer):
@@ -11631,16 +11487,6 @@ class TriggerCOIDetectionSerializer(serializers.Serializer):
     )
 
 
-class DeployAssignmentsSerializer(serializers.Serializer):
-    """Serializer for deploying proposed assignments as actual reviews."""
-
-    assignment_uuids = serializers.ListField(
-        child=serializers.UUIDField(),
-        required=False,
-        help_text="Specific assignments to deploy. If empty, deploys all non-deployed assignments.",
-    )
-
-
 # =============================================================================
 # Reviewer Bid Serializers
 # =============================================================================
@@ -11754,13 +11600,6 @@ class InvitationProposalSummarySerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
     name = serializers.CharField()
     summary = serializers.CharField(required=False, allow_null=True)
-
-
-class COITypeChoiceSerializer(serializers.Serializer):
-    """COI type choice tuple (value, label)."""
-
-    value = serializers.CharField()
-    label = serializers.CharField()
 
 
 class PublicInvitationSerializer(serializers.Serializer):

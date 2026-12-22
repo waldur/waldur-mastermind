@@ -4,7 +4,6 @@ import logging
 import openportal
 
 from . import config, exceptions
-from .structures import Account
 
 logger = logging.getLogger(__name__)
 
@@ -317,33 +316,3 @@ class OpenPortalClient:
         else:
             logger.debug(f"Job finished: {cmd_label} - SUCCESS")
             return op_job.result
-
-    def list_accounts(self) -> list[Account]:
-        """
-        Return the Account objects for all projects active on the resource
-        """
-        projects = self.run(f"{self.destination()} get_projects")
-        return [
-            Account(name=project, description="", organization="")
-            for project in projects
-        ]
-
-    def create_account(
-        self, name: str, description: str, organization: str, parent_name: str = None
-    ) -> openportal.ProjectMapping:
-        """
-        Create an account with the specified name, description, organization and parent account.
-        However, OpenPortal only cares about the project name, and ignores the description,
-        organisation and parent name. This just creates a project with the specified name,
-        returning the project mapping for that project
-        """
-        logger.info(
-            f"Creating account '{name}' with description '{description}' and organization '{organization}'"
-        )
-
-        if parent_name is not None:
-            logger.warning(
-                f"Ignoring parent_name '{parent_name}' as OpenPortal does not support account hierarchies"
-            )
-
-        return self.add_project(name)

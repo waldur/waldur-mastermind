@@ -100,7 +100,6 @@ The quota system uses INSERT operations instead of UPDATE to avoid deadlocks:
 
 - `set_quota_usage` uses `@transaction.atomic` decorator
 - Quota validation can be enabled per operation
-- Safe quota changes through `apply_quota_usage` method
 
 ## Define Quota Fields
 
@@ -157,7 +156,6 @@ class Quotas(quotas_models.QuotaModelMixin.Quotas):
 
 ### Bulk Operations
 
-- `apply_quota_usage(quota_deltas)` - Apply multiple quota deltas atomically
 - `validate_quota_change(quota_deltas)` - Validate quota changes before applying
 
 ### Property Access
@@ -228,7 +226,6 @@ These tasks enable periodic quota synchronization and can be scheduled via cron.
 
 ### Exception Types
 
-- `QuotaError` - Base quota system exception
 - `QuotaValidationError` - Extends DRF ValidationError for quota limit violations
 
 ### Graceful Degradation

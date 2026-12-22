@@ -24,7 +24,6 @@ from waldur_core.permissions.utils import add_user as grant_role
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
-    get_connected_customers,
     get_connected_projects,
     get_project_users,
 )
@@ -251,31 +250,9 @@ def get_openportal_robot():
     return robot_user
 
 
-def format_current_month():
-    today = timezone.now()
-    month_start = core_utils.month_start(today).strftime("%Y-%m-%d")
-    month_end = core_utils.month_end(today).strftime("%Y-%m-%d")
-    return month_start, month_end
-
-
 def sanitize_allocation_name(name):
     incorrect_symbols_regex = r"[^%s]+" % models.OPENPORTAL_ALLOCATION_REGEX
     return re.sub(incorrect_symbols_regex, "", name)
-
-
-def get_customer_allocations(user):
-    """
-    Return the allocations to the user associated with being a customer.
-    This will typically be all of the allocations associated with customer
-    roles in, e.g. an organisation
-    """
-    connected_customers = get_connected_customers(user)
-
-    customer_allocations = models.Allocation.objects.filter(
-        is_active=True, project__customer__in=connected_customers
-    )
-
-    return customer_allocations
 
 
 def get_project_allocations(user):
@@ -444,52 +421,6 @@ def get_association(user, allocation):
                 f"No associations found for {user} and {allocation} after deletion"
             )
             raise models.Association.DoesNotExist(
-                f"No association found for {user} and {allocation}"
-            )
-
-
-def get_remote_association(user, allocation):
-    """
-    Return the association between the user and the allocation.
-    """
-    if not isinstance(allocation, models.RemoteAllocation):
-        raise TypeError("allocation must be an instance of models.RemoteAllocation")
-
-    if not isinstance(user, core_models.User):
-        raise TypeError("user must be an instance of core_models.User")
-
-    try:
-        return models.RemoteAssociation.objects.get(user=user, allocation=allocation)
-    except models.RemoteAssociation.MultipleObjectsReturned:
-        logger.warning(
-            f"Multiple associations found for {user} and {allocation} - removing all but the first one"
-        )
-        associations = models.RemoteAssociation.objects.filter(
-            user=user, allocation=allocation
-        )
-
-        if associations.exists():
-            first_association = associations.first()
-
-            if first_association is None:
-                logger.error(f"No associations found for {user} and {allocation}?")
-                raise models.RemoteAssociation.DoesNotExist(
-                    f"No association found for {user} and {allocation}"
-                )
-
-            if len(associations) > 1:
-                for association in associations[1:]:
-                    logger.info(
-                        f"Deleting duplicate association {association} for {user} and {allocation}"
-                    )
-                    association.delete()
-
-            return first_association
-        else:
-            logger.error(
-                f"No associations found for {user} and {allocation} after deletion"
-            )
-            raise models.RemoteAssociation.DoesNotExist(
                 f"No association found for {user} and {allocation}"
             )
 
@@ -1796,29 +1727,6 @@ def _sync_project_users_from_remote(
                 current_members[email] = role.name
 
 
-def sync_users_from_remote_portal(
-    scope: structure_models.Project | structure_models.Customer,
-    dry_run: bool = True,
-) -> None:
-    """
-    Sync project membership from remote portal(s) to the local portal.
-
-    Pass a Project to sync that project only, or a Customer to sync all of
-    its projects.  Members already present locally are left untouched; only
-    users missing from the local project are added.
-
-    dry_run=True (the default) logs intended changes without applying them.
-    Pass dry_run=False to apply changes.
-    """
-    if isinstance(scope, structure_models.Project):
-        _sync_project_users_from_remote(scope, dry_run=dry_run)
-    elif isinstance(scope, structure_models.Customer):
-        for project in structure_models.Project.objects.filter(customer=scope):
-            _sync_project_users_from_remote(project, dry_run=dry_run)
-    else:
-        raise TypeError(f"Expected Project or Customer, got {type(scope)}")
-
-
 def get_allowed_domains_for_project(project) -> list[str]:
     """
     Build an allowed_domains list from the current project members.
@@ -2563,138 +2471,6 @@ def compare_historical_remote_usage_with_cache():
     return results
 
 
-def sync_openportal_shortnames_to_slugs():
-    """
-    Synchronize shortnames from ProjectInfo and UserInfo to their respective
-    Project and User slug fields. This is used in "Project Management" mode
-    where these shortnames are used instead of proposal IDs.
-
-    This function:
-    1. Copies ProjectInfo.shortname to Project.slug where they differ
-    2. Copies UserInfo.shortname to User.slug where they differ
-
-    Only updates slugs where:
-    - The shortname exists (is not None/empty)
-    - The shortname differs from the current slug
-
-    Returns:
-        dict: Statistics about the sync operation with keys:
-            - projects_updated: Number of projects updated
-            - users_updated: Number of users updated
-            - projects_skipped: Number of projects skipped (no shortname or already matching)
-            - users_skipped: Number of users skipped (no shortname or already matching)
-            - errors: List of error messages encountered
-    """
-    projects_updated = 0
-    users_updated = 0
-    projects_skipped = 0
-    users_skipped = 0
-    errors = []
-
-    logger.info("Starting sync of OpenPortal shortnames to slugs...")
-
-    # Sync ProjectInfo shortnames to Project slugs
-    for project_info in models.ProjectInfo.objects.all().select_related("project"):
-        try:
-            # Skip if no shortname or project doesn't exist
-            if not project_info.shortname or not project_info.project:
-                projects_skipped += 1
-                logger.debug(
-                    f"Skipping ProjectInfo {project_info.id}: "
-                    f"shortname={project_info.shortname}, project exists={bool(project_info.project)}"
-                )
-                continue
-
-            project = project_info.project
-            shortname = project_info.shortname.strip()
-
-            # Skip if slug already matches
-            if project.slug == shortname:
-                projects_skipped += 1
-                logger.debug(
-                    f"Skipping project {project.name} ({project.uuid}): "
-                    f"slug already matches shortname '{shortname}'"
-                )
-                continue
-
-            # Update the slug
-            old_slug = project.slug
-            project.slug = shortname
-            project.save(update_fields=["slug"])
-            projects_updated += 1
-
-            logger.info(
-                f"Updated project {project.name} ({project.uuid}) slug: "
-                f"'{old_slug}' -> '{shortname}'"
-            )
-
-        except Exception as e:
-            error_msg = (
-                f"Failed to sync ProjectInfo {project_info.id} "
-                f"(shortname='{project_info.shortname}'): {e}"
-            )
-            errors.append(error_msg)
-            logger.error(error_msg, exc_info=True)
-
-    # Sync UserInfo shortnames to User slugs
-    for user_info in models.UserInfo.objects.all().select_related("user"):
-        try:
-            # Skip if no shortname or user doesn't exist
-            if not user_info.shortname or not user_info.user:
-                users_skipped += 1
-                logger.debug(
-                    f"Skipping UserInfo {user_info.id}: "
-                    f"shortname={user_info.shortname}, user exists={bool(user_info.user)}"
-                )
-                continue
-
-            user = user_info.user
-            shortname = user_info.shortname.strip()
-
-            # Skip if slug already matches
-            if user.slug == shortname:
-                users_skipped += 1
-                logger.debug(
-                    f"Skipping user {user.username} ({user.uuid}): "
-                    f"slug already matches shortname '{shortname}'"
-                )
-                continue
-
-            # Update the slug
-            old_slug = user.slug
-            user.slug = shortname
-            user.save(update_fields=["slug"])
-            users_updated += 1
-
-            logger.info(
-                f"Updated user {user.username} ({user.uuid}) slug: "
-                f"'{old_slug}' -> '{shortname}'"
-            )
-
-        except Exception as e:
-            error_msg = (
-                f"Failed to sync UserInfo {user_info.id} "
-                f"(shortname='{user_info.shortname}'): {e}"
-            )
-            errors.append(error_msg)
-            logger.error(error_msg, exc_info=True)
-
-    # Log summary
-    logger.info(
-        f"Sync complete. Projects: {projects_updated} updated, {projects_skipped} skipped. "
-        f"Users: {users_updated} updated, {users_skipped} skipped. "
-        f"Errors: {len(errors)}"
-    )
-
-    return {
-        "projects_updated": projects_updated,
-        "users_updated": users_updated,
-        "projects_skipped": projects_skipped,
-        "users_skipped": users_skipped,
-        "errors": errors,
-    }
-
-
 PERSONAL_EMAIL_DOMAINS = frozenset(
     [
         # Google
@@ -3036,34 +2812,6 @@ def backfill_remote_projects(dry_run: bool = False):
     if dry_run:
         result["plan"] = plan
     return result
-
-
-def find_finished_projects():
-    """
-    Find projects that have finished, i.e. are removed, or past their
-    grace period
-    """
-    all_projects = structure_models.Project.objects.all()
-    finished_projects = []
-    today = timezone.now().date()
-
-    for project in all_projects:
-        try:
-            end_date_with_grace = project.end_date_with_grace
-
-            if end_date_with_grace is not None and end_date_with_grace < today:
-                logger.debug(
-                    f"Project {project} has end date with grace {end_date_with_grace} "
-                    f"which is in the past."
-                )
-                finished_projects.append(project)
-            elif project.is_removed:
-                logger.debug(f"Project {project} is removed.")
-                finished_projects.append(project)
-        except Exception as e:
-            logger.warning(f"Failed to check if project {project} is finished: {e}")
-
-    return finished_projects
 
 
 def fix_managed_project_destinations():

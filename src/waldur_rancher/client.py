@@ -240,17 +240,6 @@ class RancherClient:
             },
         )
 
-    def get_cluster_roles(self, clusterId=None, roleTemplateId=None):
-        params = {}
-        if clusterId:
-            params["clusterId"] = clusterId
-        if roleTemplateId:
-            params["roleTemplateId"] = roleTemplateId
-        return self._get(
-            "clusterroletemplatebindings",
-            params=params,
-        )["data"]
-
     def get_cluster_group_role(
         self, group_id=None, cluster_id=None, role=None
     ) -> list[dict]:
@@ -274,27 +263,6 @@ class RancherClient:
                 "clusterId": cluster_id,
                 "type": "project",
                 "enableProjectMonitoring": False,
-            },
-        )
-
-    def create_project_user_role(self, user_id, project_id, role):
-        return self._post(
-            "projectroletemplatebindings",
-            json={
-                "roleTemplateId": role,
-                "projectId": project_id,
-                "userId": user_id,
-            },
-        )
-
-    def create_cluster_user_role(self, user_id, cluster, role):
-        return self._post(
-            "clusterroletemplatebindings",
-            json={
-                "roleTemplateId": role,
-                "clusterId": cluster,
-                "type": "clusterroletemplatebinding",
-                "userId": user_id,
             },
         )
 
@@ -322,17 +290,6 @@ class RancherClient:
 
     def delete_project_group_role(self, project_id, binding_name):
         return self._delete(f"projectroletemplatebindings/{project_id}:{binding_name}")
-
-    def get_projects_roles(self, projectId=None, roleTemplateId=None):
-        params = {}
-        if projectId:
-            params["projectId"] = projectId
-        if roleTemplateId:
-            params["roleTemplateId"] = roleTemplateId
-        return self._get(
-            "projectroletemplatebindings",
-            params=params,
-        )["data"]
 
     def list_role_templates(self) -> list[dict]:
         return self._get("roletemplates")["data"]

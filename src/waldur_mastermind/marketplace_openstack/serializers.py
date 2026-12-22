@@ -52,9 +52,6 @@ class MarketplaceTenantCreateSerializer(
             _apply_quotas(tenant, quotas)
         return tenant
 
-    def _validate_service_settings(self, service_settings, project):
-        pass
-
 
 def load_volume_resource_uuids(volumes, ctx):
     """The UUID of the marketplace resource of each volume, in one query."""
