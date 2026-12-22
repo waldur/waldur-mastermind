@@ -140,7 +140,6 @@ NANOSECONDS = decimal.Decimal(10) ** 9
 DEVICE_KINDS = ("nics", "disks")
 HUNDRED = decimal.Decimal(100)
 
-POLL_INTERVAL_OPTION = "instance_metrics_poll_interval_minutes"
 DEFAULT_POLL_INTERVAL = 360
 MIN_POLL_INTERVAL = 5
 MAX_POLL_INTERVAL = 1440

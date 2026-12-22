@@ -116,19 +116,6 @@ def get_enabled_idp_sync_fields() -> set[str]:
     return get_enabled_profile_attributes() & set(WRITABLE_USER_FIELDS)
 
 
-def is_attribute_enabled(attribute_name: str) -> bool:
-    """
-    Check if a specific attribute is enabled.
-
-    Args:
-        attribute_name: Name of the attribute to check
-
-    Returns:
-        True if the attribute is enabled (either core or configured)
-    """
-    return attribute_name in get_enabled_profile_attributes()
-
-
 def get_federated_identity_sync_allowed_fields() -> set[str]:
     """
     Get fields allowed for the Identity Bridge (three-way intersection).
@@ -174,19 +161,6 @@ def get_user_missing_mandatory_attributes(user) -> list[str]:
             missing.append(attr)
 
     return missing
-
-
-def is_user_profile_complete(user) -> bool:
-    """
-    Check if a user has completed all mandatory profile fields.
-
-    Args:
-        user: User instance to check
-
-    Returns:
-        True if all mandatory fields are filled, False otherwise
-    """
-    return len(get_user_missing_mandatory_attributes(user)) == 0
 
 
 def get_profile_completeness_details(user) -> dict:

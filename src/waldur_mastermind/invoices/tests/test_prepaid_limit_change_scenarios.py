@@ -51,6 +51,7 @@ from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.tests.utils import get_renewal_cost
 
 TIER = "30 if usage >= 100 else 0"
 
@@ -193,7 +194,7 @@ class PrepaidScenarioMixin:
                 "new_end_date": quote["new_end_date"].isoformat(),
                 "cost_lines": resources_utils.serialize_renewal_lines(quote["lines"]),
             },
-            cost=self.resource.get_renewal_cost(months, limits),
+            cost=get_renewal_cost(self.resource, months, limits),
         )
         orders_utils.process_order(order, self.user)
         self.resource.refresh_from_db()
@@ -659,7 +660,7 @@ class PrepaidLimitChangeScenarioTest(PrepaidScenarioMixin, test.APITestCase):
                         quote["lines"]
                     ),
                 },
-                cost=self.resource.get_renewal_cost(12, limits),
+                cost=get_renewal_cost(self.resource, 12, limits),
             )
             # 150 x 2.56 x 7 7/30 for the rest of the term, 200 x 2.56 x 12.
             self.assertEqual(order.cost, Decimal("2777.60") + Decimal("6144.00"))
@@ -795,7 +796,7 @@ class PrepaidLimitChangeScenarioTest(PrepaidScenarioMixin, test.APITestCase):
         quote = self.resource.get_renewal_quote(months, limits)
         old_limits = dict(self.resource.limits)
         old_end_date = self.resource.end_date
-        cost = self.resource.get_renewal_cost(months, limits)
+        cost = get_renewal_cost(self.resource, months, limits)
         return lambda: factories.OrderFactory(
             resource=self.resource,
             project=self.project,

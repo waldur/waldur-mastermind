@@ -1244,25 +1244,6 @@ class Resource(
             lines.append(line)
         return lines
 
-    def get_renewal_lines(
-        self, extension_months: int, new_limits: dict | None = None
-    ) -> list[dict]:
-        """The priced lines of ``get_renewal_quote``."""
-        return self.get_renewal_quote(extension_months, new_limits)["lines"]
-
-    def get_renewal_cost(
-        self, extension_months: int, new_limits: dict | None = None
-    ) -> Decimal:
-        """The total of ``get_renewal_lines`` less their volume discounts: what a
-        prepaid renewal is charged."""
-        return sum(
-            (
-                line["total"] - line["discount_total"]
-                for line in self.get_renewal_lines(extension_months, new_limits)
-            ),
-            Decimal("0.0"),
-        )
-
     def get_limit_change_quote(self, new_limits: dict) -> dict:
         """
         The priced lines of a prepaid limit change outside a renewal: what

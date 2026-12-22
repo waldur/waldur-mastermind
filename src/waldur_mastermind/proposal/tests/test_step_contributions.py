@@ -49,6 +49,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepOutcomes,
 )
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.fixtures import ensure_checklist_completion
 from waldur_mastermind.proposal.tests.test_proposal_roles import (
     EvaluatorRoleTestMixin,
 )
@@ -1451,7 +1452,7 @@ class AdoptProposalAnswersTest(test.APITestCase):
         workflow_service.create_step_instances(self.proposal)
 
     def _answer_on_the_proposal(self, checklist, question, user):
-        completion = self.proposal.ensure_checklist_completion_for(checklist)
+        completion = ensure_checklist_completion(self.proposal, checklist)
         checklist_factories.AnswerFactory(
             completion=completion, question=question, user=user
         )
@@ -1552,7 +1553,7 @@ class ComplianceFormStepGateTest(test.APITestCase):
 
     def test_the_applicants_answers_satisfy_the_step(self):
         checklist_factories.AnswerFactory(
-            completion=self.proposal.ensure_checklist_completion_for(self.compliance),
+            completion=ensure_checklist_completion(self.proposal, self.compliance),
             question=self.question,
             user=self.proposal.created_by,
         )

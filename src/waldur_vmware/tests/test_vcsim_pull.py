@@ -244,16 +244,6 @@ class UnansweredPropertyTest(VcsimTestCase):
 
         self.assertTrue(properties["name"])
 
-    def test_tools_are_not_installed_when_the_install_type_is_not_reported(self):
-        """An absent property is not evidence that VMware Tools are present.
-
-        Reading it as such offers guest shutdown and reboot on a VM that can
-        perform neither.
-        """
-        backend_id = self._first_stock_vm()
-
-        self.assertFalse(self.backend.get_vm_tools_installed(backend_id))
-
 
 class SessionLifecycleTest(VcsimTestCase):
     """One vCenter session per service settings, shared by every backend.

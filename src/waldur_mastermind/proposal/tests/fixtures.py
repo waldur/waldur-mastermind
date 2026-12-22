@@ -4,6 +4,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 from django.utils.functional import cached_property
 
+from waldur_core.checklist.models import ChecklistCompletion
 from waldur_core.permissions import enums
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProposalRole
 from waldur_core.permissions.models import Role
@@ -11,6 +12,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.proposal import models as proposal_models
+from waldur_mastermind.proposal import workflow_checks
 from waldur_mastermind.proposal.enums import (
     CallStates,
     ProposalStates,
@@ -26,6 +28,26 @@ def author_as_manager(proposal):
     if not proposal.has_user(author, ProposalRole.MANAGER):
         proposal.add_user(author, ProposalRole.MANAGER)
     return author
+
+
+def ensure_checklist_completion(proposal, checklist):
+    """The proposal's own completion of ``checklist``, created if missing."""
+    completion, _ = ChecklistCompletion.objects.get_or_create(
+        scope_content_type=ContentType.objects.get_for_model(proposal),
+        scope_object_id=proposal.id,
+        checklist=checklist,
+    )
+    return completion
+
+
+def phase_structure_errors(call):
+    """The errors activation finds in the call's extension and closing phases."""
+    findings = workflow_checks.check_call(call, forms=False)
+    return [
+        finding["message"]
+        for finding in workflow_checks.errors(findings)
+        if finding["code"] in ("extension_structure", "closing_structure")
+    ]
 
 
 class ProposalFixture(structure_fixtures.CustomerFixture):

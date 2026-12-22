@@ -40,13 +40,6 @@ from waldur_core.passkeys import admin_auth
 from waldur_core.passkeys import policy as passkey_policy
 
 
-def get_admin_url(obj):
-    return reverse(
-        f"admin:{obj._meta.app_label}_{obj._meta.model_name}_change",
-        args=[obj.id],
-    )
-
-
 class ReadOnlyAdminMixin:
     """
     Disables all editing capabilities.

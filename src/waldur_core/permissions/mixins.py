@@ -96,9 +96,6 @@ class PermissionMixin:
             self.get_users(role).exclude(email="").exclude(notifications_enabled=False)
         )
 
-    def get_user_mails(self, role=None):
-        return self.get_mailable_users(role).values_list("email", flat=True)
-
 
 def get_permission_aggregates() -> list[type[Model]]:
     return [model for model in apps.get_models() if issubclass(model, PermissionMixin)]

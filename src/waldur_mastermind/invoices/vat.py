@@ -241,13 +241,6 @@ def explain_vat(
     return get_standard_rate(operator_country, rates), VATRule.CONSUMER
 
 
-def get_vat_percent(
-    customer: Customer, year: int | None = None, month: int | None = None
-) -> decimal.Decimal:
-    """Raises VATError when the rate cannot be determined."""
-    return explain_vat(customer, get_rates(year, month))[0]
-
-
 def needs_vat_code_check(customer: Customer) -> bool:
     """Only a foreign EU legal person's VAT number changes the rate."""
     country = (customer.country or "").upper()

@@ -17,8 +17,6 @@ from collections.abc import Callable
 from decimal import Decimal
 from email.utils import make_msgid
 from itertools import chain, groupby
-from secrets import choice
-from string import ascii_letters, digits
 from urllib.parse import urlsplit
 
 import jwt
@@ -32,7 +30,6 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import EmailMultiAlternatives, get_connection
 from django.core.mail.utils import DNS_NAME
 from django.core.management.base import BaseCommand
-from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import CharField, F, Func, Subquery, Value
 from django.db.models.fields import PositiveIntegerField
@@ -85,10 +82,6 @@ def date_to_utc_ms(day: datetime.date) -> int:
 def date_range(start: datetime.date, end: datetime.date) -> list[datetime.date]:
     """Every calendar date from ``start`` through ``end``, inclusive."""
     return [start + datetime.timedelta(days=n) for n in range((end - start).days + 1)]
-
-
-def timeshift(**kwargs):
-    return timezone.now().replace(microsecond=0) + datetime.timedelta(**kwargs)
 
 
 def calculate_duration_months(start_date, end_date):
@@ -1080,20 +1073,6 @@ class DryRunCommand(BaseCommand):
         )
 
 
-def encode_jwt_token(data, api_secret_code=None):
-    """
-    Encode Python dictionary as JWT token.
-    :param data: Dictionary with payload.
-    :param api_secret_code: optional string, application secret key is used by default.
-    :return: JWT token string with encoded and signed data.
-    """
-    if api_secret_code is None:
-        api_secret_code = settings.SECRET_KEY
-    return jwt.encode(
-        data, api_secret_code, algorithm="HS256", json_encoder=DjangoJSONEncoder
-    )
-
-
 def decode_jwt_token(encoded_data, api_secret_code=None):
     """
     Decode JWT token string to Python dictionary.
@@ -1115,11 +1094,6 @@ def get_api_token_max_lifetime() -> int | None:
 
 def normalize_unicode(data):
     return unicodedata.normalize("NFKD", data).encode("ascii", "ignore").decode("utf8")
-
-
-def make_random_password(length=10):
-    alphabet = ascii_letters + digits
-    return "".join(choice(alphabet) for i in range(length))
 
 
 UNIT_PATTERN = re.compile(r"(\d+)([KMGTP]?)")

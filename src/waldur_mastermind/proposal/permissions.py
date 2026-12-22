@@ -917,7 +917,7 @@ ARCHIVED_CALL_READ_ONLY = (
 
 # Map proposal.ResponsibleRoles → permission system role on the call.
 # Roles handled by special-case branches (applicant, offering_manager) are
-# intentionally absent from this dict — see _user_can_act_on_active_step.
+# intentionally absent from this dict — see user_can_act_on_active_step.
 RESPONSIBLE_ROLE_TO_CALL_ROLE = {
     ResponsibleRoles.CALL_MANAGER: RoleEnum.CALL_MANAGER,
     ResponsibleRoles.REVIEWER: RoleEnum.CALL_REVIEWER,
@@ -1145,7 +1145,7 @@ def _acts_as_staff(user, staff) -> bool:
     return user.is_staff if staff is None else staff
 
 
-def _user_can_act_on_active_step(user, proposal, step_uuid=None, staff=None):
+def user_can_act_on_active_step(user, proposal, step_uuid=None, staff=None):
     """True iff the user may act on the proposal's active step ``step_uuid``
     names.
 
@@ -1218,9 +1218,6 @@ def user_can_act_on_step(user, instance):
     return user_completes_step(user, proposal, call_step)
 
 
-user_can_act_on_active_step = _user_can_act_on_active_step
-
-
 def user_may_act_on_locked_step(user, instance, rejecting=False):
     """Whether ``user`` may complete -- or, with ``rejecting``, reject at --
     the step ``instance``, read under the proposal's lock.
@@ -1269,7 +1266,7 @@ def user_can_view_internal_notes(
     proposal): the applicant-first deny is intentional segregation of duties.
     A user reading notes about their own proposal is the read-counterparty,
     not the reviewing team — even if they happen to be a call manager on the
-    same call. ``_user_can_act_on_active_step`` makes the opposite trade-off
+    same call. ``user_can_act_on_active_step`` makes the opposite trade-off
     (lets dual-role users act on call-manager-owned steps) because acting on
     a step is governed by the step's responsible role, not by the proposal's
     subject; viewing notes about a proposal is the reverse. See the test
@@ -1827,7 +1824,7 @@ def can_act_on_active_workflow_step(request, view, obj=None):
     on the active step the request names (``step_uuid``)."""
     if obj is None:
         return
-    if not _user_can_act_on_active_step(
+    if not user_can_act_on_active_step(
         request.user,
         obj,
         _requested_step_uuid(request),
@@ -2430,7 +2427,7 @@ def user_can_answer_step_checklist(user, proposal, call_step, staff=None):
     Staff and the call's managers and organisers may always answer.
     Otherwise the step must be currently ACTIVE (checklists become read-only
     once the step completes) and the user must complete the step
-    (``user_completes_step``). Mirrors ``_user_can_act_on_active_step`` so answering and acting
+    (``user_completes_step``). Mirrors ``user_can_act_on_active_step`` so answering and acting
     stay consistent.
     """
     if _acts_as_staff(user, staff):

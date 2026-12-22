@@ -58,6 +58,7 @@ from waldur_mastermind.proposal.models import (
     ProposalRun,
 )
 from waldur_mastermind.proposal.tests import factories
+from waldur_mastermind.proposal.tests.fixtures import phase_structure_errors
 from waldur_mastermind.proposal.tests.test_awarded_resources import (
     AwardedResourcesBase,
 )
@@ -1013,12 +1014,12 @@ class ConfigurationTest(PostAwardBase):
     def test_a_phase_opens_with_the_applicant_and_an_extension_ends_with_a_decision(
         self,
     ):
-        self.assertEqual(CallWorkflowStep.phase_structure_errors(self.call.pk), [])
+        self.assertEqual(phase_structure_errors(self.call), [])
 
         self.decision_step.is_enabled = False
         self.decision_step.save()
 
-        errors = CallWorkflowStep.phase_structure_errors(self.call.pk)
+        errors = phase_structure_errors(self.call)
         self.assertEqual(len(errors), 1)
         self.assertIn("extension ends with a decision", errors[0])
 

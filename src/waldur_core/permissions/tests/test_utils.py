@@ -775,10 +775,10 @@ class TemplateAwareBulkLookupTest(TestCase):
 
     def test_mail_fanout_reaches_clone_holders(self):
         # Backs e.g. resource-termination notifications, which look up
-        # get_user_mails(ProjectRole.ADMIN) and used to skip clone holders.
+        # get_mailable_users(ProjectRole.ADMIN) and used to skip clone holders.
         admin = factories.UserFactory()
         admin_clone = clone_role_for_customer(
             ProjectRole.ADMIN, self.customer, conceal_template=False
         )
         utils.add_user(self.project, admin, admin_clone)
-        self.assertIn(admin.email, self.project.get_user_mails(ProjectRole.ADMIN))
+        self.assertIn(admin, self.project.get_mailable_users(ProjectRole.ADMIN))

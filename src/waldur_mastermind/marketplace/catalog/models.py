@@ -1142,19 +1142,6 @@ class Offering(
     def get_permitted_objects(cls, user):
         return cls.objects.all().filter_for_user(user)
 
-    def update_terms_of_service(
-        self, new_terms, new_version=None, requires_reconsent=False
-    ):
-        """Update terms of service for the offering."""
-        tos_config, created = self.terms_of_service_configs.update_or_create(
-            is_active=True,
-            defaults={
-                "terms_of_service": new_terms,
-                "version": new_version or "",
-                "requires_reconsent": requires_reconsent,
-            },
-        )
-
     def has_terms_of_service(self):
         """Check if the offering has terms of service."""
         return self.terms_of_service_configs.filter(is_active=True).exists()

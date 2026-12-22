@@ -10,8 +10,6 @@ from waldur_core.core.user_attributes import (
     get_mandatory_attributes,
     get_profile_completeness_details,
     get_user_missing_mandatory_attributes,
-    is_attribute_enabled,
-    is_user_profile_complete,
 )
 
 
@@ -145,33 +143,6 @@ class TestGetEnabledIdpSyncFields(TestCase):
         self.assertIn("email", result)
 
 
-class TestIsAttributeEnabled(TestCase):
-    """Test is_attribute_enabled function."""
-
-    @patch("waldur_core.core.user_attributes.config")
-    def test_core_attribute_always_enabled(self, mock_config):
-        mock_config.ENABLED_USER_PROFILE_ATTRIBUTES = []
-        self.assertTrue(is_attribute_enabled("username"))
-        self.assertTrue(is_attribute_enabled("email"))
-        self.assertTrue(is_attribute_enabled("first_name"))
-        self.assertTrue(is_attribute_enabled("last_name"))
-
-    @patch("waldur_core.core.user_attributes.config")
-    def test_configured_attribute_enabled(self, mock_config):
-        mock_config.ENABLED_USER_PROFILE_ATTRIBUTES = ["phone_number"]
-        self.assertTrue(is_attribute_enabled("phone_number"))
-
-    @patch("waldur_core.core.user_attributes.config")
-    def test_unconfigured_attribute_disabled(self, mock_config):
-        mock_config.ENABLED_USER_PROFILE_ATTRIBUTES = ["phone_number"]
-        self.assertFalse(is_attribute_enabled("organization"))
-
-    @patch("waldur_core.core.user_attributes.config")
-    def test_invalid_attribute_disabled(self, mock_config):
-        mock_config.ENABLED_USER_PROFILE_ATTRIBUTES = ["invalid_attr"]
-        self.assertFalse(is_attribute_enabled("invalid_attr"))
-
-
 class TestGetMandatoryAttributes(TestCase):
     """Test get_mandatory_attributes function."""
 
@@ -245,30 +216,6 @@ class TestGetUserMissingMandatoryAttributes(TestCase):
         user = MagicMock(spec=["phone_number"])
         result = get_user_missing_mandatory_attributes(user)
         self.assertEqual(result, ["nonexistent_field"])
-
-
-class TestIsUserProfileComplete(TestCase):
-    """Test is_user_profile_complete function."""
-
-    @patch("waldur_core.core.user_attributes.config")
-    def test_returns_true_when_no_mandatory_attributes(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = []
-        user = MagicMock()
-        self.assertTrue(is_user_profile_complete(user))
-
-    @patch("waldur_core.core.user_attributes.config")
-    def test_returns_true_when_all_mandatory_filled(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number"]
-        user = MagicMock()
-        user.phone_number = "+1234567890"
-        self.assertTrue(is_user_profile_complete(user))
-
-    @patch("waldur_core.core.user_attributes.config")
-    def test_returns_false_when_mandatory_missing(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number"]
-        user = MagicMock()
-        user.phone_number = None
-        self.assertFalse(is_user_profile_complete(user))
 
 
 class TestGetProfileCompletenessDetails(TestCase):

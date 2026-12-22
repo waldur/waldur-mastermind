@@ -11,7 +11,6 @@ from django.utils.translation import gettext as _
 # A setting's type, as the app declares it, and the values it takes. The
 # list types differ only in how the admin page offers their values.
 LIST_TYPES = ("string_list", "offering_list", "offering_type_list")
-TYPES = ("boolean", "string", "number", *LIST_TYPES)
 MAX_LIST_LENGTH = 200
 MAX_STRING_LENGTH = 500
 

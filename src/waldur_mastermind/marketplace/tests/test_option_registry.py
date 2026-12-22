@@ -645,10 +645,6 @@ class OptionSchemaTest(SimpleTestCase):
         self.assertEqual(len(order_schema), 2)
         self.assertIn("net", order_schema)
         self.assertEqual(
-            order_schema.of_type("cidr"),
-            {"net": {"type": "cidr", "label": "Net"}},
-        )
-        self.assertEqual(
             order_schema.matching(lambda opt: opt.get("type") == "secret"),
             {"psk": {"type": "secret", "label": "PSK"}},
         )

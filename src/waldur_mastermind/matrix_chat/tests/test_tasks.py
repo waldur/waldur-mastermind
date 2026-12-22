@@ -14,7 +14,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.matrix_chat import asks, models, tasks
+from waldur_mastermind.matrix_chat import asks, commands, models, tasks
 from waldur_mastermind.matrix_chat.tests import fixtures
 
 
@@ -1626,7 +1626,7 @@ class BotCommandSenderAuthTest(TestCase):
 
         self.assertEqual(reply.reply_to, event["event_id"])
         self.assertIn("status", reply.body)
-        self.assertNotEqual(reply.body, tasks.ACCESS_DENIED_REPLY)
+        self.assertNotEqual(reply.body, commands.NO_ACCESS)
 
     def test_command_from_unknown_sender_is_denied(self, mock_client):
         mock_client.is_enabled.return_value = True
@@ -1635,7 +1635,7 @@ class BotCommandSenderAuthTest(TestCase):
         )
 
         # Friendly reply rather than silence — the sender should know why.
-        self.assertEqual(self._answer(room, event).body, tasks.ACCESS_DENIED_REPLY)
+        self.assertEqual(self._answer(room, event).body, commands.NO_ACCESS)
 
     def test_command_from_customer_reader_is_denied(self, mock_client):
         # Readers are left out of the customer's project rooms, so they get
@@ -1650,7 +1650,7 @@ class BotCommandSenderAuthTest(TestCase):
         )
         project.customer.add_user(user, CustomerRole.READER)
 
-        self.assertEqual(self._answer(room, event).body, tasks.ACCESS_DENIED_REPLY)
+        self.assertEqual(self._answer(room, event).body, commands.NO_ACCESS)
 
 
 class CleanupAppserviceTransactionsTest(TestCase):

@@ -31,6 +31,7 @@ from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.tests.utils import get_renewal_cost
 
 
 class PrepaidRenewalMixin:
@@ -78,7 +79,7 @@ class PrepaidRenewalMixin:
         lines = (
             {
                 "cost_lines": resources_utils.serialize_renewal_lines(
-                    self.resource.get_renewal_lines(months, limits)
+                    self.resource.get_renewal_quote(months, limits)["lines"]
                 )
             }
             if with_lines
@@ -102,7 +103,7 @@ class PrepaidRenewalMixin:
                 "unit_prices": {"storage": "4.5"},
                 **lines,
             },
-            cost=self.resource.get_renewal_cost(months, limits),
+            cost=get_renewal_cost(self.resource, months, limits),
         )
 
     def _invoiced_total(self):
@@ -430,7 +431,9 @@ class RenewalQuoteTest(test.APITestCase):
         self.resource.save()
 
     def test_raise_is_charged_for_the_rest_of_the_term_and_the_extension(self):
-        current, extension = self.resource.get_renewal_lines(12, {"storage": 20})
+        current, extension = self.resource.get_renewal_quote(12, {"storage": 20})[
+            "lines"
+        ]
 
         # 5 TB x 2.56 x 12 months, from today to the current end date.
         self.assertEqual(current["term"], RenewalTerms.CURRENT)
@@ -443,7 +446,7 @@ class RenewalQuoteTest(test.APITestCase):
         self.assertEqual(extension["end"], datetime.date(2028, 11, 25))
         self.assertEqual(extension["total"], Decimal("614.40"))
         self.assertEqual(
-            self.resource.get_renewal_cost(12, {"storage": 20}), Decimal("768.00")
+            get_renewal_cost(self.resource, 12, {"storage": 20}), Decimal("768.00")
         )
 
     def test_estimate_shows_each_term_on_its_own_line(self):
@@ -496,7 +499,7 @@ class RenewalQuoteTest(test.APITestCase):
         self.assertEqual(quote["paid_up_end_date"], datetime.date(2027, 11, 25))
         self.assertEqual(quote["new_end_date"], datetime.date(2028, 11, 25))
         self.assertEqual(
-            self.resource.get_renewal_cost(12, {"storage": 15}), Decimal("460.80")
+            get_renewal_cost(self.resource, 12, {"storage": 15}), Decimal("460.80")
         )
 
     def _add_cores(self):

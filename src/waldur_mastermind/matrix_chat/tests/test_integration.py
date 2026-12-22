@@ -161,15 +161,6 @@ class MatrixClientRoomLifecycleTest(TestCase):
         event_id = matrix_client.send_message(room_id, "Hello from integration test")
         self.assertTrue(event_id.startswith("$"))
 
-    def test_get_room_messages(self):
-        room_id, _ = matrix_client.create_room(_unique_name("getmsg"))
-        matrix_client.send_message(room_id, "test message")
-        result = matrix_client.get_room_messages(room_id, limit=10)
-        self.assertIn("messages", result)
-        self.assertIn("end_token", result)
-        bodies = [m.get("body") for m in result["messages"] if m.get("body")]
-        self.assertIn("test message", bodies)
-
     def test_send_reply(self):
         room_id, _ = matrix_client.create_room(_unique_name("reply"))
         event_id = matrix_client.send_message(room_id, "original")
@@ -605,12 +596,7 @@ class MatrixMessageFlowIntegrationTest(TestCase):
         event_id = matrix_client.send_message(room_id, "Bot says hello")
         self.assertTrue(event_id.startswith("$"))
 
-        # 7. Retrieve messages
-        result = matrix_client.get_room_messages(room_id, limit=50)
-        bodies = [m.get("body") for m in result["messages"] if m.get("body")]
-        self.assertIn("Bot says hello", bodies)
-
-        # 8. Kick user
+        # 7. Kick user
         result = matrix_client.kick_user(room_id, matrix_user_id, reason="test done")
         self.assertTrue(result)
 

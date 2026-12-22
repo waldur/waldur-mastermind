@@ -22,7 +22,7 @@ from waldur_mastermind.marketplace.tests.factories import (
     OfferingFactory,
     ResourceFactory,
 )
-from waldur_mastermind.support import models, utils
+from waldur_mastermind.support import models
 from waldur_mastermind.support.backend.atlassian import ServiceDeskBackend
 from waldur_mastermind.support.handlers import get_issue_scopes
 from waldur_mastermind.support.tests import base, factories
@@ -202,17 +202,12 @@ class IssueCreateBaseTest(base.BaseTest):
 
     def _get_valid_payload(self, **additional):
         is_reported_manually = additional.get("is_reported_manually")
-        issue_type = utils.get_default_request_type()
-        # Create the request type if it doesn't exist
-        if issue_type:
-            factories.RequestTypeFactory(name=issue_type, is_active=True)
-        else:
-            # If no default, create one
-            rt = factories.RequestTypeFactory(name="Test Request", is_active=True)
-            issue_type = rt.name
+        request_type = models.RequestType.objects.filter(
+            is_active=True
+        ).first() or factories.RequestTypeFactory(name="Test Request", is_active=True)
         payload = {
             "summary": "test_issue",
-            "type": issue_type,
+            "type": request_type.name,
         }
 
         if is_reported_manually:
@@ -697,7 +692,7 @@ class IssueCreateTest(IssueCreateBaseTest):
             "name": "Service Request",
             "id": "1",
         }
-        issue_type = utils.get_atlassian_issue_type()  # Returns "Informational"
+        issue_type = "Informational"
         # Create RequestType with the same name as issue.type (no mapping anymore)
         factories.RequestTypeFactory(name=issue_type, issue_type_name=issue_type)
         issue = factories.IssueFactory(reporter=None, backend_id=None, type=issue_type)

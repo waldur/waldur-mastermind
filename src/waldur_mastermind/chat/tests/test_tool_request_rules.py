@@ -603,7 +603,9 @@ class CreateVMOrderRulesTest(CreateVMBaseTest):
     def test_terms_of_service_not_accepted_is_not_refused(self):
         # Ordering is not use: the terms are asked of the project team before
         # they get access, not of the orderer.
-        self.offering.update_terms_of_service("Terms")
+        marketplace_models.OfferingTermsOfService.objects.create(
+            offering=self.offering, terms_of_service="Terms", is_active=True
+        )
         self.assertEqual(self.create_vm()["type"], "success")
 
     def test_offering_outside_the_organization_groups_is_refused(self):

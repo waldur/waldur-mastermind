@@ -36,25 +36,6 @@ def generate_limits_command(account: str, limit_type: str, limits: dict) -> dict
     }
 
 
-def generate_qos_command(account: str, qos: str, reason: str) -> dict:
-    """Generate sacctmgr command for setting QoS.
-
-    Args:
-        account: SLURM account name
-        qos: QoS level name (e.g., normal, slowdown, blocked)
-        reason: Human-readable reason for QoS change
-
-    Returns:
-        Command dict with type, description, command, and parameters
-    """
-    return {
-        "type": "qos",
-        "description": f"Set QoS to '{qos}': {reason}",
-        "command": f"sacctmgr --immediate modify account {account} set qos={qos}",
-        "parameters": {"account": account, "qos": qos, "reason": reason},
-    }
-
-
 def generate_reset_usage_command(account: str) -> dict:
     """Generate sacctmgr command for resetting raw usage.
 

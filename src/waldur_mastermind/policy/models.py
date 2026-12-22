@@ -841,20 +841,6 @@ class OfferingPolicy(Policy):
                     "Must either set apply_to_all=True or specify organization_groups."
                 )
 
-    def get_affected_customers(self):
-        """Get customers affected by this policy based on apply_to_all or organization_groups"""
-        if self.apply_to_all:
-            return structure_models.Customer.objects.filter(
-                blocked=False,
-                archived=False,
-            )
-        else:
-            return structure_models.Customer.objects.filter(
-                organization_groups__in=self.organization_groups.all(),
-                blocked=False,
-                archived=False,
-            )
-
     class Meta:
         abstract = True
 

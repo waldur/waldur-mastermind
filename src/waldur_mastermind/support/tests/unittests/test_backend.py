@@ -213,7 +213,7 @@ class CommentCreateTest(BaseBackendTest):
         # The third argument is the is_public flag
         self.assertEqual(call_args[0][2], False)
 
-    def test_of_author_when_create_comment_from_jira(self):
+    def test_author_of_a_comment_received_from_jira(self):
         issue = factories.IssueFactory()
         # Mock backend comment using the Service Desk API format
         backend_comment = {
@@ -222,23 +222,21 @@ class CommentCreateTest(BaseBackendTest):
             "author": {"accountId": "aaa-bbb-ccc"},
             "public": True,
         }
-        self.mocked_jira.get_request_comment_by_id.return_value = backend_comment
-        self.backend.create_comment_from_jira(issue, backend_comment["id"])
-        comment = models.Comment.objects.get(issue=issue)
+        comment = models.Comment(issue=issue, backend_id=backend_comment["id"])
+        self.backend._backend_comment_to_comment(backend_comment, comment)
         self.assertEqual(comment.author.backend_id, "aaa-bbb-ccc")
 
 
 class CommentUpdateTest(BaseBackendTest):
     def setUp(self):
         super().setUp()
-        # Mock the get_request_comment_by_id to return Service Desk API format
+        # The Service Desk API format
         self.backend_comment = {
             "id": "10001",
             "body": "[Alice Lebowski]: New comment description",
             "author": {"accountId": "alice@lebowski.com"},
             "public": False,  # internal=True means public=False
         }
-        self.mocked_jira.get_request_comment_by_id.return_value = self.backend_comment
 
     def test_description_is_updated(self):
         # Arrange
@@ -247,7 +245,8 @@ class CommentUpdateTest(BaseBackendTest):
         comment.save()
 
         # Act
-        self.backend.update_comment_from_jira(comment)
+        self.backend._backend_comment_to_comment(self.backend_comment, comment)
+        comment.save()
 
         # Assert
         comment.refresh_from_db()
@@ -255,7 +254,8 @@ class CommentUpdateTest(BaseBackendTest):
 
     def test_author_is_populated(self):
         comment = self.fixture.comment
-        self.backend.update_comment_from_jira(comment)
+        self.backend._backend_comment_to_comment(self.backend_comment, comment)
+        comment.save()
         comment.refresh_from_db()
 
         self.assertEqual(comment.author.backend_id, "alice@lebowski.com")
@@ -267,7 +267,8 @@ class CommentUpdateTest(BaseBackendTest):
         comment.save()
 
         # Act
-        self.backend.update_comment_from_jira(comment)
+        self.backend._backend_comment_to_comment(self.backend_comment, comment)
+        comment.save()
 
         # Assert
         comment.refresh_from_db()

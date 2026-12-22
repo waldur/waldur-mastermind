@@ -185,37 +185,6 @@ def _update_single_catalog_row(loader, catalog):
         raise
 
 
-def _update_catalog_with_error_handling(loader, catalog_name: str, catalog_type: str):
-    """
-    Update the newest catalog row for name+type (test/helper path).
-
-    Does not create catalogs and does not rewrite ``version``. Prefer the
-    daily task path that refreshes every stored version. Returns None when
-    no matching catalog exists.
-    """
-    catalog = (
-        models.SoftwareCatalog.objects.filter(
-            name=catalog_name,
-            catalog_type=catalog_type,
-            owner=None,
-            pushed=False,
-        )
-        .order_by("-modified")
-        .first()
-    )
-
-    if catalog is None:
-        logger.warning(
-            f"No existing {catalog_name} catalog found (type={catalog_type}). "
-            "Skipping update — create the catalog via the API or management command first."
-        )
-        return None
-
-    # Pin loader to the row's version so load_catalog does not rename it.
-    loader.catalog_version = catalog.version
-    return _update_single_catalog_row(loader, catalog)
-
-
 def _validate_catalog_config(catalog_config):
     """
     Validate catalog configuration to prevent runtime errors.

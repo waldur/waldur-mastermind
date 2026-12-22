@@ -103,34 +103,6 @@ def preview_policy_impact(
     }
 
 
-def calculate_tres_billing_units(
-    tres_usage: dict[str, float], tres_weights: dict[str, float] = None
-) -> float:
-    """Calculate billing units from TRES usage.
-
-    Args:
-        tres_usage: Dictionary of TRES type to raw usage
-        tres_weights: Dictionary of TRES type to billing weight
-            Defaults to standard weights if not provided
-
-    Returns:
-        Total billing units
-    """
-    if tres_weights is None:
-        tres_weights = {
-            "CPU": 0.015625,  # 64 CPUs = 1 billing unit
-            "Mem": 0.001953125,  # 512 GB = 1 billing unit (per GB)
-            "GRES/gpu": 0.25,  # 4 GPUs = 1 billing unit
-        }
-
-    billing_units = 0.0
-    for tres_type, usage in tres_usage.items():
-        if tres_type in tres_weights:
-            billing_units += usage * tres_weights[tres_type]
-
-    return round(billing_units, 4)
-
-
 def calculate_days_until_threshold(
     current_usage: float,
     daily_usage_rate: float,

@@ -35,21 +35,6 @@ class SlurmCommandGenerationTest(SimpleTestCase):
         self.assertIn("cpu=1000", result["command"])
         self.assertIn("mem=2000", result["command"])
 
-    def test_generate_qos_command(self):
-        """Test QoS command generation."""
-        result = slurm_commands.generate_qos_command(
-            "test_account", "slowdown", "Usage exceeds threshold"
-        )
-
-        self.assertEqual(result["type"], "qos")
-        self.assertIn("slowdown", result["description"])
-        self.assertIn("Usage exceeds threshold", result["description"])
-        self.assertEqual(
-            result["command"],
-            "sacctmgr --immediate modify account test_account set qos=slowdown",
-        )
-        self.assertEqual(result["parameters"]["qos"], "slowdown")
-
     def test_generate_reset_usage_command(self):
         """Test reset usage command generation."""
         result = slurm_commands.generate_reset_usage_command("test_account")

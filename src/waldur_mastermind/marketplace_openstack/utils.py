@@ -196,11 +196,6 @@ def _apply_quotas(target: openstack_models.Tenant, quotas: dict[str, int]):
         target.set_quota_limit(name, limit)
 
 
-def get_usage_values(resource: resources_models.Resource, tenant) -> dict:
-    """The ``{component_type: usage}`` dict; see ``compute_usage_values``."""
-    return compute_usage_values(resource, tenant)[0]
-
-
 def compute_usage_values(
     resource: resources_models.Resource, tenant
 ) -> tuple[dict, list[dict] | None]:

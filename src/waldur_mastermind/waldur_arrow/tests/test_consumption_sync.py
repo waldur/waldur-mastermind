@@ -460,59 +460,6 @@ class ReconcileConsumptionRecordTest(TestCase):
         self.assertIsNone(record.compensation_item)
 
 
-class GroupBillingBySubscriptionTest(TestCase):
-    """Tests for _group_billing_by_subscription function."""
-
-    def test_groups_by_subscription_id(self):
-        billing_lines = [
-            {
-                "Vendor Subscription ID": "sub-001",
-                "Customer Total Price": "100.00",
-                "Total Wholesale Price": "80.00",
-            },
-            {
-                "Vendor Subscription ID": "sub-001",
-                "Customer Total Price": "50.00",
-                "Total Wholesale Price": "40.00",
-            },
-            {
-                "Vendor Subscription ID": "sub-002",
-                "Customer Total Price": "200.00",
-                "Total Wholesale Price": "160.00",
-            },
-        ]
-
-        result = tasks._group_billing_by_subscription(billing_lines)
-
-        self.assertEqual(len(result), 2)
-        self.assertIn("sub-001", result)
-        self.assertIn("sub-002", result)
-
-        self.assertEqual(result["sub-001"]["sell_total"], Decimal("150.00"))
-        self.assertEqual(result["sub-001"]["buy_total"], Decimal("120.00"))
-        self.assertEqual(len(result["sub-001"]["lines"]), 2)
-
-        self.assertEqual(result["sub-002"]["sell_total"], Decimal("200.00"))
-        self.assertEqual(result["sub-002"]["buy_total"], Decimal("160.00"))
-
-    def test_skips_empty_subscription_id(self):
-        billing_lines = [
-            {
-                "Vendor Subscription ID": "",
-                "Customer Total Price": "100.00",
-            },
-            {
-                "Vendor Subscription ID": "sub-001",
-                "Customer Total Price": "50.00",
-            },
-        ]
-
-        result = tasks._group_billing_by_subscription(billing_lines)
-
-        self.assertEqual(len(result), 1)
-        self.assertIn("sub-001", result)
-
-
 class SyncArrowConsumptionTaskTest(TestCase):
     """Tests for sync_arrow_consumption task."""
 

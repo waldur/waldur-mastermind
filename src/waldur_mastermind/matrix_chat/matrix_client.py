@@ -38,10 +38,8 @@ if TYPE_CHECKING:
         CallAnswerEvent,
         CallHangupEvent,
         CallInviteEvent,
-        DownloadError,
         InviteMemberEvent,
         MegolmEvent,
-        MemoryDownloadResponse,
         PowerLevelsEvent,
         ReactionEvent,
         RedactedEvent,
@@ -56,8 +54,6 @@ if TYPE_CHECKING:
         RoomMessageAudio,
         RoomMessageFile,
         RoomMessageImage,
-        RoomMessagesError,
-        RoomMessagesResponse,
         RoomMessageVideo,
         RoomNameEvent,
         RoomPutStateError,
@@ -71,10 +67,8 @@ _NIO_NAMES = (
     "CallAnswerEvent",
     "CallHangupEvent",
     "CallInviteEvent",
-    "DownloadError",
     "InviteMemberEvent",
     "MegolmEvent",
-    "MemoryDownloadResponse",
     "PowerLevelsEvent",
     "ReactionEvent",
     "RedactedEvent",
@@ -89,8 +83,6 @@ _NIO_NAMES = (
     "RoomMessageAudio",
     "RoomMessageFile",
     "RoomMessageImage",
-    "RoomMessagesError",
-    "RoomMessagesResponse",
     "RoomMessageVideo",
     "RoomNameEvent",
     "RoomPutStateError",
@@ -882,67 +874,6 @@ def _build_event_message(event):
         "timestamp": event.server_timestamp,
         "type": event.source.get("type", ""),
     }
-
-
-async def _get_room_messages_async(
-    homeserver_url, bot_user_id, access_token, room_id, limit=100, from_token=None
-):
-    _load_nio()
-    client = _make_client(homeserver_url, bot_user_id, access_token)
-    try:
-        response = await client.room_messages(
-            room_id,
-            start=from_token or "",
-            limit=limit,
-            direction="b",  # backwards from most recent
-        )
-        if isinstance(response, RoomMessagesError):
-            raise MatrixClientError(
-                f"Failed to get messages for {room_id}: {response.message}"
-            )
-        if isinstance(response, RoomMessagesResponse):
-            messages = [_build_event_message(event) for event in response.chunk]
-            return {
-                "messages": messages,
-                "end_token": response.end,
-            }
-        raise MatrixClientError(f"Unexpected response: {response}")
-    finally:
-        await client.close()
-
-
-def get_room_messages(room_id, limit=100, from_token=None):
-    """Get messages from a Matrix room. Returns dict with messages and end_token."""
-    homeserver_url, bot_user_id, access_token = _get_client_params()
-    return _run_async(
-        _get_room_messages_async(
-            homeserver_url, bot_user_id, access_token, room_id, limit, from_token
-        )
-    )
-
-
-async def _download_media_async(homeserver_url, bot_user_id, access_token, mxc_uri):
-    _load_nio()
-    client = _make_client(homeserver_url, bot_user_id, access_token)
-    try:
-        response = await client.download(mxc=mxc_uri)
-        if isinstance(response, DownloadError):
-            raise MatrixClientError(
-                f"Failed to download media {mxc_uri}: {response.message}"
-            )
-        if isinstance(response, MemoryDownloadResponse):
-            return (response.body, response.content_type, response.filename)
-        raise MatrixClientError(f"Unexpected download response: {response}")
-    finally:
-        await client.close()
-
-
-def download_media(mxc_uri):
-    """Download media from a Matrix mxc:// URI. Returns (content_bytes, content_type, filename)."""
-    homeserver_url, bot_user_id, access_token = _get_client_params()
-    return _run_async(
-        _download_media_async(homeserver_url, bot_user_id, access_token, mxc_uri)
-    )
 
 
 async def _register_user_async(
@@ -1829,25 +1760,12 @@ def logout_device(matrix_user_id, device_id):
         )
 
 
-def logout_web_devices(matrix_user_id):
-    """End every web chat session of the user, leaving their other devices alone."""
-    _logout_devices(
-        matrix_user_id, lambda device_id: device_id.startswith(WEB_DEVICE_PREFIX)
-    )
-
-
 def logout_all_devices(matrix_user_id):
     """End every session of the user, external clients such as Element included."""
-    _logout_devices(matrix_user_id, lambda device_id: True)
-
-
-def _logout_devices(matrix_user_id, selected):
     # Tries every device before reporting a failure, so one device the
     # homeserver keeps rejecting cannot shield the others.
     failed = []
     for device in list_devices(matrix_user_id):
-        if not selected(device["device_id"]):
-            continue
         try:
             logout_device(matrix_user_id, device["device_id"])
         except MatrixUserLocked:
@@ -1946,11 +1864,6 @@ def _get_account_data(matrix_user_id, event_type):
     if response.status_code != 200:
         raise _refusal(response, f"read {event_type} of {matrix_user_id}")
     return _parse_json_response(response)
-
-
-def get_secret_storage_key_info(matrix_user_id):
-    """The description of the user's default secret-storage key, or None."""
-    return get_secret_storage_state(matrix_user_id)[1]
 
 
 def get_secret_storage_state(matrix_user_id):

@@ -134,34 +134,6 @@ class TestPolicyImpact(unittest.TestCase):
             self.assertIn(key, result)
 
 
-class TestTresBillingUnits(unittest.TestCase):
-    def test_default_weights(self):
-        """Test billing units with default weights."""
-        result = slurm_preview.calculate_tres_billing_units(
-            {"CPU": 64, "Mem": 512, "GRES/gpu": 4}
-        )
-        # 64 CPUs * 0.015625 = 1
-        # 512 GB * 0.001953125 = 1
-        # 4 GPUs * 0.25 = 1
-        # Total = 3
-        self.assertAlmostEqual(result, 3.0, places=4)
-
-    def test_custom_weights(self):
-        """Test billing units with custom weights."""
-        result = slurm_preview.calculate_tres_billing_units(
-            {"CPU": 100}, tres_weights={"CPU": 0.01}
-        )
-        self.assertAlmostEqual(result, 1.0, places=4)
-
-    def test_partial_tres_types(self):
-        """Test with only some TRES types."""
-        result = slurm_preview.calculate_tres_billing_units(
-            {"CPU": 128}  # Only CPU
-        )
-        # 128 * 0.015625 = 2
-        self.assertAlmostEqual(result, 2.0, places=4)
-
-
 class TestDaysUntilThreshold(unittest.TestCase):
     def test_already_exceeded(self):
         """When usage already exceeds threshold, return 0."""

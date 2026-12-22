@@ -3514,52 +3514,6 @@ class CallWorkflowStep(
             call_id=call_id, phase=phase, is_enabled=True
         ).order_by("order", "id")
 
-    @classmethod
-    def phase_structure_errors(cls, call_id):
-        """What keeps the call's extension and closing phases from running.
-
-        An extension, if it has enabled steps, opens with the applicant's
-        request -- an applicant step with the submitted outcome -- and ends
-        with a decision that approves or declines it. A closing opens with
-        the applicant's final report, an applicant step with the submitted
-        outcome, and ends with it or with a decision that approves it.
-        Checked when the call is activated: a phase is built one step at a
-        time.
-        """
-        errors = []
-        for phase, label, needs_decision in (
-            (enums.WorkflowPhases.EXTENSION, "extension", True),
-            (enums.WorkflowPhases.CLOSING, "closing", False),
-        ):
-            steps = list(cls.phase_steps(call_id, phase))
-            if not steps:
-                continue
-            first, last = steps[0], steps[-1]
-            if not (
-                first.kind == enums.StepKinds.APPLICANT_ACTION
-                and first.outcome_set == enums.OutcomeSets.SUBMITTED
-            ):
-                errors.append(
-                    f"The {label} opens with an applicant step whose outcome "
-                    f"is a submission; '{first.name}' is not one."
-                )
-            if needs_decision or len(steps) > 1:
-                if not (
-                    last.kind == enums.StepKinds.DECISION
-                    and last.outcome_set == enums.OutcomeSets.APPROVAL
-                ):
-                    errors.append(
-                        f"The {label} ends with a decision that approves or "
-                        f"declines it; '{last.name}' is not one."
-                    )
-            for step in steps[1:]:
-                if step.kind == enums.StepKinds.APPLICANT_ACTION:
-                    errors.append(
-                        f"The {label} has one applicant step, its first; "
-                        f"'{step.name}' is another."
-                    )
-        return errors
-
     def _clean_run_condition(self):
         """A run condition is empty, or names a step and either the outcomes
         of it the step runs on or how far apart its contributions' scores
@@ -4863,11 +4817,6 @@ class Round(
         return f"{self.call.name} | {self.start_time} - {self.cutoff_time or 'open'}"
 
     @property
-    def is_open_ended(self) -> bool:
-        """No cut-off: the round stays open until a call manager closes it."""
-        return self.cutoff_time is None
-
-    @property
     def name(self) -> str:
         start = self.start_time.strftime("%d.%m.%Y")
         if self.cutoff_time is None:
@@ -5478,22 +5427,6 @@ class Proposal(
             scope_object_id=self.id,
             checklist=checklist,
         ).first()
-
-    def ensure_checklist_completion_for(self, checklist):
-        """Get-or-create this proposal's completion for a checklist.
-
-        Called when a workflow step with an attached checklist becomes active so
-        the responsible role has a completion to answer against.
-        """
-        if checklist is None:
-            return None
-        proposal_content_type = ContentType.objects.get_for_model(self)
-        completion, _ = checklist_models.ChecklistCompletion.objects.get_or_create(
-            scope_content_type=proposal_content_type,
-            scope_object_id=self.id,
-            checklist=checklist,
-        )
-        return completion
 
     def offerings_missing_purchase_orders(self) -> list[str]:
         """Offerings whose call entry demands a purchase order and has none.

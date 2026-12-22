@@ -953,24 +953,6 @@ class SetPowerLevelTest(TestCase):
         )
 
 
-class DownloadMediaTest(TestCase):
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    def test_download_media_success(self, mock_run_async):
-        mock_run_async.return_value = (b"file-content", "image/jpeg", "photo.jpg")
-        content_bytes, content_type, filename = matrix_client.download_media(
-            "mxc://example.com/abc"
-        )
-        self.assertEqual(content_bytes, b"file-content")
-        self.assertEqual(content_type, "image/jpeg")
-        self.assertEqual(filename, "photo.jpg")
-
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    def test_download_media_error(self, mock_run_async):
-        mock_run_async.side_effect = matrix_client.MatrixClientError("Download failed")
-        with self.assertRaises(matrix_client.MatrixClientError):
-            matrix_client.download_media("mxc://example.com/bad")
-
-
 @override_config(
     MATRIX_HOMESERVER_URL="https://matrix.example.com",
     MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
@@ -1696,49 +1678,6 @@ class ListNotificationsTest(TestCase):
         self.assertEqual(len(logs.output), 1)
         self.assertIn(self.user_id, logs.output[0])
         self.assertIn("2 pages", logs.output[0])
-
-
-@override_config(
-    MATRIX_HOMESERVER_URL="https://matrix.example.com",
-    MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
-)
-class LogoutWebDevicesTest(TestCase):
-    @mock.patch.object(matrix_client, "logout_device")
-    @mock.patch.object(
-        matrix_client,
-        "list_devices",
-        return_value=[
-            {"device_id": "WALDUR_WEB_A"},
-            {"device_id": "ELEMENT_PHONE"},
-            {"device_id": "WALDUR_WEB_B"},
-        ],
-    )
-    def test_signs_out_only_web_devices(self, mock_list, mock_logout):
-        matrix_client.logout_web_devices("@alice:matrix.example.com")
-
-        self.assertEqual(
-            mock_logout.call_args_list,
-            [
-                mock.call("@alice:matrix.example.com", "WALDUR_WEB_A"),
-                mock.call("@alice:matrix.example.com", "WALDUR_WEB_B"),
-            ],
-        )
-
-
-class LogoutEveryWebDeviceTest(TestCase):
-    @mock.patch.object(matrix_client, "logout_device")
-    @mock.patch.object(
-        matrix_client,
-        "list_devices",
-        return_value=[{"device_id": "WALDUR_WEB_A"}, {"device_id": "WALDUR_WEB_B"}],
-    )
-    def test_one_failure_does_not_stop_the_rest(self, mock_list, mock_logout):
-        mock_logout.side_effect = [matrix_client.MatrixClientError("boom"), None]
-
-        with self.assertRaises(matrix_client.MatrixClientError):
-            matrix_client.logout_web_devices("@alice:matrix.example.com")
-
-        self.assertEqual(mock_logout.call_count, 2)
 
 
 class LogoutAllDevicesTest(TestCase):

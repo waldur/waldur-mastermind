@@ -14,53 +14,6 @@ class ApplyToAllModelTest(TestCase):
         self.fixture = fixtures.MarketplaceFixture()
         self.offering = self.fixture.offering
 
-    def test_apply_to_all_policy_affects_all_customers(self):
-        """Test that apply_to_all=True affects all customers"""
-        # Create policy with apply_to_all
-        policy = models.OfferingUsagePolicy.objects.create(
-            scope=self.offering,
-            actions="notify_organization_owners",
-            apply_to_all=True,
-        )
-
-        # Create multiple customers
-        customers = [
-            structure_factories.CustomerFactory(blocked=False, archived=False)
-            for _ in range(5)
-        ]
-
-        # Get affected customers
-        affected = policy.get_affected_customers()
-
-        # Should include all active customers
-        for customer in customers:
-            self.assertIn(customer, affected)
-
-    def test_organization_groups_policy_affects_only_group_members(self):
-        """Test that organization_groups policy affects only group members"""
-        org_group = structure_factories.OrganizationGroupFactory()
-        policy = models.OfferingUsagePolicy.objects.create(
-            scope=self.offering,
-            actions="notify_organization_owners",
-            apply_to_all=False,
-        )
-        policy.organization_groups.add(org_group)
-
-        # Create customers - some in group, some not
-        in_group = structure_factories.CustomerFactory(blocked=False, archived=False)
-        in_group.organization_groups.add(org_group)
-
-        out_of_group = structure_factories.CustomerFactory(
-            blocked=False, archived=False
-        )
-
-        # Get affected customers
-        affected = policy.get_affected_customers()
-
-        # Should include only group member
-        self.assertIn(in_group, affected)
-        self.assertNotIn(out_of_group, affected)
-
     def test_mutual_exclusivity_validation(self):
         """Test that apply_to_all and organization_groups are mutually exclusive"""
         org_group = structure_factories.OrganizationGroupFactory()
@@ -96,30 +49,6 @@ class ApplyToAllModelTest(TestCase):
             policy.clean()
 
         self.assertIn("Must either set", str(context.exception))
-
-    def test_apply_to_all_excludes_blocked_customers(self):
-        """Test that apply_to_all excludes blocked/archived customers"""
-        policy = models.OfferingUsagePolicy.objects.create(
-            scope=self.offering,
-            actions="notify_organization_owners",
-            apply_to_all=True,
-        )
-
-        active_customer = structure_factories.CustomerFactory(
-            blocked=False, archived=False
-        )
-        blocked_customer = structure_factories.CustomerFactory(
-            blocked=True, archived=False
-        )
-        archived_customer = structure_factories.CustomerFactory(
-            blocked=False, archived=True
-        )
-
-        affected = policy.get_affected_customers()
-
-        self.assertIn(active_customer, affected)
-        self.assertNotIn(blocked_customer, affected)
-        self.assertNotIn(archived_customer, affected)
 
 
 class ApplyToAllAPITest(APITestCase):

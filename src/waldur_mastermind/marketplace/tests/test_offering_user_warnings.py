@@ -427,7 +427,9 @@ class OfferingWarningsEndpointTest(WarningsTestBase):
 
     @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
     def test_member_without_consent_waits_for_it(self):
-        self.offering.update_terms_of_service("Be nice")
+        models.OfferingTermsOfService.objects.create(
+            offering=self.offering, terms_of_service="Be nice", is_active=True
+        )
         self.member("unconsented")
         consented = self.member("consented")
         models.UserOfferingConsent.objects.create(
@@ -477,7 +479,9 @@ class OfferingWarningsEndpointTest(WarningsTestBase):
 
     @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
     def test_profile_is_withheld_until_consent(self):
-        self.offering.update_terms_of_service("Be nice")
+        models.OfferingTermsOfService.objects.create(
+            offering=self.offering, terms_of_service="Be nice", is_active=True
+        )
         user = self.member("unconsented")
         row = self.get_warnings().data["missing_accounts"][0]
         self.assertEqual(row["kind"], MissingAccountKinds.WAITING_FOR_CONSENT)
@@ -490,7 +494,9 @@ class OfferingWarningsEndpointTest(WarningsTestBase):
         # Each count is what its filter shows the caller: an account of a user
         # who has not consented is hidden from the provider, and so is its
         # warning, while staff see both.
-        self.offering.update_terms_of_service("Be nice")
+        models.OfferingTermsOfService.objects.create(
+            offering=self.offering, terms_of_service="Be nice", is_active=True
+        )
         consented = self.member("consented")
         models.UserOfferingConsent.objects.create(
             user=consented, offering=self.offering

@@ -563,17 +563,9 @@ def get_monthly_invoicing_reports():
     return render_to_string("invoices/monthly_invoicing_reports.html", context)
 
 
-def get_billing_price_estimate_for_resources(resources):
-    invoice_items = models.InvoiceItem.objects.filter(
-        month_q(get_current_year(), get_current_month()),
-        resource__in=resources,
-    ).select_related("invoice")
-    return _sum_price_estimate(invoice_items)
-
-
 def get_billing_price_estimates_by_group(resource_groups: Mapping) -> dict:
-    """``get_billing_price_estimate_for_resources`` for many groups of
-    resources in one query: ``resource_groups`` maps a resource id to its
+    """The current month's price estimate of many groups of resources in one
+    query: ``resource_groups`` maps a resource id to its
     group (a customer id, say). A group without invoice items is left out."""
     grouped = defaultdict(list)
     for item in models.InvoiceItem.objects.filter(

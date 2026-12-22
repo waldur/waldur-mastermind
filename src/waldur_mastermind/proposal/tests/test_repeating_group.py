@@ -13,6 +13,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.proposal import dry_run, panel_exports, serializers
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.fixtures import ensure_checklist_completion
 from waldur_mastermind.proposal.tests.test_panel_exports import PanelExportTestMixin
 
 QuestionTypes = checklist_enums.QuestionTypes
@@ -62,7 +63,7 @@ class ApplicantFormMixin:
         self.fixture.call.compliance_checklist = self.checklist
         self.fixture.call.save()
         self.proposal = self.fixture.proposal
-        self.proposal.ensure_checklist_completion_for(self.checklist)
+        ensure_checklist_completion(self.proposal, self.checklist)
         if not self.proposal.has_user(
             self.fixture.proposal_creator, ProposalRole.MANAGER
         ):

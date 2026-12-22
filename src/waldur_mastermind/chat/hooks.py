@@ -28,10 +28,6 @@ def register_hpc_workspace_provider(provider: HpcWorkspaceProvider) -> None:
     _hpc_workspace_provider = provider
 
 
-def get_hpc_workspace_provider() -> HpcWorkspaceProvider | None:
-    return _hpc_workspace_provider
-
-
 def is_hpc_configured() -> bool:
     if _hpc_workspace_provider is None:
         return False

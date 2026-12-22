@@ -130,10 +130,12 @@ class CompletionFollowsLatestAnswerTest(LatestAnswerTestMixin, test.APITestCase)
         self._answer(self.first_user, self.review_question, True)
         self._answer(self.second_user, self.review_question, True)
 
-        self.assertEqual(len(self.completion.get_review_trigger_summary()), 1)
         self.assertEqual(
-            list(self.completion.get_questions_requiring_review()),
-            [self.review_question.id],
+            [
+                trigger["question"]
+                for trigger in self.completion.get_review_trigger_summary()
+            ],
+            [self.review_question.description],
         )
 
     def test_review_summary_skips_superseded_trigger(self):
@@ -141,7 +143,6 @@ class CompletionFollowsLatestAnswerTest(LatestAnswerTestMixin, test.APITestCase)
         self._answer(self.second_user, self.review_question, False)
 
         self.assertEqual(self.completion.get_review_trigger_summary(), [])
-        self.assertEqual(list(self.completion.get_questions_requiring_review()), [])
 
     def test_completion_percentage_counts_questions_not_rows(self):
         self._answer(self.first_user, self.text_question, "first")

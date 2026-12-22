@@ -28,7 +28,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.marketplace_support.utils import get_order_issue
+from waldur_mastermind.marketplace_support.tests.fixtures import get_order_issue
 from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support.backend import SupportBackend
 from waldur_mastermind.support.tests import factories as support_factories
