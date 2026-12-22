@@ -8,6 +8,7 @@ from rest_framework import serializers as rf_serializers
 
 from waldur_core.structure import admin as structure_admin
 from waldur_core.structure import models as structure_models
+from waldur_core.structure.registry import SupportedServices
 
 
 class MockRequest:
@@ -76,21 +77,15 @@ class ServiceSettingAdminTest(TestCase):
             "options": json.dumps({}),
         }
         data.update(kwargs)
-        with mock.patch(
-            "waldur_core.structure.admin.get_options_serializer_class"
-        ) as mock_class:
-            with mock.patch(
-                "waldur_core.structure.serializers.ServiceOptionsSerializer.get_subclasses"
-            ) as mock_subclasses:
-                with mock.patch(
-                    "waldur_core.structure.admin.get_service_type"
-                ) as mock_key:
-                    mock_key.return_value = "Test"
-                    mock_class.return_value = serializer_class
-                    mock_subclasses.return_value = [serializer_class]
-                    site = AdminSite()
-                    model_admin = structure_admin.PrivateServiceSettingsAdmin(
-                        structure_models.PrivateServiceSettings, site
-                    )
-                    form = model_admin.get_form(request)(data)
-                    return form.is_valid()
+        # The fields of every service type are cached for the process.
+        structure_admin.get_all_services_field_info.cache_clear()
+        self.addCleanup(structure_admin.get_all_services_field_info.cache_clear)
+        with mock.patch.dict(
+            SupportedServices._options_serializers, {"Test": serializer_class}
+        ):
+            site = AdminSite()
+            model_admin = structure_admin.PrivateServiceSettingsAdmin(
+                structure_models.PrivateServiceSettings, site
+            )
+            form = model_admin.get_form(request)(data)
+            return form.is_valid()

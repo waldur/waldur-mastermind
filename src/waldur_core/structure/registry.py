@@ -1,4 +1,3 @@
-import importlib
 from functools import lru_cache
 
 from django.apps import apps
@@ -25,13 +24,18 @@ class SupportedServices:
         return {name: code for code, name in cls.get_choices()}
 
     _registry = {}
+    _options_serializers = {}
 
     @classmethod
-    def register_backend(cls, backend_class):
+    def register_backend(cls, backend_class, options_serializer):
+        """Register the backend of a service type.
+
+        ``options_serializer`` is the ``ServiceOptionsSerializer`` subclass that
+        validates the service settings of this type and names their secrets.
+        """
         key = get_service_type(backend_class)
         cls._registry[key] = backend_class
-        modname, _, clsname = backend_class.__module__.rpartition(".")
-        importlib.import_module(modname + ".serializers")
+        cls._options_serializers[key] = options_serializer
 
     @classmethod
     def get_service_backend(cls, key):
@@ -41,6 +45,18 @@ class SupportedServices:
             return cls._registry[key]
         except KeyError:
             raise ServiceBackendNotImplemented
+
+    @classmethod
+    def get_options_serializer(cls, service_type):
+        try:
+            return cls._options_serializers[service_type]
+        except KeyError:
+            raise ServiceBackendNotImplemented
+
+    @classmethod
+    def get_options_serializers(cls):
+        """The options serializer of every registered service type."""
+        return dict(cls._options_serializers)
 
     @classmethod
     @lru_cache(maxsize=1)

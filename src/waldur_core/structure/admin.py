@@ -33,11 +33,7 @@ from waldur_core.core.utils import get_fake_context
 from waldur_core.core.validators import BackendURLValidator
 from waldur_core.structure import executors, models
 from waldur_core.structure import hooks as structure_hooks
-from waldur_core.structure.registry import SupportedServices, get_service_type
-from waldur_core.structure.serializers import (
-    ServiceOptionsSerializer,
-    get_options_serializer_class,
-)
+from waldur_core.structure.registry import SupportedServices
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +50,9 @@ def get_all_services_field_info():
     services_fields_required = dict()
     services_extra_fields_required = dict()
 
-    for serializer_class in ServiceOptionsSerializer.get_subclasses():
+    options_serializers = SupportedServices.get_options_serializers()
+    for service_type, serializer_class in options_serializers.items():
         serializer = serializer_class(context=get_fake_context())
-        service_type = get_service_type(serializer_class)
-        if not service_type:
-            continue
         serializer_fields = serializer.get_fields().items()
         services_fields[service_type] = [
             name for name, field in serializer_fields if not field.source
@@ -430,7 +424,9 @@ class ServiceSettingsAdminForm(ModelForm):
                     "options",
                     _("This field must include keys: %s") % ", ".join(unfilled),
                 )
-            options_serializer_class = get_options_serializer_class(service_type)
+            options_serializer_class = SupportedServices.get_options_serializer(
+                service_type
+            )
             if options_serializer_class:
                 options_serializer = options_serializer_class(data=options)
                 if not options_serializer.is_valid():

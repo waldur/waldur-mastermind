@@ -10,5 +10,6 @@ class AWSConfig(AppConfig):
         from waldur_core.structure.registry import SupportedServices
 
         from .backend import AWSBackend
+        from .serializers import AwsServiceSerializer
 
-        SupportedServices.register_backend(AWSBackend)
+        SupportedServices.register_backend(AWSBackend, AwsServiceSerializer)

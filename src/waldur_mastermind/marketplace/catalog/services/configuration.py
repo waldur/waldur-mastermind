@@ -20,7 +20,7 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.executors import ServiceSettingsCreateExecutor
-from waldur_core.structure.serializers import get_options_serializer_class
+from waldur_core.structure.registry import SupportedServices
 from waldur_mastermind.marketplace import dependents, plugins
 from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import (
@@ -414,7 +414,7 @@ def update_or_create_service_settings_for_offering(
     if not service_attributes:
         return
 
-    options_serializer_class = get_options_serializer_class(service_type)
+    options_serializer_class = SupportedServices.get_options_serializer(service_type)
     options_serializer = options_serializer_class(
         instance=scope, data=service_attributes
     )
