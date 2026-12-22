@@ -13,7 +13,6 @@ this is fixed), ``skip`` (check not applicable to this target).
 from __future__ import annotations
 
 import ipaddress
-import logging
 from dataclasses import dataclass
 from typing import Literal
 
@@ -25,7 +24,6 @@ except ImportError:  # T4 (WAL-9974) is a sibling MR — the diagnose check
     # for pool capacity gracefully degrades if the helper isn't available.
     external_network_usage = None  # type: ignore[assignment]
 
-logger = logging.getLogger(__name__)
 
 CheckStatus = Literal["ok", "warn", "fail", "skip"]
 

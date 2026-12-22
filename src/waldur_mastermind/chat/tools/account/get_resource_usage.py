@@ -1,6 +1,5 @@
 """AI Assistant tool: per-component usage for one resource, current billing period."""
 
-import logging
 from datetime import date
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -22,8 +21,6 @@ from waldur_mastermind.marketplace.resources.utils import (
     is_resource_project_only_viewer,
 )
 from waldur_mastermind.marketplace.usage.models import ComponentUsage
-
-logger = logging.getLogger(__name__)
 
 
 def _current_period_bounds(today: date) -> tuple[date, date]:

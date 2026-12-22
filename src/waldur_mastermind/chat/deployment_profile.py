@@ -21,7 +21,6 @@ again.
 """
 
 import enum
-import logging
 from collections.abc import Callable, Iterable
 
 from django.core.cache import cache
@@ -37,8 +36,6 @@ from waldur_mastermind.marketplace.enums import (
     normalize_offering_type,
 )
 from waldur_mastermind.marketplace.plugins import manager as plugins_manager
-
-logger = logging.getLogger(__name__)
 
 CACHE_KEY = "waldur_mastermind.chat.deployment_profile.config_values"
 # Settings have no change signal to invalidate on, so this is how long a change

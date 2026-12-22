@@ -12,7 +12,6 @@ scoped, project credits are also readable by roles on the project itself, and
 staff/support see everything.
 """
 
-import logging
 from collections import defaultdict
 from decimal import Decimal
 
@@ -48,9 +47,6 @@ from waldur_mastermind.invoices.models import (
     InvoiceItem,
     ProjectCredit,
 )
-
-logger = logging.getLogger(__name__)
-
 
 CUSTOMER_CREDIT = obj(
     {

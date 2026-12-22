@@ -1,5 +1,3 @@
-import logging
-
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -8,8 +6,6 @@ from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace_support import utils
 from waldur_mastermind.marketplace_support.options import SupportSecretOptions
-
-logger = logging.getLogger(__name__)
 
 
 class IssueViewSet(core_views.ActionsViewSet):

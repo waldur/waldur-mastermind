@@ -1,10 +1,7 @@
-import logging
 import re
 from abc import ABC, abstractmethod
 
 from waldur_mastermind.chat.validation.scenarios import EvaluationResult
-
-logger = logging.getLogger(__name__)
 
 
 class Evaluator(ABC):

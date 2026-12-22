@@ -8,7 +8,6 @@ This command:
 4. Updates resource report field with drill-down billing data
 """
 
-import logging
 from decimal import Decimal
 
 from django.core.management.base import BaseCommand, CommandError
@@ -21,8 +20,6 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.waldur_arrow import models
 from waldur_mastermind.waldur_arrow.backend import ArrowClient, ArrowCredentials
-
-logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):

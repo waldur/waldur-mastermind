@@ -5,8 +5,6 @@ question that operators currently work out by hand from CustomerCredit /
 ProjectCredit / InvoiceItem joins.
 """
 
-import logging
-
 from django.utils import timezone
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -36,9 +34,6 @@ from waldur_mastermind.invoices.models import (
     InvoiceItem,
     ProjectCredit,
 )
-
-logger = logging.getLogger(__name__)
-
 
 CUSTOMER_CREDIT = obj(
     {

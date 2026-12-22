@@ -1,5 +1,3 @@
-import logging
-
 from django.utils import timezone
 
 from waldur_core.checklist.models import Question
@@ -18,8 +16,6 @@ from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     Proposal,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class GuideProposalTool(BaseTool):

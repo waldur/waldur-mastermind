@@ -1,5 +1,3 @@
-import logging
-
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import JSONField, Value
@@ -20,8 +18,6 @@ from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_openstack import models, utils
-
-logger = logging.getLogger(__name__)
 
 # A tenant's own objects, with the path from each to its tenant. Instances and
 # volumes are marketplace resources of their own and are moved on their own;

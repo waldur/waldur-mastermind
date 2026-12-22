@@ -26,7 +26,6 @@ restriction.
 """
 
 import datetime
-import logging
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
@@ -74,8 +73,6 @@ from waldur_mastermind.marketplace.orders.filters import (
 )
 from waldur_mastermind.proposal import my_tasks
 from waldur_mastermind.proposal.models import Call, Proposal
-
-logger = logging.getLogger(__name__)
 
 CONSUMER_ORDER = "consumer_order"
 PROVIDER_ORDER = "provider_order"

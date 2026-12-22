@@ -23,7 +23,6 @@ token, only a cookie.
 """
 
 import json
-import logging
 
 from django.contrib import auth
 from django.http import HttpResponseRedirect, JsonResponse
@@ -39,8 +38,6 @@ from waldur_core.logging.enums import EventType
 from waldur_core.passkeys import policy, services
 from waldur_core.passkeys.enums import CeremonyKind
 from waldur_core.passkeys.models import PasskeyCeremony, PasskeyCredential
-
-logger = logging.getLogger(__name__)
 
 SESSION_KEY = "passkey_admin_verified_at"
 CEREMONY_SESSION_KEY = "passkey_admin_ceremony"

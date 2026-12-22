@@ -1,7 +1,5 @@
 """AI Assistant tool: one project in detail, with its team."""
 
-import logging
-
 from waldur_core.permissions.utils import get_permissions
 from waldur_core.structure.views import ProjectViewSet
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -30,9 +28,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-
-logger = logging.getLogger(__name__)
-
 
 # Same keys whether one project or several matched: a single match fills
 # project, organization and team, several fill matches.

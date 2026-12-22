@@ -1,5 +1,3 @@
-import logging
-
 from celery import chain
 from django.db import transaction
 
@@ -10,8 +8,6 @@ from waldur_core.structure import executors as structure_executors
 from waldur_openstack import executors as openstack_executors
 
 from . import models, tasks, utils
-
-logger = logging.getLogger(__name__)
 
 
 class SecurityGroupCreateExecutor(core_executors.CreateExecutor):

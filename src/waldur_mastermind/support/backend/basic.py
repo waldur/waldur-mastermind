@@ -1,4 +1,3 @@
-import logging
 from datetime import timedelta
 from functools import cached_property
 
@@ -9,8 +8,6 @@ from waldur_core.configuration import config
 from waldur_mastermind.support import models
 
 from . import SupportBackend, SupportBackendError, build_backend_id
-
-logger = logging.getLogger(__name__)
 
 
 class BasicBackend(SupportBackend):

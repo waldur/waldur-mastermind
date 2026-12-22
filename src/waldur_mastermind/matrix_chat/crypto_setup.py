@@ -23,7 +23,6 @@ import lease lets the drawer escrow that key instead of resetting; Waldur takes 
 only if it opens the user's secret storage.
 """
 
-import logging
 import secrets
 from datetime import timedelta
 
@@ -32,8 +31,6 @@ from django.utils import timezone
 
 from . import matrix_client, recovery_keys
 from .models import CryptoLeaseKinds, MatrixUserProfile
-
-logger = logging.getLogger(__name__)
 
 # The lease outlives the escrow: the holder escrows before uploading anything, and
 # another window must not start a setup of its own while those uploads run. The

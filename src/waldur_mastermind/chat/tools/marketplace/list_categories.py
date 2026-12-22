@@ -1,7 +1,5 @@
 """AI Assistant tool: list marketplace categories that have public offerings."""
 
-import logging
-
 from django.db.models import Count
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -14,9 +12,6 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
 from waldur_mastermind.chat.tools.output_schemas import INTEGER, STRING, array, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-
-logger = logging.getLogger(__name__)
-
 
 OUTPUT_SCHEMA = obj(
     {

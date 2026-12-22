@@ -22,7 +22,6 @@ where one applies, the answer says so as a caveat.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -87,8 +86,6 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
-
-logger = logging.getLogger(__name__)
 
 
 class TargetType(StrEnum):

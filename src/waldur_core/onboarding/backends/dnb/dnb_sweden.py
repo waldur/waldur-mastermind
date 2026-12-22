@@ -1,6 +1,5 @@
 """D&B Sweden backend — Right to Sign (RTS) lookup by personnummer."""
 
-import logging
 import re
 from typing import Any
 
@@ -12,8 +11,6 @@ from waldur_core.onboarding.backends.base import (
 )
 
 from .base import DnbBaseBackend
-
-logger = logging.getLogger(__name__)
 
 # Personnummer is returned by D&B in either 10-digit (YYMMDD-XXXX) or
 # 12-digit (YYYYMMDD-XXXX) form; truncate to the trailing 10 digits so

@@ -6,7 +6,6 @@ those whose credit does not cover this month's cost it is eligible to pay
 (see credit_standing for why lifetime spend against the value is wrong).
 """
 
-import logging
 from decimal import Decimal
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -23,9 +22,6 @@ from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.output_schemas import STRING, TRUNCATION, array, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import ProjectCredit
-
-logger = logging.getLogger(__name__)
-
 
 OUTPUT_SCHEMA = obj(
     {

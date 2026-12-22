@@ -1,5 +1,3 @@
-import logging
-
 import reversion
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -27,8 +25,6 @@ from waldur_core.structure.models import (
 )
 
 from . import tasks
-
-logger = logging.getLogger(__name__)
 
 
 def change_users_quota(sender, instance: UserRole, **kwargs):

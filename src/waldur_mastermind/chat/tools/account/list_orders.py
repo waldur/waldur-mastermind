@@ -1,7 +1,5 @@
 """AI Assistant tool: list marketplace orders, filtered by project, resource or state."""
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_orders,
@@ -29,8 +27,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
-
-logger = logging.getLogger(__name__)
 
 _STATE_LABELS = dict(OrderStates.CHOICES)
 _STATE_BY_LABEL = {label: value for value, label in OrderStates.CHOICES}

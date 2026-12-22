@@ -1,5 +1,3 @@
-import logging
-
 from django.core.exceptions import PermissionDenied
 from django.db.models import Avg, Count, Q, StdDev
 from django.utils import timezone
@@ -19,8 +17,6 @@ from waldur_mastermind.proposal.models import (
     Review,
 )
 from waldur_mastermind.proposal.permissions import calls_managed_by
-
-logger = logging.getLogger(__name__)
 
 
 class CallInsightsTool(BaseTool):

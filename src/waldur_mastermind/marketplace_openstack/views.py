@@ -1,5 +1,4 @@
 import datetime
-import logging
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -47,8 +46,6 @@ from waldur_openstack import models as openstack_models
 from waldur_openstack import permissions as openstack_permissions
 from waldur_openstack.exceptions import OpenStackBackendError
 from waldur_openstack.executors import TenantCreateExecutor, TenantDeleteExecutor
-
-logger = logging.getLogger(__name__)
 
 
 class MarketplaceTenantViewSet(ExecutorMixin, core_views.ActionsViewSet):

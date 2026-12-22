@@ -1,7 +1,5 @@
 """AI Assistant tool: list organizations the user has access to."""
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_customers,
@@ -24,9 +22,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-
-logger = logging.getLogger(__name__)
-
 
 OUTPUT_SCHEMA = obj(
     {

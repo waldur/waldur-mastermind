@@ -1,4 +1,3 @@
-import logging
 from concurrent.futures import ThreadPoolExecutor
 
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -25,8 +24,6 @@ from waldur_core.changelog.utils import (
     select_new_entries,
 )
 from waldur_core.structure.permissions import IsStaffOrSupportUser
-
-logger = logging.getLogger(__name__)
 
 # Ordered as they should sort: most consequential first. Kept in step with the
 # entry enums in changelog/schema.json (see test_views).

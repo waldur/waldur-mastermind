@@ -1,11 +1,7 @@
-import logging
-
 from waldur_mastermind.marketplace.resources.models import Resource
 
 from ..marketplace.enums import SCRIPT_OFFERING
 from . import tasks
-
-logger = logging.getLogger(__name__)
 
 
 def resource_options_have_been_changed(

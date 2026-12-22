@@ -1,7 +1,5 @@
 """AI Assistant tool: one resource in detail, with its last error and events."""
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     consumer_resources,
@@ -34,8 +32,6 @@ from waldur_mastermind.marketplace.resources.utils import (
     RESOURCE_PROJECT_ONLY_HIDDEN_FIELDS,
     is_resource_project_only_viewer,
 )
-
-logger = logging.getLogger(__name__)
 
 RECENT_EVENTS_LIMIT = 10
 

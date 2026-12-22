@@ -10,7 +10,6 @@ what an extension asks for and grants, and what its approval changes.
 """
 
 import datetime
-import logging
 from typing import cast
 
 from django.db.models import Exists, OuterRef, Q
@@ -40,8 +39,6 @@ from waldur_mastermind.proposal.enums import (
     StepKinds,
     WorkflowPhases,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class RunError(ValueError):

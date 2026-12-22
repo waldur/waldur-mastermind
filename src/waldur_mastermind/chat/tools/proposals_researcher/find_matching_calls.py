@@ -1,5 +1,3 @@
-import logging
-
 from django.utils import timezone
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -17,8 +15,6 @@ from waldur_mastermind.proposal.models import (
     CallResourceTemplate,
     Proposal,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class FindMatchingCallsTool(BaseTool):

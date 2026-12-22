@@ -12,15 +12,11 @@ turns, paid back in reduced system-prompt tokens on every round and zero
 "router missed the relevant tool" misroutes.
 """
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_user
-
-logger = logging.getLogger(__name__)
 
 
 def _tool_spec(tool) -> dict:

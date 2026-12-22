@@ -1,12 +1,9 @@
 """VAT number checks against the EU VIES service."""
 
 import dataclasses
-import logging
 import re
 
 import requests
-
-logger = logging.getLogger(__name__)
 
 EU_COUNTRIES = (
     "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR",

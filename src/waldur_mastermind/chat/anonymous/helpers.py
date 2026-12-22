@@ -5,7 +5,6 @@ Slug + HMAC fail safe — missing secret or input returns empty/False rather tha
 
 import hashlib
 import hmac
-import logging
 from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
@@ -26,8 +25,6 @@ from waldur_mastermind.chat.tools.marketplace.helpers import offerings_queryset_
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import ANONYMOUS_TOOLS
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-
-logger = logging.getLogger(__name__)
 
 
 def compute_user_slug(ip_address: str) -> str:

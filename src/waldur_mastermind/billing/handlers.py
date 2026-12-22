@@ -1,5 +1,3 @@
-import logging
-
 from django.db import transaction
 
 from waldur_core.structure.models import Project
@@ -7,8 +5,6 @@ from waldur_mastermind.invoices import simulation as billing_simulation
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 
 from . import models
-
-logger = logging.getLogger(__name__)
 
 
 def create_price_estimate(sender, instance, created=False, **kwargs):

@@ -14,14 +14,10 @@ Pure shape validator: no DB queries, no side effects. Mirrors
 arguments and forwarding a UI signal.
 """
 
-import logging
-
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
-
-logger = logging.getLogger(__name__)
 
 _MIN_QUESTIONS, _MAX_QUESTIONS = 1, 4
 _MIN_OPTIONS, _MAX_OPTIONS = 2, 20

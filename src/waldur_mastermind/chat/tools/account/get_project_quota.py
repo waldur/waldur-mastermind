@@ -1,7 +1,5 @@
 """AI Assistant tool: fetch a project's quota limits and current usage."""
 
-import logging
-
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Sum
 
@@ -21,9 +19,6 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-
-logger = logging.getLogger(__name__)
-
 
 OUTPUT_SCHEMA = obj(
     {

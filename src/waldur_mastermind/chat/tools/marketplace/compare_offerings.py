@@ -1,7 +1,5 @@
 """AI Assistant tool: side-by-side comparison of publicly viewable offerings."""
 
-import logging
-
 from django.db.models import Q
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -15,8 +13,6 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
 )
 from waldur_mastermind.chat.tools.output_schemas import BOOLEAN, STRING, array, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
-
-logger = logging.getLogger(__name__)
 
 # Count above which a table becomes unreadable — communicated to the LLM so
 # it switches from a markdown table to bullets. Not enforced server-side.

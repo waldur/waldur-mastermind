@@ -1,4 +1,3 @@
-import logging
 from typing import cast
 from urllib.parse import urljoin
 
@@ -24,8 +23,6 @@ from waldur_rancher.enums import (
     KeycloakUserGroupMembershipState,
     RoleScopeType,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class SettingsMixin(models.Model):
