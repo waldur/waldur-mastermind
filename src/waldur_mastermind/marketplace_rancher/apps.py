@@ -82,3 +82,5 @@ class MarketplaceRancherConfig(AppConfig):
             (rancher_models.Template, "cluster"),
         ):
             register_concealment_parent(model, path, rancher_models.Cluster)
+
+        serializers.register_contributions()

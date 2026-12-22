@@ -8,6 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers as rf_serializers
 
+from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions import serializers as permissions_serializers
@@ -16,6 +17,7 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.permissions import _has_admin_access, _has_owner_access
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 
 from . import models
@@ -1134,7 +1136,21 @@ class RemoteProjectStorageReportSerializer(rf_serializers.Serializer):
     windows = RemoteProjectReportWindowSerializer(many=True)
 
 
-class RemoteProjectSerializer(rf_serializers.ModelSerializer):
+def _load_remote_project_resource_uuids(remote_projects, ctx):
+    uuids = resources_queries.load_marketplace_uuids_for_model(
+        models.RemoteAllocation,
+        (rp.remote_allocation_id for rp in remote_projects),
+    )
+    return {
+        rp.pk: uuids[rp.remote_allocation_id]
+        for rp in remote_projects
+        if rp.remote_allocation_id in uuids
+    }
+
+
+class RemoteProjectSerializer(
+    contributions.BatchFieldsMixin, rf_serializers.ModelSerializer
+):
     """
     Serializer for RemoteProject.
 
@@ -1143,6 +1159,18 @@ class RemoteProjectSerializer(rf_serializers.ModelSerializer):
     current_project.  All other fields (including earliest_approve) are
     visible to any authenticated user who can see the project.
     """
+
+    batch_fields = (
+        contributions.FieldBatch(
+            key="resource_uuid",
+            load=_load_remote_project_resource_uuids,
+            fields={
+                "resource_uuid": contributions.Projection(
+                    rf_serializers.UUIDField(read_only=True, allow_null=True)
+                )
+            },
+        ),
+    )
 
     state_display = rf_serializers.CharField(source="get_state_display", read_only=True)
     current_project_name = rf_serializers.CharField(
@@ -1164,7 +1192,6 @@ class RemoteProjectSerializer(rf_serializers.ModelSerializer):
         child=rf_serializers.CharField(), read_only=True
     )
 
-    resource_uuid = rf_serializers.SerializerMethodField()
     resource_name = rf_serializers.SerializerMethodField()
 
     # Privileged-only fields exposed via SerializerMethodField so that
@@ -1184,7 +1211,6 @@ class RemoteProjectSerializer(rf_serializers.ModelSerializer):
             "uuid",
             "destination",
             "identifier",
-            "resource_uuid",
             "resource_name",
             # State
             "state",
@@ -1238,12 +1264,6 @@ class RemoteProjectSerializer(rf_serializers.ModelSerializer):
         from waldur_core.permissions.fixtures import CustomerRole
 
         return customer.has_user(user, CustomerRole.OWNER)
-
-    @extend_schema_field(rf_serializers.UUIDField(allow_null=True))
-    def get_resource_uuid(self, obj):
-        if obj.remote_allocation is None:
-            return None
-        return obj.remote_allocation.marketplace_uuid
 
     @extend_schema_field(rf_serializers.CharField(allow_null=True))
     def get_resource_name(self, obj):

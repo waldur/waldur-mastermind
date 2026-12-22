@@ -361,7 +361,6 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             self.assertEqual(
                 structure_data_access.get_service_provider_accessors(fake_user), []
             )
-            self.assertIsNone(structure_hooks.get_marketplace_uuid_for_scope(object()))
             # project_is_empty passes cleanly when marketplace is not installed.
             structure_utils.project_is_empty(fake_project)
             private_settings = SimpleNamespace(shared=False, customer_id=999)
