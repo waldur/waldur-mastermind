@@ -16,6 +16,13 @@ class ProviderChoices:
     CHOICES = (TARA, EDUTEAMS, KEYCLOAK)
 
 
+class IdentityDeactivationPolicies(models.TextChoices):
+    """When a user whom identity sources vouch for is deactivated."""
+
+    ALL_ISDS_REMOVED = "all_isds_removed", "All ISDs removed"
+    ANY_ISD_REMOVED = "any_isd_removed", "Any ISD removal"
+
+
 class CoreStates(models.IntegerChoices):
     CREATION_SCHEDULED = 5, "CREATION_SCHEDULED"
     CREATING = 6, "CREATING"

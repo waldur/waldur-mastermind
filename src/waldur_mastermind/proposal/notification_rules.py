@@ -34,6 +34,7 @@ from waldur_mastermind.proposal.enums import (
     PANEL_CHAIR_CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
     PANEL_CHAIR_NOTIFICATION_RULES,
     ContributorSources,
+    ManagerMessageRecipients,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     RequestedOfferingStates,
@@ -293,12 +294,6 @@ def rule_extra_emails(rule, addressed=()):
     return result
 
 
-# Who a call manager's own message to a proposal reaches.
-MANAGER_MESSAGE_APPLICANT = "applicant"
-MANAGER_MESSAGE_TEAM = "team"
-MANAGER_MESSAGE_REVIEWERS = "reviewers"
-
-
 def live_reviews(proposal):
     """The proposal's reviews that make their reviewer one: in review or
     submitted, not rejected (declined, expired or withdrawn)."""
@@ -342,7 +337,7 @@ def manager_message_recipients(proposal, recipients):
     (``manager_message_reviews``).
     """
     team = _applicant_users(proposal)
-    if recipients == MANAGER_MESSAGE_TEAM:
+    if recipients == ManagerMessageRecipients.TEAM:
         users = team
     else:
         creator = proposal.created_by
@@ -359,7 +354,7 @@ def manager_message_recipients(proposal, recipients):
         .exclude(notifications_enabled=False)
         .order_by("email", "id")
     )
-    if not to or recipients == MANAGER_MESSAGE_TEAM:
+    if not to or recipients == ManagerMessageRecipients.TEAM:
         return to, []
     return to, applicant_cc_users(proposal, to)
 

@@ -7011,16 +7011,7 @@ class Review(
     class Meta:
         ordering = ["-created", "id"]
 
-    class States:
-        IN_REVIEW = "in_review"
-        SUBMITTED = "submitted"
-        REJECTED = "rejected"
-
-        CHOICES = (
-            (IN_REVIEW, "In review"),
-            (SUBMITTED, "Submitted"),
-            (REJECTED, "Rejected"),
-        )
+    States = enums.ReviewStates
 
     class Permissions:
         customer_path = "proposal__round__call__manager__customer"

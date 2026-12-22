@@ -24,13 +24,12 @@ from django.db.models import CharField, EmailField, TextField
 from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.core.user_attributes import get_enabled_profile_attributes
+from waldur_core.users.enums import ScimMatchAttributes
 from waldur_core.users.scim.server.exceptions import ScimError
 
-DEFAULT_WALDUR_ATTRIBUTE = "username"
+DEFAULT_WALDUR_ATTRIBUTE = ScimMatchAttributes.USERNAME.value
 DEFAULT_SCIM_ATTRIBUTE = "userName"
-CASE_INSENSITIVE_FIELDS = {"username", "email"}
-# Only attributes that identify a person. Names or titles would link strangers.
-IDENTIFYING_ATTRIBUTES = ("username", "email", "civil_number")
+CASE_INSENSITIVE_FIELDS = {ScimMatchAttributes.USERNAME, ScimMatchAttributes.EMAIL}
 
 
 def is_matchable_field(name: str) -> bool:
@@ -46,10 +45,10 @@ def validate_waldur_attribute(name: str) -> None:
     """Raise ``ValueError`` unless ``name`` may be used for matching."""
     if name == DEFAULT_WALDUR_ATTRIBUTE:
         return
-    if name not in IDENTIFYING_ATTRIBUTES:
+    if name not in ScimMatchAttributes.values:
         raise ValueError(
             f"{name!r} cannot identify a user; use one of "
-            f"{', '.join(IDENTIFYING_ATTRIBUTES)}."
+            f"{', '.join(ScimMatchAttributes.values)}."
         )
     if not is_matchable_field(name):
         raise ValueError(f"{name!r} is not a text attribute of a Waldur user.")

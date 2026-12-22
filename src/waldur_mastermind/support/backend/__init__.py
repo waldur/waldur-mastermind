@@ -7,15 +7,9 @@ from django.db.models import Q
 from waldur_core.configuration import config
 from waldur_core.core.permissions import has_staff_access
 from waldur_mastermind.support import models
+from waldur_mastermind.support.enums import SupportBackendType
 
 logger = logging.getLogger(__name__)
-
-
-class SupportBackendType:
-    BASIC = "basic"
-    ATLASSIAN = "atlassian"
-    ZAMMAD = "zammad"
-    SMAX = "smax"
 
 
 class SupportedFormat:

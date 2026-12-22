@@ -1,6 +1,13 @@
 from django.db import models
 
 
+class SupportBackendType(models.TextChoices):
+    BASIC = "basic", "Basic"
+    ATLASSIAN = "atlassian", "Atlassian"
+    ZAMMAD = "zammad", "Zammad"
+    SMAX = "smax", "SMAX"
+
+
 class IssueStatusTypes:
     RESOLVED = 0
     CANCELED = 1

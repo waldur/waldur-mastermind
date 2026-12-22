@@ -19,6 +19,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from waldur_core.configuration import config
+from waldur_core.core.enums import IdentityDeactivationPolicies
 
 # Security whitelist of user model fields that external IdPs are allowed to write.
 WRITABLE_USER_FIELDS = (
@@ -382,7 +383,7 @@ def remove_user_from_isd(user, source: str) -> bool:
     policy = config.FEDERATED_IDENTITY_DEACTIVATION_POLICY
     should_deactivate = False
 
-    if policy == "any_isd_removed":
+    if policy == IdentityDeactivationPolicies.ANY_ISD_REMOVED:
         should_deactivate = True
     elif not active_isds:
         # all_isds_removed (default): deactivate only when empty

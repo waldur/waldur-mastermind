@@ -89,6 +89,7 @@ from waldur_mastermind.proposal.enums import (
     StepContributionStatuses,
     StepDiscussionStates,
     StepKinds,
+    SuggestionSourceTypes,
     WorkflowPhases,
     WorkflowStepOutcomes,
 )
@@ -390,6 +391,8 @@ SPECTACULAR_SETTINGS = {
         "AssignmentItemStatus": AssignmentItemStatuses.CHOICES,
         "StepContributionStatus": StepContributionStatuses.CHOICES,
         "ProposalReviewerSuggestionStatus": ProposalReviewerSuggestionStatuses.CHOICES,
+        # The source of a suggestion and of the request that generates them.
+        "SourceTypeEnum": SuggestionSourceTypes.CHOICES,
         # The step outcome and a contribution's outcome share the field name.
         "OutcomeEnum": WorkflowStepOutcomes.CHOICES,
         "ContributionOutcomeEnum": ContributionOutcomes.CHOICES,

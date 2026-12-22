@@ -13,6 +13,7 @@ class LexisConfig(AppConfig):
         from waldur_lexis.exceptions import HeappeConfigError
         from waldur_lexis.models import get_heappe_config
         from waldur_mastermind.marketplace.accounts import models as accounts_models
+        from waldur_mastermind.marketplace.enums import LEXIS_OFFERING
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -32,7 +33,7 @@ class LexisConfig(AppConfig):
 
         manager.register(
             PluginSpec(
-                offering_type=self.service_name,
+                offering_type=LEXIS_OFFERING,
                 get_available_resource_actions=get_available_resource_actions,
                 plugin_options_serializer=serializers.HeappePluginOptionsSerializer,
                 secret_options_serializer=serializers.HeappeSecretOptionsSerializer,

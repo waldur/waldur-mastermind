@@ -1,4 +1,14 @@
 from waldur_core.core import service_access
+from waldur_core.core.enums import IdentityDeactivationPolicies, ProviderChoices
+from waldur_core.onboarding.enums import ValidationMethod
+from waldur_core.users.enums import ScimMatchAttributes
+from waldur_mastermind.chat.enums import AssistantEnabledRoles
+from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace_script.enums import DeploymentOptions
+from waldur_mastermind.matrix_chat.enums import ExternalLoginMethods
+from waldur_mastermind.proposal.enums import ProposalConfigurableFields
+from waldur_mastermind.support.enums import SupportBackendType
+from waldur_openportal.enums import MembershipSyncModes
 
 LANGUAGE_CHOICES = [
     "en",
@@ -19,10 +29,7 @@ LANGUAGE_CHOICES = [
     "km",
 ]
 
-SCRIPT_RUN_MODE_CHOICES = [
-    ("docker", "Docker"),
-    ("k8s", "Kubernetes"),
-]
+SCRIPT_RUN_MODE_CHOICES = DeploymentOptions.choices
 
 SIDEBAR_STYLE_CHOICES = [
     ("primary", "Primary"),
@@ -51,10 +58,7 @@ MARKETPLACE_CARD_STYLE_CHOICES = [
     ("minimal", "Minimal"),
 ]
 
-OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES = [
-    ("invitation", "Invite the user and wait for them to accept"),
-    ("direct", "Add the user to the project immediately"),
-]
+OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES = MembershipSyncModes.choices
 
 LOGIN_PAGE_LAYOUT_CHOICES = [
     ("split-screen", "Split-screen"),
@@ -83,12 +87,7 @@ LOGIN_PAGE_LAYOUT_CHOICES = [
     ("weather", "Weather"),
 ]
 
-SUPPORT_BACKEND_CHOICES = [
-    ("basic", "Basic"),
-    ("atlassian", "Atlassian"),
-    ("zammad", "Zammad"),
-    ("smax", "SMAX"),
-]
+SUPPORT_BACKEND_CHOICES = SupportBackendType.choices
 
 ZAMMAD_ARTICLE_TYPE_CHOICES = [
     ("email", "email"),
@@ -105,12 +104,7 @@ ZAMMAD_ARTICLE_TYPE_CHOICES = [
     ("telegram personal-message", "telegram personal-message"),
 ]
 
-OFFERING_VISIBILITY_CHOICES = [
-    ("show_all", "Show all shared offerings"),
-    ("show_restricted_disabled", "Show all but mark inaccessible as disabled"),
-    ("hide_inaccessible", "Hide offerings user cannot access"),
-    ("require_membership", "Hide all unless user belongs to an organization/project"),
-]
+OFFERING_VISIBILITY_CHOICES = marketplace_enums.OfferingVisibilityModes.choices
 
 # How an applicant reaches services. Governs navigation and entry points only;
 # the API keeps serving everything in every mode.
@@ -132,42 +126,18 @@ OPERATOR_REPORT_DAY_OF_WEEK_CHOICES = [
     ("sunday", "Sunday"),
 ]
 
-# How users sign in to a Matrix client outside Waldur. Waldur's own chat drawer
-# signs in through the appservice and needs none of these.
-MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES = [
-    ("none", "None: Waldur offers no external sign-in"),
-    ("password", "Password the user generates in Waldur"),
-    ("oidc", "Single sign-on through the homeserver"),
-]
+MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES = ExternalLoginMethods.choices
 
-AI_ASSISTANT_ENABLED_ROLES_CHOICES = [
-    ("disabled", "Disabled"),
-    ("staff", "Staff users"),
-    ("staff_and_support", "Staff and support users"),
-    ("all", "All users"),
-    ("anonymous", "All users including anonymous"),
-]
+AI_ASSISTANT_ENABLED_ROLES_CHOICES = AssistantEnabledRoles.choices
 
 NOTIFY_SYSTEM_CHOICES = [
     ("AdminAnnouncement", "AdminAnnouncement"),
     ("BroadcastMessage", "BroadcastMessage"),
 ]
 
-ONBOARDING_VALIDATION_CHOICES = [
-    ("ariregister", "ariregister"),
-    ("wirtschaftscompass", "wirtschaftscompass"),
-    ("bolagsverket", "bolagsverket"),
-    ("breg", "breg"),
-    ("dnb_se", "dnb_se"),
-    ("dnb_no", "dnb_no"),
-    ("dnb_dk", "dnb_dk"),
-    ("dnb_fi", "dnb_fi"),
-]
+ONBOARDING_VALIDATION_CHOICES = [(value, value) for value in ValidationMethod.VALUES]
 
-DEACTIVATION_POLICY_CHOICES = [
-    ("all_isds_removed", "All ISDs removed"),
-    ("any_isd_removed", "Any ISD removal"),
-]
+DEACTIVATION_POLICY_CHOICES = IdentityDeactivationPolicies.choices
 
 SSH_KEY_TYPE_CHOICES = [
     ("ssh-ed25519", "ssh-ed25519"),
@@ -181,37 +151,34 @@ SSH_KEY_TYPE_CHOICES = [
 
 PROVIDER_CHOICES = [
     ("", "Not configured"),
-    ("tara", "TARA"),
-    ("eduteams", "eduTEAMS"),
-    ("keycloak", "Keycloak"),
+    (ProviderChoices.TARA, "TARA"),
+    (ProviderChoices.EDUTEAMS, "eduTEAMS"),
+    (ProviderChoices.KEYCLOAK, "Keycloak"),
 ]
 
-# Note: These should ideally be imported from marketplace, but for now we define common ones.
+# Every offering type a plugin registers: one missing here cannot be disabled.
 OFFERING_TYPE_CHOICES = [
-    ("Support.OfferingTemplate", "Support"),
-    ("Marketplace.Booking", "Booking"),
-    ("Marketplace.Basic", "Basic"),
-    ("OpenStack.Tenant", "OpenStack Tenant"),
-    ("OpenStack.Instance", "OpenStack Instance"),
-    ("OpenStack.Volume", "OpenStack Volume"),
-    ("Marketplace.Rancher", "Rancher"),
-    ("VMware.VirtualMachine", "VMware Virtual Machine"),
-    ("Waldur.RemoteOffering", "Remote Offering"),
-    ("Marketplace.Script", "Script"),
-    ("Marketplace.SiteAgent", "Site Agent"),
+    (marketplace_enums.SUPPORT_OFFERING, "Support"),
+    (marketplace_enums.BOOKING_OFFERING, "Booking"),
+    (marketplace_enums.BASIC_OFFERING, "Basic"),
+    (marketplace_enums.OPENSTACK_TENANT_OFFERING, "OpenStack Tenant"),
+    (marketplace_enums.OPENSTACK_INSTANCE_OFFERING, "OpenStack Instance"),
+    (marketplace_enums.OPENSTACK_VOLUME_OFFERING, "OpenStack Volume"),
+    (marketplace_enums.RANCHER_OFFERING, "Rancher"),
+    (marketplace_enums.VMWARE_VM_OFFERING, "VMware Virtual Machine"),
+    (marketplace_enums.REMOTE_OFFERING, "Remote Offering"),
+    (marketplace_enums.SCRIPT_OFFERING, "Script"),
+    (marketplace_enums.SITE_AGENT_OFFERING, "Site Agent"),
+    (marketplace_enums.OPENPORTAL_OFFERING, "OpenPortal"),
+    (marketplace_enums.OPENPORTAL_REMOTE_OFFERING, "OpenPortal Remote"),
+    (marketplace_enums.LEXIS_OFFERING, "LEXIS"),
     # Former name of the site-agent type. Deployment files and API clients may
     # still send it: dropping it here would make override_settings
     # discard the whole DISABLED_OFFERING_TYPES value.
-    ("Marketplace.Slurm", "Site Agent (legacy name)"),
+    (marketplace_enums.LEGACY_SITE_AGENT_OFFERING, "Site Agent (legacy name)"),
 ]
 
-PROPOSAL_CONFIGURABLE_FIELD_CHOICES = [
-    ("project_summary", "Summary"),
-    ("description", "Description"),
-    ("science_fields", "Science fields"),
-    ("supporting_documentation", "Supporting documentation"),
-    ("contact_emails", "Contact emails"),
-]
+PROPOSAL_CONFIGURABLE_FIELD_CHOICES = ProposalConfigurableFields.choices
 
 USER_ATTRIBUTE_CHOICES = [
     ("username", "Username"),
@@ -245,12 +212,7 @@ USER_ATTRIBUTE_CHOICES = [
     ("primary_gid", "Primary GID"),
 ]
 
-# Keep in sync with waldur_core.users.scim.server.matching.IDENTIFYING_ATTRIBUTES.
-SCIM_USER_MATCH_ATTRIBUTE_CHOICES = [
-    ("username", "Username"),
-    ("email", "Email"),
-    ("civil_number", "Civil number"),
-]
+SCIM_USER_MATCH_ATTRIBUTE_CHOICES = ScimMatchAttributes.choices
 
 REPORTING_SCREEN_CHOICES = [
     # Resources
@@ -437,7 +399,7 @@ CONSTANCE_CONFIG = {
     ),
     "ANONYMOUS_USER_CAN_VIEW_PLANS": (True, "Allow anonymous users to see plans"),
     "RESTRICTED_OFFERING_VISIBILITY_MODE": (
-        "show_all",
+        marketplace_enums.OfferingVisibilityModes.SHOW_ALL.value,
         "Controls offering visibility for regular users. "
         "'show_all': Show all shared offerings (current behavior). "
         "'show_restricted_disabled': Show all but mark inaccessible as disabled. "
@@ -457,7 +419,7 @@ CONSTANCE_CONFIG = {
         "choice_field",
     ),
     "OPENPORTAL_MEMBERSHIP_SYNC_MODE": (
-        "invitation",
+        MembershipSyncModes.INVITATION.value,
         "How to add a user to a project when an OpenPortal award lists them as "
         "a member. "
         "'invitation': create a pending invitation, so the user accepts, agrees "
@@ -548,7 +510,7 @@ CONSTANCE_CONFIG = {
         "added later also receives the current release.",
     ),
     "SCRIPT_RUN_MODE": (
-        "docker",
+        DeploymentOptions.DOCKER.value,
         'Type of jobs deployment. Valid values: "docker" for simple docker deployment, "k8s" for Kubernetes-based one',
         "choice_field",
     ),
@@ -806,7 +768,7 @@ CONSTANCE_CONFIG = {
         "Toggler for support plugin.",
     ),
     "WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE": (
-        "basic",
+        SupportBackendType.BASIC.value,
         "Type of support backend. Possible values: basic, atlassian, zammad, smax.",
         "choice_field",
     ),
@@ -1199,7 +1161,7 @@ CONSTANCE_CONFIG = {
         "keys the user added via the UI. Off by default because SSH keys grant access.",
     ),
     "SCIM_USER_MATCH_WALDUR_ATTRIBUTE": (
-        "username",
+        ScimMatchAttributes.USERNAME.value,
         "Waldur user attribute that links an inbound SCIM user to an existing "
         "account. Must be username or an enabled identifying attribute. With "
         "username, new accounts are named after the matched value.",
@@ -1600,7 +1562,7 @@ CONSTANCE_CONFIG = {
         "Enable AI Assistant feature and calls to the inference service.",
     ),
     "AI_ASSISTANT_ENABLED_ROLES": (
-        "disabled",
+        AssistantEnabledRoles.DISABLED.value,
         "Controls which user roles can access the AI Assistant. "
         "'disabled': No role-based access. "
         "'staff': Staff users only. "
@@ -1987,7 +1949,7 @@ CONSTANCE_CONFIG = {
         "multiple_choice_field",
     ),
     "FEDERATED_IDENTITY_DEACTIVATION_POLICY": (
-        "any_isd_removed",
+        IdentityDeactivationPolicies.ANY_ISD_REMOVED.value,
         "When to deactivate a federated user.",
         "choice_field",
     ),
@@ -2146,7 +2108,7 @@ CONSTANCE_CONFIG = {
         "Matrix ID.",
     ),
     "MATRIX_EXTERNAL_LOGIN_METHOD": (
-        "none",
+        ExternalLoginMethods.NONE.value,
         "How users sign in to an external Matrix client such as Element: "
         "'none' (Waldur offers no external sign-in), 'password' (for testing "
         "and sites without an identity provider: users generate a password in "

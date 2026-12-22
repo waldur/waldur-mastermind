@@ -23,6 +23,7 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
     OfferingStates,
+    OfferingVisibilityModes,
 )
 
 
@@ -248,11 +249,13 @@ class OfferingQuerySet(django_models.QuerySet):
         # catalog.pat_catalog.shared_offerings_q narrows this for a token
         # bound to organizations by the same modes: change the two together.
         visibility_mode = getattr(
-            config, "RESTRICTED_OFFERING_VISIBILITY_MODE", "show_all"
+            config,
+            "RESTRICTED_OFFERING_VISIBILITY_MODE",
+            OfferingVisibilityModes.SHOW_ALL,
         )
 
         # require_membership: user must belong to at least one org/project
-        if visibility_mode == "require_membership":
+        if visibility_mode == OfferingVisibilityModes.REQUIRE_MEMBERSHIP:
             has_membership = (
                 connected_customers.exists()
                 or connected_projects.exists()
@@ -261,9 +264,9 @@ class OfferingQuerySet(django_models.QuerySet):
             if not has_membership:
                 return self.none()
             # Fall through to hide_inaccessible logic for members
-            visibility_mode = "hide_inaccessible"
+            visibility_mode = OfferingVisibilityModes.HIDE_INACCESSIBLE
 
-        if visibility_mode == "hide_inaccessible":
+        if visibility_mode == OfferingVisibilityModes.HIDE_INACCESSIBLE:
             # Shared offerings: must match org groups AND have accessible plans
             shared_filter = (
                 Q(shared=True, organization_groups__isnull=True)

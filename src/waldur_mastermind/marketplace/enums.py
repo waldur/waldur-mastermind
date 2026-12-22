@@ -697,6 +697,24 @@ REMOTE_OFFERING = "Waldur.RemoteOffering"
 SCRIPT_OFFERING = "Marketplace.Script"
 SLURM_OFFERING = "SlurmInvoices.SlurmPackage"
 SITE_AGENT_OFFERING = "Marketplace.SiteAgent"
+OPENPORTAL_OFFERING = "Marketplace.OpenPortal"
+OPENPORTAL_REMOTE_OFFERING = "Marketplace.OpenPortalRemote"
+LEXIS_OFFERING = "LEXIS"
+
+
+class OfferingVisibilityModes(models.TextChoices):
+    """Which shared offerings a regular user sees in the catalog."""
+
+    SHOW_ALL = "show_all", "Show all shared offerings"
+    SHOW_RESTRICTED_DISABLED = (
+        "show_restricted_disabled",
+        "Show all but mark inaccessible as disabled",
+    )
+    HIDE_INACCESSIBLE = "hide_inaccessible", "Hide offerings user cannot access"
+    REQUIRE_MEMBERSHIP = (
+        "require_membership",
+        "Hide all unless user belongs to an organization/project",
+    )
 
 
 class SiteAgentDeliveryProblems:

@@ -79,6 +79,7 @@ from . import (
     commands as bot_commands,
 )
 from .crypto import export_files
+from .enums import ExternalLoginMethods
 from .managers import (
     SHOWS_EXPORTS,
     SHOWS_ROOMS,
@@ -818,7 +819,7 @@ class MatrixPasswordView(views.APIView):
     def post(self, request):
         if not matrix_client.is_enabled():
             raise Http404
-        if config.MATRIX_EXTERNAL_LOGIN_METHOD != "password":
+        if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.PASSWORD:
             return Response(
                 {"detail": "Matrix passwords are not in use on this site."},
                 status=status.HTTP_409_CONFLICT,
@@ -2412,7 +2413,7 @@ class MatrixDiagnosticsView(views.APIView):
         # from before oidc keep them.
         collisions = matrix_client.sso_exposed_ids()
         sso_ok = not collisions
-        if config.MATRIX_EXTERNAL_LOGIN_METHOD != "oidc":
+        if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
             detail = "Not using single sign-on"
         elif not config.MATRIX_SSO_REGISTRATION_METHOD.strip():
             # Every account counts as exposed then; naming them adds nothing.
