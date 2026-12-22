@@ -13,6 +13,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
 
 from . import config, exceptions, models, utils
+from .enums import MembershipSyncModes
 
 logger = logging.getLogger(__name__)
 
@@ -1390,7 +1391,10 @@ class OpenPortalBoard:
                     # membership, so the award converges now rather than
                     # whenever the user gets round to acting on it.
                     try:
-                        if constance_config.OPENPORTAL_MEMBERSHIP_SYNC_MODE == "direct":
+                        if (
+                            constance_config.OPENPORTAL_MEMBERSHIP_SYNC_MODE
+                            == MembershipSyncModes.DIRECT
+                        ):
                             utils.set_project_member_role(
                                 project=project,
                                 email=email,

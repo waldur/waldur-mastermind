@@ -4,7 +4,6 @@ import logging
 import os
 import tarfile
 from collections.abc import Mapping
-from enum import Enum
 from typing import Any
 
 from docker.errors import ContainerError, DockerException, ImageNotFound
@@ -16,6 +15,7 @@ from waldur_kubernetes import backend as kubernetes_backend
 from waldur_kubernetes.exceptions import KubernetesException
 
 from . import serializers
+from .enums import DeploymentOptions
 from .exceptions import JobFailedException
 from .options import ScriptSecretOptions
 
@@ -25,11 +25,6 @@ logger = logging.getLogger(__name__)
 # (construct_k8s_job_spec / ContainerExecutorMixin.send_request), so it does not
 # load at Django startup for deployments that never run scripts on Kubernetes.
 # See CLAUDE.md, "Lazy imports for heavy optional backends".
-
-
-class DeploymentOptions(Enum):
-    DOCKER = "docker"
-    KUBERNETES = "k8s"
 
 
 WALDUR_K8S_LABELS = {
@@ -306,9 +301,9 @@ def redact_data(value, secrets):
 
 
 def execute_script(image, command, src, dry_run=False, **kwargs):
-    if config.SCRIPT_RUN_MODE == DeploymentOptions.DOCKER.value:
+    if config.SCRIPT_RUN_MODE == DeploymentOptions.DOCKER:
         return execute_script_in_docker(image, command, src, **kwargs)
-    if config.SCRIPT_RUN_MODE == DeploymentOptions.KUBERNETES.value:
+    if config.SCRIPT_RUN_MODE == DeploymentOptions.KUBERNETES:
         return execute_script_in_k8s(image, command, src, dry_run=dry_run, **kwargs)
 
 

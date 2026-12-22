@@ -178,6 +178,7 @@ from waldur_mastermind.proposal.enums import (
     COITypes,
     EligibilityReasonCodes,
     EvaluationStart,
+    ManagerMessageRecipients,
     NonWorkingDayKinds,
     ProposalFieldStates,
     ProposalRunStates,
@@ -6181,17 +6182,22 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
 
             result = affinity_scoring.compute_suggestions_for_call_configurable(
                 call=call,
-                source=data.get("source", "all_proposals"),
+                source=data.get(
+                    "source", proposal_enums.SuggestionSourceTypes.ALL_PROPOSALS
+                ),
                 proposal_uuids=data.get("proposal_uuids"),
                 keywords=data.get("keywords"),
-                keyword_search_mode=data.get("keyword_search_mode", "expertise_only"),
+                keyword_search_mode=data.get(
+                    "keyword_search_mode",
+                    proposal_enums.KeywordSearchModes.EXPERTISE_ONLY,
+                ),
                 min_threshold=data.get("min_affinity_threshold"),
             )
         else:
             # Backward compatibility: no body means use all_proposals
             result = affinity_scoring.compute_suggestions_for_call_configurable(
                 call=call,
-                source="all_proposals",
+                source=proposal_enums.SuggestionSourceTypes.ALL_PROPOSALS,
             )
 
         return response.Response(result, status=status.HTTP_200_OK)
@@ -7615,7 +7621,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ]
         # Only a proposal someone on it receives mail for is told it was
         # written to; the others are reported, so the manager can follow up.
-        to_reviewers = recipients == notification_rules.MANAGER_MESSAGE_REVIEWERS
+        to_reviewers = recipients == ManagerMessageRecipients.REVIEWERS
         proposals = []
         for proposal in found:
             if to_reviewers and proposal_roles.is_on_applicant_team(

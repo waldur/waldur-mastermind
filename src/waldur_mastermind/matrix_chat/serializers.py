@@ -1,7 +1,6 @@
 import re
 from datetime import timedelta
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.validators import RegexValidator
 from django.utils import timezone
@@ -21,6 +20,7 @@ from . import (
     scopes,
     tickets,
 )
+from .enums import ExternalLoginMethods
 from .models import CryptoLeaseKinds
 
 # Matrix appservice registration regexes are built by string interpolation into
@@ -48,9 +48,7 @@ def validate_homeserver_domain(value):
 
 
 class MatrixCredentialsSerializer(serializers.Serializer):
-    method = serializers.ChoiceField(
-        choices=settings.CONSTANCE_CONFIG_CHOICES["MATRIX_EXTERNAL_LOGIN_METHOD"]
-    )
+    method = serializers.ChoiceField(choices=ExternalLoginMethods.choices)
     homeserver_url = serializers.CharField()
     matrix_user_id = serializers.CharField()
 

@@ -1,5 +1,7 @@
 import uuid
 
+from django.db import models
+
 from .structures import DefaultCallStep, StepKindDefinition
 
 
@@ -300,6 +302,18 @@ class ChangeRequestParts:
     @classmethod
     def field(cls, name):
         return f"{cls.FIELD_PREFIX}{name}"
+
+
+class ManagerMessageRecipients(models.TextChoices):
+    """Who a call manager's own message to a proposal reaches."""
+
+    APPLICANT = "applicant", "The applicant, with the roles the call copies"
+    TEAM = "team", "Everyone on the proposal team"
+    REVIEWERS = (
+        "reviewers",
+        "The reviewers of its reviews in progress or submitted, each "
+        "written to separately",
+    )
 
 
 class NotificationRuleRecipients:
@@ -1599,6 +1613,13 @@ class COIStatuses:
         (RECUSED, "Reviewer recused"),
     )
 
+    # What a call manager may settle a conflict as.
+    RESOLUTION_CHOICES = (
+        (DISMISSED, "Dismiss - not a conflict"),
+        (WAIVED, "Waive with management plan"),
+        (RECUSED, "Recuse reviewer"),
+    )
+
 
 # Reviewer Pool Enums
 
@@ -2073,6 +2094,14 @@ class ProposalFieldUsages:
     )
 
 
+class ProposalConfigurableFields(models.TextChoices):
+    PROJECT_SUMMARY = "project_summary", "Summary"
+    DESCRIPTION = "description", "Description"
+    SCIENCE_FIELDS = "science_fields", "Science fields"
+    SUPPORTING_DOCUMENTATION = "supporting_documentation", "Supporting documentation"
+    CONTACT_EMAILS = "contact_emails", "Contact emails"
+
+
 # Every configurable Project details field, with the consumers traced in
 # waldur/waldur-mastermind#291. `name` is not here: it is always required, and
 # `allocate_proposal` builds the granted project's name from it, by the call's
@@ -2080,7 +2109,7 @@ class ProposalFieldUsages:
 # is derived at allocation from the requested resources'
 # `attributes.prepaid_duration_months`, else from `call.fixed_duration_in_days`.
 PROPOSAL_CONFIGURABLE_FIELDS = {
-    "project_summary": (
+    ProposalConfigurableFields.PROJECT_SUMMARY.value: (
         ProposalFieldUsages.APPLICANT_FORM,
         ProposalFieldUsages.REVIEWER_COMMENT,
         ProposalFieldUsages.REVIEWER_MATCHING,
@@ -2088,25 +2117,25 @@ PROPOSAL_CONFIGURABLE_FIELDS = {
         ProposalFieldUsages.AI_ASSISTANT,
         ProposalFieldUsages.EXPORT_IMPORT,
     ),
-    "description": (
+    ProposalConfigurableFields.DESCRIPTION.value: (
         ProposalFieldUsages.APPLICANT_FORM,
         ProposalFieldUsages.REVIEWER_COMMENT,
         ProposalFieldUsages.REVIEWER_MATCHING,
         ProposalFieldUsages.EXPORT_IMPORT,
     ),
-    "science_fields": (
+    ProposalConfigurableFields.SCIENCE_FIELDS.value: (
         ProposalFieldUsages.APPLICANT_FORM,
         ProposalFieldUsages.MANAGER_LISTS,
         ProposalFieldUsages.EXPORT_IMPORT,
     ),
-    "supporting_documentation": (
+    ProposalConfigurableFields.SUPPORTING_DOCUMENTATION.value: (
         ProposalFieldUsages.APPLICANT_FORM,
         ProposalFieldUsages.REVIEWER_COMMENT,
     ),
     # Addresses copied on every mail to the applicant about the proposal.
     # Hidden unless the call asks for them (CallProposalFieldConfig), and
     # read by the applicant team and the call team only.
-    "contact_emails": (
+    ProposalConfigurableFields.CONTACT_EMAILS.value: (
         ProposalFieldUsages.APPLICANT_FORM,
         ProposalFieldUsages.APPLICANT_MAIL_COPIES,
     ),

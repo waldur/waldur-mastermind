@@ -1,6 +1,17 @@
 from django.db import models
 
 
+class ScimMatchAttributes(models.TextChoices):
+    """User fields an inbound SCIM user may be matched by.
+
+    Only attributes that identify a person. Names or titles would link strangers.
+    """
+
+    USERNAME = "username", "Username"
+    EMAIL = "email", "Email"
+    CIVIL_NUMBER = "civil_number", "Civil number"
+
+
 class InvitationState(models.TextChoices):
     PENDING_PROJECT = "project", "Pending project"
     REQUESTED = "requested", "Requested"

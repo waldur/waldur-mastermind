@@ -1,1 +1,3 @@
-PLUGIN_NAME = "Marketplace.OpenPortalRemote"
+from waldur_mastermind.marketplace.enums import OPENPORTAL_REMOTE_OFFERING
+
+PLUGIN_NAME = OPENPORTAL_REMOTE_OFFERING

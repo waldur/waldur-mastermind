@@ -23,6 +23,7 @@ from waldur_core.permissions.pat_filtering import pat_bindings
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_organization_groups
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.enums import OfferingVisibilityModes
 
 # RESTRICTED_OFFERING_VISIBILITY_MODE values in which a shared offering
 # restricted to organization groups, or with no plan of the caller's groups,
@@ -30,8 +31,11 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 # ones included, sees it, and only its plans are restricted. Mirrors
 # OfferingQuerySet.filter_by_ordering_availability_for_user: change the two
 # together.
-GROUP_HIDING_MODES = ("hide_inaccessible", "require_membership")
-DEFAULT_VISIBILITY_MODE = "show_all"
+GROUP_HIDING_MODES = (
+    OfferingVisibilityModes.HIDE_INACCESSIBLE,
+    OfferingVisibilityModes.REQUIRE_MEMBERSHIP,
+)
+DEFAULT_VISIBILITY_MODE = OfferingVisibilityModes.SHOW_ALL
 
 
 @dataclasses.dataclass(frozen=True)

@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import httpx
-from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from markdown_it import MarkdownIt
@@ -22,6 +21,7 @@ from waldur_core.core.clean_html import clean_html
 from waldur_core.core.models import User
 
 from . import scopes
+from .enums import ExternalLoginMethods
 from .models import MatrixRoomMember, MatrixUserProfile
 
 # matrix-nio is imported lazily via _load_nio() rather than at module top —
@@ -1321,7 +1321,7 @@ def sso_reaches_other_subject(username, matrix_user_id):
     ID, as the Kelvin sign in "\u212aate" does: that ID is also the claim of the
     user kate. False when single sign-on is off.
     """
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != "oidc":
+    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
         return False
     if not username.isascii():
         return True
@@ -1331,7 +1331,7 @@ def sso_reaches_other_subject(username, matrix_user_id):
 def _sso_exposure(username, registration_method, matrix_user_id, shares_claim):
     """Why, with single sign-on, someone other than the user could sign in to
     the ID; None if no one could."""
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != "oidc":
+    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
         return None
     if sso_reaches_other_subject(username, matrix_user_id):
         return (
@@ -1374,7 +1374,7 @@ def _shares_claim(waldur_user):
 def sso_exposure(waldur_user, matrix_user_id):
     """Why, with single sign-on, someone other than `waldur_user` could sign in
     to `matrix_user_id`; None if no one could, or single sign-on is off."""
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != "oidc":
+    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
         return None
     return _sso_exposure(
         waldur_user.username,
@@ -1387,7 +1387,7 @@ def sso_exposure(waldur_user, matrix_user_id):
 def sso_exposed_ids():
     """The provisioned Matrix IDs that, with single sign-on, someone other
     than their user could sign in to, sorted."""
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != "oidc":
+    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
         return []
     claims = Counter(
         username.lower()
@@ -1891,9 +1891,7 @@ def get_user_matrix_credentials(waldur_user):
     session.
     """
     method = config.MATRIX_EXTERNAL_LOGIN_METHOD
-    if method not in dict(
-        settings.CONSTANCE_CONFIG_CHOICES["MATRIX_EXTERNAL_LOGIN_METHOD"]
-    ):
+    if method not in ExternalLoginMethods.values:
         raise MatrixClientError(f"Unknown login method: {method}")
 
     try:

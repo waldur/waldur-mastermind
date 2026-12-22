@@ -14,6 +14,7 @@ from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.marketplace.enums import OrderStates
 
 from . import formatting, matrix_client, room_provisioning, scopes, tasks
+from .enums import ExternalLoginMethods
 from .models import (
     MatrixRoom,
     MatrixRoomMember,
@@ -234,7 +235,7 @@ def on_user_signs_in_through_sso(sender, instance, created=False, **kwargs):
     if instance.tracker.previous("registration_method") in (None, method):
         return
     if (
-        config.MATRIX_EXTERNAL_LOGIN_METHOD != "oidc"
+        config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC
         or method != config.MATRIX_SSO_REGISTRATION_METHOD.strip()
         or not matrix_client.is_enabled()
     ):

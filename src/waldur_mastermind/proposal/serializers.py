@@ -114,6 +114,7 @@ from waldur_mastermind.proposal.enums import (
     ChangeRequestParts,
     CheckRunStatuses,
     COISeverityLevels,
+    COIStatuses,
     COITypes,
     ContractStates,
     ContributionOutcomes,
@@ -122,6 +123,8 @@ from waldur_mastermind.proposal.enums import (
     EligibilityReasonCodes,
     EvaluationStart,
     ExpertAvailabilityAnswers,
+    KeywordSearchModes,
+    ManagerMessageRecipients,
     NonWorkingDayKinds,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
@@ -138,6 +141,7 @@ from waldur_mastermind.proposal.enums import (
     ResourceTemplateSelectionModes,
     ResponsibleRoles,
     ResultsPublication,
+    ReviewerBidChoices,
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
     ReviewRejectionCauses,
@@ -146,6 +150,7 @@ from waldur_mastermind.proposal.enums import (
     ScheduleWarnings,
     StepContributionStatuses,
     StepKinds,
+    SuggestionSourceTypes,
     TeamScopes,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
@@ -9715,13 +9720,7 @@ class ConflictOfInterestSerializer(
 class COIStatusUpdateSerializer(serializers.Serializer):
     """Serializer for updating COI status (dismiss/waive/recuse)."""
 
-    status = serializers.ChoiceField(
-        choices=[
-            ("dismissed", "Dismiss - not a conflict"),
-            ("waived", "Waive with management plan"),
-            ("recused", "Recuse reviewer"),
-        ]
-    )
+    status = serializers.ChoiceField(choices=COIStatuses.RESOLUTION_CHOICES)
     review_notes = serializers.CharField(required=False, allow_blank=True)
     management_plan = serializers.CharField(
         required=False,
@@ -9733,7 +9732,7 @@ class COIStatusUpdateSerializer(serializers.Serializer):
         status = attrs.get("status")
         management_plan = attrs.get("management_plan")
 
-        if status == "waived" and not management_plan:
+        if status == COIStatuses.WAIVED and not management_plan:
             raise serializers.ValidationError(
                 {
                     "management_plan": _(
@@ -11298,13 +11297,8 @@ class GenerateSuggestionsRequestSerializer(serializers.Serializer):
     """Request parameters for configurable suggestion generation."""
 
     source = serializers.ChoiceField(
-        choices=[
-            ("call_description", "Call Description"),
-            ("all_proposals", "All Proposals"),
-            ("selected_proposals", "Selected Proposals"),
-            ("custom_keywords", "Custom Keywords"),
-        ],
-        default="all_proposals",
+        choices=SuggestionSourceTypes.CHOICES,
+        default=SuggestionSourceTypes.ALL_PROPOSALS,
         help_text="What content to match reviewers against",
     )
 
@@ -11326,11 +11320,8 @@ class GenerateSuggestionsRequestSerializer(serializers.Serializer):
 
     # Keyword search mode (for custom_keywords source)
     keyword_search_mode = serializers.ChoiceField(
-        choices=[
-            ("expertise_only", "Match against reviewer expertise keywords"),
-            ("full_text", "Search all reviewer content"),
-        ],
-        default="expertise_only",
+        choices=KeywordSearchModes.CHOICES,
+        default=KeywordSearchModes.EXPERTISE_ONLY,
         required=False,
         help_text="How to search for custom keywords",
     )
@@ -11344,15 +11335,15 @@ class GenerateSuggestionsRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        source = attrs.get("source", "all_proposals")
+        source = attrs.get("source", SuggestionSourceTypes.ALL_PROPOSALS)
 
-        if source == "selected_proposals":
+        if source == SuggestionSourceTypes.SELECTED_PROPOSALS:
             if not attrs.get("proposal_uuids"):
                 raise serializers.ValidationError(
                     {"proposal_uuids": "Required when source is 'selected_proposals'"}
                 )
 
-        if source == "custom_keywords":
+        if source == SuggestionSourceTypes.CUSTOM_KEYWORDS:
             if not attrs.get("keywords"):
                 raise serializers.ValidationError(
                     {"keywords": "Required when source is 'custom_keywords'"}
@@ -11590,14 +11581,7 @@ class ReviewerBidSubmitSerializer(serializers.Serializer):
     """Serializer for submitting a bid on a proposal."""
 
     proposal_uuid = serializers.UUIDField()
-    bid = serializers.ChoiceField(
-        choices=[
-            ("eager", "Eager to review"),
-            ("willing", "Willing to review"),
-            ("not_willing", "Not willing to review"),
-            ("conflict", "Has conflict of interest"),
-        ]
-    )
+    bid = serializers.ChoiceField(choices=ReviewerBidChoices.CHOICES)
     comment = serializers.CharField(required=False, allow_blank=True, default="")
 
 
@@ -12312,19 +12296,6 @@ class NotifyProposalsSerializer(serializers.Serializer):
     """A call manager's message to the applicants or the reviewers of
     selected proposals."""
 
-    RECIPIENT_CHOICES = (
-        (
-            notification_rules.MANAGER_MESSAGE_APPLICANT,
-            "The applicant, with the roles the call copies",
-        ),
-        (notification_rules.MANAGER_MESSAGE_TEAM, "Everyone on the proposal team"),
-        (
-            notification_rules.MANAGER_MESSAGE_REVIEWERS,
-            "The reviewers of its reviews in progress or submitted, each "
-            "written to separately",
-        ),
-    )
-
     proposal_uuids = serializers.ListField(
         child=serializers.UUIDField(),
         min_length=1,
@@ -12332,8 +12303,8 @@ class NotifyProposalsSerializer(serializers.Serializer):
         "the message",
     )
     recipients = serializers.ChoiceField(
-        choices=RECIPIENT_CHOICES,
-        default=notification_rules.MANAGER_MESSAGE_APPLICANT,
+        choices=ManagerMessageRecipients.choices,
+        default=ManagerMessageRecipients.APPLICANT.value,
         help_text="Who receives the message on each proposal",
     )
     subject = serializers.CharField(max_length=255)

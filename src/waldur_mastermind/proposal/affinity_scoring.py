@@ -18,9 +18,11 @@ from waldur_mastermind.proposal.enums import (
     AffinityMatrixScopes,
     AffinityMatrixSources,
     ExpertiseProficiencyLevels,
+    KeywordSearchModes,
     MatchingAffinityMethods,
     ProposalStates,
     ReviewerStandings,
+    SuggestionSourceTypes,
 )
 
 
@@ -800,10 +802,10 @@ def get_affinity_matrix(
 
 def compute_suggestions_for_call_configurable(
     call: "models.Call",
-    source: str = "all_proposals",
+    source: str = SuggestionSourceTypes.ALL_PROPOSALS,
     proposal_uuids: list | None = None,
     keywords: list | None = None,
-    keyword_search_mode: str = "expertise_only",
+    keyword_search_mode: str = KeywordSearchModes.EXPERTISE_ONLY,
     min_threshold: float | None = None,
 ) -> dict:
     """
@@ -833,10 +835,6 @@ def compute_suggestions_for_call_configurable(
         - source_used: the source type that was used
         - suggestions: list of created suggestion data
     """
-    from waldur_mastermind.proposal.enums import (
-        SuggestionSourceTypes,
-    )
-
     # Get matching configuration
     config = getattr(call, "matching_configuration", None)
 

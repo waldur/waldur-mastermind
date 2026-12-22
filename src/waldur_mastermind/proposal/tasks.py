@@ -58,6 +58,7 @@ from waldur_mastermind.proposal.enums import (
     AwardedItemResponses,
     CallStates,
     ChangeRequestParts,
+    ManagerMessageRecipients,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     ProposalStates,
@@ -2776,7 +2777,7 @@ def notify_proposals(proposal_uuids, recipients, subject, body):
             "proposal_url": "",
             "review_url": "",
         }
-        if recipients == notification_rules.MANAGER_MESSAGE_REVIEWERS:
+        if recipients == ManagerMessageRecipients.REVIEWERS:
             _mail_proposal_reviewers(proposal, context)
             continue
         to, cc = notification_rules.manager_message_recipients(proposal, recipients)

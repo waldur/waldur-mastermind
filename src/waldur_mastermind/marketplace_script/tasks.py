@@ -204,7 +204,7 @@ WALDUR_K8S_LABEL_SELECTOR = ",".join(f"{k}={v}" for k, v in WALDUR_K8S_LABELS.it
 @shared_task(name="waldur_marketplace_script.cleanup_orphaned_k8s_resources")
 def cleanup_orphaned_k8s_resources():
     """Remove orphaned Kubernetes Jobs and ConfigMaps created by Waldur that are older than 1 hour."""
-    if config.SCRIPT_RUN_MODE != DeploymentOptions.KUBERNETES.value:
+    if config.SCRIPT_RUN_MODE != DeploymentOptions.KUBERNETES:
         logger.debug(
             "SCRIPT_RUN_MODE is not kubernetes, skipping orphaned K8s resource cleanup"
         )

@@ -1,9 +1,19 @@
 from django import forms
-from django.test import TestCase
+from django.conf import settings
+from django.test import SimpleTestCase, TestCase
 from rest_framework import status, test
 
 from waldur_core.configuration.forms import SettingsForm
 from waldur_core.structure.tests.factories import UserFactory
+
+
+class ConstanceDefaultsTest(SimpleTestCase):
+    def test_every_default_is_one_of_the_choices(self):
+        for key, choices in settings.CONSTANCE_CONFIG_CHOICES.items():
+            default = settings.CONSTANCE_CONFIG[key][0]
+            values = default if isinstance(default, list | tuple) else [default]
+            with self.subTest(key=key):
+                self.assertLessEqual(set(values), {value for value, _ in choices})
 
 
 class ConstanceAdminFormChoicesTest(TestCase):
