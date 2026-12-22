@@ -3848,7 +3848,7 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
             "user",
             "offering",
             "offering__user_attribute_config",
-        ).prefetch_related("offering__terms_of_service_configs")
+        )
         user = self.request.user
         if user.is_staff or user.is_support:
             return queryset

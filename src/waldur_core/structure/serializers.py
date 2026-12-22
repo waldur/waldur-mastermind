@@ -417,37 +417,21 @@ def project_read_only_only_ids(ctx, project_ids) -> set:
     )
 
 
-class ProjectListSerializer(serializers.ListSerializer):
-    """Loads the project metadata of a page at once. Fields other apps show on
-    a project load their data themselves, per page, as contributions
-    (``waldur_core.core.contributions``)."""
-
-    def to_representation(self, data):
-        project_ids = [item.id for item in data]
-        request = self.context.get("request")
-        requested_fields = self._get_requested_fields(request)
-        if project_ids and (
-            not requested_fields or "project_metadata" in requested_fields
-        ):
-            self.context["bulk_data"] = {
-                "project_metadata": self._bulk_fetch_project_metadata(project_ids)
-            }
-        return super().to_representation(data)
-
-    def _bulk_fetch_project_metadata(self, project_ids):
-        completions = fetch_project_metadata_completions(project_ids)
-        visibility = {}
-        return {
-            project_id: serialize_completion_answers(completion, visibility)
-            for project_id, completion in completions.items()
-        }
-
-    def _get_requested_fields(self, request):
-        if not request:
-            return []
-        return request.query_params.getlist(
-            "field", getattr(request, "GET", {}).getlist("field")
+def _load_project_metadata(projects, ctx: contributions.RenderContext) -> dict:
+    """Batch-load project metadata checklist answers for every project on the page."""
+    project_ids = [project.id for project in projects]
+    if not project_ids:
+        return {}
+    completions = fetch_project_metadata_completions(project_ids)
+    visibility = {}
+    return {
+        project_id: (
+            serialize_completion_answers(completions[project_id], visibility)
+            if project_id in completions
+            else []
         )
+        for project_id in project_ids
+    }
 
 
 @extend_schema_field(OpenApiTypes.ANY)
@@ -514,6 +498,25 @@ class ProjectSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    batch_fields = (
+        contributions.FieldBatch(
+            key="project_metadata",
+            load=_load_project_metadata,
+            fields={
+                "project_metadata": contributions.Projection(
+                    contributions.ValueField(
+                        schema=ProjectMetadataAnswerSerializer(many=True),
+                        help_text=(
+                            "Answers to the customer's project-metadata checklist (read-only): "
+                            "the latest answer per question."
+                        ),
+                    ),
+                    default=(),
+                ),
+            },
+        ),
+    )
+
     slug_create_permission = PermissionEnum.SET_PROJECT_SLUG
     slug = serializers.SlugField(
         required=False,
@@ -530,12 +533,6 @@ class ProjectSerializer(
             "Deprecated: use customer_project_billing_visibility. True when "
             "some of the project's own users see its costs."
         ),
-    )
-    project_metadata = serializers.SerializerMethodField(
-        help_text=(
-            "Answers to the customer's project-metadata checklist (read-only): "
-            "the latest answer per question."
-        )
     )
     oecd_fos_2007_label = serializers.CharField(
         read_only=True,
@@ -644,7 +641,6 @@ class ProjectSerializer(
 
     class Meta:
         model = models.Project
-        list_serializer_class = ProjectListSerializer
         fields = (
             "url",
             "uuid",
@@ -672,7 +668,6 @@ class ProjectSerializer(
             "oecd_fos_2007_label",
             "is_industry",
             "image",
-            "project_metadata",
             "max_service_accounts",
             "kind",
             "is_removed",
@@ -704,7 +699,6 @@ class ProjectSerializer(
             "end_date_updated_at",
             "is_removed",
             "termination_metadata",
-            "project_metadata",
             "effective_end_date",
             "is_in_grace_period",
         )
@@ -974,16 +968,6 @@ class ProjectSerializer(
 
         return attrs
 
-    @extend_schema_field(ProjectMetadataAnswerSerializer(many=True))
-    def get_project_metadata(self, project) -> list[dict]:
-        bulk_data = self.context.get("bulk_data", {})
-        if "project_metadata" in bulk_data:
-            return bulk_data["project_metadata"].get(project.id, [])
-
-        # Fallback for the detail view (no bulk pre-fetch).
-        completion = fetch_project_metadata_completions([project.id]).get(project.id)
-        return serialize_completion_answers(completion) if completion else []
-
 
 class CountrySerializerMixin(serializers.Serializer):
     @staticmethod
@@ -1171,119 +1155,82 @@ def _customer_project_visibility(user, customer_ids) -> dict:
     return visibility_map
 
 
-class CustomerListSerializer(serializers.ListSerializer):
-    """
-    Handles bulk optimizations for Customer collections to prevent N+1 queries.
-    Calculates context data ONCE per page and injects it into child serializers.
+def _customer_sp_manager_only_ids(
+    ctx: contributions.RenderContext, customer_ids
+) -> set[int]:
+    if ctx.user is None or not customer_ids:
+        return set()
+    ids = tuple(sorted(customer_ids))
+    return ctx.memo(
+        ("structure.sp_manager_only_ids", ids),
+        lambda: managers.get_service_provider_manager_only_customer_ids(
+            ctx.user, list(ids)
+        ),
+    )
 
-    Fields other apps show on an organization load their data themselves, per
-    page, as contributions (``waldur_core.core.contributions``).
-    """
 
-    def to_representation(self, data):
-        # 1. Extract context and requested fields
-        request = self.context.get("request")
-        requested_fields = self._get_requested_fields(request)
+def _load_customer_users_count(
+    customers, ctx: contributions.RenderContext
+) -> dict[int, int]:
+    """Batch-load unique user counts per customer based on viewer visibility."""
+    if not customers:
+        return {}
+    if ctx.request is None or not hasattr(ctx.request, "user"):
+        return {c.id: count_customer_users(c) for c in customers}
 
-        # 'data' is the queryset/list of objects for the current page
-        page_ids = [item.id for item in data]
+    page_ids = [c.id for c in customers]
+    sp_only_ids = _customer_sp_manager_only_ids(ctx, page_ids)
+    customer_ids = [cid for cid in page_ids if cid not in sp_only_ids]
+    if not customer_ids:
+        return {}
 
-        if not page_ids:
-            return super().to_representation(data)
+    visibility_map = customer_project_visibility(ctx, page_ids)
+    customer_ct = ContentType.objects.get_for_model(models.Customer)
+    project_ct = ContentType.objects.get_for_model(models.Project)
 
-        # Rows reached only through a service provider role are narrowed to
-        # identity fields, so skip the aggregations for them entirely.
-        service_provider_manager_only_ids = (
-            managers.get_service_provider_manager_only_customer_ids(
-                request.user, page_ids
+    full_visibility_cids = [
+        cid for cid in customer_ids if visibility_map.get(cid) is None
+    ]
+    projects_by_customer: dict[int, list[int]] = defaultdict(list)
+    if full_visibility_cids:
+        for cid, pid in models.Project.available_objects.filter(
+            customer_id__in=full_visibility_cids
+        ).values_list("customer_id", "id"):
+            projects_by_customer[cid].append(pid)
+
+    counts: dict[int, int] = {}
+    for customer_id in customer_ids:
+        pids = visibility_map.get(customer_id)
+        if pids is None:
+            project_ids = projects_by_customer.get(customer_id, [])
+            user_roles_query = Q(
+                content_type=customer_ct,
+                object_id=customer_id,
+                is_active=True,
             )
-            if request
-            else set()
-        )
-        self.context["service_provider_manager_only_ids"] = (
-            service_provider_manager_only_ids
-        )
-        customer_ids = [
-            cid for cid in page_ids if cid not in service_provider_manager_only_ids
-        ]
-
-        # 2. Build the bulk context dictionary
-        visibility = customer_project_visibility(
-            contributions.RenderContext(self.context), page_ids
-        )
-        bulk_context = {
-            "visibility": visibility,
-            "users_count": {},
-        }
-
-        # 3. Bulk fetch complex aggregations only if requested
-        if not requested_fields or "users_count" in requested_fields:
-            bulk_context["users_count"] = self._bulk_calculate_users_count(
-                visibility, customer_ids
-            )
-
-        # 4. Inject into the serializer context for child serializers to consume
-        self.context["bulk_data"] = bulk_context
-
-        # 5. Proceed with standard serialization
-        return super().to_representation(data)
-
-    def _get_requested_fields(self, request):
-        if not request:
-            return []
-        return request.query_params.getlist(
-            "field", getattr(request, "GET", {}).getlist("field")
-        )
-
-    def _bulk_calculate_users_count(self, visibility_map, customer_ids):
-        """Bulk query to count unique users per customer based on visibility."""
-        counts = {}
-        customer_ct = ContentType.objects.get_for_model(models.Customer)
-        project_ct = ContentType.objects.get_for_model(models.Project)
-
-        for customer_id in customer_ids:
-            pids = visibility_map.get(customer_id)
-            if pids is None:
-                # Full visibility: count users across all projects and the customer itself
-                project_ids = list(
-                    models.Project.available_objects.filter(
-                        customer_id=customer_id
-                    ).values_list("id", flat=True)
-                )
-
-                user_roles_query = Q(
-                    content_type=customer_ct,
-                    object_id=customer_id,
-                    is_active=True,
-                )
-
-                if project_ids:
-                    user_roles_query |= Q(
-                        content_type=project_ct,
-                        object_id__in=project_ids,
-                        is_active=True,
-                    )
-            else:
-                # Restricted visibility: count users only in visible projects
-                if not pids:
-                    counts[customer_id] = 0
-                    continue
-
-                user_roles_query = Q(
+            if project_ids:
+                user_roles_query |= Q(
                     content_type=project_ct,
-                    object_id__in=pids,
+                    object_id__in=project_ids,
                     is_active=True,
                 )
-
-            unique_user_count = (
-                UserRole.objects.filter(user_roles_query)
-                .values("user_id")
-                .distinct()
-                .count()
+        else:
+            if not pids:
+                counts[customer_id] = 0
+                continue
+            user_roles_query = Q(
+                content_type=project_ct,
+                object_id__in=pids,
+                is_active=True,
             )
-            counts[customer_id] = unique_user_count
 
-        return counts
+        counts[customer_id] = (
+            UserRole.objects.filter(user_roles_query)
+            .values("user_id")
+            .distinct()
+            .count()
+        )
+    return counts
 
 
 class CustomerSerializer(
@@ -1294,6 +1241,22 @@ class CustomerSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    batch_fields = (
+        contributions.FieldBatch(
+            key="users_count",
+            load=_load_customer_users_count,
+            fields={
+                "users_count": contributions.Projection(
+                    serializers.IntegerField(
+                        read_only=True,
+                        help_text="Number of users with access to this organization",
+                    ),
+                    default=0,
+                ),
+            },
+        ),
+    )
+
     display_name = serializers.SerializerMethodField(
         help_text="Display name of the organization (includes native name if available)"
     )
@@ -1304,9 +1267,6 @@ class CustomerSerializer(
     )
     projects_count = serializers.SerializerMethodField(
         help_text="Number of projects in this organization"
-    )
-    users_count = serializers.SerializerMethodField(
-        help_text="Number of users with access to this organization"
     )
     vat_code_verified = serializers.BooleanField(
         source="is_vat_code_verified",
@@ -1370,7 +1330,6 @@ class CustomerSerializer(
 
     class Meta:
         model = models.Customer
-        list_serializer_class = CustomerListSerializer
         fields = (
             "url",
             "uuid",
@@ -1388,7 +1347,6 @@ class CustomerSerializer(
             "vat_code_verified",
             "accounting_start_date",
             "projects_count",
-            "users_count",
             "sponsor_number",
             "country_name",
             "max_service_accounts",
@@ -1470,16 +1428,14 @@ class CustomerSerializer(
         return data
 
     def _get_service_provider_manager_only_ids(self, instance) -> set:
-        # A list computes these once per page in CustomerListSerializer.
-        ids = self.context.get("service_provider_manager_only_ids")
-        if ids is not None:
-            return ids
-        request = self.context.get("request")
-        if not request:
+        ctx = contributions.RenderContext(self.context)
+        if ctx.user is None:
             return set()
-        return managers.get_service_provider_manager_only_customer_ids(
-            request.user, [instance.id]
-        )
+        page = contributions.rendered_objects(self) or [instance]
+        page_ids = [c.id for c in page]
+        if instance.id not in page_ids:
+            page_ids = [instance.id]
+        return _customer_sp_manager_only_ids(ctx, page_ids)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -1697,53 +1653,6 @@ class CustomerSerializer(
         return PermissionProjectSerializer(
             projects, many=True, context=self.context
         ).data
-
-    def get_users_count(self, customer) -> int:
-        # Use bulk-loaded data if available
-        bulk_data = self.context.get("bulk_data", {})
-        if "users_count" in bulk_data:
-            return bulk_data["users_count"].get(customer.id, 0)
-
-        # Fallback for single-object view
-        return self._calculate_single_user_count(customer)
-
-    def _calculate_single_user_count(self, customer) -> int:
-        request = self.context.get("request")
-        if request and hasattr(request, "user"):
-            user = request.user
-            if user.is_staff or user.is_support:
-                return count_customer_users(customer)
-
-            customer_ct = ContentType.objects.get_for_model(models.Customer)
-            project_ct = ContentType.objects.get_for_model(models.Project)
-            if UserRole.objects.filter(
-                user=user,
-                is_active=True,
-                content_type=customer_ct,
-                object_id=customer.id,
-            ).exists():
-                return count_customer_users(customer)
-
-            user_projects = managers.get_visible_projects(user)
-            visible_project_ids = list(
-                models.Project.available_objects.filter(
-                    customer=customer,
-                    id__in=user_projects,
-                ).values_list("id", flat=True)
-            )
-            if not visible_project_ids:
-                return 0
-            return (
-                UserRole.objects.filter(
-                    content_type=project_ct,
-                    object_id__in=visible_project_ids,
-                    is_active=True,
-                )
-                .values("user_id")
-                .distinct()
-                .count()
-            )
-        return count_customer_users(customer)
 
 
 core_serializers.register_meta_option("staff_only_fields", CustomerSerializer)
@@ -2310,16 +2219,81 @@ PERMISSION_SCOPE_RELATED = {
 }
 
 
-class UserListSerializer(serializers.ListSerializer):
-    """Resolves permission scopes for the whole page before serializing it.
+def _resolve_permission_scopes(scope_ids_by_ct):
+    """Load the permission scopes (Project, Customer, etc.) in one query per type."""
+    scope_objects = {}
+    for ct_id, obj_ids in scope_ids_by_ct.items():
+        ct = ContentType.objects.get_for_id(ct_id)
+        model_class = ct.model_class()
+        if model_class is None:
+            continue
+        qs = model_class.objects.filter(id__in=obj_ids)
+        if hasattr(model_class, "customer_id"):
+            qs = qs.select_related("customer")
+        related = PERMISSION_SCOPE_RELATED.get(ct.model)
+        if related:
+            qs = qs.select_related(*related)
+        for obj in qs:
+            scope_objects[(ct_id, obj.id)] = obj
+    return scope_objects
 
-    See UserSerializer.prime_permission_scopes.
-    """
 
-    def to_representation(self, data):
-        users = list(data)
-        self.child.prime_permission_scopes(users)
-        return super().to_representation(users)
+def _load_user_permissions(users, ctx: contributions.RenderContext) -> dict:
+    """Resolve active permissions and their scopes for every user on the page."""
+    if not users:
+        return {}
+    perms_by_user: dict[int, list] = {}
+    unprefetched_user_ids = []
+    for user in users:
+        if hasattr(user, "prefetched_permissions"):
+            perms_by_user[user.pk] = list(user.prefetched_permissions)
+        else:
+            perms_by_user[user.pk] = []
+            unprefetched_user_ids.append(user.pk)
+
+    if unprefetched_user_ids:
+        for perm in UserRole.objects.filter(
+            user_id__in=unprefetched_user_ids, is_active=True
+        ).select_related("user", "role", "created_by", "content_type"):
+            perms_by_user[perm.user_id].append(perm)
+
+    scope_ids_by_ct: dict[int, set[int]] = {}
+    for perms in perms_by_user.values():
+        for perm in perms:
+            if perm.content_type_id and perm.object_id:
+                scope_ids_by_ct.setdefault(perm.content_type_id, set()).add(
+                    perm.object_id
+                )
+
+    scope_objects = _resolve_permission_scopes(scope_ids_by_ct)
+    result = {}
+    for user in users:
+        valid_perms = []
+        for perm in perms_by_user.get(user.pk, ()):
+            scope = scope_objects.get((perm.content_type_id, perm.object_id))
+            if scope is not None:
+                perm.scope = scope
+                valid_perms.append(perm)
+        result[user.pk] = valid_perms
+    return result
+
+
+def _make_user_permissions_loader(serializer_class):
+    """Build a FieldBatch loader that serializes each user's permissions with
+    ``serializer_class``."""
+
+    def _load(users, ctx: contributions.RenderContext) -> dict:
+        perms_by_user = _load_user_permissions(users, ctx)
+        return {
+            user_pk: (
+                serializer_class(perms, many=True, context=ctx.serializer_context).data
+                if perms
+                else []
+            )
+            for user_pk, perms in perms_by_user.items()
+        }
+
+    return _load
 
 
 class UserSerializer(
@@ -2328,6 +2302,21 @@ class UserSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    batch_fields = (
+        contributions.FieldBatch(
+            key="permissions",
+            load=_make_user_permissions_loader(PermissionSerializer),
+            fields={
+                "permissions": contributions.Projection(
+                    contributions.ValueField(
+                        schema=PermissionSerializer(many=True),
+                    ),
+                    default=(),
+                ),
+            },
+        ),
+    )
+
     nationalities = serializers.ListField(child=serializers.CharField(), required=False)
     managed_isds = serializers.ListField(child=serializers.CharField(), required=False)
     active_isds = serializers.ListField(child=serializers.CharField(), required=False)
@@ -2343,7 +2332,6 @@ class UserSerializer(
     )
     token = serializers.ReadOnlyField(source="auth_token.key")
     token_expires_at = serializers.SerializerMethodField()
-    permissions = serializers.SerializerMethodField()
     requested_email = serializers.SerializerMethodField()
     full_name = serializers.CharField(max_length=200, required=False, read_only=True)
     identity_provider_name = serializers.SerializerMethodField()
@@ -2361,17 +2349,13 @@ class UserSerializer(
     birth_date = serializers.DateField(required=False, allow_null=True)
     should_protect_user_details = serializers.BooleanField(read_only=True)
 
-    # Populated per page by UserListSerializer; None for a single instance.
-    _page_scope_cache = None
-    _page_perms_cache = None
-
     @staticmethod
     def eager_load(queryset, request=None):
         """Load what the serializer reads per user, so a list costs no query per row."""
         queryset = queryset.select_related(
             "auth_token", "changeemailrequest", "cookie_consent"
         ).prefetch_related(
-            # Read by get_permissions.
+            # Read by _load_user_permissions.
             Prefetch(
                 "userrole_set",
                 queryset=UserRole.objects.filter(is_active=True).select_related(
@@ -2382,84 +2366,6 @@ class UserSerializer(
         )
         return queryset
 
-    @extend_schema_field(PermissionSerializer(many=True))
-    def get_permissions(self, user: core_models.User):
-        return self._serialize_permissions(user, PermissionSerializer)
-
-    def _get_user_permissions(self, user: core_models.User):
-        # Use prefetched permissions if available (from eager_load)
-        # to avoid N+1 queries. Fall back to query for backwards compatibility.
-        if hasattr(user, "prefetched_permissions"):
-            return list(user.prefetched_permissions)
-        return list(
-            UserRole.objects.filter(user=user, is_active=True).select_related(
-                "user", "role", "created_by", "content_type"
-            )
-        )
-
-    @staticmethod
-    def _resolve_scopes(scope_ids_by_ct):
-        """Load the permission scopes (Project, Customer) in one query per type."""
-        scope_objects = {}
-        for ct_id, obj_ids in scope_ids_by_ct.items():
-            ct = ContentType.objects.get_for_id(ct_id)
-            model_class = ct.model_class()
-            if model_class is None:
-                continue
-            qs = model_class.objects.filter(id__in=obj_ids)
-            if hasattr(model_class, "customer_id"):
-                qs = qs.select_related("customer")
-            related = PERMISSION_SCOPE_RELATED.get(ct.model)
-            if related:
-                qs = qs.select_related(*related)
-            for obj in qs:
-                scope_objects[(ct_id, obj.id)] = obj
-        return scope_objects
-
-    def prime_permission_scopes(self, users):
-        """Resolve the scopes of every user on this page in one pass.
-
-        Scope loading was already batched, but only within a single user, so a
-        page of 100 users cost 100 x (one query per scope type). Collecting the
-        whole page first collapses that to one query per scope type.
-        """
-        perms_by_user = {}
-        scope_ids_by_ct = {}
-        for user in users:
-            perms = self._get_user_permissions(user)
-            perms_by_user[user.pk] = perms
-            for perm in perms:
-                if perm.content_type_id and perm.object_id:
-                    scope_ids_by_ct.setdefault(perm.content_type_id, set()).add(
-                        perm.object_id
-                    )
-        self._page_perms_cache = perms_by_user
-        self._page_scope_cache = self._resolve_scopes(scope_ids_by_ct)
-
-    def _serialize_permissions(self, user: core_models.User, serializer_class):
-        if self._page_perms_cache is not None and user.pk in self._page_perms_cache:
-            perms = self._page_perms_cache[user.pk]
-            scope_objects = self._page_scope_cache
-        else:
-            perms = self._get_user_permissions(user)
-            scope_ids_by_ct = {}
-            for perm in perms:
-                if perm.content_type_id and perm.object_id:
-                    scope_ids_by_ct.setdefault(perm.content_type_id, []).append(
-                        perm.object_id
-                    )
-            scope_objects = self._resolve_scopes(scope_ids_by_ct)
-
-        valid_perms = []
-        for perm in perms:
-            scope = scope_objects.get((perm.content_type_id, perm.object_id))
-            if scope is not None:
-                perm.scope = scope
-                valid_perms.append(perm)
-
-        serializer = serializer_class(instance=valid_perms, many=True)
-        return serializer.data
-
     def get_requested_email(self, user: core_models.User) -> str | None:
         try:
             return user.changeemailrequest.email
@@ -2468,11 +2374,9 @@ class UserSerializer(
 
     @property
     def _identity_provider_cache(self) -> dict:
-        # One child serializer renders every row of a list, so the identity
-        # providers it looks up are shared by all users on the page.
-        if not hasattr(self, "_idp_cache"):
-            self._idp_cache = {}
-        return self._idp_cache
+        return contributions.RenderContext(self.context).memo(
+            "structure.idp_cache", dict
+        )
 
     def get_identity_provider_name(self, user: core_models.User) -> str:
         return utils.get_identity_provider_name(
@@ -2515,7 +2419,6 @@ class UserSerializer(
 
     class Meta:
         model = core_models.User
-        list_serializer_class = UserListSerializer
         fields = (
             "url",
             "uuid",
@@ -2541,7 +2444,6 @@ class UserSerializer(
             "agreement_date",
             "notifications_enabled",
             "preferred_language",
-            "permissions",
             "requested_email",
             "affiliations",
             "first_name",
@@ -3093,11 +2995,22 @@ class UserMeSerializer(UserSerializer):
     def get_micro_app_config(self, user: core_models.User):
         return feature_rules.user_micro_app_config(user, self._targeted_keys(user))
 
-    @extend_schema_field(MePermissionSerializer(many=True))
-    def get_permissions(self, user: core_models.User):
-        # The me endpoint describes the current user, so it only needs the
-        # trimmed permission projection (see MePermissionSerializer).
-        return self._serialize_permissions(user, MePermissionSerializer)
+    # The me endpoint describes the current user, so it only needs the
+    # trimmed permission projection (see MePermissionSerializer).
+    batch_fields = (
+        contributions.FieldBatch(
+            key="permissions",
+            load=_make_user_permissions_loader(MePermissionSerializer),
+            fields={
+                "permissions": contributions.Projection(
+                    contributions.ValueField(
+                        schema=MePermissionSerializer(many=True),
+                    ),
+                    default=(),
+                ),
+            },
+        ),
+    )
 
     class Meta(UserSerializer.Meta):
         fields = UserSerializer.Meta.fields + (

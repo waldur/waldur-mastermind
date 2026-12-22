@@ -1,11 +1,8 @@
-"""Pin the bulk-fetch behavior of ProjectListSerializer and CustomerListSerializer.
+"""Pin the batch-loading behavior of ProjectSerializer and CustomerSerializer.
 
 These tests assert that query counts on ``/api/projects/`` and
-``/api/customers/`` do NOT scale with row count when the bulk-loading
-``ListSerializer.to_representation`` paths are exercised. They guard the
-optimization introduced when the per-request ``_price_estimates_cache``
-was replaced by ``serializer.context['bulk_data']`` populated eagerly by
-the list serializer.
+``/api/customers/`` do NOT scale with row count when batch-loaded fields and
+field contributions are exercised.
 """
 
 from decimal import Decimal
@@ -82,7 +79,7 @@ class ProjectListBulkFetchQueryCountTest(test.APITestCase):
             2,
             f"Project list query count grew from {small_count} (2 projects) "
             f"to {large_count} (8 projects). Expected near-constant; suggests "
-            f"the ProjectListSerializer bulk-fetch path regressed.",
+            f"the ProjectSerializer batch-loading path regressed.",
         )
 
 

@@ -1,12 +1,10 @@
-from django.db.models import (
-    Manager,
-)
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.drainage import set_override
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from waldur_core.configuration import config
+from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.fields import NaturalChoiceField
 from waldur_core.permissions.enums import PermissionEnum
@@ -239,31 +237,46 @@ class DashboardMyOrderSerializer(serializers.Serializer):
     created = serializers.DateTimeField(read_only=True)
 
 
-class OrderDetailsListSerializer(serializers.ListSerializer):
-    """Loads what a page of orders needs once, rather than once per order."""
-
-    def to_representation(self, data):
-        orders = list(data.all() if isinstance(data, Manager) else data)
-        OrderDetailsSerializer.load_page(orders)
-        return super().to_representation(orders)
+def _load_order_option_secrets(
+    orders, ctx: contributions.RenderContext
+) -> dict[int, dict]:
+    """Batch-load secret option statuses for every order on the page."""
+    pairs = {
+        (order.resource_id, order.offering) for order in orders if order.resource_id
+    }
+    statuses = option_secrets.load_secret_statuses(pairs) if pairs else {}
+    return {
+        order.pk: serialize_secret_statuses(statuses.get(order.resource_id, {}))
+        if order.resource_id
+        else {}
+        for order in orders
+    }
 
 
 class OrderDetailsSerializer(BaseOrderSerializer):
     # Fields other apps show on an order (proposal's award, marketplace_support's
     # issue) are contributions (waldur_core.core.contributions), which load
     # for a whole page at once.
-
-    @classmethod
-    def load_page(cls, orders: list[orders_models.Order]) -> None:
-        statuses = option_secrets.load_secret_statuses(
-            {
-                (order.resource_id, order.offering)
-                for order in orders
-                if order.resource_id
-            }
-        )
-        for order in orders:
-            order.option_secret_statuses = statuses.get(order.resource_id, {})
+    batch_fields = (
+        contributions.FieldBatch(
+            key="option_secrets",
+            load=_load_order_option_secrets,
+            fields={
+                "option_secrets": contributions.Projection(
+                    contributions.ValueField(
+                        schema=serializers.DictField(
+                            child=ResourceOptionSecretStatusSerializer()
+                        ),
+                        help_text=_(
+                            "Of the order's resource: whether each secret option of the "
+                            "offering is set, by option name. Never the value."
+                        ),
+                    ),
+                    default={},
+                ),
+            },
+        ),
+    )
 
     @staticmethod
     def eager_load(queryset):
@@ -294,7 +307,6 @@ class OrderDetailsSerializer(BaseOrderSerializer):
         )
 
     class Meta(BaseOrderSerializer.Meta):
-        list_serializer_class = OrderDetailsListSerializer
         fields = BaseOrderSerializer.Meta.fields + (
             "url",
             "consumer_reviewed_by",
@@ -348,7 +360,6 @@ class OrderDetailsSerializer(BaseOrderSerializer):
             "auto_approved_by_rule_uuid",
             "auto_approved_by_rule_scope",
             "auto_approved_cost_limit_snapshot",
-            "option_secrets",
         )
         extra_kwargs = {
             **BaseOrderSerializer.Meta.extra_kwargs,
@@ -356,25 +367,6 @@ class OrderDetailsSerializer(BaseOrderSerializer):
         }
 
     auto_approved = serializers.SerializerMethodField()
-    option_secrets = serializers.SerializerMethodField(
-        help_text=_(
-            "Of the order's resource: whether each secret option of the "
-            "offering is set, by option name. Never the value."
-        )
-    )
-
-    @extend_schema_field(
-        serializers.DictField(child=ResourceOptionSecretStatusSerializer())
-    )
-    def get_option_secrets(self, order: orders_models.Order):
-        statuses = getattr(order, "option_secret_statuses", None)
-        if statuses is None:
-            if not order.resource_id:
-                return {}
-            statuses = option_secrets.load_secret_statuses(
-                [(order.resource_id, order.offering)]
-            )[order.resource_id]
-        return serialize_secret_statuses(statuses)
 
     auto_approved_by_rule_uuid = serializers.SerializerMethodField(
         help_text="The auto-approval rule that approved the order: the "

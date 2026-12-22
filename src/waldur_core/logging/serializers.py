@@ -2,6 +2,7 @@ import logging
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
+from operator import itemgetter
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -9,11 +10,10 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_core.core import access, auth_utils
+from waldur_core.core import access, auth_utils, contributions
 from waldur_core.core.authentication import refresh_token
 from waldur_core.core.clean_html import clean_rendered_html
 from waldur_core.core.fields import NaturalChoiceField
@@ -530,15 +530,18 @@ def visible_scopes(user, deliveries) -> dict:
     return result
 
 
-class NotificationDeliveryListSerializer(serializers.ListSerializer):
-    """Resolves the visible scopes of a whole page at once."""
-
-    def to_representation(self, data):
-        items = list(data.all() if hasattr(data, "all") else data)
-        request = self.context.get("request")
-        if request is not None:
-            self.context["visible_scopes"] = visible_scopes(request.user, items)
-        return super().to_representation(items)
+def _load_visible_scopes(deliveries, ctx):
+    if ctx.request is None:
+        return {}
+    scopes = visible_scopes(ctx.user, deliveries)
+    result = {}
+    for (content_type_id, object_id), scope_uuid in scopes.items():
+        content_type = ContentType.objects.get_for_id(content_type_id)
+        result[(content_type_id, object_id)] = (
+            str(content_type.model_class()._meta),
+            scope_uuid,
+        )
+    return result
 
 
 class NotificationUrlField(serializers.HyperlinkedIdentityField):
@@ -555,14 +558,14 @@ class NotificationUrlField(serializers.HyperlinkedIdentityField):
         )
 
 
-class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
+class MyNotificationSerializer(
+    contributions.BatchFieldsMixin, serializers.HyperlinkedModelSerializer
+):
     """A notification as its recipient sees it in the portal."""
 
     serializer_url_field = NotificationUrlField
 
     body_html = serializers.SerializerMethodField()
-    scope_type = serializers.SerializerMethodField()
-    scope_uuid = serializers.SerializerMethodField()
     source = serializers.ChoiceField(
         source="notification_source",
         choices=models.NotificationSource.choices,
@@ -577,9 +580,41 @@ class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
         "address, whoever else received it.",
     )
 
+    batch_fields = (
+        contributions.FieldBatch(
+            key="visible_scope",
+            load=_load_visible_scopes,
+            obj_key=lambda delivery: (delivery.content_type_id, delivery.object_id),
+            fields={
+                "scope_type": contributions.Projection(
+                    serializers.CharField(
+                        read_only=True,
+                        allow_null=True,
+                        help_text=(
+                            "The type of the object the notification is about, as "
+                            "``app_label.model``; null unless the caller may see "
+                            "the object."
+                        ),
+                    ),
+                    get=itemgetter(0),
+                ),
+                "scope_uuid": contributions.Projection(
+                    contributions.ValueField(
+                        schema=serializers.UUIDField(allow_null=True),
+                        allow_null=True,
+                        help_text=(
+                            "The uuid of the object the notification is about; "
+                            "null unless the caller may see the object."
+                        ),
+                    ),
+                    get=itemgetter(1),
+                ),
+            },
+        ),
+    )
+
     class Meta:
         model = models.NotificationDelivery
-        list_serializer_class = NotificationDeliveryListSerializer
         fields = (
             "uuid",
             "url",
@@ -591,8 +626,6 @@ class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
             "body_text",
             "body_html",
             "seen_at",
-            "scope_type",
-            "scope_uuid",
             "redacted",
             "source",
             "matched_by_address",
@@ -606,39 +639,6 @@ class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
         # Stored as rendered; only markup that cannot run or restyle the
         # page reaches the client.
         return clean_rendered_html(delivery.body_html) if delivery.body_html else ""
-
-    def _scope_uuid(self, delivery):
-        if not (delivery.content_type_id and delivery.object_id):
-            return None
-        key = (delivery.content_type_id, delivery.object_id)
-        visible = self.context.get("visible_scopes")
-        if visible is None:
-            # A single record (retrieve, mark_seen): resolve it once for both
-            # scope fields.
-            cache = self.__dict__.setdefault("_single_scopes", {})
-            if key not in cache:
-                request = self.context.get("request")
-                cache[key] = (
-                    visible_scopes(request.user, [delivery]).get(key)
-                    if request is not None
-                    else None
-                )
-            return cache[key]
-        return visible.get(key)
-
-    def get_scope_type(self, delivery) -> str | None:
-        """The type of the object the notification is about, as
-        ``app_label.model``; null unless the caller may see the object."""
-        if self._scope_uuid(delivery) is None:
-            return None
-        content_type = ContentType.objects.get_for_id(delivery.content_type_id)
-        return str(content_type.model_class()._meta)
-
-    @extend_schema_field(OpenApiTypes.UUID)
-    def get_scope_uuid(self, delivery) -> str | None:
-        """The uuid of the object the notification is about; null unless the
-        caller may see the object."""
-        return self._scope_uuid(delivery)
 
 
 class NotificationDeliverySerializer(MyNotificationSerializer):

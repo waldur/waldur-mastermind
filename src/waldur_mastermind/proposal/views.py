@@ -4132,15 +4132,6 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         queryset = (
             call.round_set.all()
             .select_related("results_published_by")
-            .prefetch_related(
-                # What ProtectedRoundSerializer.get_proposals reads per row.
-                Prefetch(
-                    "proposal_set",
-                    queryset=models.Proposal.objects.select_related(
-                        "round__call", "created_by", "approved_by"
-                    ),
-                )
-            )
             .annotate(
                 held_decisions_count=Count(
                     "proposal", filter=Q(proposal__decision_held=True)

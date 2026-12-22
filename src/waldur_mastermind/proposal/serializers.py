@@ -958,10 +958,10 @@ _criterion_key = contributions.criterion_key
 
 def _criteria_of(review, context) -> list:
     """The review's criteria, looked up once per review and request."""
-    cache = context.setdefault("_review_criteria", {})
-    if review.pk not in cache:
-        cache[review.pk] = contributions.review_criteria(review)
-    return cache[review.pk]
+    return field_contributions.RenderContext(context).memo(
+        ("proposal.review_criteria", review.pk),
+        lambda: contributions.review_criteria(review),
+    )
 
 
 def _summary_from_criteria(review, scores: dict, context):
@@ -1279,9 +1279,9 @@ class ProposalReviewSerializer(
 
         # The proposal's reviews in a stable order that says nothing about
         # who wrote them, numbered once per proposal for a whole listing.
-        numbers = self.context.setdefault("_reviewer_numbers", {})
-        if obj.proposal_id not in numbers:
-            numbers[obj.proposal_id] = {
+        numbers = field_contributions.RenderContext(self.context).memo(
+            ("proposal.reviewer_numbers", obj.proposal_id),
+            lambda: {
                 pk: index
                 for index, pk in enumerate(
                     obj.proposal.review_set.order_by(
@@ -1289,8 +1289,9 @@ class ProposalReviewSerializer(
                     ).values_list("pk", flat=True),
                     start=1,
                 )
-            }
-        index = numbers[obj.proposal_id].get(obj.pk)
+            },
+        )
+        index = numbers.get(obj.pk)
         if index is None:
             return _("Reviewer")
         return _("Reviewer %(index)s") % {"index": index}
@@ -1843,12 +1844,11 @@ class RequestableComponentSerializer(serializers.Serializer):
 def _rule_component(rule, context):
     """The component ``rule`` is of, as billed under the call's plan; looked
     up once per call offering for the whole response."""
-    cache = context.setdefault("requestable_components", {})
-    if rule.requested_offering_id not in cache:
-        cache[rule.requested_offering_id] = (
-            rule.requested_offering.requestable_components()
-        )
-    return cache[rule.requested_offering_id].get(rule.component_type)
+    components = field_contributions.RenderContext(context).memo(
+        ("proposal.requestable_components", rule.requested_offering_id),
+        lambda: rule.requested_offering.requestable_components(),
+    )
+    return components.get(rule.component_type)
 
 
 class CallOfferingComponentBoundsSerializer(serializers.ModelSerializer):
@@ -3287,7 +3287,9 @@ class RequestedResourceSerializer(
     def _recommendations(self, requested_resource):
         """The recommendations the reader sees of the proposals of the list
         being serialized, loaded for all of them at once."""
-        cache = self.context.setdefault("_recommended_limits", {})
+        cache = field_contributions.RenderContext(self.context).memo(
+            "proposal.recommended_limits", dict
+        )
         proposal_id = requested_resource.proposal_id
         if proposal_id not in cache:
             request = self.context.get("request")
@@ -5585,7 +5587,9 @@ class RoundStepSerializer(serializers.Serializer):
             return []
         # Shared by the rows of the response: what they ask alike is asked
         # once (step_discussions.viewer_state).
-        cache = self.context.setdefault("_step_discussions", {})
+        cache = field_contributions.RenderContext(self.context).memo(
+            "proposal.step_discussions", dict
+        )
         result = []
         call_panels = step_discussions.call_panels(round_step.round.call, cache)
         for panel in call_panels or [None]:
@@ -5630,11 +5634,154 @@ class RoundStepSerializer(serializers.Serializer):
     reports_submitted = serializers.IntegerField()
 
 
+def _round_contract_narrowing(call, user):
+    """None when ``user`` is listed every proposal of ``call``'s rounds;
+    else the ids of the rounds their signed contracts cover, where they
+    are, and of the proposals they may open, listed in the others."""
+    if user is None or user.is_anonymous:
+        return set(), set()
+    if proposal_permissions.sees_call_beyond_its_team(
+        user, call
+    ) or proposal_permissions.manages_call_workflow(user, call):
+        return None
+    covered_round_ids = set(
+        # Each round a signed contract names, None for the whole call.
+        models.ExpertContract.objects.filter(
+            user=user, call=call, signed_on__isnull=False
+        ).values_list("round_id", flat=True)
+    )
+    if None in covered_round_ids:
+        # A contract for the whole call covers every round.
+        return None
+    visible_ids = set(
+        filter_queryset_for_user(
+            models.Proposal.objects.filter(round__call=call), user
+        ).values_list("pk", flat=True)
+    )
+    return covered_round_ids, visible_ids
+
+
+def _round_contract_visible_ids(call_round, ctx: field_contributions.RenderContext):
+    """The ids of the proposals of ``call_round`` the requester may be
+    listed, or None for every one, as on a call requiring no contract.
+
+    On a call requiring expert contracts, a requester the call lets in
+    only through a role on it or its rounds -- a panel member, an
+    evaluator, a pool reviewer -- with no signed contract covering the
+    round (one for it or for the whole call) is listed only the proposals
+    they may open: what the missing contract takes away. Anyone else sees
+    every proposal: in rounds their contract covers, and whoever the
+    customer, the site or the call's managing organisation lets in
+    (``sees_call_beyond_its_team``), as do its call managers, whatever
+    expert role they also hold. Worked out once per call for the whole
+    response."""
+    call = call_round.call
+    if not call.requires_expert_contract:
+        return None
+    narrowing = ctx.memo(
+        ("proposal.contract_narrowing", call.pk),
+        lambda: _round_contract_narrowing(call, ctx.user),
+    )
+    if narrowing is None:
+        return None
+    covered_round_ids, visible_ids = narrowing
+    return None if call_round.pk in covered_round_ids else visible_ids
+
+
+def _load_round_steps(rounds, ctx: field_contributions.RenderContext):
+    """Batch-load round step summaries grouped by call for every round on the page."""
+    by_call: dict[int, tuple[models.Call, list[int]]] = {}
+    for call_round in rounds:
+        entry = by_call.get(call_round.call_id)
+        if entry is None:
+            by_call[call_round.call_id] = (call_round.call, [call_round.pk])
+        else:
+            entry[1].append(call_round.pk)
+    result = {}
+    for call, round_ids in by_call.values():
+        result.update(round_reports.round_steps_by_round(call, round_ids))
+    return result
+
+
+def _load_round_proposals(rounds, ctx: field_contributions.RenderContext):
+    """Batch-load each round's proposals as this viewer may see them.
+
+    Every call role lists the round, evaluators included. An evaluator
+    (see ``get_concealed_applicant_attributes``) is not shown other
+    applicants' drafts -- an unsubmitted proposal is nothing to evaluate --
+    and sees the creator only as far as the call's applicant visibility
+    config exposes it. On a call requiring expert contracts, an expert
+    whose contract does not cover the round sees only the proposals they
+    may open (``_round_contract_visible_ids``).
+    """
+    round_ids = [call_round.pk for call_round in rounds]
+    if not round_ids:
+        return {}
+    proposals_by_round: dict[int, list] = {}
+    for proposal in models.Proposal.objects.filter(
+        round_id__in=round_ids
+    ).select_related("round__call", "created_by", "approved_by"):
+        proposals_by_round.setdefault(proposal.round_id, []).append(proposal)
+    serializer_context = ctx.serializer_context
+    visibility = get_applicant_visibility(serializer_context, ctx.user)
+    result = {}
+    for call_round in rounds:
+        visible_ids = _round_contract_visible_ids(call_round, ctx)
+        rows = []
+        for proposal in proposals_by_round.get(call_round.pk, ()):
+            if visible_ids is not None and proposal.pk not in visible_ids:
+                continue
+            concealed = visibility.concealed_attributes(proposal)
+            if concealed is not None and proposal.state == ProposalStates.DRAFT:
+                continue
+            data = ProtectedProposalListSerializer(
+                proposal, context=serializer_context
+            ).data
+            for attr in concealed or ():
+                for field_name in APPLICANT_FIELD_MAP.get(attr, []):
+                    data.pop(field_name, None)
+            rows.append(data)
+        result[call_round.pk] = rows
+    return result
+
+
 class ProtectedRoundSerializer(
     core_serializers.AugmentedSerializerMixin, NestedRoundSerializer
 ):
+    batch_fields = (
+        field_contributions.FieldBatch(
+            key="round_steps",
+            load=_load_round_steps,
+            fields={
+                "round_steps": field_contributions.Projection(
+                    RoundStepSerializer(
+                        many=True,
+                        read_only=True,
+                        help_text=(
+                            "The call's enabled steps in this round: the due date of each "
+                            "there, how many proposals stand before, at and parked on it, and "
+                            "for a step run once per round its opening and round reports."
+                        ),
+                    ),
+                    default=(),
+                ),
+            },
+        ),
+        field_contributions.FieldBatch(
+            key="proposals",
+            load=_load_round_proposals,
+            fields={
+                "proposals": field_contributions.Projection(
+                    field_contributions.ValueField(
+                        schema=ProtectedProposalListSerializer(many=True),
+                    ),
+                    default=(),
+                ),
+            },
+        ),
+    )
+
     url = serializers.SerializerMethodField()
-    proposals = serializers.SerializerMethodField()
     review_duration_in_days = serializers.IntegerField(
         required=False,
         allow_null=True,
@@ -5653,13 +5800,6 @@ class ProtectedRoundSerializer(
             "published. After publication, decisions that could not be "
             "carried out; publishing the results again retries them. Null "
             "for anyone who may not see held decisions."
-        )
-    )
-    round_steps = serializers.SerializerMethodField(
-        help_text=(
-            "The call's enabled steps in this round: the due date of each "
-            "there, how many proposals stand before, at and parked on it, and "
-            "for a step run once per round its opening and round reports."
         )
     )
     has_proposals = serializers.SerializerMethodField(
@@ -5687,7 +5827,6 @@ class ProtectedRoundSerializer(
     class Meta(NestedRoundSerializer.Meta):
         fields = NestedRoundSerializer.Meta.fields + [
             "url",
-            "proposals",
             "panel_chair_uuid",
             "panel_chair_name",
             "panel_vice_chair_uuid",
@@ -5695,7 +5834,6 @@ class ProtectedRoundSerializer(
             "results_published_by_name",
             "held_decisions_count",
             "has_proposals",
-            "round_steps",
             "results_forced_reason",
             "adoption_note",
             "adoption_document",
@@ -5730,6 +5868,17 @@ class ProtectedRoundSerializer(
                     data[field] = None
         return data
 
+    def _can_view_held_decisions(self, call_round) -> bool:
+        request = self.context.get("request")
+        if not request:
+            return False
+        return field_contributions.RenderContext(self.context).memo(
+            ("proposal.held_decisions_visible", call_round.call_id),
+            lambda: proposal_permissions.user_can_view_held_decisions_of_call(
+                request.user, call_round.call
+            ),
+        )
+
     def _can_view_adoption(self, call_round) -> bool:
         """Whether the viewer may read the round's adoption record yet.
 
@@ -5739,17 +5888,7 @@ class ProtectedRoundSerializer(
         """
         if not call_round.withholds_results:
             return True
-        request = self.context.get("request")
-        if not request:
-            return False
-        cache = self.context.setdefault("_held_decisions_visible", {})
-        if call_round.call_id not in cache:
-            cache[call_round.call_id] = (
-                proposal_permissions.user_can_view_held_decisions_of_call(
-                    request.user, call_round.call
-                )
-            )
-        return cache[call_round.call_id]
+        return self._can_view_held_decisions(call_round)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -5761,29 +5900,6 @@ class ProtectedRoundSerializer(
                 fields["slug"].read_only = True
 
         return fields
-
-    @extend_schema_field(RoundStepSerializer(many=True))
-    def get_round_steps(self, call_round):
-        # Counted once per call for every round being listed.
-        cache = self.context.setdefault("_round_steps", {})
-        if call_round.pk not in cache:
-            listed = getattr(getattr(self, "parent", None), "instance", None)
-            rounds = (
-                list(listed)
-                if listed is not None and not isinstance(listed, models.Round)
-                else [call_round]
-            )
-            round_ids = [
-                r.pk
-                for r in rounds
-                if isinstance(r, models.Round) and r.call_id == call_round.call_id
-            ]
-            if call_round.pk not in round_ids:
-                round_ids.append(call_round.pk)
-            cache.update(round_reports.round_steps_by_round(call_round.call, round_ids))
-        return RoundStepSerializer(
-            cache[call_round.pk], many=True, context=self.context
-        ).data
 
     def get_has_proposals(self, call_round) -> bool:
         # Round lists annotate the count; a single round asks here.
@@ -5798,16 +5914,7 @@ class ProtectedRoundSerializer(
         # everyone else a held decision is still being made, see
         # ProposalSerializer.get_decision_held. Checked once per call.
         request = self.context.get("request")
-        if not request:
-            return None
-        cache = self.context.setdefault("_held_decisions_visible", {})
-        if call_round.call_id not in cache:
-            cache[call_round.call_id] = (
-                proposal_permissions.user_can_view_held_decisions_of_call(
-                    request.user, call_round.call
-                )
-            )
-        if not cache[call_round.call_id]:
+        if not request or not self._can_view_held_decisions(call_round):
             return None
         # Round lists annotate the count; a single round counts it here.
         count = getattr(call_round, "held_decisions_count", None)
@@ -5816,107 +5923,15 @@ class ProtectedRoundSerializer(
         # Not counting the decisions held from the reader: their own, when
         # they also apply to the call they manage.
         if count and not (request.user.is_staff or request.user.is_support):
-            if "_team_proposal_ids" not in self.context:
-                self.context["_team_proposal_ids"] = set(
-                    proposal_roles.applicant_team_proposal_ids(request.user)
-                )
-            team = self.context["_team_proposal_ids"]
+            team = field_contributions.RenderContext(self.context).memo(
+                "proposal.team_proposal_ids",
+                lambda: set(proposal_roles.applicant_team_proposal_ids(request.user)),
+            )
             if team:
                 count -= call_round.proposal_set.filter(
                     decision_held=True, pk__in=team
                 ).count()
         return count
-
-    @extend_schema_field(ProtectedProposalListSerializer(many=True))
-    def get_proposals(self, call_round):
-        """The round's proposals as this viewer may see them.
-
-        Every call role lists the round, evaluators included. An evaluator
-        (see ``get_concealed_applicant_attributes``) is not shown other
-        applicants' drafts -- an unsubmitted proposal is nothing to evaluate --
-        and sees the creator only as far as the call's applicant visibility
-        config exposes it. On a call requiring expert contracts, an expert
-        whose contract does not cover the round sees only the proposals they
-        may open (``_contract_visible_ids``).
-        """
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        visibility = get_applicant_visibility(self.context, user)
-        visible_ids = self._contract_visible_ids(call_round, request)
-        rows = []
-        if "proposal_set" in getattr(call_round, "_prefetched_objects_cache", {}):
-            # A round list prefetches them for every row at once.
-            proposals = call_round.proposal_set.all()
-        else:
-            proposals = call_round.proposal_set.select_related(
-                "round__call", "created_by", "approved_by"
-            )
-        for proposal in proposals:
-            if visible_ids is not None and proposal.pk not in visible_ids:
-                continue
-            concealed = visibility.concealed_attributes(proposal)
-            if concealed is not None and proposal.state == ProposalStates.DRAFT:
-                continue
-            data = ProtectedProposalListSerializer(proposal, context=self.context).data
-            for attr in concealed or ():
-                for field_name in APPLICANT_FIELD_MAP.get(attr, []):
-                    data.pop(field_name, None)
-            rows.append(data)
-        return rows
-
-    def _contract_visible_ids(self, call_round, request):
-        """The ids of the proposals of ``call_round`` the requester may be
-        listed, or None for every one, as on a call requiring no contract.
-
-        On a call requiring expert contracts, a requester the call lets in
-        only through a role on it or its rounds -- a panel member, an
-        evaluator, a pool reviewer -- with no signed contract covering the
-        round (one for it or for the whole call) is listed only the proposals
-        they may open: what the missing contract takes away. Anyone else sees
-        every proposal: in rounds their contract covers, and whoever the
-        customer, the site or the call's managing organisation lets in
-        (``sees_call_beyond_its_team``), as do its call managers, whatever
-        expert role they also hold. Worked out once per call for the whole
-        response (``_contract_narrowing``)."""
-        call = call_round.call
-        if not call.requires_expert_contract:
-            return None
-        cache = self.context.setdefault("_contract_narrowing", {})
-        if call.pk not in cache:
-            cache[call.pk] = self._contract_narrowing(
-                call, getattr(request, "user", None)
-            )
-        narrowing = cache[call.pk]
-        if narrowing is None:
-            return None
-        covered_round_ids, visible_ids = narrowing
-        return None if call_round.pk in covered_round_ids else visible_ids
-
-    def _contract_narrowing(self, call, user):
-        """None when ``user`` is listed every proposal of ``call``'s rounds;
-        else the ids of the rounds their signed contracts cover, where they
-        are, and of the proposals they may open, listed in the others."""
-        if user is None or user.is_anonymous:
-            return set(), set()
-        if proposal_permissions.sees_call_beyond_its_team(
-            user, call
-        ) or proposal_permissions.manages_call_workflow(user, call):
-            return None
-        covered_round_ids = set(
-            # Each round a signed contract names, None for the whole call.
-            models.ExpertContract.objects.filter(
-                user=user, call=call, signed_on__isnull=False
-            ).values_list("round_id", flat=True)
-        )
-        if None in covered_round_ids:
-            # A contract for the whole call covers every round.
-            return None
-        visible_ids = set(
-            filter_queryset_for_user(
-                models.Proposal.objects.filter(round__call=call), user
-            ).values_list("pk", flat=True)
-        )
-        return covered_round_ids, visible_ids
 
     def get_url(self, call_round) -> str:
         return self.context["request"].build_absolute_uri(
@@ -7266,24 +7281,26 @@ class ProposalSerializer(
         listing for the team, and once per call for the rest."""
         if user is None or user.is_anonymous:
             return False
+        ctx = field_contributions.RenderContext(self.context)
         call = proposal.round.call
-        states = self.context.setdefault("_contact_emails_state", {})
-        if call.pk not in states:
-            states[call.pk] = models.CallProposalFieldConfig.get_states_for_call(call)[
+        state = ctx.memo(
+            ("proposal.contact_emails_state", call.pk),
+            lambda: models.CallProposalFieldConfig.get_states_for_call(call)[
                 "contact_emails"
-            ]
-        if states[call.pk] == ProposalFieldStates.HIDDEN:
+            ],
+        )
+        if state == ProposalFieldStates.HIDDEN:
             return False
-        if "_team_proposal_ids" not in self.context:
-            self.context["_team_proposal_ids"] = set(
-                proposal_roles.applicant_team_proposal_ids(user)
-            )
-        if proposal.pk in self.context["_team_proposal_ids"]:
+        team_ids = ctx.memo(
+            "proposal.team_proposal_ids",
+            lambda: set(proposal_roles.applicant_team_proposal_ids(user)),
+        )
+        if proposal.pk in team_ids:
             return True
-        teams = self.context.setdefault("_on_call_team", {})
-        if call.pk not in teams:
-            teams[call.pk] = proposal_permissions.is_on_call_team(user, call)
-        return teams[call.pk]
+        return ctx.memo(
+            ("proposal.on_call_team", call.pk),
+            lambda: proposal_permissions.is_on_call_team(user, call),
+        )
 
     @extend_schema_field(OfferingTeamProviderSerializer(many=True))
     def get_offering_team_providers(self, obj):
@@ -7293,13 +7310,14 @@ class ProposalSerializer(
             return []
         # One query for the user's offering roles, and one for every
         # proposal of a listed page.
-        offering_ids = self.context.get("_offering_team_ids")
-        if offering_ids is None:
-            offering_ids = set(contributions.offering_ids_with_role_of(user))
-            self.context["_offering_team_ids"] = offering_ids
+        ctx = field_contributions.RenderContext(self.context)
+        offering_ids = ctx.memo(
+            "proposal.offering_team_ids",
+            lambda: set(contributions.offering_ids_with_role_of(user)),
+        )
         if not offering_ids:
             return []
-        cache = self.context.setdefault("_offering_team_providers", {})
+        cache = ctx.memo("proposal.offering_team_providers", dict)
         if obj.pk not in cache:
             batch = getattr(getattr(self, "parent", None), "instance", None)
             ids = {obj.pk}
@@ -7319,7 +7337,9 @@ class ProposalSerializer(
         if not (user.is_staff or user.is_support):
             return self.get_offering_team_providers(obj)
         # One query for every proposal of a listed page.
-        cache = self.context.setdefault("_requested_providers", {})
+        cache = field_contributions.RenderContext(self.context).memo(
+            "proposal.requested_providers", dict
+        )
         if obj.pk not in cache:
             batch = getattr(getattr(self, "parent", None), "instance", None)
             ids = {obj.pk}
@@ -7343,7 +7363,9 @@ class ProposalSerializer(
             return False
         if user.is_staff or user.is_support:
             return True
-        cache = self.context.setdefault("_reads_whole_proposal", {})
+        cache = field_contributions.RenderContext(self.context).memo(
+            "proposal.reads_whole_proposal", dict
+        )
         if proposal.pk not in cache:
             batch = getattr(getattr(self, "parent", None), "instance", None)
             ids = {proposal.pk}
@@ -7490,17 +7512,16 @@ class ProposalSerializer(
             return None
         # The answer depends on the call and on whether the user is on the
         # applicant team, so a list checks once per call, not per proposal.
-        cache = self.context.setdefault("_held_decision_visible", {})
-        if "_team_proposal_ids" not in self.context:
-            self.context["_team_proposal_ids"] = set(
-                proposal_roles.applicant_team_proposal_ids(request.user)
-            )
-        key = (obj.round.call_id, obj.pk in self.context["_team_proposal_ids"])
-        if key not in cache:
-            cache[key] = proposal_permissions.user_can_view_held_decision(
-                request.user, obj
-            )
-        return obj.decision_held if cache[key] else None
+        ctx = field_contributions.RenderContext(self.context)
+        team_ids = ctx.memo(
+            "proposal.team_proposal_ids",
+            lambda: set(proposal_roles.applicant_team_proposal_ids(request.user)),
+        )
+        visible = ctx.memo(
+            ("proposal.held_decision_visible", obj.round.call_id, obj.pk in team_ids),
+            lambda: proposal_permissions.user_can_view_held_decision(request.user, obj),
+        )
+        return obj.decision_held if visible else None
 
     @extend_schema_field(ProposalStatusLabelSerializer(many=True))
     def get_status_labels(self, obj):
@@ -7534,10 +7555,12 @@ class ProposalSerializer(
         reader = self._status_label_reader(request.user, obj)
         if reader is None:
             return []
-        access = self.context.get("_label_access")
-        if access is None or access.user != request.user:
-            access = self.context["_label_access"] = contributions.Access(request.user)
-        counts_cache = self.context.setdefault("_step_counts", {})
+        ctx = field_contributions.RenderContext(self.context)
+        access = ctx.memo(
+            ("proposal.label_access", request.user.pk),
+            lambda: contributions.Access(request.user),
+        )
+        counts_cache = ctx.memo("proposal.step_counts", dict)
         withheld = bool(obj.decision_held) and self.get_decision_held(obj) is None
         changes_requested_at = {
             change_request.get("step_key")
@@ -7599,39 +7622,41 @@ class ProposalSerializer(
         provider: labels of the steps they work on, no outcomes), or None.
         ``ProposalWorkflowStepInstanceSerializer.label_audience`` picks the
         labels' audience from it, step by step."""
-        if "_team_proposal_ids" not in self.context:
-            self.context["_team_proposal_ids"] = set(
-                proposal_roles.applicant_team_proposal_ids(user)
-            )
-        if proposal.pk in self.context["_team_proposal_ids"]:
+        ctx = field_contributions.RenderContext(self.context)
+        team_ids = ctx.memo(
+            "proposal.team_proposal_ids",
+            lambda: set(proposal_roles.applicant_team_proposal_ids(user)),
+        )
+        if proposal.pk in team_ids:
             return "applicant"
         call = proposal.round.call
-        cache = self.context.setdefault("_status_label_readers", {})
-        if call.pk not in cache:
+
+        def _call_reader():
             if (
                 user.is_staff
                 or user.is_support
                 or proposal_permissions.user_can_view_internal_notes(user, proposal)
                 or proposal_permissions.oversees_proposal_call(user, proposal)
             ):
-                cache[call.pk] = "call_team"
-            elif permissions_utils.has_user(call, user):
-                cache[call.pk] = "evaluator"
-            else:
-                cache[call.pk] = None
-        if cache[call.pk] is not None:
-            return cache[call.pk]
-        if "_held_proposal_ids" not in self.context:
-            self.context["_held_proposal_ids"] = set(
-                proposal_roles.proposals_held_by(user)
-            )
-        if proposal.pk in self.context["_held_proposal_ids"]:
+                return "call_team"
+            if permissions_utils.has_user(call, user):
+                return "evaluator"
+            return None
+
+        call_reader = ctx.memo(("proposal.status_label_reader", call.pk), _call_reader)
+        if call_reader is not None:
+            return call_reader
+        held_ids = ctx.memo(
+            "proposal.held_proposal_ids",
+            lambda: set(proposal_roles.proposals_held_by(user)),
+        )
+        if proposal.pk in held_ids:
             return "evaluator"
-        if "_managed_offering_ids" not in self.context:
-            self.context["_managed_offering_ids"] = bool(
-                contributions.offering_ids_managed_by(user)
-            )
-        if self.context["_managed_offering_ids"]:
+        has_managed_offerings = ctx.memo(
+            "proposal.has_managed_offerings",
+            lambda: bool(contributions.offering_ids_managed_by(user)),
+        )
+        if has_managed_offerings:
             return "outside"
         return None
 
@@ -7645,17 +7670,18 @@ class ProposalSerializer(
         if not request:
             return []
         user = request.user
-        if "_team_proposal_ids" not in self.context:
-            self.context["_team_proposal_ids"] = set(
-                proposal_roles.applicant_team_proposal_ids(user)
-            )
-        on_team = obj.pk in self.context["_team_proposal_ids"]
+        ctx = field_contributions.RenderContext(self.context)
+        team_ids = ctx.memo(
+            "proposal.team_proposal_ids",
+            lambda: set(proposal_roles.applicant_team_proposal_ids(user)),
+        )
+        on_team = obj.pk in team_ids
         if not (on_team or user.is_staff or user.is_support):
-            cache = self.context.setdefault("_oversees_call", {})
-            call_id = obj.round.call_id
-            if call_id not in cache:
-                cache[call_id] = proposal_permissions.oversees_proposal_call(user, obj)
-            if not cache[call_id]:
+            oversees = ctx.memo(
+                ("proposal.oversees_call", obj.round.call_id),
+                lambda: proposal_permissions.oversees_proposal_call(user, obj),
+            )
+            if not oversees:
                 return []
         return ProposalChangeRequestSerializer(
             pending,
@@ -8505,10 +8531,11 @@ class StepContributionSerializer(serializers.Serializer):
         ).concealed_attributes(proposal)
         if not concealed or attribute not in concealed:
             return False
-        team = self.context.setdefault("_applicant_team_ids", {})
-        if proposal.pk not in team:
-            team[proposal.pk] = proposal_roles.applicant_team_user_ids(proposal)
-        return obj.contributor_id in team[proposal.pk]
+        team = field_contributions.RenderContext(self.context).memo(
+            ("proposal.applicant_team_user_ids", proposal.pk),
+            lambda: proposal_roles.applicant_team_user_ids(proposal),
+        )
+        return obj.contributor_id in team
 
     @extend_schema_field(serializers.UUIDField(allow_null=True, format="hex"))
     def get_requested_offering_uuid(self, obj):
@@ -8537,11 +8564,12 @@ class StepContributionSerializer(serializers.Serializer):
         return obj.contributor.uuid.hex
 
     def _anonymous_label(self, obj):
-        labels = self.context.setdefault("_anonymous_labels", {})
         proposal = obj.proposal_step.proposal
-        if proposal.pk not in labels:
-            labels[proposal.pk] = contributions.anonymous_labels(proposal)
-        return contributions.anonymous_label(obj, labels[proposal.pk])
+        labels = field_contributions.RenderContext(self.context).memo(
+            ("proposal.anonymous_labels", proposal.pk),
+            lambda: contributions.anonymous_labels(proposal),
+        )
+        return contributions.anonymous_label(obj, labels)
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_contributor_full_name(self, obj):
@@ -10361,14 +10389,15 @@ class ReviewerSuggestionSerializer(
     )
     def get_pool_invitation_status(self, suggestion) -> str | None:
         # One query per call, not per suggestion.
-        pools = self.context.setdefault("_pool_statuses", {})
-        if suggestion.call_id not in pools:
-            pools[suggestion.call_id] = dict(
+        pool_statuses = field_contributions.RenderContext(self.context).memo(
+            ("proposal.pool_statuses", suggestion.call_id),
+            lambda: dict(
                 models.CallReviewerPool.objects.filter(
                     call_id=suggestion.call_id, reviewer__isnull=False
                 ).values_list("reviewer_id", "invitation_status")
-            )
-        return pools[suggestion.call_id].get(suggestion.reviewer_id)
+            ),
+        )
+        return pool_statuses.get(suggestion.reviewer_id)
 
     class Meta:
         model = models.ReviewerSuggestion
@@ -15364,7 +15393,9 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         return step_discussions.viewer_state(
             request.user,
             proposal_step=obj,
-            cache=self.context.setdefault("_step_discussions", {}),
+            cache=field_contributions.RenderContext(self.context).memo(
+                "proposal.step_discussions", dict
+            ),
             request=request,
         )
 
@@ -15540,7 +15571,9 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             request.user,
             instance,
             access=contributions.access_for(request),
-            readers=self.context.setdefault("_reads_from_outside", {}),
+            readers=field_contributions.RenderContext(self.context).memo(
+                "proposal.reads_from_outside", dict
+            ),
         )
 
     @classmethod
@@ -15572,7 +15605,9 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             request.user,
             instance,
             access=contributions.access_for(request),
-            readers=self.context.setdefault("_reads_from_outside", {}),
+            readers=field_contributions.RenderContext(self.context).memo(
+                "proposal.reads_from_outside", dict
+            ),
         )
 
     @classmethod
@@ -15691,6 +15726,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         call_step = instance.call_step
         if call_step is None or not call_step.status_labels:
             return None
+        ctx = field_contributions.RenderContext(self.context)
         request = self.context.get("request")
         if request is None:
             # Served without a request only to the call's managers.
@@ -15700,7 +15736,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
                 request.user,
                 instance,
                 contributions.access_for(request),
-                self.context.setdefault("_reads_from_outside", {}),
+                ctx.memo("proposal.reads_from_outside", dict),
             )
             if audience is None:
                 return None
@@ -15712,9 +15748,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         )
         return step_status_labels.render(
             label,
-            lambda: self.step_counts(
-                instance, self.context.setdefault("_step_counts", {})
-            ),
+            lambda: self.step_counts(instance, ctx.memo("proposal.step_counts", dict)),
         )
 
     def _changes_requested(self, instance, audience) -> bool:
@@ -15738,9 +15772,9 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
                 or proposal_permissions.oversees_proposal_call(user, instance.proposal)
             ):
                 return False
-        cache = self.context.setdefault("_changes_requested_steps", {})
-        if instance.proposal_id not in cache:
-            cache[instance.proposal_id] = set(
+        step_ids = field_contributions.RenderContext(self.context).memo(
+            ("proposal.changes_requested_steps", instance.proposal_id),
+            lambda: set(
                 change_requests.open_requests()
                 .filter(
                     proposal_id=instance.proposal_id,
@@ -15748,8 +15782,9 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
                     step_instance__status=WorkflowStepInstanceStatuses.ACTIVE,
                 )
                 .values_list("step_instance_id", flat=True)
-            )
-        return instance.pk in cache[instance.proposal_id]
+            ),
+        )
+        return instance.pk in step_ids
 
     @staticmethod
     def _ended_proposal(instance) -> bool:
@@ -15801,23 +15836,25 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             and obj.completed_by_id is not None
         ):
             return False
-        cache = self.context.setdefault("_system_robot_id", [])
-        if not cache:
-            cache.append(
+        system_robot_id = field_contributions.RenderContext(self.context).memo(
+            "proposal.system_robot_id",
+            lambda: (
                 core_models.User.all_objects.filter(username="system_robot")
                 .values_list("id", flat=True)
                 .first()
-            )
-        return obj.completed_by_id == cache[0]
+            ),
+        )
+        return obj.completed_by_id == system_robot_id
 
     def _completed_by_applicant(self, obj) -> bool:
         # The author, and whoever is on the applicant team now.
         if obj.completed_by_id == obj.proposal.created_by_id:
             return True
-        team = self.context.setdefault("_applicant_team_user_ids", {})
-        if obj.proposal_id not in team:
-            team[obj.proposal_id] = proposal_roles.applicant_team_user_ids(obj.proposal)
-        if obj.completed_by_id in team[obj.proposal_id]:
+        team = field_contributions.RenderContext(self.context).memo(
+            ("proposal.applicant_team_user_ids", obj.proposal_id),
+            lambda: proposal_roles.applicant_team_user_ids(obj.proposal),
+        )
+        if obj.completed_by_id in team:
             return True
         return self.get_completer(obj) == ResponsibleRoles.APPLICANT
 
@@ -15830,15 +15867,22 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             return None
         if kind != ContributorSources.PROPOSAL_ROLE:
             return None
+
         # Steps of one call name the same few roles; read each once.
-        cache = self.context.setdefault("_contributor_roles", {})
-        key = (call_step.call_id, call_step.contributor_source)
-        if key not in cache:
+        def _resolve_uuid():
             role = proposal_roles.resolve_role(
                 call_step.call, call_step.contributor_source
             )
-            cache[key] = role.uuid.hex if role is not None else None
-        return cache[key]
+            return role.uuid.hex if role is not None else None
+
+        return field_contributions.RenderContext(self.context).memo(
+            (
+                "proposal.contributor_role",
+                call_step.call_id,
+                call_step.contributor_source,
+            ),
+            _resolve_uuid,
+        )
 
     # Why a step waits, and what completing it leaves short, tell how the
     # evaluation is staffed and who among the evaluators has a conflict of
@@ -19940,7 +19984,9 @@ class StepDiscussionSerializer(serializers.ModelSerializer):
         return [self.instance] if self.instance is not None else []
 
     def _rooms(self, obj):
-        cache = self.context.setdefault("_discussion_rooms", {})
+        cache = field_contributions.RenderContext(self.context).memo(
+            "proposal.discussion_rooms", dict
+        )
         if obj.pk not in cache:
             discussions = [d for d in self._listed() if d is not None]
             if all(d.pk != obj.pk for d in discussions):
@@ -20410,10 +20456,10 @@ class BulkStepDecisionSummarySerializer(serializers.Serializer):
             # the id and that they may not act on it, and the reason is
             # theirs.
             return set(), False
-        cache = self.context.setdefault("_hidden", {})
-        if obj.pk not in cache:
-            cache[obj.pk] = hidden_from(request.user, obj)
-        return cache[obj.pk]
+        return field_contributions.RenderContext(self.context).memo(
+            ("proposal.hidden_from", obj.pk),
+            lambda: hidden_from(request.user, obj),
+        )
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

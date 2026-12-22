@@ -966,10 +966,10 @@ class CommentSerializer(
     def _issue_is_routed(self, issue) -> bool:
         # A comment list is nearly always one ticket, and both availability
         # fields ask this for every comment the user wrote on it.
-        cache = self.context.setdefault("_routed_issues", {})
-        if issue.pk not in cache:
-            cache[issue.pk] = backend.issue_is_routed(issue)
-        return cache[issue.pk]
+        return contributions.RenderContext(self.context).memo(
+            ("support.routed_issue", issue.pk),
+            lambda: backend.issue_is_routed(issue),
+        )
 
     def validate(self, attrs):
         # Visibility is the helpdesk's call. An author allowed to edit their
@@ -1323,21 +1323,27 @@ class AttachmentSerializer(
         request = self.context.get("request")
         if request is None:
             return False
+
         # The check reads only the attachment's uploader and issue, so one
         # verdict serves every attachment that shares them: a list pays for a
         # check per uploader, not per row. A list's rows share this context.
-        verdicts = self.context.setdefault("_can_delete_attachment", {})
-        key = (attachment.author_id, attachment.issue_id)
-        if key not in verdicts:
+        def _compute() -> bool:
             try:
                 support_permissions.can_delete_attachment(
                     request, self.context.get("view"), attachment
                 )
             except exceptions.PermissionDenied:
-                verdicts[key] = False
-            else:
-                verdicts[key] = True
-        return verdicts[key]
+                return False
+            return True
+
+        return contributions.RenderContext(self.context).memo(
+            (
+                "support.can_delete_attachment",
+                attachment.author_id,
+                attachment.issue_id,
+            ),
+            _compute,
+        )
 
     def validate(self, attrs):
         filename, file_extension = os.path.splitext(attrs["file"].name)

@@ -2,7 +2,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
-from waldur_core.core import access, auth_utils
+from waldur_core.core import access, auth_utils, contributions
 from waldur_core.logging import enums as logging_enums
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
@@ -283,11 +283,14 @@ class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
             return False
         # Who may change the offering is decided once per offering; whether an
         # identity manager created the identity, per identity.
-        key = (agent_identity.offering_id, agent_identity.created_by_id)
-        decided = self.context.setdefault("_agent_config_visible", {})
-        if key not in decided:
-            decided[key] = can_see_agent_config(request, agent_identity)
-        return decided[key]
+        return contributions.RenderContext(self.context).memo(
+            (
+                "site_agent.config_visible",
+                agent_identity.offering_id,
+                agent_identity.created_by_id,
+            ),
+            lambda: can_see_agent_config(request, agent_identity),
+        )
 
     @extend_schema_field(AgentCompatibilitySerializer)
     def get_compatibility(self, agent):
@@ -784,7 +787,9 @@ class SiteAgentLogCreateSerializer(serializers.Serializer):
     def validate_agent_identity_uuid(self, agent_identity):
         request = self.context.get("request")
         if request:
-            checked = self.context.setdefault("_checked_identity_pks", set())
+            checked = contributions.RenderContext(self.context).memo(
+                "site_agent.checked_identity_pks", set
+            )
             if agent_identity.pk not in checked:
                 offering = agent_identity.offering
                 can_push = has_permission(

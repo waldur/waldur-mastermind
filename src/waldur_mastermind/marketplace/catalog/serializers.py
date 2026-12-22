@@ -3475,13 +3475,13 @@ class ProviderOfferingDetailsSerializer(
         # the same offering more than once, so remember the verdict. The context
         # is shared by every child of a list serializer, and keyed by gate as
         # well as offering since the two gates answer independently.
-        memo = self.context.setdefault("_provider_field_access", {})
-        key = (gate.__name__, getattr(offering, "pk", None))
-        if key[1] is None:
+        offering_pk = getattr(offering, "pk", None)
+        if offering_pk is None:
             return bool(gate(request, offering))
-        if key not in memo:
-            memo[key] = bool(gate(request, offering))
-        return memo[key]
+        return contributions.RenderContext(self.context).memo(
+            ("catalog.provider_field_access", gate.__name__, offering_pk),
+            lambda: bool(gate(request, offering)),
+        )
 
     def can_see_secret_options(self, offering=None) -> bool:
         """Whether the caller may see the provider-only fields of one offering."""
@@ -5525,10 +5525,48 @@ class OfferingGroupsSerializer(serializers.Serializer):
     offerings = OfferingReferenceSerializer(many=True, read_only=True)
 
 
+def _load_user_offering_consent_reconsent(
+    consents, ctx: contributions.RenderContext
+) -> dict[int, bool]:
+    """Batch-load active ToS records to decide ``requires_reconsent`` per consent."""
+    active_consents = [c for c in consents if c.revocation_date is None]
+    offering_ids = {c.offering_id for c in active_consents}
+    if not offering_ids:
+        return {}
+    active_tos_by_offering: dict[int, catalog_models.OfferingTermsOfService] = {}
+    for tos in catalog_models.OfferingTermsOfService.objects.filter(
+        offering_id__in=offering_ids, is_active=True
+    ).only("offering_id", "version", "requires_reconsent"):
+        active_tos_by_offering.setdefault(tos.offering_id, tos)
+    result: dict[int, bool] = {}
+    for consent in active_consents:
+        active_tos = active_tos_by_offering.get(consent.offering_id)
+        if (
+            active_tos
+            and active_tos.requires_reconsent
+            and active_tos.version != consent.version
+        ):
+            result[consent.pk] = True
+    return result
+
+
 class UserOfferingConsentSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.ModelSerializer,
 ):
+    batch_fields = (
+        contributions.FieldBatch(
+            key="tos_reconsent",
+            load=_load_user_offering_consent_reconsent,
+            fields={
+                "requires_reconsent": contributions.Projection(
+                    serializers.BooleanField(read_only=True),
+                    default=False,
+                ),
+            },
+        ),
+    )
+
     user_uuid = serializers.UUIDField(read_only=True, source="user.uuid")
     offering_uuid = serializers.UUIDField(read_only=True, source="offering.uuid")
     offering_name = serializers.ReadOnlyField(source="offering.name")
@@ -5544,7 +5582,6 @@ class UserOfferingConsentSerializer(
     user_email = serializers.ReadOnlyField(source="user.email")
 
     has_consent = serializers.SerializerMethodField()
-    requires_reconsent = serializers.SerializerMethodField()
     collected_attributes = serializers.SerializerMethodField(
         help_text="List of user attributes that will be shared with service provider"
     )
@@ -5567,7 +5604,6 @@ class UserOfferingConsentSerializer(
             "offering_url",
             "modified",
             "has_consent",
-            "requires_reconsent",
             "collected_attributes",
         )
         read_only_fields = ("agreement_date", "revocation_date", "created", "modified")
@@ -5582,31 +5618,6 @@ class UserOfferingConsentSerializer(
 
     def get_has_consent(self, obj) -> bool:
         return obj.revocation_date is None
-
-    def get_requires_reconsent(self, obj) -> bool:
-        if obj.revocation_date is not None:
-            return False
-
-        offering = obj.offering
-        if (
-            hasattr(offering, "_prefetched_objects_cache")
-            and "terms_of_service_configs" in offering._prefetched_objects_cache
-        ):
-            active_tos = next(
-                (
-                    tos
-                    for tos in offering.terms_of_service_configs.all()
-                    if tos.is_active
-                ),
-                None,
-            )
-        else:
-            active_tos = offering.terms_of_service_configs.filter(
-                is_active=True
-            ).first()
-        if not active_tos or not active_tos.requires_reconsent:
-            return False
-        return active_tos.version != obj.version
 
 
 class UserConsentInfoSerializer(serializers.Serializer):

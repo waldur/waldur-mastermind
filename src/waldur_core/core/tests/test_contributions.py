@@ -391,6 +391,46 @@ class BatchFieldsTest(TestCase):
         self.assertEqual(after[0]["sub_len"], 2)
         self.assertNotIn("ext_field", after[0])
 
+    def test_subclass_may_override_inherited_batch_field_by_key(self):
+        class _Base(contributions.BatchFieldsMixin, serializers.ModelSerializer):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="label",
+                    load=lambda objects, ctx: {o.pk: f"base-{o.name}" for o in objects},
+                    fields={
+                        "label": contributions.Projection(
+                            serializers.CharField(read_only=True)
+                        ),
+                    },
+                ),
+            )
+
+            class Meta:
+                model = structure_models.Customer
+                fields = ("uuid",)
+
+        class _Sub(_Base):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="label",
+                    load=lambda objects, ctx: {o.pk: f"sub-{o.name}" for o in objects},
+                    fields={
+                        "label": contributions.Projection(
+                            serializers.CharField(read_only=True)
+                        ),
+                    },
+                ),
+            )
+
+        base_data = _Base(self.customers, many=True, context=make_context()).data
+        sub_data = _Sub(self.customers, many=True, context=make_context()).data
+        self.assertEqual(
+            [row["label"] for row in base_data], ["base-b0", "base-b1", "base-b2"]
+        )
+        self.assertEqual(
+            [row["label"] for row in sub_data], ["sub-b0", "sub-b1", "sub-b2"]
+        )
+
     def test_preload_loads_batch_fields(self):
         recorder = Recorder({c.pk: f"pre-{c.name}" for c in self.customers})
 

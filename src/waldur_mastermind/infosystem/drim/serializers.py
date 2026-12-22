@@ -11,7 +11,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import has_permission
@@ -889,12 +889,10 @@ class DROperationSerializer(serializers.HyperlinkedModelSerializer):
     def _is_gate_approver(self, request, environment) -> bool:
         """Whether the caller approves the infosystem's gates, worked out once
         per infosystem for a whole list."""
-        cache = self.context.setdefault("_gate_approver", {})
-        if environment.pk not in cache:
-            cache[environment.pk] = environment_permissions.is_gate_approver(
-                request, environment
-            )
-        return cache[environment.pk]
+        return contributions.RenderContext(self.context).memo(
+            ("drim.gate_approver", environment.pk),
+            lambda: environment_permissions.is_gate_approver(request, environment),
+        )
 
     @extend_schema_field(DRGateRunSerializer(many=True))
     def get_gates(self, operation):
