@@ -18573,11 +18573,64 @@ class WorkflowChangesSerializer(serializers.Serializer):
     summary = WorkflowVersionSummarySerializer()
 
 
+class ApplyCallTemplateSerializer(serializers.Serializer):
+    """Request body for the protected-calls apply_template action."""
+
+    template = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.CallTemplate.objects.filter(is_published=True),
+        help_text="Published call template to take the workflow from.",
+    )
+    set_evaluation_start = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Agree to have the call start evaluation at the cut-off when the "
+            "template has steps run once per round, which need it. Without "
+            "it such a template is refused on a call that starts evaluation "
+            "on submission; other templates never change the setting."
+        ),
+    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        # As for a new call: staff may try out an unpublished template.
+        if request is not None and request.user.is_staff:
+            fields["template"].queryset = models.CallTemplate.objects.all()
+        return fields
+
+
+class ApplyCallTemplateResponseSerializer(serializers.Serializer):
+    template_uuid = serializers.UUIDField(format="hex", source="call.template.uuid")
+    template_name = serializers.CharField(source="call.template.name")
+    template_version = serializers.IntegerField(source="call.template_version")
+    evaluation_start_changed = serializers.BooleanField(
+        help_text="Whether the call now starts evaluation at the cut-off instead."
+    )
+    settings = WorkflowFieldChangeSerializer(
+        many=True,
+        help_text=(
+            "The call's own settings that differ from the template's, which "
+            "stayed as they were: old is the template's value, new the call's."
+        ),
+    )
+    panels = WorkflowEntityChangeSerializer(
+        many=True,
+        help_text=(
+            "The domain panels that differ from the template's, which stayed "
+            "as they were: removed is one only the template has."
+        ),
+    )
+    warnings = serializers.ListField(child=serializers.CharField())
+
+
 class WorkflowDiffTemplateSerializer(serializers.Serializer):
     uuid = serializers.UUIDField(format="hex")
     name = serializers.CharField()
     version = serializers.IntegerField(
-        allow_null=True, help_text="The version the call was created from."
+        allow_null=True,
+        help_text="The version the call was created from or last given.",
     )
     latest_version = serializers.IntegerField()
 

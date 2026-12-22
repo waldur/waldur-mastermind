@@ -11,6 +11,9 @@ version it was created from (the baseline) and, as the next version, the
 call's own export right after the import, so whatever the import normalised
 shows once, as an explicit change, and is never taken for an edit.
 
+A template applied to a call later is recorded the same way, and becomes the
+baseline the call is compared with.
+
 A call that has no version yet -- one created before versions were kept --
 gets its current state as version 1 the first time it is written to or its
 history is read (``ensure_baseline``).
@@ -155,27 +158,50 @@ def ensure_baseline(call, user=None):
         record(call, user, Reasons.IMPORTED)
 
 
-def record_created_from_template(call, template, user):
-    """The baseline of a call created from ``template`` and, after it, the
-    call as the import left it."""
+def _template_baseline_document(template):
     baseline = (
         owner_versions(template).filter(number=template.version).first()
         if template is not None
         else None
     )
-    document = baseline.document if baseline is not None else template.document
+    return baseline.document if baseline is not None else template.document
+
+
+def record_created_from_template(call, template, user):
+    """The baseline of a call created from ``template`` and, after it, the
+    call as the import left it."""
+    document = _template_baseline_document(template)
     record(call, user, Reasons.CREATED_FROM_TEMPLATE, document=document)
     record(call, user, Reasons.IMPORTED)
 
 
+def record_applied_template(call, template, user):
+    """The new baseline of a call ``template`` was applied to and, after it,
+    the call as that left it. The baseline is kept even when the call already
+    equals the template, so that the call is compared with this one."""
+    document = _template_baseline_document(template)
+    latest = _latest(call)
+    _create(
+        call,
+        (latest.number if latest else 0) + 1,
+        document,
+        models.document_hash(document),
+        user,
+        Reasons.APPLIED_TEMPLATE,
+        _summary(latest, document),
+    )
+    record(call, user, Reasons.IMPORTED)
+
+
 def baseline(call):
-    """The version a call created from a template started from, or None."""
+    """The version the call's template gave it: the one it was created from
+    or, after it, the last one applied to it. None without a template."""
     if not call.template_version:
         return None
     return (
         owner_versions(call)
-        .filter(reason=Reasons.CREATED_FROM_TEMPLATE)
-        .order_by("number")
+        .filter(reason__in=(Reasons.CREATED_FROM_TEMPLATE, Reasons.APPLIED_TEMPLATE))
+        .order_by("-number")
         .first()
     )
 

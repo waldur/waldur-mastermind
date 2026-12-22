@@ -1440,19 +1440,19 @@ def step_form_locked(step) -> bool:
     ).exists()
 
 
-def _step_form_kept_elsewhere(step, checklist_id) -> bool:
-    """Whether the form ``checklist_id``, which ``step`` stops using, must
-    stay: it is not the call's own, another call uses it, the call applies
-    with it or another of its steps uses it, or it holds answers. Staff and
+def step_form_kept_elsewhere(call, checklist_id, leaving) -> bool:
+    """Whether the form ``checklist_id``, which the steps ``leaving`` (a
+    CallWorkflowStep queryset) of ``call`` stop using, must stay: it is not
+    the call's own, another call uses it, the call applies with it or
+    another of its steps uses it, or it holds answers. Staff and
     the call's managers may fill a step's form before proposals reach the
     step, and deleting the form would delete those answers with it."""
     from waldur_mastermind.proposal import permissions as proposal_permissions
 
-    call = step.call
     return (
         proposal_permissions.is_shared_form(call, checklist_id)
         or call.compliance_checklist_id == checklist_id
-        or call.workflow_steps.exclude(pk=step.pk)
+        or call.workflow_steps.exclude(pk__in=leaving.values("pk"))
         .filter(checklist_id=checklist_id)
         .exists()
         or checklist_models.ChecklistCompletion.objects.filter(
@@ -1483,10 +1483,10 @@ def start_step_form(step, source, name, replacing_id):
     previous_id = step.checklist_id  # type: ignore
     if previous_id != replacing_id:
         raise serializers.ValidationError({"replacing": [STEP_FORM_CHANGED_MESSAGE]})
-    deleting = previous_id is not None and not _step_form_kept_elsewhere(
-        step, previous_id
-    )
     call = step.call
+    deleting = previous_id is not None and not step_form_kept_elsewhere(
+        call, previous_id, leaving=call.workflow_steps.filter(pk=step.pk)
+    )
     name = _free_form_name(name, call, previous_id if deleting else None)
     form = _new_call_form(
         call, source, name, checklist_enums.ChecklistTypes.WORKFLOW_STEP
