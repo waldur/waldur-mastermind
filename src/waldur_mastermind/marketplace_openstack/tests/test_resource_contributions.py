@@ -54,7 +54,15 @@ class OpenStackResourceContributionsTest(test.APITestCase):
             public_ip_range="200.200.200.0/24",
         )
         cluster = rancher_factories.ClusterFactory(tenant=tenant, project=project)
+        self.cluster_resource = marketplace_factories.ResourceFactory(
+            scope=cluster, offering=self.offering, project=project
+        )
+        self.instance_resources = {}
         self.volume_resources = {}
+        self.volume_expected_instance_resources = {}
+        self.snapshot_expected_volume_resources = {}
+        self.backup_expected_instance_resources = {}
+        self.node_expected_instance_resources = {}
         for i in range(max(self.PAGE_SIZES)):
             instance = openstack_factories.InstanceFactory(
                 project=project, tenant=tenant, name=f"instance-{i}"
@@ -62,16 +70,35 @@ class OpenStackResourceContributionsTest(test.APITestCase):
             self.instance_resource = marketplace_factories.ResourceFactory(
                 scope=instance, offering=self.offering, plan=plan, project=project
             )
-            rancher_factories.NodeFactory(cluster=cluster, instance=instance)
-            for _ in range(2):
+            self.instance_resources[instance.uuid.hex] = self.instance_resource
+            node = rancher_factories.NodeFactory(cluster=cluster, instance=instance)
+            self.node_expected_instance_resources[node.uuid.hex] = (
+                self.instance_resource
+            )
+            backup = openstack_factories.BackupFactory(
+                project=project, tenant=tenant, instance=instance
+            )
+            self.backup_expected_instance_resources[backup.uuid.hex] = (
+                self.instance_resource
+            )
+            for j in range(2):
                 volume = openstack_factories.VolumeFactory(
                     project=project, tenant=tenant, instance=instance
                 )
-                self.volume_resources[volume.uuid.hex] = (
-                    marketplace_factories.ResourceFactory(
-                        scope=volume, offering=self.offering, project=project
-                    )
+                volume_resource = marketplace_factories.ResourceFactory(
+                    scope=volume, offering=self.offering, project=project
                 )
+                self.volume_resources[volume.uuid.hex] = volume_resource
+                self.volume_expected_instance_resources[volume.uuid.hex] = (
+                    self.instance_resource
+                )
+                if j == 0:
+                    snapshot = openstack_factories.SnapshotFactory(
+                        project=project, tenant=tenant, source_volume=volume
+                    )
+                    self.snapshot_expected_volume_resources[snapshot.uuid.hex] = (
+                        volume_resource
+                    )
             openstack_factories.RouterFactory(
                 tenant=tenant, project=project, fixed_ips=[f"10.0.0.{i + 1}"]
             )
@@ -104,7 +131,12 @@ class OpenStackResourceContributionsTest(test.APITestCase):
 
     def test_each_endpoint_costs_the_same_for_any_page_size(self):
         cases = {
-            "/api/openstack-volumes/": MARKETPLACE_FIELDS,
+            "/api/openstack-volumes/": (
+                "instance_marketplace_uuid",
+                *MARKETPLACE_FIELDS,
+            ),
+            "/api/openstack-snapshots/": ("source_volume_marketplace_uuid",),
+            "/api/openstack-backups/": ("instance_marketplace_uuid",),
             "/api/openstack-instances/": (
                 "volumes",
                 "rancher_cluster",
@@ -121,6 +153,64 @@ class OpenStackResourceContributionsTest(test.APITestCase):
             with self.subTest(url=url):
                 self.assert_page_size_costs_nothing(url, fields)
 
+    def test_rancher_nodes_marketplace_uuid_is_batched(self):
+        # Warm caches, then verify Resource lookup count stays constant (1 query)
+        # between small and large page sizes.
+        self.client.get("/api/rancher-nodes/", {"page_size": 1})
+        counts = []
+        last_rows = []
+        for page_size in self.PAGE_SIZES:
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(
+                    "/api/rancher-nodes/", {"page_size": page_size}
+                )
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(len(response.data), page_size)
+            resource_queries = [
+                q["sql"] for q in queries if "marketplace_resource" in q["sql"]
+            ]
+            counts.append(len(resource_queries))
+            last_rows = response.data
+        self.assertEqual(counts[0], 1)
+        self.assertEqual(counts[0], counts[1])
+        for row in last_rows:
+            expected = self.node_expected_instance_resources[row["uuid"]]
+            self.assertEqual(row["instance_marketplace_uuid"], expected.uuid.hex)
+
+    def test_related_marketplace_uuid_values(self):
+        response = self.client.get(
+            "/api/openstack-volumes/",
+            [
+                ("page_size", 50),
+                ("field", "uuid"),
+                ("field", "instance_marketplace_uuid"),
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        by_uuid = {row["uuid"]: row for row in response.data}
+        for vol_uuid, expected in self.volume_expected_instance_resources.items():
+            self.assertEqual(
+                by_uuid[vol_uuid]["instance_marketplace_uuid"], expected.uuid.hex
+            )
+
+        snapshots, _ = self.get(
+            "/api/openstack-snapshots/",
+            ("source_volume_marketplace_uuid",),
+            self.PAGE_SIZES[0],
+        )
+        for row in snapshots:
+            expected = self.snapshot_expected_volume_resources[row["uuid"]]
+            self.assertEqual(row["source_volume_marketplace_uuid"], expected.uuid.hex)
+
+        backups, _ = self.get(
+            "/api/openstack-backups/",
+            ("instance_marketplace_uuid",),
+            self.PAGE_SIZES[0],
+        )
+        for row in backups:
+            expected = self.backup_expected_instance_resources[row["uuid"]]
+            self.assertEqual(row["instance_marketplace_uuid"], expected.uuid.hex)
+
     def test_instance_values(self):
         rows, _ = self.get(
             "/api/openstack-instances/",
@@ -133,6 +223,10 @@ class OpenStackResourceContributionsTest(test.APITestCase):
         self.assertEqual(row["marketplace_resource_state"], "Creating")
         self.assertIsNotNone(row["marketplace_plan_uuid"])
         self.assertIsNotNone(row["rancher_cluster"])
+        self.assertEqual(
+            row["rancher_cluster"]["marketplace_uuid"],
+            self.cluster_resource.uuid.hex,
+        )
         # InstanceFactory adds its own system and data volumes, which have no
         # marketplace resource.
         for volume in row["volumes"]:

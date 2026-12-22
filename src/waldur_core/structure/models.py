@@ -1751,10 +1751,6 @@ class BaseResource(
     def customer(self) -> Customer:
         return self.project.customer
 
-    @property
-    def marketplace_uuid(self) -> str | None:
-        return structure_hooks.get_marketplace_uuid_for_scope(self)
-
 
 class VirtualMachine(IPCoordinatesMixin, core_models.RuntimeStateMixin, BaseResource):
     """

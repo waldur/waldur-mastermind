@@ -1,6 +1,9 @@
-"""Who a service provider's consumers are: the organizations, projects and users
-using its shared offerings through live resources.
+"""Read queries over marketplace resources: who a service provider's consumers
+are (the organizations, projects and users using its shared offerings through
+live resources), and batched resource lookups by scope for other apps.
 """
+
+from collections.abc import Iterable
 
 from django.contrib.contenttypes.models import ContentType
 
@@ -49,3 +52,30 @@ def get_service_provider_user_ids(
     if user.is_authenticated and not user.is_staff and not user.is_support:
         qs = qs.filter(user__is_active=True)
     return qs.order_by().values_list("user_id", flat=True).distinct()
+
+
+def load_marketplace_uuids_for_model(
+    model_class, object_ids: Iterable[int | None]
+) -> dict[int, str]:
+    """Return ``{object_id: resource.uuid.hex}`` for ``model_class`` in one query.
+
+    Objects with more than one matching marketplace resource are omitted so they
+    resolve to ``None`` (matching ``Resource.objects.get(scope=...)``).
+    """
+    ids = {obj_id for obj_id in object_ids if obj_id is not None}
+    if not ids:
+        return {}
+    content_type = ContentType.objects.get_for_model(model_class)
+    result: dict[int, str] = {}
+    ambiguous: set[int] = set()
+    for object_id, resource_uuid in resources_models.Resource.objects.filter(
+        content_type=content_type, object_id__in=ids
+    ).values_list("object_id", "uuid"):
+        if object_id in ambiguous:
+            continue
+        if object_id in result:
+            del result[object_id]
+            ambiguous.add(object_id)
+        else:
+            result[object_id] = resource_uuid.hex
+    return result

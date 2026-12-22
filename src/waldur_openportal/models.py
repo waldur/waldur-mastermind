@@ -5,6 +5,7 @@ import re
 
 import openportal
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.core import validators
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -406,13 +407,14 @@ class RemoteAllocation(
             max_allocation = None
 
         # Now we need to get the resource to see if any options have been set
-        try:
-            resource = resources_models.Resource.objects.get(uuid=self.marketplace_uuid)
-        except resources_models.Resource.DoesNotExist:
+        resource = resources_models.Resource.objects.filter(
+            content_type=ContentType.objects.get_for_model(self),
+            object_id=self.id,
+        ).first()
+        if resource is None:
             logger.warning(
-                f"Resource with UUID {self.marketplace_uuid} does not exist. Cannot get allocation."
+                f"Resource for RemoteAllocation {self.uuid} does not exist. Cannot get allocation."
             )
-            resource = None
 
         allocation = default_allocation
 

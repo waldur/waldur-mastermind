@@ -4732,9 +4732,6 @@ class OpenStackVolumeSerializer(structure_serializers.BaseResourceSerializer):
     action_details = serializers.JSONField(read_only=True)
     metadata = serializers.JSONField(read_only=True)
     instance_name = serializers.ReadOnlyField(source="instance.name")
-    instance_marketplace_uuid = serializers.UUIDField(
-        read_only=True, source="instance.marketplace_uuid"
-    )
     type_name = serializers.CharField(
         source="type.name", read_only=True, allow_null=True
     )
@@ -4774,7 +4771,6 @@ class OpenStackVolumeSerializer(structure_serializers.BaseResourceSerializer):
             "action_details",
             "instance",
             "instance_name",
-            "instance_marketplace_uuid",
             "tenant",
             "tenant_uuid",
             "extend_enabled",
@@ -5092,9 +5088,6 @@ class OpenStackSnapshotBackupSerializer(serializers.Serializer):
 
 class OpenStackSnapshotSerializer(structure_serializers.BaseResourceActionSerializer):
     source_volume_name = serializers.ReadOnlyField(source="source_volume.name")
-    source_volume_marketplace_uuid = serializers.UUIDField(
-        read_only=True, source="source_volume.marketplace_uuid"
-    )
     action_details = serializers.JSONField(read_only=True)
     metadata = serializers.JSONField(required=False)
     restorations = OpenStackSnapshotRestorationSerializer(many=True, read_only=True)
@@ -5108,7 +5101,6 @@ class OpenStackSnapshotSerializer(structure_serializers.BaseResourceActionSerial
             "metadata",
             "runtime_state",
             "source_volume_name",
-            "source_volume_marketplace_uuid",
             "action",
             "action_details",
             "restorations",
@@ -6815,9 +6807,6 @@ class OpenStackBackupRestorationCreateSerializer(OpenStackBackupRestorationSeria
 class OpenStackBackupSerializer(structure_serializers.BaseResourceActionSerializer):
     metadata = serializers.JSONField(read_only=True)
     instance_name = serializers.ReadOnlyField(source="instance.name")
-    instance_marketplace_uuid = serializers.UUIDField(
-        read_only=True, source="instance.marketplace_uuid"
-    )
     instance_security_groups = OpenStackNestedSecurityGroupSerializer(
         read_only=True, many=True, source="instance.security_groups"
     )
@@ -6838,7 +6827,6 @@ class OpenStackBackupSerializer(structure_serializers.BaseResourceActionSerializ
             "metadata",
             "instance",
             "instance_name",
-            "instance_marketplace_uuid",
             "restorations",
             "instance_security_groups",
             "instance_ports",

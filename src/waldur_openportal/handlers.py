@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Sum
 
@@ -94,8 +95,16 @@ def update_allocation_credits(sender, instance, force_update=False, **kwargs):
         # Track projects that need credit sync
         projects_to_sync = set()
 
-        for remote_allocation in models.RemoteAllocation.objects.filter(is_active=True):
-            if remote_allocation.marketplace_uuid == uuid:
+        remote_allocation_ct = ContentType.objects.get_for_model(
+            models.RemoteAllocation
+        )
+        if (
+            resource.content_type_id == remote_allocation_ct.id
+            and resource.object_id is not None
+        ):
+            for remote_allocation in models.RemoteAllocation.objects.filter(
+                pk=resource.object_id, is_active=True
+            ):
                 project = remote_allocation.project
 
                 if not project.is_expired or project.is_removed:

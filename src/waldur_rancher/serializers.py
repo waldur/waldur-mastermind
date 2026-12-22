@@ -595,7 +595,9 @@ class RancherClusterCreateSerializer(RancherClusterSerializer):
         fields = RancherClusterSerializer.Meta.fields + ("security_groups",)
 
 
-class RancherNodeSerializer(serializers.HyperlinkedModelSerializer):
+class RancherNodeSerializer(
+    contributions.BatchFieldsMixin, serializers.HyperlinkedModelSerializer
+):
     instance = core_serializers.GenericRelatedField(
         related_models=VirtualMachine.get_all_models(),
         required=True,
@@ -613,9 +615,6 @@ class RancherNodeSerializer(serializers.HyperlinkedModelSerializer):
     cluster_uuid = serializers.UUIDField(read_only=True, source="cluster.uuid")
     instance_name = serializers.CharField(read_only=True, source="instance.name")
     instance_uuid = serializers.UUIDField(read_only=True, source="instance.uuid")
-    instance_marketplace_uuid = serializers.UUIDField(
-        read_only=True, source="instance.marketplace_uuid"
-    )
 
     class Meta:
         model = models.Node
@@ -637,7 +636,6 @@ class RancherNodeSerializer(serializers.HyperlinkedModelSerializer):
             "instance",
             "instance_name",
             "instance_uuid",
-            "instance_marketplace_uuid",
             "role",
             "k8s_version",
             "docker_version",
@@ -1445,10 +1443,12 @@ class RancherCreateManagementSecurityGroupSerializer(serializers.Serializer):
         return attrs
 
 
-class RancherClusterReference(serializers.ModelSerializer):
+class RancherClusterReference(
+    contributions.BatchFieldsMixin, serializers.ModelSerializer
+):
     class Meta:
         model = models.Cluster
-        fields = ("uuid", "name", "marketplace_uuid")
+        fields = ("uuid", "name")
 
 
 def load_instance_rancher_clusters(instances, ctx):
@@ -1469,10 +1469,17 @@ def load_instance_rancher_clusters(instances, ctx):
         models.Cluster.objects.all(), ctx.request.user
     ).filter(tenant_id__in=tenant_ids):
         clusters[cluster.tenant_id].append(cluster)
+    single_clusters = {
+        tenant_id: found[0] for tenant_id, found in clusters.items() if len(found) == 1
+    }
+    contributions.preload(
+        RancherClusterReference,
+        single_clusters.values(),
+        ctx.serializer_context,
+    )
     references = {
-        tenant_id: RancherClusterReference(found[0]).data
-        for tenant_id, found in clusters.items()
-        if len(found) == 1
+        tenant_id: RancherClusterReference(cluster, context=ctx.serializer_context).data
+        for tenant_id, cluster in single_clusters.items()
     }
     return {
         instance.pk: references[instance.tenant_id]

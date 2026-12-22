@@ -80,13 +80,6 @@ def _get_service_provider_accessors(target_user, include_team: bool = False):
     return result
 
 
-def _get_marketplace_uuid_for_scope(scope) -> str | None:
-    try:
-        return models.Resource.objects.get(scope=scope).uuid.hex
-    except (models.Resource.DoesNotExist, models.Resource.MultipleObjectsReturned):
-        return None
-
-
 def _project_has_active_resources(project) -> bool:
     return (
         models.Resource.objects.filter(project=project)
@@ -462,7 +455,6 @@ MARKETPLACE_STRUCTURE_PROVIDER = structure_hooks.MarketplaceProvider(
     get_resource_role_customer_ids=_get_resource_role_customer_ids,
     get_service_provider_manager_customer_ids=_get_service_provider_manager_customer_ids,
     get_service_provider_accessors=_get_service_provider_accessors,
-    get_marketplace_uuid_for_scope=_get_marketplace_uuid_for_scope,
     project_has_active_resources=_project_has_active_resources,
     has_shared_offering_for_service_settings=_has_shared_offering_for_service_settings,
     get_components_usage_data_from_resources=_get_components_usage_data_from_resources,

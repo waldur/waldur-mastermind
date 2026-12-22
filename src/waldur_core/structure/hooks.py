@@ -38,7 +38,6 @@ class MarketplaceProvider:
     get_service_provider_accessors: Callable[[Any, bool], list[dict[str, Any]]]
 
     # Model / utils lookups (structure.models, structure.utils)
-    get_marketplace_uuid_for_scope: Callable[[Any], str | None]
     project_has_active_resources: Callable[[Any], bool]
     has_shared_offering_for_service_settings: Callable[[Any], bool]
     get_components_usage_data_from_resources: Callable[
@@ -179,12 +178,6 @@ def get_service_provider_accessors(
     return _marketplace_provider.get_service_provider_accessors(
         target_user, include_team
     )
-
-
-def get_marketplace_uuid_for_scope(scope: Any) -> str | None:
-    if _marketplace_provider is None:
-        return None
-    return _marketplace_provider.get_marketplace_uuid_for_scope(scope)
 
 
 def project_has_active_resources(project: Any) -> bool:

@@ -13,6 +13,7 @@ from waldur_mastermind.marketplace.offering_merge import (
 )
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_mastermind.marketplace_openstack import metrics
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
@@ -156,12 +157,78 @@ OFFERING_CONFIG_DRIVE_DEFAULT = contributions.Contribution(
 )
 
 
+def _make_related_marketplace_uuid_loader(model_class, fk_attr: str):
+    """Build a contribution loader resolving a related scope's marketplace UUID
+    in one query per page."""
+
+    def _load(objects, ctx):
+        uuids = resources_queries.load_marketplace_uuids_for_model(
+            model_class, (getattr(obj, fk_attr) for obj in objects)
+        )
+        return {
+            obj.pk: uuids[fk_id]
+            for obj in objects
+            if (fk_id := getattr(obj, fk_attr)) in uuids
+        }
+
+    return _load
+
+
+VOLUME_INSTANCE_MARKETPLACE_UUID = contributions.Contribution(
+    key="marketplace_openstack.volume_instance_marketplace_uuid",
+    load=_make_related_marketplace_uuid_loader(
+        openstack_models.Instance, "instance_id"
+    ),
+    fields={
+        "instance_marketplace_uuid": contributions.Projection(
+            serializers.UUIDField(read_only=True)
+        )
+    },
+)
+
+SNAPSHOT_SOURCE_VOLUME_MARKETPLACE_UUID = contributions.Contribution(
+    key="marketplace_openstack.snapshot_source_volume_marketplace_uuid",
+    load=_make_related_marketplace_uuid_loader(
+        openstack_models.Volume, "source_volume_id"
+    ),
+    fields={
+        "source_volume_marketplace_uuid": contributions.Projection(
+            serializers.UUIDField(read_only=True)
+        )
+    },
+)
+
+BACKUP_INSTANCE_MARKETPLACE_UUID = contributions.Contribution(
+    key="marketplace_openstack.backup_instance_marketplace_uuid",
+    load=_make_related_marketplace_uuid_loader(
+        openstack_models.Instance, "instance_id"
+    ),
+    fields={
+        "instance_marketplace_uuid": contributions.Projection(
+            serializers.UUIDField(read_only=True)
+        )
+    },
+)
+
+
 def register_contributions():
     """What this app shows on OpenStack resources and on public offerings;
     called from MarketplaceOpenStackConfig.ready()."""
     contributions.register(
         openstack_serializers.OpenStackNestedVolumeSerializer,
         NESTED_VOLUME_RESOURCE_UUID,
+    )
+    contributions.register(
+        openstack_serializers.OpenStackVolumeSerializer,
+        VOLUME_INSTANCE_MARKETPLACE_UUID,
+    )
+    contributions.register(
+        openstack_serializers.OpenStackSnapshotSerializer,
+        SNAPSHOT_SOURCE_VOLUME_MARKETPLACE_UUID,
+    )
+    contributions.register(
+        openstack_serializers.OpenStackBackupSerializer,
+        BACKUP_INSTANCE_MARKETPLACE_UUID,
     )
     contributions.register(
         openstack_serializers.OpenStackRouterSerializer, ROUTER_EXTERNAL_IPS
