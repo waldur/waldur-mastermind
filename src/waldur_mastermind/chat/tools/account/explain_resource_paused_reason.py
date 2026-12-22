@@ -35,6 +35,7 @@ from waldur_mastermind.invoices.models import InvoiceItem
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources.services import (
     STAFF_ATTRIBUTION_SOURCE,
+    attribution_records_lift,
 )
 
 
@@ -242,6 +243,9 @@ class ExplainResourcePausedReasonTool(BaseTool):
             attribution = resource.attributes.get("_policy_attribution", {}).get(
                 "paused"
             )
+        if attribution_records_lift(attribution):
+            # The policy lifted its pause; somebody else set this one.
+            attribution = None
         primary_cause = "manual"
         policy_details: dict = {}
         set_by_staff = bool(

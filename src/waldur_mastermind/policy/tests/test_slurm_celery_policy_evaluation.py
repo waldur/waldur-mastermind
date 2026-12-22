@@ -321,6 +321,8 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
         attribution = resource.attributes["_policy_attribution"]
         self.assertEqual(attribution["paused"]["policy_uuid"], self.policy.uuid.hex)
         self.assertEqual(attribution["downscaled"]["policy_uuid"], self.policy.uuid.hex)
+        self.assertEqual(attribution["paused"]["action"], "reset_pausing")
+        self.assertEqual(attribution["downscaled"]["action"], "reset_downscaling")
         revision = Version.objects.get_for_object(resource).first().revision
         self.assertEqual(revision.user, get_system_robot())
         self.assertIn("paused changed from True to False", revision.comment)

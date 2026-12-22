@@ -127,7 +127,7 @@ def _release_uncovered_resource(policy, resource, current_period):
                 f"Resource {resource.uuid} remains paused - held by another reason"
             )
         else:
-            changes.append((policy.FLAG_ACTIONS["paused"], "paused", False))
+            changes.append((policy.LIFT_ACTIONS["paused"], "paused", False))
     if "downscaled" in liftable:
         if resources_utils.another_reason_keeps_downscaled(
             resource, exclude_policy=policy
@@ -136,7 +136,7 @@ def _release_uncovered_resource(policy, resource, current_period):
                 f"Resource {resource.uuid} remains downscaled - held by another reason"
             )
         else:
-            changes.append((policy.FLAG_ACTIONS["downscaled"], "downscaled", False))
+            changes.append((policy.LIFT_ACTIONS["downscaled"], "downscaled", False))
 
     if not changes:
         return
@@ -307,7 +307,7 @@ def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                         f"Resource {resource.uuid} remains paused - a usage limit or cost policy holds it"
                     )
                 else:
-                    changes.append((pause_action, "paused", False))
+                    changes.append((policy.LIFT_ACTIONS["paused"], "paused", False))
                     logger.info(
                         f"Resource {resource.uuid} pause removed - usage {usage_percentage:.1f}% below grace limit"
                     )
@@ -327,7 +327,9 @@ def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                         f"Resource {resource.uuid} remains downscaled - a usage limit or another policy holds it"
                     )
                 else:
-                    changes.append((downscale_action, "downscaled", False))
+                    changes.append(
+                        (policy.LIFT_ACTIONS["downscaled"], "downscaled", False)
+                    )
                     logger.info(
                         f"Resource {resource.uuid} downscaling removed - usage {usage_percentage:.1f}% below threshold"
                     )

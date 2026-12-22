@@ -68,6 +68,14 @@ def drop_entry(resource, field: str, source: str | None = None) -> bool:
     return True
 
 
+def records_lift(entry: dict | None) -> bool:
+    """Whether ``entry`` is a policy's record of lifting the flag.
+
+    It outlives the lift, so on a flag that is set it names the wrong holder.
+    """
+    return str((entry or {}).get("action") or "").startswith("reset_")
+
+
 def holds_flag(entry: dict | None) -> bool:
     """Whether ``entry`` names a holder a new writer must leave in place.
 
