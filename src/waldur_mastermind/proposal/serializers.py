@@ -8445,6 +8445,14 @@ class StepContributionSerializer(serializers.Serializer):
             "reads them only in a report released to it."
         )
     )
+    recommendable_components = serializers.SerializerMethodField(
+        help_text=(
+            "The component types the offering's team may recommend an amount "
+            "of, sorted: those the offering bills by the limit under the "
+            "call's plan and the proposal requests an amount of. Null "
+            "whenever recommended_limits is."
+        )
+    )
     comment = serializers.CharField(allow_blank=True)
     review_uuid = serializers.SerializerMethodField()
     due_at = serializers.DateTimeField(
@@ -8458,6 +8466,14 @@ class StepContributionSerializer(serializers.Serializer):
         source="proposal_step.deadline",
         allow_null=True,
         help_text="The deadline of its step; due_at later than it is an extension.",
+    )
+    is_extended = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the call's managers gave the contribution more time: a "
+            "due date of its own, later than its step's deadline. A date "
+            "left behind by a step whose deadline moved without it is not "
+            "an extension."
+        )
     )
     submitted_at = serializers.DateTimeField(allow_null=True)
     can_fill = serializers.SerializerMethodField()
@@ -8563,20 +8579,42 @@ class StepContributionSerializer(serializers.Serializer):
             return str(_("Applicant"))
         return obj.contributor.full_name
 
+    def _reads_recommended_limits(self, obj) -> bool:
+        """Whether the slot records recommended amounts and the caller may
+        read them; asked once per slot, for both fields that depend on it."""
+        reads = self.context.setdefault("_reads_recommended_limits", {})
+        if obj.pk not in reads:
+            # call_step is loaded with the contribution on every list path.
+            access = self._access()
+            reads[obj.pk] = (
+                obj.is_per_offering
+                and obj.proposal_step.call_step.collects_recommended_amounts
+                and access is not None
+                and access.reads_recommended_limits(obj)
+            )
+        return reads[obj.pk]
+
     @extend_schema_field(
         serializers.DictField(child=LimitValueField(), allow_null=True)
     )
     def get_recommended_limits(self, obj):
-        # call_step is loaded with the contribution on every list path.
-        if not (
-            obj.is_per_offering
-            and obj.proposal_step.call_step.collects_recommended_amounts
-        ):
-            return None
-        access = self._access()
-        if access is None or not access.reads_recommended_limits(obj):
+        if not self._reads_recommended_limits(obj):
             return None
         return obj.recommended_limits or {}
+
+    @extend_schema_field(
+        serializers.ListField(child=serializers.CharField(), allow_null=True)
+    )
+    def get_recommendable_components(self, obj):
+        # Looked up only for a collecting per-offering slot the caller may
+        # read the amounts of: as clean_recommended_limits accepts them.
+        if not self._reads_recommended_limits(obj):
+            return None
+        return contributions.recommendable_component_types(obj)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_extended(self, obj) -> bool:
+        return contribution_deadlines.is_extended(obj)
 
     @extend_schema_field(serializers.UUIDField(allow_null=True, format="hex"))
     def get_review_uuid(self, obj):

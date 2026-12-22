@@ -2455,6 +2455,26 @@ def requested_component_types(proposal_id, requested_offering_id) -> set[str]:
     return types
 
 
+def _recommendable_components(contribution) -> tuple[dict, list[str]]:
+    """The requested offering's requestable components, by type, and the
+    sorted types of those the proposal requests an amount of: the ones a
+    recommended amount may be given of."""
+    requested_offering = contribution.requested_offering
+    components = requested_offering.requestable_components()
+    requested = requested_component_types(
+        contribution.proposal_step.proposal_id, requested_offering.pk
+    )
+    return components, sorted(set(components) & requested)
+
+
+def recommendable_component_types(contribution) -> list[str]:
+    """The component types the hosting entity of ``contribution``'s
+    offering may recommend an amount of: those its offering bills by the
+    limit under the call's plan and the proposal requests an amount of
+    (what ``clean_recommended_limits`` accepts), sorted."""
+    return _recommendable_components(contribution)[1]
+
+
 def still_requested(recommended_limits, requested_types) -> dict:
     """The recommended amounts of the components still requested: a change
     of the request after the assessment may have dropped one. What was
@@ -2485,14 +2505,10 @@ def clean_recommended_limits(contribution, limits) -> dict:
     if not isinstance(limits, dict):
         raise ContributionError("Recommended amounts are given per component.")
     requested_offering = contribution.requested_offering
-    components = requested_offering.requestable_components()
-    requested = requested_component_types(
-        contribution.proposal_step.proposal_id, requested_offering.pk
-    )
-    allowed = sorted(set(components) & requested)
+    components, allowed = _recommendable_components(contribution)
     cleaned = {}
     for component_type, amount in limits.items():
-        if component_type not in components or component_type not in requested:
+        if component_type not in allowed:
             raise ContributionError(
                 f"'{component_type}' is not a component the proposal requests "
                 f"of {requested_offering.offering.name}; recommend an amount of "

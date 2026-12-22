@@ -23,6 +23,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal import (
     activity,
@@ -50,6 +51,9 @@ from waldur_mastermind.proposal.enums import (
 from waldur_mastermind.proposal.tests import factories, fixtures
 from waldur_mastermind.proposal.tests.test_proposal_roles import (
     EvaluatorRoleTestMixin,
+)
+from waldur_mastermind.proposal.tests.test_recommended_amounts import (
+    RecommendedAmountsBase,
 )
 
 SUBMITTED = StepContributionStatuses.SUBMITTED
@@ -1924,6 +1928,117 @@ class ExtendContributionTest(ExtendedContributionMixin, test.APITestCase):
             ],
             prefix=True,
         )
+
+
+class IsExtendedTest(ExtendedContributionMixin, test.APITestCase):
+    """Whether a contribution was given more time is said outright, rather
+    than left to comparing its due date with its step's deadline."""
+
+    def listed(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.get(
+            factories.ProposalFactory.get_url(self.proposal, action="contributions")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {row["uuid"]: row for row in response.data}
+
+    def test_a_contribution_given_more_time_is_extended(self):
+        response = self.extend(self.slot_of(self.first))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIs(response.data["is_extended"], True)
+        rows = self.listed()
+        self.assertIs(rows[self.slot_of(self.first).uuid.hex]["is_extended"], True)
+        self.assertIs(rows[self.slot_of(self.second).uuid.hex]["is_extended"], False)
+
+    def test_a_date_left_behind_by_an_earlier_step_deadline_is_not(self):
+        # The step's deadline moves earlier without its contributions: their
+        # dates are later than it, yet nobody gave them more time.
+        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            deadline=self.deadline - timedelta(days=2)
+        )
+        slot = self.slot_of(self.first)
+        self.assertIsNone(slot.extended_at)
+
+        row = self.listed()[slot.uuid.hex]
+
+        self.assertGreater(_when(row["due_at"]), _when(row["step_deadline"]))
+        self.assertIs(row["is_extended"], False)
+
+
+class RecommendableComponentsTest(RecommendedAmountsBase):
+    """The components a hosting entity may recommend an amount of, as the
+    contribution's submission accepts them."""
+
+    def slots(self, user):
+        return self._by_offering(self._get(user, "contributions"))
+
+    def test_the_requested_components_billed_by_limit_are_listed(self):
+        slots = self.slots(self.call_manager)
+
+        # Offering A bills GPUs by their limit too, but none were requested.
+        self.assertEqual(
+            slots[self.requested_a.uuid.hex]["recommendable_components"],
+            ["node_hours", "storage"],
+        )
+        self.assertEqual(
+            slots[self.requested_b.uuid.hex]["recommendable_components"],
+            ["node_hours"],
+        )
+        self.assertEqual(
+            self.slots(self.manager_a)[self.requested_a.uuid.hex][
+                "recommendable_components"
+            ],
+            ["node_hours", "storage"],
+        )
+
+    def test_a_component_the_plan_leaves_out_or_bills_once_is_not_listed(self):
+        offering = self.requested_a.offering
+        # Billed by its limit, but the call's plan does not price it.
+        marketplace_factories.OfferingComponentFactory(
+            offering=offering, type="unpriced", billing_type=BillingTypes.LIMIT
+        )
+        one_time = marketplace_factories.OfferingComponentFactory(
+            offering=offering, type="setup", billing_type=BillingTypes.ONE_TIME
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=self.requested_a.plan, component=one_time, price=1
+        )
+        self.resource_a.limits = {"node_hours": 1000, "unpriced": 5, "setup": 1}
+        self.resource_a.save(update_fields=["limits"])
+
+        slot = self.slots(self.call_manager)[self.requested_a.uuid.hex]
+
+        self.assertEqual(slot["recommendable_components"], ["node_hours"])
+        # As the submission accepts them.
+        self.assertEqual(
+            contributions.recommendable_component_types(self._slot(self.requested_a)),
+            ["node_hours"],
+        )
+        response = self._submit(
+            self.manager_a, self._slot(self.requested_a), {"unpriced": 1}
+        )
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("recommend an amount of node_hours.", str(response.data))
+
+    def test_null_where_the_step_collects_no_recommended_amounts(self):
+        models.CallWorkflowStep.objects.filter(pk=self.call_step.pk).update(
+            collects_recommended_amounts=False
+        )
+
+        for slot in self.slots(self.call_manager).values():
+            self.assertIsNone(slot["recommended_limits"])
+            self.assertIsNone(slot["recommendable_components"])
+
+    def test_null_for_the_applicant_who_may_not_read_the_amounts(self):
+        # The applicant sees the slot once its verdict is in, not the amounts.
+        self._recommend_a({"node_hours": 800})
+        slot = self.slots(self.applicant)[self.requested_a.uuid.hex]
+
+        self.assertIsNone(slot["recommended_limits"])
+        self.assertIsNone(slot["recommendable_components"])
 
 
 class ExtendContributionsInBulkTest(ExtendedContributionMixin, test.APITestCase):
