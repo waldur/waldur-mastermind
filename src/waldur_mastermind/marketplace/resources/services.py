@@ -993,6 +993,8 @@ STAFF_ATTRIBUTION_SOURCE = flag_attribution.STAFF_SOURCE
 # The ``source`` of the entry the grace-period hold writes when it pauses.
 GRACE_PERIOD_ATTRIBUTION_SOURCE = flag_attribution.GRACE_PERIOD_SOURCE
 
+attribution_records_lift = flag_attribution.records_lift
+
 
 def _record_staff_flag(
     resource: resources_models.Resource, field: str, value: bool, actor: User

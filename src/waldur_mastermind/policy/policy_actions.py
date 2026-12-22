@@ -205,7 +205,7 @@ def request_slurm_resource_downscaling(policy: models.Policy):
                 _save_resource_with_reversion(
                     resource,
                     policy,
-                    "request_slurm_resource_downscaling",
+                    policy.LIFT_ACTIONS["downscaled"],
                     "downscaled",
                     False,
                     extra_comment=f"Usage: {usage_percentage:.1f}%.",
@@ -430,7 +430,7 @@ def request_slurm_resource_pausing(policy: models.Policy):
                 _save_resource_with_reversion(
                     resource,
                     policy,
-                    "request_slurm_resource_pausing",
+                    policy.LIFT_ACTIONS["paused"],
                     "paused",
                     False,
                     extra_comment=f"Usage: {usage_percentage:.1f}%, grace limit: {grace_limit:.1f}%.",
@@ -524,7 +524,7 @@ def lift_slurm_actions(policy, action_names):
                 _save_resource_with_reversion(
                     resource,
                     policy,
-                    action_name,
+                    policy.LIFT_ACTIONS[field_name],
                     field_name,
                     False,
                     extra_comment=(

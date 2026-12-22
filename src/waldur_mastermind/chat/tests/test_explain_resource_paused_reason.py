@@ -228,6 +228,30 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         self.assertNotIn("SLURM", result["summary"])
         assert_matches_output_schema(self.tool, result)
 
+    def test_an_entry_recording_a_lift_names_no_policy(self):
+        lift = {
+            **_attribution_blob(
+                "SlurmPeriodicUsagePolicy",
+                "93000000000000000000000000000005",
+                self.fixture.project.name,
+                limit_cost="0",
+            ),
+            "action": "reset_pausing",
+        }
+        resource = self._make_resource(
+            name="Lifted Entry VM",
+            paused=True,
+            attributes={"_policy_attribution": {"paused": lift}},
+        )
+
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
+        )
+        self.assertEqual(result["data"]["primary_cause"], "manual")
+        self.assertIsNone(result["data"]["attribution"])
+        self.assertNotIn("SLURM", result["summary"])
+        assert_matches_output_schema(self.tool, result)
+
     def test_project_end_date_grace_period_compounds(self):
         # Project past end_date but within grace.
         self.fixture.project.end_date = date.today() - timedelta(days=2)

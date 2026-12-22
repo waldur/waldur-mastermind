@@ -1169,6 +1169,14 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         "paused": "request_slurm_resource_pausing",
         "downscaled": "request_slurm_resource_downscaling",
     }
+    # The resource flag -> the action recorded when a SLURM policy lifts it.
+    # Not an action of the policy: the ``request_*`` action lifts its own flag.
+    # Recorded under the name cost policies use, because readers of
+    # ``_policy_attribution`` take a ``request_*`` entry for a flag still held.
+    LIFT_ACTIONS = {
+        "paused": "reset_pausing",
+        "downscaled": "reset_downscaling",
+    }
 
     def may_lift_uncovered(self, resource, field_name) -> bool:
         """Whether this policy may lift ``field_name`` on a resource it does not cover.

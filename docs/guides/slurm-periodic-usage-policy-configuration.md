@@ -107,9 +107,21 @@ date lifts the pause.
 
 Outside the grace period the policy lifts a pause once usage is below the grace
 limit, except while a usage-limit restriction or a firing cost policy with
-`request_pausing` still holds the resource. A pause set manually by staff is not
-recorded as such, so on a SLURM offering the next evaluation (at the latest the
-daily period-boundary run) lifts it when usage is below the limit.
+`request_pausing` still holds the resource. This includes a pause set manually
+by staff: it is recorded as theirs, but if the policy covers the resource, its
+next evaluation (at the latest the daily period-boundary run) still lifts it when
+usage is below the limit.
+
+### Who a Pause Is Attributed To
+
+The resource's `attributes._policy_attribution` records who last changed `paused`
+and `downscaled`, and the UI and the assistant explain the flag from it:
+
+| Entry | Meaning |
+| ----- | ------- |
+| `action` is `request_slurm_resource_pausing` or `request_slurm_resource_downscaling` | The policy set the flag |
+| `action` is `reset_pausing` or `reset_downscaling` | The policy lifted the flag. If the flag is set, something else set it since |
+| `source` is `grace_period`, `usage_limit` or `staff` | The flag was set by the grace period, a usage limit or staff |
 
 ## Configuration Examples
 

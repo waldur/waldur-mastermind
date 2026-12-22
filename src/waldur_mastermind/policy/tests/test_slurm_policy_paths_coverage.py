@@ -101,6 +101,38 @@ class TestPolicyWideActions(CoverageTestMixin, TestCase):
         self._assert_flags(self.covered, True, True)
         self._assert_flags(self.uncovered, False, False)
 
+    def _actions(self, resource):
+        resource.refresh_from_db()
+        attribution = resource.attributes["_policy_attribution"]
+        return attribution["paused"]["action"], attribution["downscaled"]["action"]
+
+    def test_records_a_lift_as_a_lift(self):
+        self.usage = {self.covered.pk: 150}
+        policy_actions.request_slurm_resource_pausing(self.policy)
+        policy_actions.request_slurm_resource_downscaling(self.policy)
+        self.assertEqual(self._actions(self.covered), (PAUSE, DOWNSCALE))
+
+        self.usage = {self.covered.pk: 10}
+        policy_actions.request_slurm_resource_pausing(self.policy)
+        policy_actions.request_slurm_resource_downscaling(self.policy)
+        self._assert_flags(self.covered, False, False)
+        self.assertEqual(
+            self._actions(self.covered), ("reset_pausing", "reset_downscaling")
+        )
+
+    def test_records_the_lift_of_a_removed_action_as_a_lift(self):
+        self.usage = {self.covered.pk: 150}
+        policy_actions.request_slurm_resource_pausing(self.policy)
+        policy_actions.request_slurm_resource_downscaling(self.policy)
+
+        SlurmPeriodicUsagePolicy.objects.filter(pk=self.policy.pk).update(actions="")
+        self.policy.refresh_from_db()
+        policy_actions.lift_slurm_actions(self.policy, {PAUSE, DOWNSCALE})
+        self._assert_flags(self.covered, False, False)
+        self.assertEqual(
+            self._actions(self.covered), ("reset_pausing", "reset_downscaling")
+        )
+
     def test_lifts_its_flags_on_an_uncovered_resource(self):
         self._restrict(self.uncovered)
         self.usage = {self.uncovered.pk: 150}
@@ -177,6 +209,8 @@ class TestPerResourceEvaluation(CoverageTestMixin, TestCase):
         attribution = self.uncovered.attributes["_policy_attribution"]
         self.assertEqual(attribution["paused"]["policy_uuid"], self.policy.uuid.hex)
         self.assertEqual(attribution["downscaled"]["policy_uuid"], self.policy.uuid.hex)
+        self.assertEqual(attribution["paused"]["action"], "reset_pausing")
+        self.assertEqual(attribution["downscaled"]["action"], "reset_downscaling")
         revision = Version.objects.get_for_object(self.uncovered).first().revision
         self.assertEqual(revision.user, get_system_robot())
         self.assertIn("does not cover", revision.comment)
