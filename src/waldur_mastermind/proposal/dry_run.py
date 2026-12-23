@@ -79,7 +79,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.checklist import models as checklist_models
-from waldur_core.checklist.enums import QuestionTypes
+from waldur_core.checklist.enums import DISPLAY_ONLY_TYPES, QuestionTypes
 from waldur_core.core import middleware as core_middleware
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
@@ -1301,7 +1301,7 @@ class _Run:
                 parent__isnull=True,
             )
             .exclude(id__in=answered)
-            .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
+            .exclude(question_type__in=DISPLAY_ONLY_TYPES)
             # A sum is worked out as its inputs are answered.
             .exclude(sum_of__isnull=False)
         )
@@ -1658,7 +1658,7 @@ def example_answer(question):
     """A placeholder answer of the question's type: the highest a rating
     allows, so a score gate reads it as a pass."""
     kind = question.question_type
-    if kind in QuestionTypes.DISPLAY_ONLY_TYPES:
+    if kind in DISPLAY_ONLY_TYPES:
         return None
     if kind == QuestionTypes.REPEATING_GROUP:
         return _example_rows(question)

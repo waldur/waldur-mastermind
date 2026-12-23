@@ -21,7 +21,12 @@ from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from waldur_core.checklist import hidden_answers
-from waldur_core.checklist.enums import QuestionTypes
+from waldur_core.checklist.enums import (
+    ChecklistTypes,
+    ConditionOperators,
+    DependencyLogicOperators,
+    QuestionTypes,
+)
 from waldur_core.checklist.models import (
     Answer,
     Checklist,
@@ -7124,7 +7129,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "name": name,
                     "description": checklist_data.get("description", ""),
                     "checklist_type": checklist_data.get(
-                        "checklist_type", "project_compliance"
+                        "checklist_type", ChecklistTypes.PROJECT_COMPLIANCE
                     ),
                 }
                 # An export from before organisations owned forms has no key:
@@ -7277,11 +7282,13 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "description": question_data.get("description", ""),
                     "order": question_data.get("order", 0),
                     "required": question_data.get("required", False),
-                    "question_type": question_data.get("question_type", "boolean"),
+                    "question_type": question_data.get(
+                        "question_type", QuestionTypes.BOOLEAN
+                    ),
                     "min_value": question_data.get("min_value"),
                     "max_value": question_data.get("max_value"),
                     "dependency_logic_operator": question_data.get(
-                        "dependency_logic_operator", "and"
+                        "dependency_logic_operator", DependencyLogicOperators.AND
                     ),
                     "always_requires_review": question_data.get(
                         "requires_review", False
@@ -7452,7 +7459,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 other, operator, value = None, "", []
                 if other_uuid:
                     operator = question_data.get("required_when_operator") or ""
-                    if operator != "not_empty":
+                    if operator != ConditionOperators.NOT_EMPTY:
                         value = question_data.get("required_when_value")
                     other = Question.objects.filter(
                         uuid=other_uuid, checklist_id=question.checklist_id
@@ -7620,7 +7627,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     self.stats["question_dependencies"]["errors"] += 1
                     continue
 
-                operator = dep_data.get("operator", "equals")
+                operator = dep_data.get("operator", ConditionOperators.EQUALS)
                 required_answer_value = dep_data.get("required_answer_value")
                 # The checks the API runs: a dependency it would refuse breaks
                 # every replay of the call (its mail, dry run and scenarios).
@@ -7638,7 +7645,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "question": question,
                     "depends_on_question": depends_on,
                     "required_answer_value": []
-                    if operator == "not_empty"
+                    if operator == ConditionOperators.NOT_EMPTY
                     else required_answer_value,
                     "operator": operator,
                 }

@@ -246,7 +246,7 @@ class QuestionQuerySet(models.QuerySet):
         answer. A repeating group is one question, its own questions are
         answered in its rows; titles, instructions and sections take none."""
         return self.filter(parent__isnull=True).exclude(
-            question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
+            question_type__in=enums.DISPLAY_ONLY_TYPES
         )
 
     def hidden_from_applicant(self):
@@ -289,7 +289,7 @@ class Checklist(
 
     checklist_type = models.CharField(
         max_length=20,
-        choices=enums.ChecklistTypes.CHOICES,
+        choices=enums.ChecklistTypes.choices,
         default=enums.ChecklistTypes.PROJECT_COMPLIANCE,
         help_text=_("Type of compliance this checklist addresses"),
     )
@@ -472,7 +472,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     )
     required_when_operator = models.CharField(
         max_length=20,
-        choices=enums.OPERATORS,
+        choices=enums.ConditionOperators.choices,
         blank=True,
         default="",
         help_text=_(
@@ -558,7 +558,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     )
     question_type = models.CharField(
         max_length=20,
-        choices=enums.QuestionTypes.CHOICES,
+        choices=enums.QuestionTypes.choices,
         default=enums.QuestionTypes.BOOLEAN,
         help_text=_("Type of question and expected answer format"),
     )
@@ -578,8 +578,8 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     )
     guidance_operator = models.CharField(
         max_length=20,
-        choices=enums.OPERATORS,
-        default="equals",
+        choices=enums.ConditionOperators.choices,
+        default=enums.ConditionOperators.EQUALS,
         blank=True,
         help_text=_("Operator to use when comparing answer with guidance_answer_value"),
     )
@@ -599,7 +599,10 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         null=True,
     )
     operator = models.CharField(
-        max_length=20, choices=enums.OPERATORS, default="equals", blank=True
+        max_length=20,
+        choices=enums.ConditionOperators.choices,
+        default=enums.ConditionOperators.EQUALS,
+        blank=True,
     )
 
     always_requires_review = models.BooleanField(
@@ -665,7 +668,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     # Dependency logic operator
     dependency_logic_operator = models.CharField(
         max_length=10,
-        choices=enums.DependencyLogicOperators.CHOICES,
+        choices=enums.DependencyLogicOperators.choices,
         default=enums.DependencyLogicOperators.AND,
         help_text=_(
             "Defines how multiple dependencies are evaluated. "
@@ -743,7 +746,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     likert_scale_length = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
-        choices=enums.LikertScaleLengths.CHOICES,
+        choices=enums.LikertScaleLengths.choices,
         help_text=_(
             "Number of points on the Likert scale (3, 5, or 7). "
             "Required for LIKERT type questions."
@@ -787,7 +790,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         max_length=10,
         blank=True,
         default=enums.RichTextToolbarLevels.STANDARD,
-        choices=enums.RichTextToolbarLevels.CHOICES,
+        choices=enums.RichTextToolbarLevels.choices,
         help_text=_(
             "Toolbar level for the rich text editor: 'minimal', 'standard', or 'extended'."
         ),
@@ -806,7 +809,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         max_length=20,
         blank=True,
         default="",
-        choices=enums.AutofillSources.CHOICES,
+        choices=enums.AutofillSources.choices,
         help_text=_(
             "Profile field of the user filling in the form that is suggested "
             "as the answer while the question has none."
@@ -848,7 +851,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
     @property
     def is_display_only(self) -> bool:
-        return self.question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES
+        return self.question_type in enums.DISPLAY_ONLY_TYPES
 
     @property
     def is_section(self) -> bool:
@@ -1673,7 +1676,12 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         # Additional validation for NUMBER, YEAR, and RATING types with min/max constraints
         if (
-            self.question_type in ["number", "year", "rating"]
+            self.question_type
+            in [
+                enums.QuestionTypes.NUMBER,
+                enums.QuestionTypes.YEAR,
+                enums.QuestionTypes.RATING,
+            ]
             and answer_data is not None
         ):
             # Only apply min/max validation to numeric types (int, float)
@@ -1714,7 +1722,11 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 return False
 
         # Additional validation for FILE and MULTIPLE_FILES type with constraints
-        if self.question_type in ["file", "multiple_files"] and answer_data is not None:
+        if (
+            self.question_type
+            in [enums.QuestionTypes.FILE, enums.QuestionTypes.MULTIPLE_FILES]
+            and answer_data is not None
+        ):
             return self.is_valid_file_answer(answer_data)
 
         # Additional validation for LIKERT type with scale length constraint
@@ -1849,11 +1861,11 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     def file_answer_error(self, answer_data) -> "StrOrPromise | None":
         """Why a FILE or MULTIPLE_FILES answer cannot be saved, as a message
         naming the file; None if it can."""
-        if self.question_type == "file":
+        if self.question_type == enums.QuestionTypes.FILE:
             if not isinstance(answer_data, dict):
                 return _("The answer must be a file.")
             files = [answer_data]
-        elif self.question_type == "multiple_files":
+        elif self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
             if not isinstance(answer_data, list):
                 return _("The answer must be a list of files.")
             files = answer_data
@@ -1878,10 +1890,13 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
     def process_file_answer(self, answer_data):
         """Process file answer data, extracting metadata and storing content."""
-        if self.question_type not in ["file", "multiple_files"]:
+        if self.question_type not in [
+            enums.QuestionTypes.FILE,
+            enums.QuestionTypes.MULTIPLE_FILES,
+        ]:
             return answer_data
 
-        if self.question_type == "file":
+        if self.question_type == enums.QuestionTypes.FILE:
             files = [answer_data] if isinstance(answer_data, dict) else []
         else:  # multiple_files
             files = answer_data if isinstance(answer_data, list) else []
@@ -1922,7 +1937,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 # Skip invalid files
                 continue
 
-        if self.question_type == "file":
+        if self.question_type == enums.QuestionTypes.FILE:
             return processed_files[0] if processed_files else None
         else:  # multiple_files
             return processed_files
@@ -2090,7 +2105,9 @@ class QuestionDependency(core_models.UuidMixin, TimeStampedModel):
         help_text=_("The answer value(s) that make this question visible"),
     )
     operator = models.CharField(
-        max_length=20, choices=enums.OPERATORS, default="equals"
+        max_length=20,
+        choices=enums.ConditionOperators.choices,
+        default=enums.ConditionOperators.EQUALS,
     )
 
     def __str__(self):
@@ -2098,7 +2115,7 @@ class QuestionDependency(core_models.UuidMixin, TimeStampedModel):
 
     def clean(self):
         field = cast("models.JSONField", self._meta.get_field("required_answer_value"))
-        if self.operator == "not_empty":
+        if self.operator == enums.ConditionOperators.NOT_EMPTY:
             # It compares against nothing, but the column is not nullable.
             self.required_answer_value = []
         elif self.required_answer_value in field.empty_values:
@@ -2500,7 +2517,10 @@ class Answer(core_models.UuidMixin, TimeStampedModel):
         # Process file content on both create and update.
         # process_file_answer is idempotent: already-processed files (with stored_file_id)
         # are skipped, so re-saving a processed answer is safe.
-        if self.question.question_type in ["file", "multiple_files"]:
+        if self.question.question_type in [
+            enums.QuestionTypes.FILE,
+            enums.QuestionTypes.MULTIPLE_FILES,
+        ]:
             self.answer_data = self.question.process_file_answer(self.answer_data)
 
         # Re-evaluated on every save: an edited answer may start or stop triggering review.

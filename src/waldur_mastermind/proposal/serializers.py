@@ -8392,7 +8392,10 @@ def answer_display(question, value, hidden=None):
     the cells ``hidden`` (``Question.hidden_cells``) hides."""
     if question.question_type == checklist_enums.QuestionTypes.REPEATING_GROUP:
         return question.group_answer_text(value, answer_display, hidden) or None
-    if question.question_type in ("single_select", "multi_select"):
+    if question.question_type in (
+        checklist_enums.QuestionTypes.SINGLE_SELECT,
+        checklist_enums.QuestionTypes.MULTI_SELECT,
+    ):
         option_uuids = value if isinstance(value, list) else [value]
         labels = list(
             checklist_models.QuestionOption.objects.filter(

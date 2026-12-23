@@ -354,7 +354,7 @@ class LayoutAdminTest(LayoutMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn(message, str(response.data))
 
-    @data(*(value for value, _ in enums.ChecklistTypes.CHOICES))
+    @data(*(value for value, _ in enums.ChecklistTypes.choices))
     def test_display_only_elements_are_for_call_forms_only(self, checklist_type):
         checklist = factories.ChecklistFactory(checklist_type=checklist_type)
         question = factories.QuestionFactory(checklist=checklist, operator="")
@@ -362,7 +362,7 @@ class LayoutAdminTest(LayoutMixin, test.APITestCase):
         created = self.post(checklist=url, question_type=TITLE)
         changed = self.patch(question, {"question_type": SECTION})
         moved = self.patch(self.instructions, {"checklist": url})
-        if checklist_type in enums.ChecklistTypes.CALL_FORM_TYPES:
+        if checklist_type in enums.CALL_FORM_TYPES:
             self.assertEqual(created.status_code, status.HTTP_201_CREATED)
             self.assertEqual(changed.status_code, status.HTTP_200_OK)
             self.assertEqual(moved.status_code, status.HTTP_200_OK)
@@ -383,7 +383,7 @@ class LayoutAdminTest(LayoutMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
         self.checklist.questions.filter(
-            question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES
+            question_type__in=enums.DISPLAY_ONLY_TYPES
         ).delete()
         response = self.client.patch(url, offering)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)

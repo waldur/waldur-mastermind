@@ -31,7 +31,7 @@ from typing import cast
 from django.db.models import Field
 
 from waldur_core.checklist import models as checklist_models
-from waldur_core.checklist.enums import QuestionTypes
+from waldur_core.checklist.enums import DISPLAY_ONLY_TYPES
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal import workflow_description as wd
 from waldur_mastermind.proposal.enums import WorkflowChangeKinds, WorkflowChangeTypes
@@ -512,7 +512,7 @@ def _question_text(question):
     section is easily named like a question."""
     text = question.get("description")
     kind = question.get("question_type")
-    if text is not None and kind in QuestionTypes.DISPLAY_ONLY_TYPES:
+    if text is not None and kind in DISPLAY_ONLY_TYPES:
         return f"{text} ({kind})"
     return text
 

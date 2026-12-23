@@ -22,6 +22,7 @@ from model_utils.tracker import FieldInstanceTracker
 from netfields import CidrAddressField, NetManager
 
 import waldur_core.media.mixins
+from waldur_core.checklist.enums import ChecklistTypes
 from waldur_core.configuration import config as constance_config
 from waldur_core.core import fields as core_fields
 from waldur_core.core import mixins as core_mixins
@@ -707,7 +708,7 @@ class Offering(
         null=True,
         blank=True,
         related_name="offerings",
-        limit_choices_to={"checklist_type": "offering_compliance"},
+        limit_choices_to={"checklist_type": ChecklistTypes.OFFERING_COMPLIANCE},
         help_text=_("Checklist that offering users must complete for compliance"),
     )
     offering_group = models.ForeignKey(

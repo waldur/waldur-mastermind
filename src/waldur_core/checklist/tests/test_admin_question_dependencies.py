@@ -124,8 +124,8 @@ class QuestionDependencyAdminCreateTest(test.APITestCase):
     @data(
         *[
             choice[0]
-            for choice in enums.QuestionTypes.CHOICES
-            if choice[0] not in enums.QuestionTypes.DISPLAY_ONLY_TYPES
+            for choice in enums.QuestionTypes.choices
+            if choice[0] not in enums.DISPLAY_ONLY_TYPES
             and choice[0] != enums.QuestionTypes.CONFIRMATION
         ]
     )

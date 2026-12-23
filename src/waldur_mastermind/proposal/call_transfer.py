@@ -1827,7 +1827,7 @@ class _Importer:
                 # not_empty ignores its value, so a stale option name must not
                 # fail it.
                 "required_when_value": []
-                if operator == "not_empty"
+                if operator == checklist_enums.ConditionOperators.NOT_EMPTY
                 else self._option_uuids(
                     depends_on,
                     values.get("required_when_value"),
@@ -2035,12 +2035,12 @@ class _Importer:
             )
         depends_on = questions[position]
         operator = self._text(values.get("operator"), f"{context}.operator") or (
-            "equals"
+            checklist_enums.ConditionOperators.EQUALS
         )
         # not_empty ignores its value, so a stale option name must not fail it.
         required_answer_value = (
             []
-            if operator == "not_empty"
+            if operator == checklist_enums.ConditionOperators.NOT_EMPTY
             else self._option_uuids(
                 depends_on,
                 values.get("required_answer_value"),
@@ -2097,10 +2097,10 @@ class _Importer:
                     self._text(
                         condition.get("operator"), f"{condition_context}.operator"
                     )
-                    or "equals"
+                    or checklist_enums.ConditionOperators.EQUALS
                 )
                 value = []
-                if operator != "not_empty":
+                if operator != checklist_enums.ConditionOperators.NOT_EMPTY:
                     try:
                         value = self._option_uuids(
                             source,

@@ -466,7 +466,7 @@ def editable_call_forms(request):
     owned = _unshared_own_forms().filter(call__in=calls)
     return checklist_models.Checklist.objects.filter(
         pk__in=owned.values("checklist_id"),
-        checklist_type__in=checklist_enums.ChecklistTypes.CALL_FORM_TYPES,
+        checklist_type__in=checklist_enums.CALL_FORM_TYPES,
     )
 
 
@@ -481,7 +481,7 @@ def readable_call_forms(request):
         Q(pk__in=calls.values("compliance_checklist_id"))
         | Q(pk__in=steps.values("checklist_id"))
         | Q(pk__in=offerings.values("request_checklist_id")),
-        checklist_type__in=checklist_enums.ChecklistTypes.CALL_FORM_TYPES,
+        checklist_type__in=checklist_enums.CALL_FORM_TYPES,
     )
 
 

@@ -31,7 +31,7 @@ def request_questions(checklist_ids):
         checklist_models.Question.objects.filter(
             checklist_id__in=checklist_ids, parent__isnull=True
         )
-        .exclude(question_type__in=checklist_enums.QuestionTypes.DISPLAY_ONLY_TYPES)
+        .exclude(question_type__in=checklist_enums.DISPLAY_ONLY_TYPES)
         .select_related("checklist")
         .order_by("checklist__name", "checklist_id", "order", "id")
     )
@@ -83,9 +83,7 @@ def answers_by_request(requested_resources) -> dict[int, list[tuple]]:
             completion__scope_object_id__in=list(checklist_of),
             question__parent__isnull=True,
         )
-        .exclude(
-            question__question_type__in=checklist_enums.QuestionTypes.DISPLAY_ONLY_TYPES
-        )
+        .exclude(question__question_type__in=checklist_enums.DISPLAY_ONLY_TYPES)
         .select_related("question", "completion")
         .prefetch_related("question__children__dependencies")
         .order_by("modified", "id")

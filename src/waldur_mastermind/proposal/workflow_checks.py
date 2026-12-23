@@ -32,7 +32,11 @@ from django.utils import formats
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
-from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
+from waldur_core.checklist.enums import (
+    DISPLAY_ONLY_TYPES,
+    ChecklistTypes,
+    QuestionTypes,
+)
 from waldur_core.core.enums import FindingSeverities
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -163,7 +167,7 @@ class FormQuestion:
 
     @property
     def answered(self):
-        return self.question_type not in QuestionTypes.DISPLAY_ONLY_TYPES
+        return self.question_type not in DISPLAY_ONLY_TYPES
 
 
 @dataclasses.dataclass

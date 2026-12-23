@@ -35,6 +35,7 @@ from rest_framework.response import Response
 
 from waldur_core.checklist import mixins as checklist_mixins
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.checklist.models import ChecklistCompletion, Question
 from waldur_core.checklist.utils import latest_answers_by_question
 from waldur_core.configuration import config as constance_config
@@ -3753,7 +3754,10 @@ class CustomerProjectMetadataComplianceDetailsViewSet(
             question_options = []
             options_map = {}
 
-            if question.question_type in ["single_select", "multi_select"]:
+            if question.question_type in [
+                QuestionTypes.SINGLE_SELECT,
+                QuestionTypes.MULTI_SELECT,
+            ]:
                 options = list(question.question_options.all())
                 sorted_options = sorted(options, key=lambda opt: opt.order)
 
@@ -3889,12 +3893,14 @@ class CustomerProjectMetadataComplianceDetailsViewSet(
             return None
 
         if (
-            question_type == "single_select"
+            question_type == QuestionTypes.SINGLE_SELECT
             and isinstance(answer_data, list)
             and len(answer_data) > 0
         ):
             return options_map.get(answer_data[0], answer_data[0])
-        elif question_type == "multi_select" and isinstance(answer_data, list):
+        elif question_type == QuestionTypes.MULTI_SELECT and isinstance(
+            answer_data, list
+        ):
             return [options_map.get(uuid, uuid) for uuid in answer_data]
 
         return None

@@ -354,10 +354,10 @@ SPECTACULAR_SETTINGS = {
         "ResourceApiKeyState": ResourceApiKeyStates.VALUES,
         "ResourceApiKeyAction": ResourceApiKeyActions.CHOICES,
         "RobotAccountStates": RobotAccountStates.VALUES,
-        "ChecklistOperators": checklist_enums.OPERATORS,
+        "ChecklistOperators": checklist_enums.ConditionOperators.choices,
         # A survey question takes every type but the file ones; naming both
         # sets keeps the full one from losing its name to a hash-suffixed one.
-        "QuestionTypeEnum": checklist_enums.QuestionTypes.CHOICES,
+        "QuestionTypeEnum": checklist_enums.QuestionTypes.choices,
         "SurveyQuestionTypeEnum": "waldur_mastermind.feedback.questions.SURVEY_QUESTION_TYPES",
         "FeedbackReportStateEnum": "waldur_mastermind.feedback.models.REPORT_STATES",
         "FeedbackExportAuthorEnum": "waldur_mastermind.feedback.exports.AUTHOR_CHOICES",

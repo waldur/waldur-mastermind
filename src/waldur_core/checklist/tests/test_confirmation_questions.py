@@ -142,7 +142,7 @@ class ConfirmationQuestionTest(TestCase):
         self.assertFalse(group.is_group_answer_complete([{key: True}, {key: False}]))
 
     def test_conditions_ask_only_whether_it_is_ticked(self):
-        for operator, _label in enums.OPERATORS:
+        for operator, _label in enums.ConditionOperators.choices:
             with self.subTest(operator=operator):
                 self.assertEqual(
                     utils.is_valid_operator_for_question_type(CONFIRMATION, operator),

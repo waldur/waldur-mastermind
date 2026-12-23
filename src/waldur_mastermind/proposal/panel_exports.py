@@ -35,7 +35,7 @@ from django.utils.translation import gettext as _
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import utils as checklist_utils
-from waldur_core.checklist.enums import QuestionTypes
+from waldur_core.checklist.enums import DISPLAY_ONLY_TYPES, QuestionTypes
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
@@ -503,7 +503,7 @@ def question_columns(call, call_step=None, step_ids=None) -> list[QuestionColumn
             # A repeating group's questions are written in the group's cell.
             parent__isnull=True,
         )
-        .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
+        .exclude(question_type__in=DISPLAY_ONLY_TYPES)
         .prefetch_related(
             "question_options", "children__question_options", "children__dependencies"
         )
