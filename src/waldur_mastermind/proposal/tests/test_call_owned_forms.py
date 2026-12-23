@@ -444,21 +444,44 @@ class OwnedFormEditTest(OwnedFormsMixin, test.APITestCase):
         self.assertIn("depends_on_question", response.data)
         self.assertFalse(checklist_models.QuestionDependency.objects.exists())
 
-    def test_a_condition_stays_within_its_form(self):
-        # Both forms are the call's own, yet a condition links one form only.
+    def test_a_condition_reads_only_an_earlier_steps_form(self):
+        # Both forms are the call's own; the review comes after this one's step.
+        self.call.workflow_steps.filter(key="expert_review").update(is_enabled=True)
         second = self.own_step_form(self.call, "Second review", "expert_review")
-        elsewhere = checklist_factories.QuestionFactory(checklist=second)
-        payload = {
-            "question": question_url(self.question),
-            "depends_on_question": question_url(elsewhere),
-            "operator": "not_empty",
-        }
-        response = self.client.post(DEPENDENCIES_URL, payload, format="json")
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("its own form", str(response.data))
+        later = checklist_factories.QuestionFactory(checklist=second)
 
+        def depend(question, source):
+            return self.client.post(
+                DEPENDENCIES_URL,
+                {
+                    "question": question_url(question),
+                    "depends_on_question": question_url(source),
+                    "operator": "not_empty",
+                },
+                format="json",
+            )
+
+        for user in (self.client.handler._force_user, self.staff):
+            self.client.force_authenticate(user)
+            response = depend(self.question, later)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("does not come before", str(response.data))
+        self.assertFalse(checklist_models.QuestionDependency.objects.exists())
+
+    def test_a_condition_on_a_form_no_call_links_is_for_staff(self):
+        # Two templates: no call says which comes first.
+        first = checklist_factories.QuestionFactory()
+        second = checklist_factories.QuestionFactory()
         self.client.force_authenticate(self.staff)
-        response = self.client.post(DEPENDENCIES_URL, payload, format="json")
+        response = self.client.post(
+            DEPENDENCIES_URL,
+            {
+                "question": question_url(first),
+                "depends_on_question": question_url(second),
+                "operator": "not_empty",
+            },
+            format="json",
+        )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_nothing_moves_to_another_of_the_calls_forms(self):

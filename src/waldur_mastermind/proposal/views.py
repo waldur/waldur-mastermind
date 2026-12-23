@@ -113,6 +113,7 @@ from waldur_mastermind.proposal import (
     contribution_deadlines,
     contributions,
     dry_run,
+    earlier_answers,
     expert_activation,
     expert_availability,
     expert_contracts,
@@ -12312,9 +12313,11 @@ class ProposalViewSet(
         # Each contribution has a completion of its own, so the answers shown
         # are the contribution's, whoever of its team gave them.
         answers = completion.get_latest_answers() if completion is not None else {}
-        form_completion = completion or checklist_models.ChecklistCompletion(
-            checklist=checklist
+        # A caller yet to answer is shown the form their first answer starts.
+        slot = contribution or models.StepContribution(
+            proposal_step=proposal_permissions.step_instance_for(obj, call_step)
         )
+        form_completion = completion or contributions.blank_form(slot, checklist)
         query_params = getattr(request, "query_params", request.GET)
         include_all = query_params.get("include_all", "false").lower() == "true"
         if include_all:
@@ -12338,19 +12341,21 @@ class ProposalViewSet(
             review_scale.scaled_question(question, call, checklist)
             for question in questions
         ]
+        fills_form = contributions.fills_own_form(
+            access, request.user, slot.proposal_step, contribution
+        )
+        earlier = earlier_answers.EarlierAnswers(
+            slot.proposal_step, slot.requested_offering_id
+        )
         context = {
             "request": request,
             "completion": form_completion,
             # Nor are they counted in its progress.
             "hidden_question_ids": hidden,
-            "autofill_user": (
-                request.user
-                if contributions.fills_own_form(
-                    access,
-                    request.user,
-                    proposal_permissions.step_instance_for(obj, call_step),
-                    contribution,
-                )
+            "autofill_user": request.user if fills_form else None,
+            "prefill": (
+                (lambda question: earlier.prefill(question, access))
+                if fills_form
                 else None
             ),
         }

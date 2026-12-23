@@ -1304,20 +1304,35 @@ def call_form_name(name, call):
     return checklist_copying.labelled_name(name, call.name, call.manager.customer_id)
 
 
+def call_form_ids(call) -> set[int]:
+    """The application form and the step forms ``call`` uses."""
+    form_ids = {call.compliance_checklist_id}
+    form_ids.update(call.workflow_steps.values_list("checklist_id", flat=True))
+    return form_ids - {None}
+
+
 def _copy_call_forms(form_ids, source, new_call):
     """Copies of the source call's forms ``form_ids`` for the new call, by the
     source form's pk. A form used more than once is copied once. The copies
-    belong to the new call's organisation and are the new call's own."""
+    belong to the new call's organisation and are the new call's own. What a
+    copied question reads of another form it reads of that form's copy, or of
+    the form itself where the new call goes on using it."""
     copies = {}
+    copied = checklist_copying.CopiedForms()
     for form in checklist_models.Checklist.objects.filter(
         pk__in=[pk for pk in form_ids if pk is not None]
     ).order_by("pk"):
         name = form_name_without_call(form.name, source.name) or form.name
-        copy = checklist_copying.copy_checklist(form, call_form_name(name, new_call))
+        copy = checklist_copying.copy_checklist(
+            form, call_form_name(name, new_call), copied=copied
+        )
         copy.organization_id = new_call.manager.customer_id
         copy.save(update_fields=["organization"])
         proposal_models.CallOwnedForm.objects.create(call=new_call, checklist=copy)
         copies[form.pk] = copy
+    # Every form of the source is copied with its workflow; without that the
+    # new call has the default steps, whose forms are none of the source's.
+    copied.relink(call_form_ids(new_call))
     return copies
 
 
@@ -1330,7 +1345,8 @@ APPLICATION_FORM_LOCKED_MESSAGE = gettext_lazy(
 def _form_kept_elsewhere(call, checklist_id) -> bool:
     """Whether the form ``checklist_id``, which ``call`` stops applying with,
     must stay: it is not the call's own, another call uses it, or one of the
-    call's workflow steps does."""
+    call's workflow steps does. One that questions of other forms read stays
+    too: see ``_replaces_form``."""
     from waldur_mastermind.proposal import permissions as proposal_permissions
 
     return (
@@ -1359,22 +1375,58 @@ def _free_form_name(name, call, freed_id):
     return call_form_name(name, call) if taken else name
 
 
+def _read_after_replacing(previous_id, source) -> bool:
+    """Whether other forms go on reading the form ``previous_id`` once a form
+    made from ``source`` takes its place: not when that is its copy, which
+    they read from then on (``_replaces_form``)."""
+    if source is not None and source.pk == previous_id:
+        return False
+    return checklist_copying.outside_readers(previous_id).exists()
+
+
+def _replaces_form(call, source, previous_id, copied) -> bool:
+    """Whether the form ``previous_id`` can be deleted now that ``call`` uses
+    a new form, made from ``source``, in its place.
+
+    What the call's other forms read of it they read of the new form when
+    that is its copy. Otherwise a form still read stays: with it would go the
+    conditions on its answers, and the questions they hide would be shown to
+    everyone. The call's checks then report them."""
+    if (
+        source is not None
+        and source.pk == previous_id
+        and previous_id not in call_form_ids(call)
+    ):
+        own_forms = proposal_models.CallOwnedForm.objects.filter(call=call)
+        copied.repoint_readers(
+            checklist_copying.outside_readers(previous_id).filter(
+                checklist_id__in=own_forms.values("checklist_id")
+            )
+        )
+    return not checklist_copying.outside_readers(previous_id).exists()
+
+
 def _new_call_form(call, source, name, checklist_type):
     """A form of ``call``'s own of ``checklist_type`` named ``name``: a copy
-    of the form ``source``, or a blank one when ``source`` is None."""
+    of the form ``source``, or a blank one when ``source`` is None. Returned
+    with the ``CopiedForms`` that made it."""
     organization_id = call.manager.customer_id
+    copied = checklist_copying.CopiedForms()
     if source is None:
         form = checklist_models.Checklist.objects.create(
             name=name, checklist_type=checklist_type, organization_id=organization_id
         )
     else:
-        form = checklist_copying.copy_checklist(source, name)
+        form = checklist_copying.copy_checklist(source, name, copied=copied)
+        # A question may go on reading the forms this call uses, not those of
+        # the call or template the source comes from.
+        copied.relink(call_form_ids(call))
         form.organization_id = organization_id
         # A copy is of the kind it is made for, whatever its source was.
         form.checklist_type = checklist_type
         form.save(update_fields=["organization", "checklist_type"])
     proposal_models.CallOwnedForm.objects.create(call=call, checklist=form)
-    return form
+    return form, copied
 
 
 @transaction.atomic
@@ -1395,14 +1447,20 @@ def start_application_form(call, source, name, replacing_id):
     if previous_id != replacing_id:
         raise serializers.ValidationError({"replacing": [FORM_CHANGED_MESSAGE]})
     # Only a form that goes frees its name; a shared one stays.
-    deleting = previous_id is not None and not _form_kept_elsewhere(call, previous_id)
+    deleting = (
+        previous_id is not None
+        and not _form_kept_elsewhere(call, previous_id)
+        and not _read_after_replacing(previous_id, source)
+    )
     name = _free_form_name(name, call, previous_id if deleting else None)
-    form = _new_call_form(
+    form, copied = _new_call_form(
         call, source, name, checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE
     )
     call.compliance_checklist = form
     call.save(update_fields=["compliance_checklist"])
-    if deleting:
+    if previous_id is not None and (
+        _replaces_form(call, source, previous_id, copied) and deleting
+    ):
         checklist_models.Checklist.objects.filter(pk=previous_id).delete()
     return call
 
@@ -1482,16 +1540,22 @@ def start_step_form(step, source, name, replacing_id):
     if previous_id != replacing_id:
         raise serializers.ValidationError({"replacing": [STEP_FORM_CHANGED_MESSAGE]})
     call = step.call
-    deleting = previous_id is not None and not step_form_kept_elsewhere(
-        call, previous_id, leaving=call.workflow_steps.filter(pk=step.pk)
+    deleting = (
+        previous_id is not None
+        and not step_form_kept_elsewhere(
+            call, previous_id, leaving=call.workflow_steps.filter(pk=step.pk)
+        )
+        and not _read_after_replacing(previous_id, source)
     )
     name = _free_form_name(name, call, previous_id if deleting else None)
-    form = _new_call_form(
+    form, copied = _new_call_form(
         call, source, name, checklist_enums.ChecklistTypes.WORKFLOW_STEP
     )
     step.checklist = form
     step.save(update_fields=["checklist", "modified"])
-    if deleting:
+    if previous_id is not None and (
+        _replaces_form(call, source, previous_id, copied) and deleting
+    ):
         checklist_models.Checklist.objects.filter(pk=previous_id).delete()
     return step
 

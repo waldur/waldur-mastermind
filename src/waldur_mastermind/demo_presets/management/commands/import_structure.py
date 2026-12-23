@@ -33,6 +33,7 @@ from waldur_core.checklist.serializers import (
     dependency_error,
     required_when_error,
     sum_of_error,
+    validate_prefill_from,
 )
 from waldur_core.configuration.models import Source
 from waldur_core.core import encryption
@@ -7242,6 +7243,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         in_sections = []
         required_when = []
         sums = []
+        prefills = []
 
         for question_data in questions_data:
             try:
@@ -7327,6 +7329,10 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         self.update_existing or not existing_question
                     ):
                         sums.append(question_data)
+                    if "prefill_from_uuid" in question_data and (
+                        self.update_existing or not existing_question
+                    ):
+                        prefills.append(question_data)
 
                     if existing_question:
                         if self.update_existing:
@@ -7360,6 +7366,38 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         self._place_in_sections(in_sections)
         self._set_required_when(required_when)
         self._set_sum_of(sums)
+        self._set_prefill_from(prefills)
+
+    def _set_prefill_from(self, questions_data):
+        """Set the question of another form each imported question starts
+        from, which the file may list later. Whether the call's steps can read
+        it is for the call's checks: the calls are imported after the forms."""
+        for question_data in questions_data:
+            uuid = question_data["uuid"]
+            source_uuid = question_data["prefill_from_uuid"]
+            try:
+                question = Question.objects.filter(uuid=uuid).first()
+                if not question:
+                    continue  # Its import failed and is reported.
+                source = None
+                if source_uuid:
+                    source = Question.objects.filter(uuid=source_uuid).first()
+                    if not source:
+                        raise ValueError(f"question {source_uuid} not found")
+                    validate_prefill_from(
+                        {"prefill_from": source}, question, check_steps=False
+                    )
+                    error = hidden_answers.prefill_error(question, source)
+                    if error:
+                        raise ValueError(error)
+                Question.objects.filter(pk=question.pk).update(prefill_from=source)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Question {uuid} is left without its pre-fill: {e}"
+                    )
+                )
+                self.stats["questions"]["errors"] += 1
 
     def _set_sum_of(self, questions_data):
         """Set the questions each imported sum adds up, which the file may

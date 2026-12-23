@@ -1826,6 +1826,8 @@ def set_progress(tasks):
     ]
     if not tasks:
         return
+    # A form with a condition on an earlier step's answer adds the queries that
+    # look the answer up, once per step and offering.
     slots = [task.contribution for task in tasks if task.contribution is not None]
     contributions.prefetch_answers(slots)
     questions = {}
@@ -1839,19 +1841,27 @@ def set_progress(tasks):
     for task in tasks:
         checklist = task.instance.call_step.checklist
         task.progress = _progress_of(
-            checklist, task.contribution, questions[checklist.pk]
+            checklist,
+            task.contribution,
+            questions[checklist.pk],
+            task.instance,
         )
 
 
-def _progress_of(checklist, slot, questions):
+def _progress_of(checklist, slot, questions, instance):
     """``Progress`` of ``slot``'s answers to ``checklist``; of none without
-    a slot. Read from the latest answers exactly as the form shows them and
-    submitting it checks them (``Checklist.get_progress``): an answer row
+    a slot, which the user's first answer to ``instance`` makes. Read from the
+    latest answers exactly as the form shows them and submitting it checks them (``Checklist.get_progress``): an answer row
     counts whatever it holds, so ``answered`` equals ``required`` once the
     form would be accepted."""
     completion = slot.get_checklist_completion(checklist) if slot else None
     answers = contributions.latest_answers(completion) if completion else {}
-    progress = checklist.get_progress(answers, questions)
+    progress = contributions.form_progress(
+        slot or models.StepContribution(proposal_step=instance),
+        checklist,
+        answers,
+        questions,
+    )
     shown = progress.visible_question_ids
     required = {
         question.id

@@ -1310,7 +1310,11 @@ class _Run:
         for question in sorted(questions, key=lambda q: q.is_repeating_group):
             if question.is_repeating_group:
                 answer_data = _example_rows(
-                    question, question.hidden_cells(completion.get_latest_answers())
+                    question,
+                    question.hidden_cells(
+                        completion.get_latest_answers(),
+                        outside_form=completion.outside_condition_met,
+                    ),
                 )
             else:
                 # A rating without a range of its own is on the call's scale.

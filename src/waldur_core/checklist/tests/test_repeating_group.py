@@ -925,6 +925,7 @@ class TopLevelRuleServingTest(TopLevelRuleMixin, test.APITestCase):
                         "question_description": "Runs in parallel",
                         "operator": "equals",
                         "required_value": True,
+                        "is_met": None,
                     }
                 ],
             },

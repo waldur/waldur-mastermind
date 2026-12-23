@@ -2036,6 +2036,38 @@ can start from (see below). They see no other form.
   unanswered, would leave forms already sent incomplete. The checklist's `answered_completions_count` and each admin
   question's `has_answers` tell the editor what is locked.
 
+### Reading what an earlier step answered
+
+A question of a step's form can read an answer given before that step
+(`proposal/earlier_answers.py`):
+
+- A condition (`QuestionDependency`) may name a question of the application form
+  or of an earlier step's form. When that step answers once per requested
+  offering, any offering's answer can meet it; a question on another per-offering
+  form reads the same offering's only.
+- `Question.prefill_from` names a question of one of the step's input steps.
+  Whoever fills in the form gets that answer as `prefill`, with the step's name,
+  while the question has none. It is stored only when they save the form.
+
+Only submitted answers that count are read, and only of questions their form
+shows. A later step, a step several people answer, two earlier steps sharing one
+form and, for a pre-fill, a step that is not an input are refused. The call
+checks report a source that stops being readable
+(`form_reads_unreadable_answer`), and warn when an applicant's question follows
+an evaluator's answer (`applicant_question_shows_evaluation`).
+
+Nothing is read before the reading step has started. An applicant step also
+reads nothing still kept from the applicant, such as a step shown at results
+publication: its question stays hidden until then. While changes are requested
+from the applicant, their edits to a submitted form count at once.
+
+When a form is replaced by a copy of itself, the questions that read it read the
+copy. A form that other forms still read is otherwise kept, and the call checks
+name the questions left without a source.
+
+For a condition on another form the API gives `is_met` and the question's UUID,
+without its text, the operator or the expected value.
+
 ### Form templates
 
 An application or step form that no call owns is a form template: calls start
@@ -2050,8 +2082,8 @@ organizers) keeps its templates through `/api/checklists-admin/`:
 - `duplicate` copies a form they read, a call's own form included, into a
   template of their organization. It takes an optional `name` and `customer`;
   without `customer` the copy belongs to the organization of the original. A
-  form with a condition on another form's question is copied by staff only,
-  because the copy would keep depending on that other form.
+  form with a condition or a pre-fill on another form's question is copied by
+  staff only, because the copy would keep depending on that other form.
 - Templates keep different names, because importing a call finds its forms by
   name. A new template whose name the organization or the portal already uses
   gets the organization's name added, and renaming one to such a name is

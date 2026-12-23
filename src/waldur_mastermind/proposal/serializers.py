@@ -8822,7 +8822,9 @@ class StepContributionWithAnswersSerializer(StepContributionSerializer):
             if questions is None:
                 questions = list(checklist.get_visibility_questions())
             hidden_cells = {
-                question.id: question.hidden_cells(latest, questions)
+                question.id: question.hidden_cells(
+                    latest, questions, completion.outside_condition_met
+                )
                 for question in questions
                 if question.is_repeating_group and question.id in latest
             }

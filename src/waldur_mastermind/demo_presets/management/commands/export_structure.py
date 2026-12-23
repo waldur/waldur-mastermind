@@ -1730,7 +1730,11 @@ class Command(BaseCommand):
         # keeps questions of the same order in their places.
         for question in (
             Question.objects.select_related(
-                "checklist", "parent", "section", "required_when_question"
+                "checklist",
+                "parent",
+                "section",
+                "required_when_question",
+                "prefill_from",
             )
             .prefetch_related("sum_of")
             .order_by(
@@ -1752,6 +1756,7 @@ class Command(BaseCommand):
                     ),
                     "required_when_operator": question.required_when_operator,
                     "required_when_value": question.required_when_value,
+                    "prefill_from_uuid": _uuid(question.prefill_from),
                     "sum_of_uuids": sorted(
                         item.uuid.hex for item in question.sum_of.all()
                     ),

@@ -240,6 +240,12 @@ def _normalise_condition(dependency):
     return dependency
 
 
+def _without_position(ref):
+    if not isinstance(ref, dict) or not ref.get("question_text"):
+        return ref
+    return {k: v for k, v in ref.items() if k != "question"}
+
+
 def _normalise_form(form):
     """``form`` with its defaults. Questions still point at each other by
     position, so each keeps its place; ``_form_changes`` names them."""
@@ -261,6 +267,15 @@ def _normalise_form(form):
         question["dependencies"] = [
             _normalise_condition(d) for d in question.get("dependencies") or []
         ]
+        # A question of another form is named by its text: where it stands in
+        # that form is that form's change.
+        if question.get("earlier_conditions"):
+            question["earlier_conditions"] = _as_set(
+                _without_position(_normalise_condition(c))
+                for c in question["earlier_conditions"]
+            )
+        if question.get("prefill_from"):
+            question["prefill_from"] = _without_position(question["prefill_from"])
         question["column_totals"] = [
             {**rule, "exact": bool(rule.get("exact"))}
             if isinstance(rule, dict)
@@ -482,6 +497,8 @@ _REFERENCE_FIELDS = (
     "dependencies",
     "column_totals",
     "unique_columns",
+    "earlier_conditions",
+    "prefill_from",
 )
 
 
