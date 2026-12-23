@@ -27,9 +27,9 @@ QuestionTypes = checklist_enums.QuestionTypes
 # section is for checklist forms only.
 SURVEY_QUESTION_TYPES = [
     (value, label)
-    for value, label in QuestionTypes.CHOICES
+    for value, label in QuestionTypes.choices
     if value not in (QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES)
-    and value not in QuestionTypes.DISPLAY_ONLY_TYPES
+    and value not in checklist_enums.DISPLAY_ONLY_TYPES
 ]
 
 _NESTED_FIELDS = ("key", "options", "conditions")
@@ -43,7 +43,9 @@ class SurveyQuestionOptionSerializer(serializers.Serializer):
 
 class SurveyQuestionConditionSerializer(serializers.Serializer):
     depends_on = serializers.CharField(help_text="Key of the question it depends on.")
-    operator = serializers.ChoiceField(choices=checklist_enums.OPERATORS)
+    operator = serializers.ChoiceField(
+        choices=checklist_enums.ConditionOperators.choices
+    )
     required_answer_value = AnyJSONField(
         required=False,
         help_text=(
@@ -77,7 +79,7 @@ class SurveyQuestionSerializer(serializers.Serializer):
     min_length = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     max_length = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     likert_scale_length = serializers.ChoiceField(
-        choices=checklist_enums.LikertScaleLengths.CHOICES,
+        choices=checklist_enums.LikertScaleLengths.choices,
         required=False,
         allow_null=True,
     )
@@ -92,10 +94,10 @@ class SurveyQuestionSerializer(serializers.Serializer):
         min_value=1, required=False, allow_null=True
     )
     rich_text_toolbar_level = serializers.ChoiceField(
-        choices=checklist_enums.RichTextToolbarLevels.CHOICES, required=False
+        choices=checklist_enums.RichTextToolbarLevels.choices, required=False
     )
     dependency_logic_operator = serializers.ChoiceField(
-        choices=checklist_enums.DependencyLogicOperators.CHOICES, required=False
+        choices=checklist_enums.DependencyLogicOperators.choices, required=False
     )
     options = SurveyQuestionOptionSerializer(many=True, default=list)
     conditions = SurveyQuestionConditionSerializer(many=True, default=list)
@@ -145,7 +147,7 @@ def _validate_condition(values, condition, by_key):
             f"'{parent['description']}' (type: {parent_type})."
         )
 
-    if operator == "not_empty":
+    if operator == checklist_enums.ConditionOperators.NOT_EMPTY:
         return
     if "required_answer_value" not in condition:
         _refuse(
@@ -240,7 +242,7 @@ def create_question_set(
         question, _ = created[values["key"]]
         for condition in values["conditions"]:
             parent, option_uuids = created[condition["depends_on"]]
-            if condition["operator"] == "not_empty":
+            if condition["operator"] == checklist_enums.ConditionOperators.NOT_EMPTY:
                 value = []
             else:
                 value = condition["required_answer_value"]

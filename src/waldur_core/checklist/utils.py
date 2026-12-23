@@ -167,7 +167,7 @@ def outside_source_error(
 
 def autofill_value(source: str, user) -> str:
     """The value ``source`` names for ``user``, "" when there is none."""
-    if source in enums.AutofillSources.USER_FIELDS:
+    if source in enums.AUTOFILL_USER_FIELDS:
         value = getattr(user, source, "")
     else:
         resolver = AUTOFILL_RESOLVERS.get(source)
@@ -227,7 +227,7 @@ def map_option_references(value, mapping: dict[str, str]):
 def is_valid_operator_for_question_type(question_type, operator):
     """Validates if a comparison operator is compatible with a specific question type."""
     valid_operators = {
-        "equals": [
+        enums.ConditionOperators.EQUALS: [
             enums.QuestionTypes.NUMBER,
             enums.QuestionTypes.DATE,
             enums.QuestionTypes.BOOLEAN,
@@ -242,7 +242,7 @@ def is_valid_operator_for_question_type(question_type, operator):
             enums.QuestionTypes.LIKERT,
             enums.QuestionTypes.CONFIRMATION,
         ],
-        "not_equals": [
+        enums.ConditionOperators.NOT_EQUALS: [
             enums.QuestionTypes.NUMBER,
             enums.QuestionTypes.DATE,
             enums.QuestionTypes.BOOLEAN,
@@ -256,7 +256,7 @@ def is_valid_operator_for_question_type(question_type, operator):
             enums.QuestionTypes.DATETIME,
             enums.QuestionTypes.LIKERT,
         ],
-        "contains": [
+        enums.ConditionOperators.CONTAINS: [
             enums.QuestionTypes.TEXT_INPUT,
             enums.QuestionTypes.TEXT_AREA,
             enums.QuestionTypes.FILE,
@@ -265,13 +265,13 @@ def is_valid_operator_for_question_type(question_type, operator):
             enums.QuestionTypes.EMAIL,
             enums.QuestionTypes.URL,
         ],
-        "in": [
+        enums.ConditionOperators.IN: [
             enums.QuestionTypes.MULTI_SELECT,
             enums.QuestionTypes.SINGLE_SELECT,
             enums.QuestionTypes.MULTIPLE_FILES,
             enums.QuestionTypes.COUNTRY,
         ],
-        "not_in": [
+        enums.ConditionOperators.NOT_IN: [
             enums.QuestionTypes.MULTI_SELECT,
             enums.QuestionTypes.SINGLE_SELECT,
             enums.QuestionTypes.MULTIPLE_FILES,
@@ -279,10 +279,10 @@ def is_valid_operator_for_question_type(question_type, operator):
         ],
         # An unticked confirmation may be stored as False, which is no answer:
         # conditions on one ask whether it is ticked, with "equals".
-        "not_empty": [
-            choice[0]
-            for choice in enums.QuestionTypes.CHOICES
-            if choice[0] != enums.QuestionTypes.CONFIRMATION
+        enums.ConditionOperators.NOT_EMPTY: [
+            question_type
+            for question_type in enums.QuestionTypes
+            if question_type != enums.QuestionTypes.CONFIRMATION
         ],
     }
     if question_type in valid_operators.get(operator, ()):
@@ -410,7 +410,7 @@ def is_valid_condition_value(
         return answer_data is True
 
     if (
-        operator in ("in", "not_in")
+        operator in (enums.ConditionOperators.IN, enums.ConditionOperators.NOT_IN)
         and question_type == enums.QuestionTypes.SINGLE_SELECT
     ):
         return (
@@ -476,7 +476,7 @@ def is_valid_answer(
     question_type: str,
 ) -> bool:
     """Validates user-submitted answers, ensuring strings for text inputs and proper formats for other types."""
-    if question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES:
+    if question_type in enums.DISPLAY_ONLY_TYPES:
         return False
 
     if isinstance(answer_data, str) and question_type in [
@@ -559,7 +559,7 @@ def apply_operator(user_answer: Any, required_value: Any, operator: str) -> bool
     if user_answer is None:
         return False
 
-    if operator == "not_empty":
+    if operator == enums.ConditionOperators.NOT_EMPTY:
         return not is_empty_answer(user_answer)
 
     # Handle date comparison - convert string dates to date objects for comparison
@@ -574,17 +574,17 @@ def apply_operator(user_answer: Any, required_value: Any, operator: str) -> bool
         except (ValueError, TypeError):
             return False
 
-    if operator == "equals":
+    if operator == enums.ConditionOperators.EQUALS:
         return _answers_equal(user_answer, required_value)
-    elif operator == "not_equals":
+    elif operator == enums.ConditionOperators.NOT_EQUALS:
         return not _answers_equal(user_answer, required_value)
-    elif operator == "contains":
+    elif operator == enums.ConditionOperators.CONTAINS:
         return any(substr in user_answer for substr in required_value)
-    elif operator == "in":
+    elif operator == enums.ConditionOperators.IN:
         if isinstance(required_value, list):
             return any(a in required_value for a in _answer_items(user_answer))
         return user_answer == required_value
-    elif operator == "not_in":
+    elif operator == enums.ConditionOperators.NOT_IN:
         if isinstance(required_value, list):
             return not any(a in required_value for a in _answer_items(user_answer))
         return user_answer != required_value

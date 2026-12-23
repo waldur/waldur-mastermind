@@ -147,9 +147,9 @@ class ChecklistSerializer(
 
         if (
             self.instance
-            and value not in enums.ChecklistTypes.CALL_FORM_TYPES
+            and value not in enums.CALL_FORM_TYPES
             and self.instance.questions.filter(
-                question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
+                question_type__in=enums.DISPLAY_ONLY_TYPES
             ).exists()
         ):
             raise serializers.ValidationError(
@@ -160,7 +160,7 @@ class ChecklistSerializer(
 
         if (
             self.instance
-            and value not in enums.ChecklistTypes.CALL_FORM_TYPES
+            and value not in enums.CALL_FORM_TYPES
             and self.instance.questions.filter(sum_of__isnull=False).exists()
         ):
             raise serializers.ValidationError(
@@ -304,7 +304,7 @@ def condition_value_error(depends_on_question, operator, required_answer_value):
     """Why no answer to ``depends_on_question`` can be compared with
     ``required_answer_value`` by ``operator``, or None when it can."""
     question_type = depends_on_question.question_type
-    if operator != "not_empty":
+    if operator != enums.ConditionOperators.NOT_EMPTY:
         if required_answer_value is None:
             return (
                 "A required answer value is needed unless the operator is 'not_empty'."
@@ -418,7 +418,7 @@ class QuestionDependencySerializer(
         ) or hidden_answers.condition_error(question, depends_on_question)
         if error:
             raise serializers.ValidationError(error)
-        if operator == "not_empty":
+        if operator == enums.ConditionOperators.NOT_EMPTY:
             # The column is not nullable; the value means nothing here.
             attrs["required_answer_value"] = []
 
@@ -1012,7 +1012,10 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
     @extend_schema_field(serializers.ListField(allow_null=True))
     def get_question_options(self, obj):
         """Get question options for select-type questions."""
-        if obj.question_type in ["single_select", "multi_select"]:
+        if obj.question_type in [
+            enums.QuestionTypes.SINGLE_SELECT,
+            enums.QuestionTypes.MULTI_SELECT,
+        ]:
             return [
                 {
                     "uuid": str(option.uuid),
@@ -1119,7 +1122,7 @@ class QuestionAdminSerializer(QuestionSerializer):
         )
 
         # Review triggers and guidance need a value to compare against.
-        if "not_empty" in (operator, guidance_operator):
+        if enums.ConditionOperators.NOT_EMPTY in (operator, guidance_operator):
             raise serializers.ValidationError(
                 "The 'not_empty' operator is only for question dependencies."
             )
@@ -1232,12 +1235,12 @@ class QuestionAdminSerializer(QuestionSerializer):
             )
 
         # Validate dependency_logic_operator
-        if dependency_logic_operator and dependency_logic_operator not in [
-            choice[0] for choice in enums.DependencyLogicOperators.CHOICES
-        ]:
+        if dependency_logic_operator and dependency_logic_operator not in (
+            enums.DependencyLogicOperators.values
+        ):
             raise serializers.ValidationError(
                 f"Invalid dependency logic operator: {dependency_logic_operator}. "
-                f"Must be one of: {[choice[0] for choice in enums.DependencyLogicOperators.CHOICES]}"
+                f"Must be one of: {enums.DependencyLogicOperators.values}"
             )
 
         # Validate file-specific fields for FILE and MULTIPLE_FILES questions only
@@ -1300,7 +1303,7 @@ class QuestionAdminSerializer(QuestionSerializer):
                 raise serializers.ValidationError(
                     "max_files_count must be a positive number."
                 )
-            if effective_question_type == "file":
+            if effective_question_type == enums.QuestionTypes.FILE:
                 raise serializers.ValidationError(
                     "max_files_count can only be set for MULTIPLE_FILES type questions, not FILE type."
                 )
@@ -1444,9 +1447,7 @@ def validate_required_when(attrs, instance=None):
             if instance.required_when_value:
                 attrs["required_when_value"] = []
         return
-    if _effective(attrs, instance, "question_type") in (
-        enums.QuestionTypes.DISPLAY_ONLY_TYPES
-    ):
+    if _effective(attrs, instance, "question_type") in enums.DISPLAY_ONLY_TYPES:
         raise serializers.ValidationError(
             "A title, instructions or section takes no answer, so it cannot "
             "be required."
@@ -1472,7 +1473,7 @@ def validate_required_when(attrs, instance=None):
     )
     if error:
         raise serializers.ValidationError(error)
-    if operator == "not_empty":
+    if operator == enums.ConditionOperators.NOT_EMPTY:
         attrs["required_when_value"] = []
 
 
@@ -1486,7 +1487,7 @@ def sum_of_error(
     if question_type not in sums.SUM_TYPES:
         return "Only a NUMBER question can hold the sum of other questions."
     if checklist is not None and (
-        checklist.checklist_type not in enums.ChecklistTypes.CALL_FORM_TYPES
+        checklist.checklist_type not in enums.CALL_FORM_TYPES
     ):
         return (
             "Only a form of a call (an application, workflow step or resource "
@@ -1982,7 +1983,7 @@ def validate_repeating_group(attrs, instance=None):
         raise serializers.ValidationError(
             "A question and its repeating group must belong to the same checklist."
         )
-    if question_type not in enums.QuestionTypes.REPEATING_GROUP_CHILD_TYPES:
+    if question_type not in enums.REPEATING_GROUP_CHILD_TYPES:
         raise serializers.ValidationError(
             f"A question of type '{question_type}' cannot be placed inside a "
             "repeating group."
@@ -2045,9 +2046,7 @@ def validate_export_alias(attrs, instance=None):
     alias = _effective(attrs, instance, "export_alias", "")
     if not alias:
         return
-    if _effective(attrs, instance, "question_type") in (
-        enums.QuestionTypes.DISPLAY_ONLY_TYPES
-    ):
+    if _effective(attrs, instance, "question_type") in enums.DISPLAY_ONLY_TYPES:
         raise serializers.ValidationError(
             {
                 "export_alias": "A title, instructions or section takes no "
@@ -2069,7 +2068,7 @@ def validate_autofill_source(attrs, instance=None):
         return
     if (
         _effective(attrs, instance, "question_type")
-        not in enums.AutofillSources.QUESTION_TYPES
+        not in enums.AUTOFILL_QUESTION_TYPES
     ):
         raise serializers.ValidationError(
             {
@@ -2208,7 +2207,7 @@ def _fits(question_type, operator, value) -> bool:
     ``value``."""
     if not utils.is_valid_operator_for_question_type(question_type, operator):
         return False
-    if operator == "not_empty":
+    if operator == enums.ConditionOperators.NOT_EMPTY:
         return True
     if value is None:
         return False
@@ -2244,7 +2243,7 @@ def reset_for_new_type(attrs, question, question_type):
 
     for name in utils.unused_type_fields(question_type):
         attrs.setdefault(name, default(name))
-    if question_type not in enums.AutofillSources.QUESTION_TYPES:
+    if question_type not in enums.AUTOFILL_QUESTION_TYPES:
         attrs.setdefault("autofill_source", default("autofill_source"))
     if (
         question.prefill_from is not None
@@ -2252,7 +2251,7 @@ def reset_for_new_type(attrs, question, question_type):
         is not None
     ):
         attrs.setdefault("prefill_from", None)
-    if question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES:
+    if question_type in enums.DISPLAY_ONLY_TYPES:
         # validate_display_only refuses its triggers and conditions.
         return
 
@@ -2309,15 +2308,10 @@ def validate_display_only(attrs, instance=None):
     """A title, instructions or section is shown, never answered: it is not
     required, triggers no review, shows no guidance for an answer, and no
     question depends on it. Only the forms of a call have them."""
-    if _effective(attrs, instance, "question_type") not in (
-        enums.QuestionTypes.DISPLAY_ONLY_TYPES
-    ):
+    if _effective(attrs, instance, "question_type") not in enums.DISPLAY_ONLY_TYPES:
         return
     checklist = _effective(attrs, instance, "checklist")
-    if (
-        checklist is not None
-        and checklist.checklist_type not in enums.ChecklistTypes.CALL_FORM_TYPES
-    ):
+    if checklist is not None and checklist.checklist_type not in enums.CALL_FORM_TYPES:
         raise serializers.ValidationError(
             "A title, instructions or section can only be used in the forms of "
             "a call: a proposal compliance, workflow step or resource request "

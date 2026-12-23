@@ -436,7 +436,7 @@ class AdminRulesTest(FormMixin, test.APITestCase):
         self.checklist.checklist_type = enums.ChecklistTypes.PROPOSAL_COMPLIANCE
         self.checklist.save()
         other = self.question()
-        for question_type in Types.DISPLAY_ONLY_TYPES:
+        for question_type in enums.DISPLAY_ONLY_TYPES:
             for values in ({"required": True}, self.condition(other)):
                 with self.subTest(question_type=question_type, values=values):
                     self.assert_refused(

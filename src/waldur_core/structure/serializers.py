@@ -23,7 +23,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
 from rest_framework.authtoken import models as authtoken_models
 
-from waldur_core.checklist.enums import ChecklistTypes
+from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.models import (
     Answer,
     Checklist,
@@ -4076,7 +4076,7 @@ def _format_question_answer_labels(
     ):
         return answer_data
 
-    if question.question_type == "single_select":
+    if question.question_type == QuestionTypes.SINGLE_SELECT:
         # answer_data is a single UUID string (for single_select questions stored as list of one item)
         if isinstance(answer_data, list) and len(answer_data) == 1:
             uuid_str = str(answer_data[0])
@@ -4085,7 +4085,7 @@ def _format_question_answer_labels(
             return options_map.get(answer_data, answer_data)
         return answer_data
 
-    if question.question_type == "multi_select":
+    if question.question_type == QuestionTypes.MULTI_SELECT:
         if isinstance(answer_data, list):
             return [
                 options_map.get(str(uuid_val), str(uuid_val))
@@ -4129,7 +4129,10 @@ def _load_question_project_answers(questions, ctx: contributions.RenderContext):
     for question in questions:
         answers_by_project = answers_by_question.get(question.id, {})
         options_map: dict[str, str] = {}
-        if question.question_type in ("single_select", "multi_select"):
+        if question.question_type in (
+            QuestionTypes.SINGLE_SELECT,
+            QuestionTypes.MULTI_SELECT,
+        ):
             options_map = {
                 str(option.uuid): option.label
                 for option in question.question_options.all()
@@ -4234,7 +4237,10 @@ class QuestionAnswerSerializer(
 
     def get_question_options(self, question) -> list[dict]:
         """Get question options for select-type questions."""
-        if question.question_type in ["single_select", "multi_select"]:
+        if question.question_type in [
+            QuestionTypes.SINGLE_SELECT,
+            QuestionTypes.MULTI_SELECT,
+        ]:
             # Use prefetched data if available, otherwise fall back to querying
             options = question.question_options.all()
             # Sort in Python to avoid overriding prefetch_related

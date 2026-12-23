@@ -50,7 +50,7 @@ def _condition(depends_on, required_answer_value, operator="in"):
 
 
 # The fields a question of each type needs before the checklist rules accept it.
-_TYPE_FIELDS = {
+_TYPE_FIELDS: dict[str, dict] = {
     QuestionTypes.SINGLE_SELECT: {
         "options": [{"key": "a", "label": "First"}, {"key": "b", "label": "Second"}]
     },
@@ -118,13 +118,13 @@ class SurveyQuestionSetTest(TestCase):
         self.assertEqual(
             types
             | {QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES}
-            | set(QuestionTypes.DISPLAY_ONLY_TYPES),
-            {value for value, _ in QuestionTypes.CHOICES},
+            | set(checklist_enums.DISPLAY_ONLY_TYPES),
+            {value for value, _ in QuestionTypes.choices},
         )
 
     def test_layout_elements_are_not_offered(self):
         types = {value for value, _ in questions.SURVEY_QUESTION_TYPES}
-        self.assertFalse(types & set(QuestionTypes.DISPLAY_ONLY_TYPES))
+        self.assertFalse(types & set(checklist_enums.DISPLAY_ONLY_TYPES))
 
     def test_dump_of_every_type_validates_when_sent_back(self):
         types = [value for value, _ in questions.SURVEY_QUESTION_TYPES]

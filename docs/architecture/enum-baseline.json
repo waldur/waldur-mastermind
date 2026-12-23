@@ -149,14 +149,6 @@
     "src/waldur_core/changelog/models.py": [
       "ChangelogImpactAnalysis.Status"
     ],
-    "src/waldur_core/checklist/enums.py": [
-      "AutofillSources",
-      "ChecklistTypes",
-      "DependencyLogicOperators",
-      "LikertScaleLengths",
-      "QuestionTypes",
-      "RichTextToolbarLevels"
-    ],
     "src/waldur_core/core/enums.py": [
       "ProviderChoices",
       "ReviewStates"

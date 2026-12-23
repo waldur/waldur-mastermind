@@ -10,11 +10,11 @@ class ChecklistFilter(filter_contributions.ContributedFilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains")
     checklist_type = django_filters.ChoiceFilter(
         field_name="checklist_type",
-        choices=enums.ChecklistTypes.CHOICES,
+        choices=enums.ChecklistTypes.choices,
     )
     checklist_type__in = django_filters.MultipleChoiceFilter(
         field_name="checklist_type",
-        choices=enums.ChecklistTypes.CHOICES,
+        choices=enums.ChecklistTypes.choices,
         help_text="Filter by multiple checklist types",
         distinct=False,
     )
@@ -40,7 +40,7 @@ class QuestionFilter(django_filters.FilterSet):
     )
     checklist_type = django_filters.ChoiceFilter(
         field_name="checklist__checklist_type",
-        choices=enums.ChecklistTypes.CHOICES,
+        choices=enums.ChecklistTypes.choices,
     )
     has_onboarding_mapping = django_filters.BooleanFilter(
         help_text="Filter questions that have onboarding metadata mapping",
