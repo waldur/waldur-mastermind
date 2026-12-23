@@ -16,7 +16,7 @@ import dataclasses
 import datetime
 import os
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -88,6 +88,9 @@ from waldur_mastermind.marketplace.import_fields import (
 #: The fields the API cleans as HTML when it stores them.
 _OFFERING_HTML_FIELDS = ("description", "full_description", "vendor_details")
 _PLAN_HTML_FIELDS = ("description",)
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 
 @dataclasses.dataclass(frozen=True)
@@ -343,7 +346,7 @@ def _import_offering_components(
     changed through ``update_offering_component``, so what is built on it
     refuses the change as it refuses it through the API. One the offering
     has not is created, with the document's uuid when ``pin_uuids``."""
-    warnings = []
+    warnings: list[StrOrPromise] = []
     shown = display_limits.display_limit_options(offering.resource_options)
 
     for index, component_data in enumerate(components_data):
@@ -506,7 +509,7 @@ def _import_offering_plans(
 ):
     """Import offering plans, matched by name. One the offering has not is
     created, with the document's uuid when ``pin_uuids``."""
-    warnings = []
+    warnings: list[StrOrPromise] = []
 
     for index, plan_data in enumerate(plans_data):
         path = f"plans[{index}]"
@@ -632,7 +635,7 @@ def _is_stored_as(stored, filename) -> bool:
 
 def _import_offering_screenshots(offering, screenshots_data, gate: _PartGate):
     """Import offering screenshots."""
-    warnings = []
+    warnings: list[StrOrPromise] = []
 
     for index, screenshot_data in enumerate(screenshots_data):
         path = f"screenshots[{index}]"
@@ -708,7 +711,7 @@ def _import_offering_screenshots(offering, screenshots_data, gate: _PartGate):
 
 def _import_offering_files(offering, files_data, gate: _PartGate):
     """Import offering files."""
-    warnings = []
+    warnings: list[StrOrPromise] = []
 
     for index, file_data in enumerate(files_data):
         # The name identifies the file within the offering.
@@ -765,7 +768,7 @@ def _import_offering_files(offering, files_data, gate: _PartGate):
 
 def _import_offering_endpoints(offering, endpoints_data, gate: _PartGate):
     """Import offering access endpoints."""
-    warnings = []
+    warnings: list[StrOrPromise] = []
 
     for index, endpoint_data in enumerate(endpoints_data):
         path = f"endpoints[{index}]"
@@ -805,7 +808,7 @@ def _import_offering_endpoints(offering, endpoints_data, gate: _PartGate):
 
 def _import_organization_groups(offering, groups_data, gate: _PartGate):
     """Import organization groups associations."""
-    warnings = []
+    warnings: list[StrOrPromise] = []
 
     for index, group_data in enumerate(groups_data):
         # A group is referenced by name, so an entry without one is unusable.
@@ -859,7 +862,7 @@ def _existing_terms(offering, values, written):
 def _import_terms_of_service(offering, terms_data, gate: _PartGate):
     """Import terms of service configurations. They take UPDATE_OFFERING, which
     overwriting the offering took already."""
-    warnings = []
+    warnings: list[StrOrPromise] = []
     written: list[int] = []
 
     for index, terms_config_data in enumerate(terms_data):
@@ -921,7 +924,7 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
     offering_values["name"] = _import_lookup(
         catalog_models.Offering, offering_data, "name", "offering"
     )
-    warnings: list[str] = []
+    warnings: list[StrOrPromise] = []
     customer = _target_customer(params, actor.user)
     structure_utils.check_customer_blocked_or_archived(customer)
     category = _target_category(params, offering_data, warnings)
@@ -1345,7 +1348,7 @@ class OfferingImport:
     created: bool
     #: The component types imported, then the other sections imported.
     sections: list[str]
-    warnings: list[str]
+    warnings: list[StrOrPromise]
 
 
 # The sections an import writes after the offering, its components and its

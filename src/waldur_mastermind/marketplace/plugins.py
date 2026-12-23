@@ -14,6 +14,7 @@ from waldur_mastermind.marketplace.enums import normalize_offering_type
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
+    from django_stubs_ext import StrOrPromise
     from rest_framework import serializers as drf_serializers
 
     from waldur_core.core.executors import BaseExecutor
@@ -393,14 +394,14 @@ class PluginManager:
             return None
         return refusal(offering)
 
-    def get_release_refusal(self, offering) -> str | None:
+    def get_release_refusal(self, offering) -> StrOrPromise | None:
         """Why this offering cannot publish releases or take orders that name
         one, or None when it can."""
         if self.get_spec(offering.type).supports_releases:
             return None
         return _("This offering's integration does not support releases.")
 
-    def get_release_change_refusal(self, offering) -> str | None:
+    def get_release_change_refusal(self, offering) -> StrOrPromise | None:
         """Why this offering's resources cannot move to another release, or
         None when they can."""
         unsupported = self.get_release_refusal(offering)

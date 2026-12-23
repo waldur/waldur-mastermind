@@ -188,14 +188,14 @@ class UserRole(TimeStampedModel, ScopeMixin, UuidMixin):
         on_delete=models.CASCADE, to=settings.AUTH_USER_MODEL, db_index=True
     )
     role = models.ForeignKey(on_delete=models.CASCADE, to=Role, db_index=True)
-    created_by = models.ForeignKey[User](
+    created_by = models.ForeignKey["User | None"](
         on_delete=models.CASCADE,
         to=settings.AUTH_USER_MODEL,
         null=True,
         blank=True,
         related_name="+",
     )
-    revoked_by = models.ForeignKey[User](
+    revoked_by = models.ForeignKey["User | None"](
         on_delete=models.SET_NULL,
         to=settings.AUTH_USER_MODEL,
         null=True,

@@ -218,7 +218,7 @@ class BasePermission(models.Model):
     user = models.ForeignKey[User](
         on_delete=models.CASCADE, to=settings.AUTH_USER_MODEL, db_index=True
     )
-    created_by = models.ForeignKey[User](
+    created_by = models.ForeignKey["User | None"](
         on_delete=models.CASCADE,
         to=settings.AUTH_USER_MODEL,
         null=True,
@@ -255,7 +255,7 @@ class OrganizationGroup(
 
     customers: models.Manager["Customer"]
 
-    parent = models.ForeignKey["OrganizationGroup"](
+    parent = models.ForeignKey["OrganizationGroup | None"](
         on_delete=models.CASCADE, to="OrganizationGroup", null=True, blank=True
     )
 
@@ -1102,7 +1102,7 @@ class Project(
             "period terminate them on this date."
         ),
     )
-    end_date_requested_by = models.ForeignKey[core_models.User](
+    end_date_requested_by = models.ForeignKey["core_models.User | None"](
         on_delete=models.SET_NULL,
         to=core_models.User,
         blank=True,
@@ -1361,7 +1361,7 @@ class PermissionReview(core_models.UuidMixin, LoggableMixin):
     is_pending = models.BooleanField(default=True)
     created = AutoCreatedField()
     closed = models.DateTimeField(null=True, blank=True)
-    reviewer = models.ForeignKey[User](
+    reviewer = models.ForeignKey["User | None"](
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True
     )
 

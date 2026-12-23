@@ -825,7 +825,7 @@ class FloatingIP(core_models.RuntimeStateMixin, structure_models.BaseResource):
         editable=False,
         help_text=_("ID of network in OpenStack where this floating IP is allocated"),
     )
-    port = models.ForeignKey["Port"](
+    port = models.ForeignKey["Port | None"](
         on_delete=models.SET_NULL,
         to="Port",
         related_name="floating_ips",
@@ -1472,7 +1472,7 @@ class Port(structure_models.BaseResource):
         related_name="ports",
         help_text=_("Security groups associated with this port"),
     )
-    instance = models.ForeignKey["Instance"](
+    instance = models.ForeignKey["Instance | None"](
         on_delete=models.CASCADE,
         to="Instance",
         related_name="ports",
@@ -1669,7 +1669,7 @@ class Volume(
         help_text=_("Volume ID in the OpenStack backend"),
     )
 
-    instance = models.ForeignKey["Instance"](
+    instance = models.ForeignKey["Instance | None"](
         on_delete=models.CASCADE,
         to="Instance",
         related_name="volumes",

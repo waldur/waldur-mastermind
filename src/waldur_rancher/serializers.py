@@ -1490,10 +1490,10 @@ INSTANCE_RANCHER_CLUSTER = contributions.Contribution(
 
 
 class RancherFieldPropsSerializer(serializers.Serializer):
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     description = serializers.CharField(required=False)
     variable = serializers.CharField()
-    required = serializers.BooleanField(required=False)
+    required = serializers.BooleanField(required=False)  # ty: ignore[invalid-assignment]
     validate_ = serializers.JSONField(required=False)
 
 

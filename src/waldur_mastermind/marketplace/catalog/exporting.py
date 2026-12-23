@@ -241,19 +241,18 @@ def _screenshots(offering: catalog_models.Offering) -> list[dict[str, Any]]:
                     screenshot_data["image_content"] = base64.b64encode(
                         image_content
                     ).decode("utf-8")
-                    screenshot_data["image_filename"] = screenshot.image.name.split(
-                        "/"
-                    )[-1]
+                    image_name = screenshot.image.name or ""
+                    screenshot_data["image_filename"] = image_name.split("/")[-1]
                     # Try to determine content type from file extension
-                    if screenshot.image.name.lower().endswith(".png"):
+                    if image_name.lower().endswith(".png"):
                         screenshot_data["content_type"] = "image/png"
-                    elif screenshot.image.name.lower().endswith((".jpg", ".jpeg")):
+                    elif image_name.lower().endswith((".jpg", ".jpeg")):
                         screenshot_data["content_type"] = "image/jpeg"
-                    elif screenshot.image.name.lower().endswith(".gif"):
+                    elif image_name.lower().endswith(".gif"):
                         screenshot_data["content_type"] = "image/gif"
-                    elif screenshot.image.name.lower().endswith(".svg"):
+                    elif image_name.lower().endswith(".svg"):
                         screenshot_data["content_type"] = "image/svg+xml"
-                    elif screenshot.image.name.lower().endswith(".webp"):
+                    elif image_name.lower().endswith(".webp"):
                         screenshot_data["content_type"] = "image/webp"
                     else:
                         screenshot_data["content_type"] = "image/png"  # Default
@@ -281,9 +280,10 @@ def _files(offering: catalog_models.Offering) -> list[dict[str, Any]]:
                     file_data["file_content"] = base64.b64encode(content).decode(
                         "utf-8"
                     )
-                    file_data["filename"] = file_obj.file.name.split("/")[-1]
+                    file_name = file_obj.file.name or ""
+                    file_data["filename"] = file_name.split("/")[-1]
                     # Try to determine content type from file extension
-                    filename_lower = file_obj.file.name.lower()
+                    filename_lower = file_name.lower()
                     if filename_lower.endswith(".pdf"):
                         file_data["content_type"] = "application/pdf"
                     elif filename_lower.endswith((".txt", ".md")):

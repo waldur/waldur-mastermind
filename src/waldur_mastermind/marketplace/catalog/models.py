@@ -722,7 +722,7 @@ class Offering(
         blank=True,
     )
     # Volume offering is linked with VPC offering via parent field
-    parent = models.ForeignKey["Offering"](
+    parent = models.ForeignKey["Offering | None"](
         on_delete=models.CASCADE,
         to="Offering",
         null=True,

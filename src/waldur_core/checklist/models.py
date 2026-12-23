@@ -435,7 +435,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     required = models.BooleanField(default=False)
     # Required only while another answer meets a condition. The question is
     # shown either way; ``dependencies`` decide that.
-    required_when_question = models.ForeignKey["Question"](
+    required_when_question = models.ForeignKey["Question | None"](
         to="self",
         on_delete=models.SET_NULL,
         null=True,
@@ -489,7 +489,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             "the group's answer, one value per row."
         ),
     )
-    section = models.ForeignKey["Question"](
+    section = models.ForeignKey["Question | None"](
         to="self",
         on_delete=models.SET_NULL,
         null=True,

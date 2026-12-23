@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import uuid
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db import transaction
 from rest_framework import serializers
@@ -15,6 +15,9 @@ from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 
 from . import engine, models
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 
 class _DryRunRollback(Exception):
@@ -27,7 +30,7 @@ class TemplateOffering:
     for a dry run, which keeps nothing) and the import's warnings."""
 
     offering_uuid: uuid.UUID | None
-    warnings: list[str]
+    warnings: list[StrOrPromise]
 
 
 def create_offering_from_template(
@@ -51,7 +54,7 @@ def create_offering_from_template(
     writes, such as event log records.
     """
     offering_uuid = None
-    warnings: list[str] = []
+    warnings: list[StrOrPromise] = []
     side_effects = skip_side_effects() if dry_run else contextlib.nullcontext()
     try:
         with side_effects, transaction.atomic():

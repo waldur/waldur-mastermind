@@ -58,7 +58,7 @@ class Policy(
 
     has_fired = models.BooleanField(default=False)
     fired_datetime = models.DateTimeField(null=True, blank=True, editable=False)
-    created_by = models.ForeignKey[core_models.User](
+    created_by = models.ForeignKey["core_models.User | None"](
         on_delete=models.CASCADE,
         to=settings.AUTH_USER_MODEL,
         related_name="+",

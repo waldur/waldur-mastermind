@@ -1,6 +1,7 @@
 """A service provider's statistics: the stat action of /api/marketplace-service-providers/."""
 
-from django.utils import timezone
+import datetime
+
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions as rf_permissions
 from rest_framework import status, viewsets
@@ -26,7 +27,7 @@ from waldur_mastermind.support import handlers as support_handlers
 
 
 def count_customers_number_change(service_provider):
-    to_day = timezone.datetime.today().date()
+    to_day = datetime.datetime.today().date()
     new_customers = []
     lost_customers = []
 
@@ -77,7 +78,7 @@ def count_customers_number_change(service_provider):
 
 
 def count_resources_number_change(service_provider):
-    to_day = timezone.datetime.today().date()
+    to_day = datetime.datetime.today().date()
 
     created = (
         orders_models.Order.objects.filter(
@@ -139,7 +140,7 @@ class ServiceProviderStatsViewSet(viewsets.GenericViewSet):
     )
     @action(detail=True, methods=["GET"])
     def stat(self, request, uuid=None):
-        to_day = timezone.datetime.today().date()
+        to_day = datetime.datetime.today().date()
         service_provider: catalog_models.ServiceProvider = self.get_object()
 
         active_campaigns = promotions_handlers.count_active_campaigns(

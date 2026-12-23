@@ -123,7 +123,7 @@ class ComponentUsage(
     )
     usage = models.DecimalField(default=0, decimal_places=2, max_digits=20)
     date = models.DateTimeField()
-    plan_period = models.ForeignKey["ResourcePlanPeriod"](
+    plan_period = models.ForeignKey["ResourcePlanPeriod | None"](
         on_delete=models.CASCADE,
         to="ResourcePlanPeriod",
         related_name="components",
@@ -136,7 +136,7 @@ class ComponentUsage(
         default=MissingUsagePolicies.NONE,
         help_text="What to record when no usage is reported for the following billing period.",
     )
-    modified_by = models.ForeignKey[User](
+    modified_by = models.ForeignKey["User | None"](
         to=User, related_name="+", blank=True, null=True, on_delete=models.SET_NULL
     )
 
@@ -192,7 +192,7 @@ class ComponentDailyUsage(TimeStampedModel):
     )
     date = models.DateField()
     usage = models.DecimalField(default=0, decimal_places=2, max_digits=20)
-    modified_by = models.ForeignKey[User](
+    modified_by = models.ForeignKey["User | None"](
         to=User, related_name="+", blank=True, null=True, on_delete=models.SET_NULL
     )
 
@@ -291,7 +291,7 @@ class ComponentUserUsage(
     This model represents an amount of a component consumed by a user.
     """
 
-    user = models.ForeignKey["OfferingUser"](
+    user = models.ForeignKey["OfferingUser | None"](
         to="OfferingUser", on_delete=models.CASCADE, blank=True, null=True
     )
     username = models.CharField(max_length=100)

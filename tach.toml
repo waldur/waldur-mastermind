@@ -79,6 +79,7 @@ rename = [
 # Runtime/configuration-only packages referenced via Django settings, Celery
 # result backend URLs, or container entrypoints without a direct `src/` import.
 exclude = [
+    "django_stubs_ext",  # Type-only imports under TYPE_CHECKING, from the dev group
     "django_auth_ldap",  # Optional Django AUTHENTICATION_BACKENDS plugin
     "gunicorn",          # Production WSGI server (docker/rootfs/usr/local/bin/mastermind)
     "psycopg",           # PostgreSQL DB driver for Django and SQLAlchemy

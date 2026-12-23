@@ -4,7 +4,7 @@ import re
 import secrets
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from django.apps import apps
@@ -62,7 +62,12 @@ from waldur_core.core.validators import (
 from waldur_core.logging.mixins import LoggableMixin
 from waldur_core.media.mixins import ImageModelMixin
 
-from .shims import AbstractBaseUser
+if TYPE_CHECKING:
+    # The shim is Django's AbstractBaseUser without ``is_active``. The stubs
+    # accept only Django's own class as a user, so type checkers see that one.
+    from django.contrib.auth.base_user import AbstractBaseUser
+else:
+    from .shims import AbstractBaseUser
 
 logger = logging.getLogger(__name__)
 
