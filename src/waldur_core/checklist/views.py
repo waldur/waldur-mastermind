@@ -1,4 +1,5 @@
 import contextlib
+from typing import Any, cast
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
@@ -213,7 +214,7 @@ class ChecklistEditorMixin(viewsets.ModelViewSet):
         return queryset
 
     def get_serializer_context(self):
-        context = super().get_serializer_context()
+        context = cast("dict[str, Any]", super().get_serializer_context())
         context["editable_checklists"] = self.editable_checklists()
         return context
 

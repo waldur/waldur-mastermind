@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
 from django.core import validators
@@ -26,7 +26,10 @@ from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_openstack import enums
 
 if TYPE_CHECKING:
-    from django.db.models.manager import RelatedManager
+    from django.db.models.fields.related_descriptors import (
+        ManyRelatedManager,
+        RelatedManager,
+    )
 
     from waldur_openstack.backend import OpenStackBackend
 
@@ -55,9 +58,11 @@ class Tenant(
     core_models.AvailableMixin,
     core_models.BackendMissingMixin,
 ):
-    flavors: models.Manager["Flavor"]
-    images: models.Manager["Image"]
-    volume_types: models.Manager["VolumeType"]
+    if TYPE_CHECKING:
+        flavors: ManyRelatedManager["Flavor", models.Model]
+        images: ManyRelatedManager["Image", models.Model]
+        volume_types: ManyRelatedManager["VolumeType", models.Model]
+
     server_groups: models.Manager["ServerGroup"]
     security_groups: models.Manager["SecurityGroup"]
     floating_ips: models.Manager["FloatingIP"]
@@ -301,7 +306,7 @@ class ImageManager(models.Manager):
 
 class Image(structure_models.ServiceProperty):
     objects = ImageManager()
-    all_objects = models.Manager()
+    all_objects: models.Manager["Image"] = models.Manager()
     min_disk = models.PositiveIntegerField(
         default=0, help_text=_("Minimum disk size in MiB")
     )
@@ -376,6 +381,10 @@ class VolumeType(core_models.DescribableMixin, structure_models.ServiceProperty)
 class ExternalNetwork(core_models.DescribableMixin, structure_models.ServiceProperty):
     """Provider-level external network discovered from OpenStack."""
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        subnets: RelatedManager["ExternalSubnet"]
+
     is_shared = models.BooleanField(default=False)
     is_default = models.BooleanField(default=False)
     status = models.CharField(max_length=30, blank=True)
@@ -416,6 +425,10 @@ class Trait(core_models.UuidMixin, models.Model):
     CUSTOM_* trait WITHOUT scoping by settings is not semantically safe.
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        hypervisors: RelatedManager["Hypervisor"]
+
     name = models.CharField(max_length=255, unique=True)
 
     class Meta:
@@ -430,6 +443,10 @@ class Hypervisor(structure_models.ServiceProperty):
 
     Visible to staff, support, and service provider owners/managers only.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        inventories: RelatedManager["HypervisorInventory"]
 
     class Permissions:
         customer_path = "settings__customer"
@@ -882,12 +899,16 @@ class Router(structure_models.BaseResource):
     backend_id = models.CharField(
         max_length=255, blank=True, null=True, help_text=_("Router ID in OpenStack")
     )
-    routes = JSONField(
-        default=list, help_text=_("List of routes configured on the router")
+    routes = cast(
+        list[dict[str, str]],
+        JSONField(default=list, help_text=_("List of routes configured on the router")),
     )
-    fixed_ips = JSONField(
-        default=list,
-        help_text=_("List of fixed IP addresses assigned to the router interfaces"),
+    fixed_ips = cast(
+        list[str],
+        JSONField(
+            default=list,
+            help_text=_("List of fixed IP addresses assigned to the router interfaces"),
+        ),
     )
     ports = models.ManyToManyField(
         "Port",
@@ -917,9 +938,12 @@ class Router(structure_models.BaseResource):
             "Whether SNAT is enabled on the external gateway. None means OpenStack default (True)."
         ),
     )
-    external_fixed_ips = JSONField(
-        default=list,
-        help_text=_("List of fixed IP addresses on the external gateway port"),
+    external_fixed_ips = cast(
+        list[dict[str, Any]],
+        JSONField(
+            default=list,
+            help_text=_("List of fixed IP addresses on the external gateway port"),
+        ),
     )
 
     tracker = cast(FieldInstanceTracker, FieldTracker())
@@ -1444,6 +1468,15 @@ class SubNet(structure_models.BaseResource):
 
 
 class Port(structure_models.BaseResource):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        routers: RelatedManager["Router"]
+
+        # Set on a port parsed from Neutron, never stored.
+        _instance_backend_id: str
+        _subnet_backend_id: str
+        _device_owner: str
+
     class Meta(structure_models.BaseResource.Meta):
         unique_together = [["tenant", "backend_id"]]
 
@@ -1493,20 +1526,26 @@ class Port(structure_models.BaseResource):
     mac_address = models.CharField(
         max_length=32, blank=True, help_text=_("MAC address of the port")
     )
-    fixed_ips = JSONField(
-        default=list,
-        help_text=_(
-            "A list of tuples (ip_address, subnet_id), where ip_address can be both IPv4 and IPv6 "
-            "and subnet_id is a backend id of the subnet"
+    fixed_ips = cast(
+        list[dict[str, Any]],
+        JSONField(
+            default=list,
+            help_text=_(
+                "A list of tuples (ip_address, subnet_id), where ip_address can be both IPv4 and IPv6 "
+                "and subnet_id is a backend id of the subnet"
+            ),
         ),
     )
     backend_id = models.CharField(
         max_length=255, blank=True, null=True, help_text=_("Port ID in OpenStack")
     )
-    allowed_address_pairs = JSONField(
-        default=list,
-        help_text=_(
-            "A server can send a packet with source address which matches one of the specified allowed address pairs."
+    allowed_address_pairs = cast(
+        list[dict[str, Any]],
+        JSONField(
+            default=list,
+            help_text=_(
+                "A server can send a packet with source address which matches one of the specified allowed address pairs."
+            ),
         ),
     )
     # Usually device refers to instance or router
@@ -1612,7 +1651,9 @@ class TenantQuotaMixin(quotas_models.SharedQuotaMixin):
     It allows to update both service settings and shared tenant quotas.
     """
 
-    def get_quota_scopes(self) -> list[quotas_models.QuotaModelMixin]:
+    def get_quota_scopes(
+        self: "Volume | Snapshot | Instance",
+    ) -> list[quotas_models.QuotaModelMixin]:
         return [self.tenant]
 
 
@@ -1692,8 +1733,12 @@ class Volume(
         default=False,
         help_text=_("Indicates if this volume can be used to boot an instance"),
     )
-    metadata = JSONField(
-        blank=True, help_text=_("Arbitrary key-value pairs associated with the volume")
+    metadata = cast(
+        dict[str, Any],
+        JSONField(
+            blank=True,
+            help_text=_("Arbitrary key-value pairs associated with the volume"),
+        ),
     )
     image = models.ForeignKey(
         Image,
@@ -1707,8 +1752,12 @@ class Volume(
         blank=True,
         help_text=_("Name of the image this volume was created from"),
     )
-    image_metadata = JSONField(
-        blank=True, help_text=_("Metadata of the image this volume was created from")
+    image_metadata = cast(
+        dict[str, Any],
+        JSONField(
+            blank=True,
+            help_text=_("Metadata of the image this volume was created from"),
+        ),
     )
     type = models.ForeignKey(
         VolumeType,
@@ -1821,10 +1870,13 @@ class Snapshot(
         on_delete=models.CASCADE,
         help_text=_("Volume from which this snapshot was created"),
     )
-    metadata = JSONField(
-        blank=True,
-        help_text=_(
-            "Additional information about the snapshot stored as key-value pairs"
+    metadata = cast(
+        dict[str, Any],
+        JSONField(
+            blank=True,
+            help_text=_(
+                "Additional information about the snapshot stored as key-value pairs"
+            ),
         ),
     )
 
@@ -2031,11 +2083,14 @@ class Instance(
             "If null, the tenant-wide default from service settings is used."
         ),
     )
-    metadata = JSONField(
-        default=dict,
-        blank=True,
-        help_text=_(
-            "Arbitrary key/value pairs forwarded to Nova as instance metadata."
+    metadata = cast(
+        dict[str, Any],
+        JSONField(
+            default=dict,
+            blank=True,
+            help_text=_(
+                "Arbitrary key/value pairs forwarded to Nova as instance metadata."
+            ),
         ),
     )
     tracker = cast(FieldInstanceTracker, FieldTracker())
@@ -2180,10 +2235,13 @@ class Backup(structure_models.BaseResource):
         blank=True,
         help_text=_("Guaranteed time of backup retention. If null - keep forever."),
     )
-    metadata = JSONField(
-        blank=True,
-        help_text=_(
-            "Additional information about backup, can be used for backup restoration or deletion"
+    metadata = cast(
+        dict[str, Any],
+        JSONField(
+            blank=True,
+            help_text=_(
+                "Additional information about backup, can be used for backup restoration or deletion"
+            ),
         ),
     )
     snapshots = models.ManyToManyField(

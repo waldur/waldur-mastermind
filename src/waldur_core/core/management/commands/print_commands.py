@@ -1,7 +1,8 @@
 from argparse import ArgumentParser
+from typing import cast
 
 from django.core.management import get_commands, load_command_class
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandParser
 
 BLACK_LIST = [
     "print_commands",
@@ -36,7 +37,8 @@ class Command(BaseCommand):
 
         for name, command in sorted(commands, key=lambda x: x[0]):
             parser = ArgumentParser(prog=f"waldur {name}", add_help=False)
-            command.add_arguments(parser)
+            # Commands only add arguments, which any parser takes.
+            command.add_arguments(cast(CommandParser, parser))
 
             # Build command section
             output.append(f"## {name}\n")

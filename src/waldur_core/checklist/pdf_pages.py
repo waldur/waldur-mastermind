@@ -14,11 +14,12 @@ import io
 import logging
 import resource
 import sys
+from typing import Any
 
 from pypdf import PdfReader, apply_configuration
 
 
-def limits(max_stream_bytes: int) -> dict[str, int]:
+def limits(max_stream_bytes: int) -> dict[str, Any]:
     """pypdf's limits on the work of reading a PDF, each at most
     ``max_stream_bytes`` for a stream decoded by any filter, and four times
     that for all the decoding of one file: a few kilobytes of a compressed

@@ -1,7 +1,10 @@
+from typing import TYPE_CHECKING
+
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import decorators, permissions, status
+from rest_framework.request import Request
 from rest_framework.response import Response
 
 from waldur_core.core import permissions as core_permissions
@@ -99,6 +102,9 @@ class MessageTemplateViewSet(ActionsViewSet):
 
 
 class AdminAnnouncementViewSet(ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = models.AdminAnnouncement.objects.all().order_by("-created")
     serializer_class = serializers.AdminAnnouncementSerializer
     permission_classes = [core_permissions.IsSupportOrReadOnly]

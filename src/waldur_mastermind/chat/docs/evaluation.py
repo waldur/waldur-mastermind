@@ -35,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import yaml
 from django.conf import settings
@@ -55,6 +56,10 @@ from waldur_mastermind.chat.validation.turn_blocks import (
     response_text,
     tool_calls_from_blocks,
 )
+
+if TYPE_CHECKING:
+    from openai.types.chat import ChatCompletionMessageParam
+
 
 QUESTIONS_FILE = Path(__file__).with_name("evaluation_questions.yaml")
 ROLES = ("staff", "support", "owner", "member")
@@ -187,7 +192,8 @@ def ensure_users() -> dict[str, User]:
             )
         user.is_staff = role == "staff"
         user.is_support = role == "support"
-        user.is_active = True
+        # The stubs of AbstractBaseUser declare a plain class attribute.
+        user.is_active = True  # ty: ignore[invalid-assignment]
         user.save()
         users[role] = user
     if not customer.has_user(users["owner"], CustomerRole.OWNER):
@@ -334,7 +340,7 @@ def answer_language(text: str) -> str:
         for lang, vocab in _LANGUAGE_WORDS.items()
     }
     ranked = sorted(counts.values(), reverse=True)
-    best = max(counts, key=counts.get)
+    best = max(counts, key=lambda lang: counts[lang])
     # Too few words, or a tie, is not a language.
     return best if ranked[0] >= 3 and ranked[0] > ranked[1] else ""
 
@@ -558,7 +564,7 @@ def call_judge(
     )
     response = client.chat.completions.create(
         model=model,
-        messages=messages,
+        messages=cast("list[ChatCompletionMessageParam]", messages),
         max_tokens=800,
         temperature=0.0,
         extra_body=extra_body,

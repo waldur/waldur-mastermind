@@ -2,8 +2,9 @@ import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from operator import attrgetter
+from typing import TYPE_CHECKING, Any, cast
 
 from cryptography.hazmat.primitives.serialization import load_ssh_public_key
 from django.conf import settings
@@ -78,10 +79,19 @@ from waldur_core.user_actions import serializers as user_action_serializers
 from waldur_core.users import feature_rules
 from waldur_core.users import serializers as users_serializers
 
+if TYPE_CHECKING:
+    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+    from django.db.models import ForeignObjectRel
+
+    # The serializers the field filtering mixins are added to.
+    _SerializerBase = serializers.Serializer
+else:
+    _SerializerBase = object
+
 logger = logging.getLogger(__name__)
 
 
-class PermissionFieldFilteringMixin:
+class PermissionFieldFilteringMixin(_SerializerBase):
     """
     Mixin allowing to filter related fields.
 
@@ -108,8 +118,9 @@ class PermissionFieldFilteringMixin:
         for field_name in self.get_filtered_field_names():
             if field_name not in fields:  # field could be not required by user
                 continue
-            field = fields[field_name]
-            field.queryset = filter_queryset_for_user(field.queryset, user)
+            field = cast("serializers.RelatedField", fields[field_name])
+            queryset = cast("django_models.QuerySet", field.queryset)
+            field.queryset = filter_queryset_for_user(queryset, user)
 
         return fields
 
@@ -119,7 +130,7 @@ class PermissionFieldFilteringMixin:
         )
 
 
-class FieldFilteringMixin:
+class FieldFilteringMixin(_SerializerBase):
     """
     Mixin allowing to filter fields by user.
 
@@ -260,7 +271,8 @@ class AffiliatedOrganizationSerializer(
 
     def get_projects_count(self, org: models.AffiliatedOrganization) -> int:
         try:
-            return org.projects_count
+            # Annotated by the view.
+            return org.projects_count  # ty: ignore[missing-attribute]
         except AttributeError:
             return 0
 
@@ -284,7 +296,7 @@ class ProjectAffiliationUpdateSerializer(serializers.Serializer):
     )
 
     def save(self, **kwargs):
-        project = self.instance
+        project = cast("models.Project", self.instance)
         project.affiliation = self.validated_data.get("affiliation")
         project.save(update_fields=["affiliation"])
 
@@ -298,7 +310,7 @@ class CustomerDefaultAffiliationsUpdateSerializer(serializers.Serializer):
     )
 
     def save(self, **kwargs):
-        customer = self.instance
+        customer = cast("models.Customer", self.instance)
         orgs = self.validated_data.get("default_affiliations", [])
         customer.default_affiliations.set(orgs)
 
@@ -377,7 +389,7 @@ class ScienceSubDomainSerializer(serializers.HyperlinkedModelSerializer):
 
 class ScienceDomainPresetSerializer(serializers.Serializer):
     name = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     description = serializers.CharField()
 
 
@@ -388,7 +400,8 @@ class LoadScienceDomainPresetSerializer(serializers.Serializer):
         super().__init__(*args, **kwargs)
         from waldur_core.structure.presets import SCIENCE_DOMAIN_PRESETS
 
-        self.fields["preset"].choices = list(SCIENCE_DOMAIN_PRESETS.keys())
+        preset = cast("serializers.ChoiceField", self.fields["preset"])
+        preset.choices = list(SCIENCE_DOMAIN_PRESETS.keys())
 
 
 class LoadScienceDomainPresetResponseSerializer(serializers.Serializer):
@@ -843,7 +856,7 @@ class ProjectSerializer(
             if isinstance(self.instance, models.Project)
             else 0
         )
-        if end_date + timezone.timedelta(days=grace_period_days) < today:
+        if end_date + timedelta(days=grace_period_days) < today:
             raise serializers.ValidationError(
                 {
                     "end_date": _("Cannot be earlier than the current date.")
@@ -1016,7 +1029,8 @@ class CountrySerializerMixin(serializers.Serializer):
         if getattr(self.context.get("view"), "swagger_fake_view", False):
             return fields
         if "country" in fields:
-            fields["country"].choices = self.get_country_choices()
+            country = cast("serializers.ChoiceField", fields["country"])
+            country.choices = self.get_country_choices()
         return fields
 
 
@@ -1065,7 +1079,7 @@ class OrganizationGroupSerializer(serializers.HyperlinkedModelSerializer):
     def get_customers_count(self, group: models.OrganizationGroup) -> int:
         # Injected to queryset via annotate in view
         try:
-            return group.customers_count
+            return group.customers_count  # ty: ignore[missing-attribute]
         except AttributeError:
             return 0
 
@@ -1760,7 +1774,9 @@ class AccessSubnetImpactAddressSerializer(serializers.Serializer):
     description = serializers.CharField(allow_blank=True)
     # Provider defaults are published on the offering and are not editable by
     # the consumer, so an address it never added still needs explaining.
-    source = serializers.ChoiceField(choices=["organization", "provider_default"])
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
+        choices=["organization", "provider_default"]
+    )
     is_staff_managed = serializers.BooleanField()
 
 
@@ -2230,7 +2246,7 @@ def _resolve_permission_scopes(scope_ids_by_ct):
         if related:
             qs = qs.select_related(*related)
         for obj in qs:
-            scope_objects[(ct_id, obj.id)] = obj
+            scope_objects[(ct_id, obj.pk)] = obj
     return scope_objects
 
 
@@ -2409,9 +2425,7 @@ class UserSerializer(
 
     def get_token_expires_at(self, user: core_models.User) -> None | datetime:
         if hasattr(user, "auth_token") and user.auth_token and user.token_lifetime:
-            return user.auth_token.created + timezone.timedelta(
-                seconds=user.token_lifetime
-            )
+            return user.auth_token.created + timedelta(seconds=user.token_lifetime)
 
     class Meta:
         model = core_models.User
@@ -2832,7 +2846,10 @@ class UserSerializer(
             # A pending self-service change would overwrite this on confirmation.
             core_models.ChangeEmailRequest.objects.filter(user=instance).delete()
             # The viewset select_related it; the response must not show it.
-            relation = core_models.User._meta.get_field("changeemailrequest")
+            relation = cast(
+                "ForeignObjectRel",
+                core_models.User._meta.get_field("changeemailrequest"),
+            )
             if relation.is_cached(instance):
                 relation.delete_cached_value(instance)
         return instance
@@ -3043,7 +3060,7 @@ class UserRegistrationTrendSerializer(serializers.Serializer):
 class AttributeSourceDetailSerializer(serializers.Serializer):
     """Serializer for a single attribute source entry with staleness info."""
 
-    source = serializers.CharField()
+    source = serializers.CharField()  # ty: ignore[invalid-assignment]
     timestamp = serializers.CharField()
     age_days = serializers.FloatField()
     is_stale = serializers.BooleanField()
@@ -3157,7 +3174,9 @@ class SshKeySerializer(
         min_rsa_size = config.SSH_KEY_MIN_RSA_KEY_SIZE
         if key_type == "ssh-rsa" and min_rsa_size > 0:
             try:
-                parsed_key = load_ssh_public_key(value.encode("utf-8"))
+                parsed_key = cast(
+                    "RSAPublicKey", load_ssh_public_key(value.encode("utf-8"))
+                )
                 if parsed_key.key_size < min_rsa_size:
                     raise serializers.ValidationError(
                         _(
@@ -3348,7 +3367,7 @@ class ServiceSettingsSerializer(
             "password": service.password,
             "domain": service.domain,
             "token": service.token,
-            **service.options,
+            **cast("dict[str, Any]", service.options),
         }
 
         if self.can_read_credentials(service):
@@ -3512,7 +3531,8 @@ class BaseResourceSerializer(
         return get_resource_type(obj)
 
     def get_resource_fields(self) -> list[str]:
-        return [f.name for f in self.Meta.model._meta.get_fields()]
+        model = cast("type[models.BaseResource]", self.Meta.model)
+        return [f.name for f in model._meta.get_fields()]
 
     # an optional generic URL for accessing a resource
     def get_access_url(self, obj) -> list[str] | str | None:
@@ -3574,12 +3594,15 @@ class SshPublicKeySerializerMixin(serializers.HyperlinkedModelSerializer):
         request = self.context.get("request")
         if not request or request.user.is_anonymous or request.user.is_staff:
             return fields
-        ssh_public_key = fields.get("ssh_public_key")
+        ssh_public_key = cast(
+            "serializers.HyperlinkedRelatedField | None", fields.get("ssh_public_key")
+        )
         if ssh_public_key:
             visible_users = list(
                 filter_visible_users(core_models.User.objects.all(), request.user)
             )
-            ssh_public_key.queryset = ssh_public_key.queryset.filter(
+            queryset = cast("django_models.QuerySet", ssh_public_key.queryset)
+            ssh_public_key.queryset = queryset.filter(
                 Q(user__in=visible_users) | Q(is_shared=True)
             )
         return fields
@@ -3846,7 +3869,7 @@ class ConfirmEmailRequestSerializer(serializers.Serializer):
 
 
 class CountrySerializer(serializers.Serializer):
-    label = serializers.CharField(read_only=True)
+    label = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     value = serializers.CharField(read_only=True)
 
 
@@ -4099,7 +4122,7 @@ def _load_question_project_answers(questions, ctx: contributions.RenderContext):
         # project keeps its latest answer.
         for answer in answers:
             answers_by_question[answer.question_id][
-                answer.completion.scope_object_id
+                cast("ChecklistCompletion", answer.completion).scope_object_id
             ] = answer
 
     rows = {}
@@ -4186,7 +4209,7 @@ class QuestionAnswerSerializer(
     question_uuid = serializers.UUIDField(source="uuid", read_only=True)
     question_description = serializers.CharField(source="description", read_only=True)
     question_type = serializers.CharField(read_only=True)
-    required = serializers.BooleanField(read_only=True)
+    required = serializers.BooleanField(read_only=True)  # ty: ignore[invalid-assignment]
     order = serializers.IntegerField(read_only=True)
     question_options = serializers.SerializerMethodField()
     min_value = serializers.DecimalField(

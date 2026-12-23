@@ -118,22 +118,22 @@ class RabbitMQQueueMigration:
 
     def __init__(
         self,
+        logger: logging.Logger,
         dry_run: bool = False,
         vhost: str = "/",
         auto_migrate: bool = False,
         force: bool = False,
         stdout=None,
-        logger=None,
     ):
         """Initialize the migration handler.
 
         Args:
+            logger: Logger instance
             dry_run: If True, only show what would be done without making changes
             vhost: RabbitMQ virtual host to operate on
             auto_migrate: If True, skip interactive prompts
             force: If True, allow migration even with pending messages
             stdout: Django command stdout for output
-            logger: Logger instance
         """
         self.dry_run = dry_run
         self.vhost = vhost
@@ -187,6 +187,7 @@ class RabbitMQQueueMigration:
         except requests.RequestException as exc:
             if (
                 isinstance(exc, requests.exceptions.HTTPError)
+                and exc.response is not None
                 and exc.response.status_code == 401
             ):
                 self.logger.debug(
@@ -215,6 +216,7 @@ class RabbitMQQueueMigration:
         except requests.RequestException as exc:
             if (
                 isinstance(exc, requests.exceptions.HTTPError)
+                and exc.response is not None
                 and exc.response.status_code == 401
             ):
                 self.logger.debug(

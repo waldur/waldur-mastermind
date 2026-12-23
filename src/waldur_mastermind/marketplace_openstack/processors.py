@@ -1,5 +1,5 @@
 import logging
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.http import Http404
@@ -131,7 +131,13 @@ class TenantDeleteProcessor(processors.DeleteScopedResourceProcessor):
     viewset = views.MarketplaceTenantViewSet
 
 
-class TenantMixin:
+if TYPE_CHECKING:
+    _ProcessorHost = processors.BaseCreateResourceProcessor
+else:
+    _ProcessorHost = object
+
+
+class TenantMixin(_ProcessorHost):
     def get_post_data(self):
         if not self.order.offering.scope:
             raise serializers.ValidationError(

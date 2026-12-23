@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -148,7 +150,9 @@ class RoleDetailsSerializer(RestrictedSerializerMixin, TranslatedModelSerializer
             .values_list("permission", flat=True)
         )
 
-    def get_users_count(self, role: models.Role) -> int:
+    # The API schema leaves out that this is null for anyone but staff and support.
+    @extend_schema_field(int)
+    def get_users_count(self, role: models.Role) -> int | None:
         request = self.context.get("request")
         user = getattr(request, "user", None)
         if not user or user.is_anonymous or not (user.is_staff or user.is_support):
@@ -161,7 +165,7 @@ class RoleDetailsSerializer(RestrictedSerializerMixin, TranslatedModelSerializer
                 role.content_type.app_label == app_label
                 and role.content_type.model == model
             ):
-                return external_ct_id
+                return cast(TYPE_KEYS, external_ct_id)
 
 
 class RoleModifySerializer(RoleDetailsSerializer):
@@ -537,7 +541,7 @@ class UserRoleDetailsSerializer(serializers.ModelSerializer):
     )
     created_by_full_name = serializers.ReadOnlyField(source="created_by.full_name")
     created_by_uuid = serializers.UUIDField(read_only=True, source="created_by.uuid")
-    source = serializers.CharField(read_only=True)
+    source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     grant_reason = serializers.CharField(read_only=True)
 
     class Meta:
@@ -595,7 +599,7 @@ class PermissionSerializer(serializers.ModelSerializer):
     project_uuid = serializers.SerializerMethodField()
     scope_is_removed = serializers.SerializerMethodField()
     # Provenance of a machine-issued grant; never settable over the API.
-    source = serializers.CharField(read_only=True)
+    source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
 
     class Meta:
         model = models.UserRole
@@ -771,6 +775,12 @@ REVOKE_ROLE_ACCESS = _role_change_access(DELETE_PERMISSIONS, "revoke")
 
 
 class UserRoleMutateSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # Defined by the serializer of each change.
+        change: str
+
+        def get_permission(self, scope) -> PermissionEnum | None: ...
+
     role = serializers.CharField()
     user = serializers.UUIDField()
     expiration_time = serializers.DateTimeField(

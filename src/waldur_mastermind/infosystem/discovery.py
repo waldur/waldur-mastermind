@@ -286,7 +286,7 @@ def discover(
         projects_of_stem[stem].update(r.project_id for r in members)
 
     suggestions = []
-    used_names = set(taken_names)
+    used_names: set[str] = set(taken_names)
     suggested_in = {}  # suggested name → the project of its group
     for (offering_id, stem), members in groups.items():
         offering = members[0].offering

@@ -3,7 +3,7 @@ import decimal
 import logging
 from calendar import monthrange
 from functools import partial
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from dateutil.parser import parse as parse_datetime
 from dateutil.relativedelta import relativedelta
@@ -38,6 +38,12 @@ from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, utils
+
+if TYPE_CHECKING:
+    from uuid import UUID
+
+    from django.db.models.fields.related_descriptors import RelatedManager
+    from django_stubs_ext import StrOrPromise
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +224,7 @@ class Invoice(
         return self.price_current + self.tax_current
 
     @property
-    def price_current(self) -> decimal.Decimal:
+    def price_current(self) -> decimal.Decimal | int:
         return sum(item.price_current for item in self.items.all())
 
     @property
@@ -253,7 +259,9 @@ class Invoice(
                 _("Invoice must be in pending or pending finalization state.")
             )
 
-        if self.customer.paymentprofile_set.filter(
+        # The structure app may not import invoices, so Customer cannot declare
+        # the relation.
+        if self.customer.paymentprofile_set.filter(  # ty: ignore[missing-attribute]
             is_active=True, payment_type=PaymentType.FIXED_PRICE
         ).count():
             self.state = self.States.PAID
@@ -394,7 +402,7 @@ class InvoiceItem(
 
         return quantize_price(self.unit_price * decimal.Decimal(quantity))
 
-    def get_measured_unit(self) -> str:
+    def get_measured_unit(self) -> "StrOrPromise":
         if self.measured_unit:
             return self.measured_unit
 
@@ -425,7 +433,7 @@ class InvoiceItem(
         else:
             return _("percents from a month")
 
-    def get_project_uuid(self) -> str | None:
+    def get_project_uuid(self) -> "str | UUID | None":
         if self.project_uuid:
             return self.project_uuid
         if self.project:
@@ -578,6 +586,10 @@ class PaymentType(models.CharField):
 
 
 class PaymentProfile(core_models.UuidMixin, core_models.NameMixin, models.Model):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        payment_set: RelatedManager["Payment"]
+
     organization = models.ForeignKey(
         structure_models.Customer, on_delete=models.PROTECT
     )
@@ -782,7 +794,8 @@ class BaseCredit(core_models.UuidMixin, core_models.TimeStampedModel):
     def time_left_factor(self) -> decimal.Decimal:
         today = datetime.date.today()
         days_until_credit_end = decimal.Decimal(
-            (self.end_date.replace(day=1) - today).days
+            # Read only for a credit that ends (see MonthlyCompensation).
+            (cast(datetime.date, self.end_date).replace(day=1) - today).days
         )
 
         if days_until_credit_end <= 0:
@@ -834,6 +847,11 @@ class BaseCredit(core_models.UuidMixin, core_models.TimeStampedModel):
 
 
 class CustomerCredit(BaseCredit):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        lots: RelatedManager["CreditLot"]
+        transactions: RelatedManager["CreditTransaction"]
+
     customer = models.OneToOneField(structure_models.Customer, on_delete=models.CASCADE)
     #: Empty means unrestricted. `creditable_items` applies the restriction only
     #: when a list is stated, so clearing this widens the credit to every
@@ -922,6 +940,10 @@ class CustomerCredit(BaseCredit):
 
 
 class ProjectCredit(BaseCredit):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        transactions: RelatedManager["CreditTransaction"]
+
     project = models.OneToOneField(structure_models.Project, on_delete=models.CASCADE)
     mark_unused_credit_as_spent_on_project_termination = models.BooleanField(
         default=False
@@ -1157,6 +1179,13 @@ class CreditTransaction(core_models.UuidMixin, models.Model):
     the ledger must never be edited or deleted — corrections are new rows.
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        lot_draws: RelatedManager["CreditLotDraw"]
+        # Kept by CreditTransactionSerializer between its fields.
+        _kind_changes: dict[str, decimal.Decimal]
+        opened_lots: RelatedManager["CreditLot"]
+
     class Types:
         STAFF_GRANT = "staff_grant"
         TOP_UP = "top_up"
@@ -1252,7 +1281,7 @@ class CreditTransaction(core_models.UuidMixin, models.Model):
         allocation. Staff still see such rows; nobody else can, which is the
         same answer the permission paths below give.
         """
-        if self.credit_id:
+        if self.credit:
             return self.credit.customer
         if self.project_credit_id:
             return self.project_credit.project.customer
@@ -1284,7 +1313,7 @@ class CreditTransaction(core_models.UuidMixin, models.Model):
         # Project rows carry no organization credit, and a row outlives the
         # allocation it describes, so the scope is whichever of the three is
         # still there to name.
-        if self.credit_id:
+        if self.credit:
             scope = self.credit.customer.name
         elif self.project_name:
             scope = self.project_name

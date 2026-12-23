@@ -3,6 +3,7 @@ service talks to (spec §9), the packages it reported, and the organization's
 package stores and target profiles."""
 
 from datetime import UTC, datetime, time, timedelta
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -23,6 +24,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+from rest_framework.viewsets import GenericViewSet
 
 from waldur_core.core import access
 from waldur_core.core import views as core_views
@@ -38,6 +40,14 @@ from . import filters as dr_filters
 from . import manifest as manifest_module
 from . import plan as dr_plan
 from . import serializers as dr_serializers
+
+if TYPE_CHECKING:
+    # What the mixins below are added to.
+    _ViewSetHost = GenericViewSet
+    _ModelViewSetHost = core_views.ActionsViewSet
+else:
+    _ViewSetHost = object
+    _ModelViewSetHost = object
 
 # The manifest, the preflight report, an operation's command and timeline and
 # a package's detail describe the system's addresses, rules and layout: only
@@ -156,7 +166,7 @@ def may_read_recovery_plan(request, view, environment=None):
         raise exceptions.PermissionDenied()
 
 
-class InfosystemEnvironmentDRMixin:
+class InfosystemEnvironmentDRMixin(_ViewSetHost):
     """The DR actions of InfosystemViewSet. Reading them needs only to see the
     infosystem; changing the policy needs the permission to change it, and
     starting an operation the permission to request one."""
@@ -435,7 +445,7 @@ class InfosystemEnvironmentDRMixin:
         return response
 
 
-class DRGatedMixin:
+class DRGatedMixin(_ViewSetHost):
     """Every route 404s unless the infosystems and their DR module are on
     for the caller. A viewset that serves DR services also opens to the
     caller who is one somewhere while the module is on for anyone: a DR
@@ -865,7 +875,7 @@ class CustomerSettingFilterBackend(BaseFilterBackend):
         return filters.visible_to(queryset, request.user, teams=False)
 
 
-class DRSettingLogMixin:
+class DRSettingLogMixin(_ModelViewSetHost):
     """The audit events of an organization's DR stores and profiles: on its
     feed, and on the feeds of the infosystems whose policies use the store
     or profile."""
@@ -1105,7 +1115,8 @@ class PublicDRStatusView(APIView):
         # the module is on for the manager who shared it.
         if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
             raise Http404
-        link = validation.active_link(token)
+        # The route always names the token.
+        link = validation.active_link(cast(str, token))
         if link is None:
             raise Http404
         return Response(

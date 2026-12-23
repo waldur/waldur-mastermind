@@ -1,3 +1,5 @@
+import datetime
+
 from django.test import TestCase
 from django.utils import timezone
 
@@ -17,8 +19,8 @@ class MaintenanceAnnouncementAutomationTest(TestCase):
         return factories.MaintenanceAnnouncementFactory(
             service_provider=self.service_provider,
             state=state,
-            scheduled_start=now + timezone.timedelta(hours=start_offset),
-            scheduled_end=now + timezone.timedelta(hours=end_offset),
+            scheduled_start=now + datetime.timedelta(hours=start_offset),
+            scheduled_end=now + datetime.timedelta(hours=end_offset),
         )
 
     def test_scheduled_maintenance_is_auto_started_when_start_time_passed(self):
@@ -123,8 +125,8 @@ class MaintenanceAnnouncementAutomationTest(TestCase):
         maintenance = factories.MaintenanceAnnouncementFactory(
             service_provider=self.service_provider,
             state=MaintenanceState.DRAFT,
-            scheduled_start=now - timezone.timedelta(hours=1),
-            scheduled_end=now + timezone.timedelta(hours=1),
+            scheduled_start=now - datetime.timedelta(hours=1),
+            scheduled_end=now + datetime.timedelta(hours=1),
         )
         maintenance.schedule()
         maintenance.save()
@@ -143,9 +145,9 @@ class MaintenanceAnnouncementAutomationTest(TestCase):
         self.assertIsNotNone(banner)
         self.assertEqual(
             banner.active_from,
-            maintenance.actual_start - timezone.timedelta(minutes=60),
+            maintenance.actual_start - datetime.timedelta(minutes=60),
         )
         self.assertEqual(
             banner.active_to,
-            maintenance.scheduled_end + timezone.timedelta(minutes=60),
+            maintenance.scheduled_end + datetime.timedelta(minutes=60),
         )

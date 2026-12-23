@@ -5,6 +5,7 @@ import logging
 import re
 import uuid
 from datetime import UTC
+from typing import Any, cast
 from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
@@ -177,16 +178,14 @@ def get_volume_pull_fields(volume: models.Volume, fields):
     being provisioned. The instance creation chain pulls what it needs itself,
     and reconciles the rest once the instance leaves the provisioning states.
     """
-    if (
-        volume.instance_id is None
-        or volume.instance.state not in INSTANCE_PROVISIONING_STATES
-    ):
+    instance = volume.instance
+    if instance is None or instance.state not in INSTANCE_PROVISIONING_STATES:
         return fields
 
     logger.debug(
         "Skipping attachment fields when pulling volume %s: instance %s is still being provisioned.",
         volume.uuid.hex,
-        volume.instance.uuid.hex,
+        instance.uuid.hex,
     )
     return tuple(field for field in fields if field not in VOLUME_ATTACHMENT_FIELDS)
 
@@ -1274,9 +1273,7 @@ class OpenStackBackend(ServiceBackend):
         for backend_group in backend_security_groups:
             if backend_group["name"] == "default":
                 backend_default_group = backend_group
-        local_default_group: models.SecurityGroup = tenant.security_groups.filter(
-            name="default"
-        ).first()
+        local_default_group = tenant.security_groups.filter(name="default").first()
         if backend_default_group:
             if local_default_group:
                 local_default_group.backend_id = backend_default_group["id"]
@@ -2362,7 +2359,8 @@ class OpenStackBackend(ServiceBackend):
 
         if save and service_settings:
             tenant.service_settings = service_settings
-            tenant.project = project
+            # import_tenant, the one that saves, always passes the project.
+            tenant.project = cast(structure_models.Project, project)
             tenant.state = CoreStates.OK
             tenant.save()
         return tenant
@@ -4910,7 +4908,9 @@ class OpenStackBackend(ServiceBackend):
         # and avoid authorization issues with shared networks
         session = self.admin_session
         neutron = get_neutron_client(session)
-        network = port.network
+        # Neutron cannot create a port without a network, and Waldur sets it on
+        # every port it creates.
+        network = cast(models.Network, port.network)
 
         port_payload = {
             "name": port.name,
@@ -4924,7 +4924,7 @@ class OpenStackBackend(ServiceBackend):
             "Port creation payload - network_id: %s, tenant_id: %s, network_tenant: %s, session_type: admin",
             network.backend_id,
             port.tenant.backend_id,
-            port.network.tenant.backend_id,
+            network.tenant.backend_id,
         )
         if port.fixed_ips:
             port_payload["fixed_ips"] = port.fixed_ips
@@ -5810,7 +5810,12 @@ class OpenStackBackend(ServiceBackend):
         session = get_tenant_session(volume.tenant)
         cinder = get_cinder_client(session)
         try:
-            cinder.volumes.retype(volume.backend_id, volume.type.name, "on-demand")
+            cinder.volumes.retype(
+                volume.backend_id,
+                # The retype action has just set it.
+                cast(models.VolumeType, volume.type).name,
+                "on-demand",
+            )
         except cinder_exceptions.ClientException as e:
             raise OpenStackBackendError(e)
 
@@ -5825,7 +5830,9 @@ class OpenStackBackend(ServiceBackend):
         cinder = get_cinder_client(session)
         try:
             backend_snapshot = cinder.volume_snapshots.create(
-                snapshot.source_volume.backend_id, **kwargs
+                # A snapshot made in Waldur is made from a volume.
+                cast(models.Volume, snapshot.source_volume).backend_id,
+                **kwargs,
             )
         except cinder_exceptions.ClientException as e:
             raise OpenStackBackendError(e)
@@ -6125,7 +6132,7 @@ class OpenStackBackend(ServiceBackend):
 
                 block_device_mapping_v2.append(device_mapping)
 
-            server_create_parameters = dict(
+            server_create_parameters: dict[str, Any] = dict(
                 name=instance.name,
                 image=None,  # Boot from volume, see boot_index above
                 flavor=backend_flavor,
@@ -6276,10 +6283,13 @@ class OpenStackBackend(ServiceBackend):
                     f"floating IP {floating_ip.address or floating_ip.uuid.hex} has "
                     "no backend_id (create_floating_ip did not run or failed)"
                 )
-            elif not floating_ip.port.backend_id:
+            elif not (
+                # Instance.floating_ips selects by the port, so it is there.
+                port := cast(models.Port, floating_ip.port)
+            ).backend_id:
                 missing.append(
                     f"floating IP {floating_ip.address or floating_ip.uuid.hex} "
-                    f"references port {floating_ip.port.uuid.hex} with empty "
+                    f"references port {port.uuid.hex} with empty "
                     "backend_id (port not pushed to Neutron)"
                 )
         if missing:
@@ -6329,15 +6339,16 @@ class OpenStackBackend(ServiceBackend):
         # connect new ones
         backend_floating_ip_ids = {fip["id"]: fip for fip in backend_floating_ips}
         for floating_ip in instance_floating_ips:
+            port = cast(models.Port, floating_ip.port)
             backend_floating_ip = backend_floating_ip_ids.get(floating_ip.backend_id)
             if (
                 not backend_floating_ip
-                or backend_floating_ip["port_id"] != floating_ip.port.backend_id
+                or backend_floating_ip["port_id"] != port.backend_id
             ):
                 try:
                     neutron.update_floatingip(
                         floating_ip.backend_id,
-                        body={"floatingip": {"port_id": floating_ip.port.backend_id}},
+                        body={"floatingip": {"port_id": port.backend_id}},
                     )
                 except neutron_exceptions.NotFound as e:
                     # Neutron returns 404 here when *either* the floating IP or
@@ -6353,8 +6364,8 @@ class OpenStackBackend(ServiceBackend):
                         f"Failed to attach floating IP "
                         f"{floating_ip.address or floating_ip.uuid.hex} "
                         f"(backend_id={floating_ip.backend_id}) to port "
-                        f"{floating_ip.port.uuid.hex} "
-                        f"(backend_id={floating_ip.port.backend_id}) on "
+                        f"{port.uuid.hex} "
+                        f"(backend_id={port.backend_id}) on "
                         f"instance {instance.name}: Neutron returned NotFound. "
                         f"The floating IP or the target port is not visible in "
                         f"the tenant session (deleted out-of-band, stale "
@@ -6481,7 +6492,9 @@ class OpenStackBackend(ServiceBackend):
         with transaction.atomic():
             instance.tenant = tenant
             instance.service_settings = tenant.service_settings
-            instance.project = project
+            # None only for a copy that is not saved; the stubs allow no None in
+            # a required foreign key.
+            instance.project = project  # ty: ignore[invalid-assignment]
             if hasattr(backend_instance, "fault"):
                 instance.error_message = backend_instance.fault["message"]
             if save:
@@ -6579,7 +6592,7 @@ class OpenStackBackend(ServiceBackend):
                         image_name = volume.image_metadata.get("image_name")
 
                     # Fall back to volume.image FK if image_metadata is empty
-                    if not image_id and volume.image_id:
+                    if not image_id and volume.image:
                         image_id = volume.image.backend_id
                         image_name = volume.image.name
 
@@ -7000,7 +7013,9 @@ class OpenStackBackend(ServiceBackend):
         }
 
         pending_ips = {
-            ip.subnet.backend_id: ip for ip in instance.ports.filter(backend_id="")
+            # A port Waldur has yet to create in Neutron always has a subnet.
+            cast(models.SubNet, ip.subnet).backend_id: ip
+            for ip in instance.ports.filter(backend_id="")
         }
 
         local_ips = {
@@ -7352,15 +7367,17 @@ class OpenStackBackend(ServiceBackend):
                     # the port in the admin project and the tenant-scoped
                     # interface_attach below fails with 404 (port not visible
                     # across projects).
+                    # The API gives a port that is yet to be created a subnet.
+                    subnet = cast(models.SubNet, new_port.subnet)
                     port_payload = {
-                        "network_id": new_port.subnet.network.backend_id,
+                        "network_id": subnet.network.backend_id,
                         "tenant_id": new_port.tenant.backend_id,
                         "project_id": new_port.tenant.backend_id,
                         "fixed_ips": new_port.fixed_ips
                         if new_port.fixed_ips
                         else [
                             {
-                                "subnet_id": new_port.subnet.backend_id,
+                                "subnet_id": subnet.backend_id,
                             }
                         ],
                         "security_groups": list(
@@ -7372,7 +7389,7 @@ class OpenStackBackend(ServiceBackend):
                     logger.debug(
                         "About to create network port for instance %s in subnet %s.",
                         instance.backend_id,
-                        new_port.subnet.backend_id,
+                        subnet.backend_id,
                     )
                     try:
                         created_port = admin_neutron.create_port(
@@ -7412,7 +7429,7 @@ class OpenStackBackend(ServiceBackend):
                                 "Could not reclaim the address requested for "
                                 "instance %s on subnet %s (%s). Candidates: %s.",
                                 instance.backend_id,
-                                new_port.subnet.backend_id,
+                                subnet.backend_id,
                                 requested or "auto-assigned",
                                 "; ".join(reasons) or "none examined",
                             )
@@ -7422,7 +7439,7 @@ class OpenStackBackend(ServiceBackend):
                             # instance or tenant ids from it.
                             raise OpenStackBackendError(
                                 f"Failed to create port on subnet "
-                                f"{new_port.subnet.backend_id}: the requested "
+                                f"{subnet.backend_id}: the requested "
                                 f"address ({requested or 'auto-assigned'}) is "
                                 f"already allocated to something that cannot be "
                                 f"reused. Choose a different IP address, or free "
@@ -7465,14 +7482,17 @@ class OpenStackBackend(ServiceBackend):
         session = self.admin_session
         neutron = get_neutron_client(session)
         security_groups = []
+        # Whoever creates a port for an instance sets both.
+        network = cast(models.Network, port.network)
+        subnet = cast(models.SubNet, port.subnet)
 
         logger.info(
             "About to create network port. Network ID: %s. Subnet ID: %s. Port name: %s. "
             "Network tenant: %s, Instance tenant: %s",
-            port.subnet.network.backend_id,
-            port.subnet.backend_id,
+            subnet.network.backend_id,
+            subnet.backend_id,
             port.name,
-            port.network.tenant.backend_id,
+            network.tenant.backend_id,
             port.tenant.backend_id,
         )
 
@@ -7492,12 +7512,12 @@ class OpenStackBackend(ServiceBackend):
         )
         logger.debug(
             "  - Network tenant != Instance tenant: %s (network: %s, instance: %s)",
-            port.instance and (port.network.tenant != port.instance.tenant),
-            port.network.tenant.uuid,
+            port.instance and (network.tenant != port.instance.tenant),
+            network.tenant.uuid,
             port.instance.tenant.uuid if port.instance else "None",
         )
 
-        if port.instance and (port.network.tenant != port.instance.tenant):
+        if port.instance and (network.tenant != port.instance.tenant):
             # RBAC shared network scenario: security groups from instance tenant should be used directly
             # The original logic tried to find matching security groups in the network tenant,
             # but this is incorrect - security groups belong to the instance tenant
@@ -7516,15 +7536,15 @@ class OpenStackBackend(ServiceBackend):
         # For shared networks, we need to ensure the port is created in the correct tenant context
         # The tenant_id should be the instance's tenant (where the port logically belongs)
         # but the session should be from the network owner for authorization
-        port_payload = {
+        port_payload: dict[str, Any] = {
             "name": port.name,
             "description": port.description,
-            "network_id": port.subnet.network.backend_id,
+            "network_id": subnet.network.backend_id,
             "tenant_id": port.tenant.backend_id,  # Instance tenant (where port belongs)
             "project_id": port.tenant.backend_id,  # Instance tenant (where port belongs)
             "fixed_ips": [
                 {
-                    "subnet_id": port.subnet.backend_id,
+                    "subnet_id": subnet.backend_id,
                 }
             ],
             "port_security_enabled": port.port_security_enabled,
@@ -7542,7 +7562,7 @@ class OpenStackBackend(ServiceBackend):
         logger.info(
             "Port payload tenant context - tenant_id: %s, network_owner: %s, session_type: admin",
             port.tenant.backend_id,
-            port.network.tenant.backend_id,
+            network.tenant.backend_id,
         )
 
         if port.mac_address:
@@ -7557,7 +7577,7 @@ class OpenStackBackend(ServiceBackend):
         else:
             logger.info(
                 "No pre-defined fixed_ips, letting OpenStack auto-assign from subnet %s",
-                port.subnet.backend_id,
+                subnet.backend_id,
             )
 
         logger.info(
@@ -7586,7 +7606,7 @@ class OpenStackBackend(ServiceBackend):
             else:
                 detail = "the IP allocated for this port is already in use"
             user_message = (
-                f"Failed to create port on subnet {port.subnet.backend_id}: "
+                f"Failed to create port on subnet {subnet.backend_id}: "
                 f"{detail}. Choose a different IP address or omit fixed_ips "
                 "to let OpenStack auto-assign one."
             )
@@ -7997,7 +8017,9 @@ class OpenStackBackend(ServiceBackend):
             raise OpenStackBackendError(e)
 
     @log_backend_action()
-    def rescue_instance(self, instance: models.Instance, rescue_image_ref: str = None):
+    def rescue_instance(
+        self, instance: models.Instance, rescue_image_ref: str | None = None
+    ):
         """Put instance into Nova rescue mode.
 
         Volume-backed instances require a "stable device rescue" image
@@ -8852,7 +8874,7 @@ class OpenStackBackend(ServiceBackend):
         # Without this the flag stays True until the next `pull_subnets` -- up to
         # two hours of reporting a subnet as connected right after the user
         # detached it.
-        affected_subnet = subnet or (port and port.subnet)
+        affected_subnet = subnet or (port.subnet if port else None)
         if affected_subnet:
             affected_subnet.is_connected = self.is_subnet_connected(
                 router.tenant,

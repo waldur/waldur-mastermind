@@ -7,9 +7,10 @@ from __future__ import annotations
 import collections
 import logging
 import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import httpx
@@ -98,13 +99,22 @@ from waldur_mastermind.marketplace_remote.utils import (
 if TYPE_CHECKING:
     from waldur_api_client.client import AuthenticatedClient
     from waldur_api_client.models.base_public_plan import BasePublicPlan
+    from waldur_api_client.models.base_public_plan_prices import BasePublicPlanPrices
+    from waldur_api_client.models.base_public_plan_quotas import BasePublicPlanQuotas
     from waldur_api_client.models.maintenance_announcement import (
         MaintenanceAnnouncement as RemoteMaintenanceAnnouncement,
     )
     from waldur_api_client.models.offering_component import OfferingComponent
     from waldur_api_client.models.public_offering_details import PublicOfferingDetails
+    from waldur_api_client.models.resource_state import ResourceState
 
 logger = logging.getLogger(__name__)
+
+# The SDK asks for UUID objects, but only writes them into the URL or the body, so
+# the ids are passed as the strings they are stored as: hence the suppressions of
+# invalid-argument-type on ``uuid`` and ``user`` below. It also types every field of
+# a response as possibly unset, though a remote Waldur always returns the ones that
+# are cast here.
 
 # For logging purposes only
 ORDER_STATES_MAP = {key: val for key, val in OrderStates.CHOICES}
@@ -141,7 +151,8 @@ class OfferingPullTask(BackgroundPullTask):
         try:
             client = get_client_for_offering(local_offering)
             remote_offering = marketplace_public_offerings_retrieve.sync(
-                client=client, uuid=local_offering.backend_id
+                client=client,
+                uuid=local_offering.backend_id,  # ty: ignore[invalid-argument-type]
             )
             catalog_services.write_mirrored_fields(
                 row=local_offering,
@@ -157,8 +168,13 @@ class OfferingPullTask(BackgroundPullTask):
                 ),
             )
             utils.import_offering_thumbnail(local_offering, remote_offering.thumbnail)
-            self.sync_offering_components(local_offering, remote_offering.components)
-            self.sync_plans(local_offering, remote_offering.plans)
+            self.sync_offering_components(
+                local_offering,
+                cast("list[OfferingComponent]", remote_offering.components),
+            )
+            self.sync_plans(
+                local_offering, cast("list[BasePublicPlan]", remote_offering.plans)
+            )
             self.sync_access_endpoints(local_offering, remote_offering)
             self.sync_terms_of_service(local_offering, remote_offering, client)
         except TransportError as exc:
@@ -291,7 +307,7 @@ class OfferingPullTask(BackgroundPullTask):
             return
         remote_endpoints = remote_offering.endpoints
         local_endpoints = local_offering.endpoints.all()
-        remote_endpoints_map = {item.url: item for item in remote_endpoints}
+        remote_endpoints_map = {cast(str, item.url): item for item in remote_endpoints}
         local_endpoint_urls = {item.url for item in local_endpoints}
 
         new_urls = set(remote_endpoints_map.keys()) - local_endpoint_urls
@@ -330,7 +346,7 @@ class OfferingPullTask(BackgroundPullTask):
                 local_offering.endpoints.get(url=existing_url)
             )
             if endpoint.name != remote_endpoints_map[existing_url].name:
-                endpoint.name = remote_endpoints_map[existing_url].name
+                endpoint.name = cast(str, remote_endpoints_map[existing_url].name)
                 endpoint.save(update_fields=["name"])
 
     def sync_offering_components(
@@ -400,7 +416,7 @@ class OfferingPullTask(BackgroundPullTask):
         local_plans = catalog_models.Plan.objects.filter(offering=local_offering)
 
         local_plan_uuids = [item.backend_id for item in local_plans]
-        remote_plans_map = {item.uuid.hex: item for item in remote_plans}
+        remote_plans_map = {cast(UUID, item.uuid).hex: item for item in remote_plans}
 
         new_plans = set(remote_plans_map.keys()) - set(local_plan_uuids)
         stale_plans = set(local_plan_uuids) - set(remote_plans_map.keys())
@@ -418,7 +434,9 @@ class OfferingPullTask(BackgroundPullTask):
         local_components_map = {
             item.type: item for item in local_offering.components.all()
         }
-        new_remote_plans = [item for item in remote_plans if item.uuid.hex in new_plans]
+        new_remote_plans = [
+            item for item in remote_plans if cast(UUID, item.uuid).hex in new_plans
+        ]
         utils.import_plans(local_offering, new_remote_plans, local_components_map)
 
         for existing_plan_backend_id in existing_plans:
@@ -452,8 +470,8 @@ class OfferingPullTask(BackgroundPullTask):
         local_plan_components = set(
             local_plan.components.all().values_list("component__type", flat=True)
         )
-        remote_prices = remote_plan.prices.to_dict()
-        remote_quotas = remote_plan.quotas.to_dict()
+        remote_prices = cast("BasePublicPlanPrices", remote_plan.prices).to_dict()
+        remote_quotas = cast("BasePublicPlanQuotas", remote_plan.quotas).to_dict()
         remote_plan_components = set(remote_prices.keys()) | set(remote_quotas.keys())
 
         new_plan_components = remote_plan_components - local_plan_components
@@ -658,7 +676,8 @@ class ResourcePullTask(BackgroundPullTask):
 
         client = get_client_for_offering(local_resource.offering)
         remote_resource = marketplace_resources_retrieve.sync(
-            client=client, uuid=local_resource.backend_id
+            client=client,
+            uuid=local_resource.backend_id,  # ty: ignore[invalid-argument-type]
         )
         values = utils.pull_values(
             RESOURCE_FIELDS, local_resource, remote_resource.to_dict()
@@ -669,7 +688,9 @@ class ResourcePullTask(BackgroundPullTask):
         utils.import_resource_orders(local_resource)
         # Compared with the state read before the orders were imported, as
         # always: an imported order may move the stored one meanwhile.
-        remote_state = utils.parse_resource_state(remote_resource.state.value)
+        remote_state = utils.parse_resource_state(
+            cast("ResourceState", remote_resource.state).value
+        )
         if remote_state != local_resource.state:
             resources_services.sync_resource_from_backend(
                 resource=local_resource, state=remote_state
@@ -899,7 +920,8 @@ def pull_remote_order_state(local_order: orders_models.Order):
     client = get_client_for_offering(local_order.offering)
     try:
         remote_order = marketplace_orders_retrieve.sync(
-            client=client, uuid=local_order.backend_id
+            client=client,
+            uuid=local_order.backend_id,  # ty: ignore[invalid-argument-type]
         )
     except ValueError as e:
         # The SDK rejects an order state it does not know.
@@ -1346,7 +1368,8 @@ def _patched_new(cls, value):
             int_value = int(value)
             if int_value in _STATE_INT_TO_DISPLAY:
                 value = _STATE_INT_TO_DISPLAY[int_value]
-    return _original_new(cls, value)
+    # Set before this function is installed as __new__.
+    return cast("Callable[..., Any]", _original_new)(cls, value)
 
 
 def _patch_robot_account_states():
@@ -1368,7 +1391,7 @@ def _patch_robot_account_states():
 
         _original_new = ApiRobotAccountStates.__new__
         _is_int_enum = issubclass(ApiRobotAccountStates, int)
-        ApiRobotAccountStates.__new__ = _patched_new
+        ApiRobotAccountStates.__new__ = _patched_new  # ty: ignore[invalid-assignment]
         _robot_account_states_patched = True
 
 
@@ -1609,7 +1632,7 @@ def sync_remote_project_permissions():
                 )
                 continue
             else:
-                remote_project_uuid = remote_project.uuid.hex
+                remote_project_uuid = cast(UUID, remote_project.uuid).hex
 
             try:
                 remote_permissions = sync_all_pages(
@@ -1650,9 +1673,9 @@ def sync_remote_project_permissions():
                     try:
                         projects_add_user.sync(
                             client=client,
-                            uuid=remote_project_uuid,
+                            uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleCreateRequest(
-                                user=remote_user_uuid,
+                                user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                                 role=new_role,
                                 expiration_time=new_expiration_time,
                             ),
@@ -1671,9 +1694,10 @@ def sync_remote_project_permissions():
                     try:
                         projects_delete_user.sync_detailed(
                             client=client,
-                            uuid=remote_project_uuid,
+                            uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleDeleteRequest(
-                                user=remote_user_uuid, role=old_role
+                                user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
+                                role=old_role,
                             ),
                         )
                     except (UnexpectedStatus, TransportError) as e:
@@ -1684,9 +1708,9 @@ def sync_remote_project_permissions():
                     try:
                         projects_add_user.sync(
                             client=client,
-                            uuid=remote_project_uuid,
+                            uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleCreateRequest(
-                                user=remote_user_uuid,
+                                user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                                 role=new_role,
                                 expiration_time=new_expiration_time,
                             ),
@@ -1703,9 +1727,9 @@ def sync_remote_project_permissions():
                     try:
                         projects_update_user.sync(
                             client=client,
-                            uuid=remote_project_uuid,
+                            uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleUpdateRequest(
-                                user=remote_user_uuid,
+                                user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                                 role=new_role,
                                 expiration_time=new_expiration_time,
                             ),
@@ -1725,9 +1749,9 @@ def sync_remote_project_permissions():
                 try:
                     projects_delete_user.sync_detailed(
                         client=client,
-                        uuid=remote_project_uuid,
+                        uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                         body=UserRoleDeleteRequest(
-                            user=remote_user_uuid,
+                            user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                             role=role_name,
                         ),
                     )
@@ -1844,7 +1868,10 @@ def delete_remote_project(serialized_project):
 
         try:
             remote_project = remote_projects[0]
-            projects_destroy.sync_detailed(client=client, uuid=remote_project.uuid.hex)
+            projects_destroy.sync_detailed(
+                client=client,
+                uuid=cast(UUID, remote_project.uuid).hex,  # ty: ignore[invalid-argument-type]
+            )
         except (UnexpectedStatus, TransportError) as e:
             logger.debug(
                 f"Unable to delete remote project {remote_project.uuid} (api_url: {api_url}): {e}"
@@ -1928,7 +1955,8 @@ CALLBACK_SOFT_TIME_LIMIT = 10
 CALLBACK_TIME_LIMIT = 15
 
 
-@shared_task(
+# The stubs do not know is_background, a task attribute of Waldur's own.
+@shared_task(  # ty: ignore[no-matching-overload]
     soft_time_limit=CALLBACK_SOFT_TIME_LIMIT,
     time_limit=CALLBACK_TIME_LIMIT,
     # Off the default queue: a slow callback must not hold up other tasks.

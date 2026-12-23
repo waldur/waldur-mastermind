@@ -6,7 +6,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericRelation
@@ -117,6 +117,9 @@ from . import (
     working_calendar,
 )
 from . import status_labels as step_status_labels
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 logger = logging.getLogger(__name__)
 
@@ -502,6 +505,15 @@ class Call(
     PermissionMixin,
 ):
     """Main entity representing calls for proposals with states (draft, active, archived). Contains configuration for reviewer visibility, review settings, and fixed duration parameters."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        assignment_configuration: "CallAssignmentConfiguration"
+        notification_overrides: RelatedManager["CallNotificationOverride"]
+        panels: RelatedManager["CallPanel"]
+        proposal_roles: RelatedManager["CallProposalRole"]
+        proposalprojectrolemapping_set: RelatedManager["ProposalProjectRoleMapping"]
+        requestedoffering_set: RelatedManager["RequestedOffering"]
 
     class Meta:
         ordering = ["-created", "id"]
@@ -1897,6 +1909,10 @@ class CallPanel(
     loses it is taken off the call's panels.
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        round_chairs: RelatedManager["CallPanelRoundChair"]
+
     class Permissions:
         customer_path = "call__manager__customer"
 
@@ -2035,6 +2051,11 @@ class CallWorkflowStep(
     acting on a step is resolved through the parent Call's role assignments —
     see ``permissions.user_can_act_on_step``.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        criteria: RelatedManager["WorkflowCriterion"]
+        notification_rules: RelatedManager["CallWorkflowStepNotificationRule"]
 
     class Permissions:
         customer_path = "call__manager__customer"
@@ -4276,7 +4297,11 @@ class RequestedOffering(
         ),
     )
 
-    objects = managers.RequestedOfferingQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast(
+        "managers.RequestedOfferingQuerySet",
+        managers.RequestedOfferingQuerySet.as_manager(),
+    )
 
     def is_open_to_round(self, call_round) -> bool:
         """Whether a proposal of ``call_round`` may request the offering.
@@ -4712,6 +4737,10 @@ class Round(
     scheduling (submission window, review duration, allocation timing).
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        steps: RelatedManager["RoundStep"]
+
     class Meta:
         ordering = ["-created", "id"]
 
@@ -4755,7 +4784,8 @@ class Round(
         help_text="Panel member of the round who deputises for its panel chair.",
     )
 
-    objects = managers.RoundQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast("managers.RoundQuerySet", managers.RoundQuerySet.as_manager())
 
     # Stored lifecycle after the cut-off; null until the cut-off is processed.
     # scheduled/open/ended stay derived from the times (``status``).
@@ -5190,6 +5220,18 @@ class Proposal(
     structure_models.ProjectOECDFOS2007CodeMixin,
 ):
     """Individual proposals submitted to rounds with states (draft, submitted, in_review, accepted, rejected, canceled). Links to Waldur projects and contains detailed project information."""
+
+    if TYPE_CHECKING:
+        # Annotated by round_lifecycle.
+        decision_made: bool
+        # Reverse relations, which ty does not infer.
+        administrative_check_results: RelatedManager[
+            "ProposalAdministrativeCheckResult"
+        ]
+        change_requests: RelatedManager["ProposalChangeRequest"]
+        proposaldocumentation_set: RelatedManager["ProposalDocumentation"]
+        runs: RelatedManager["ProposalRun"]
+        science_fields: RelatedManager["ProposalScienceField"]
 
     class States(ProposalStates):
         pass
@@ -6556,6 +6598,10 @@ class ProposalWorkflowStepInstance(
     submitted: pending for an enabled step, skipped for a disabled one.
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        contributions: RelatedManager["StepContribution"]
+
     proposal = models.ForeignKey(
         Proposal,
         on_delete=models.CASCADE,
@@ -6942,6 +6988,10 @@ class Review(
 ):
     """Peer review system with detailed scoring, public/private comments, and field-specific feedback for all proposal aspects."""
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        contribution: "StepContribution"
+
     class Meta:
         ordering = ["-created", "id"]
 
@@ -7042,7 +7092,8 @@ class Review(
         ),
     )
 
-    objects = managers.ReviewQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast("managers.ReviewQuerySet", managers.ReviewQuerySet.as_manager())
     tracker = cast(FieldInstanceTracker, FieldTracker())
 
     @classmethod
@@ -7156,6 +7207,11 @@ class ReviewerProfile(
     for expertise matching and COI detection.
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        expertise_set: RelatedManager["ReviewerExpertise"]
+        publications: RelatedManager["ReviewerPublication"]
+
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -7222,7 +7278,11 @@ class ReviewerProfile(
     standing_changed_at = models.DateTimeField(null=True, blank=True)
 
     tracker = cast(FieldInstanceTracker, FieldTracker())
-    objects = managers.ReviewerProfileQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast(
+        "managers.ReviewerProfileQuerySet",
+        managers.ReviewerProfileQuerySet.as_manager(),
+    )
 
     class Permissions:
         customer_path = None  # Reviewer profiles are user-scoped, not customer-scoped
@@ -8081,7 +8141,11 @@ class CallReviewerPool(
     )
     overridden_at = models.DateTimeField(null=True, blank=True)
 
-    objects = managers.CallReviewerPoolQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast(
+        "managers.CallReviewerPoolQuerySet",
+        managers.CallReviewerPoolQuerySet.as_manager(),
+    )
     tracker = cast(FieldInstanceTracker, FieldTracker())
 
     class Permissions:
@@ -8396,6 +8460,10 @@ class BulkStepDecision(TimeStampedModel, core_models.UuidMixin):
     sweeper and goes on from the first proposal it has not recorded. A
     large preview (``dry_run``) runs the same way and decides nothing.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        result_rows: RelatedManager["BulkStepDecisionResult"]
 
     call = models.ForeignKey(
         Call, on_delete=models.CASCADE, related_name="bulk_step_decisions"
@@ -9885,6 +9953,10 @@ class RoundMeetingNote(TimeStampedModel, core_models.UuidMixin):
     round they hold that step for. It is written by its author alone and
     read by fewer people than a free note (``rankings``).
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        documents: RelatedManager["RoundMeetingNoteDocument"]
 
     round = models.ForeignKey(
         Round, on_delete=models.CASCADE, related_name="meeting_notes"

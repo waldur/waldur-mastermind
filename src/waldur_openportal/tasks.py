@@ -5,6 +5,7 @@ import json
 import logging
 import random
 import time
+from typing import cast
 
 import openportal
 from celery import shared_task
@@ -2453,7 +2454,8 @@ def fix_total_allocation():
     managed_projects = models.ManagedProject.objects.filter(project__isnull=False)
 
     for managed_project in managed_projects:
-        project = managed_project.project
+        # The filter leaves out managed projects without one.
+        project = cast(structure_models.Project, managed_project.project)
 
         if project.is_removed:
             continue

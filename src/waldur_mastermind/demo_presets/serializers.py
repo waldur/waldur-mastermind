@@ -79,7 +79,8 @@ class DemoPresetPreviewSettingChangeSerializer(serializers.Serializer):
     new_value = serializers.JSONField(
         allow_null=True, help_text="Value after the load. Null for a secret."
     )
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=["preset", "overlay", "default", "deployment"],
         help_text="Where the value after the load comes from: the preset, the "
         "deployment's overlay preset, the setting's default, or the deployment, "
@@ -96,7 +97,8 @@ class DemoPresetPreviewFeatureChangeSerializer(serializers.Serializer):
     key = serializers.CharField()
     current_value = serializers.BooleanField()
     new_value = serializers.BooleanField()
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=["preset", "overlay", "default"],
         help_text="Where the value after the load comes from.",
     )

@@ -18,6 +18,7 @@ import dataclasses
 import datetime
 import decimal
 import logging
+from typing import cast
 
 from django.db import transaction
 from django.db.models import Q
@@ -157,7 +158,7 @@ def earlier_months(
     for payment in models.InvoiceItem.objects.filter(
         project=project, compensated_period__in=list(months)
     ):
-        month = months[payment.compensated_period]
+        month = months[cast("datetime.date", payment.compensated_period)]
         month.covered -= payment.price
         target = (payment.details or {}).get("compensation_of_item")
         if target:

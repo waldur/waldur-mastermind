@@ -16,9 +16,10 @@ that own the files.
 import contextlib
 import logging
 from collections.abc import Callable
+from typing import cast
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db.models import Model, Q
+from django.db.models import FileField, Model, Q
 from django.utils.module_loading import autodiscover_modules
 
 from waldur_core.core import access as core_access
@@ -174,7 +175,7 @@ def upload_prefix(model: type[Model], field_name: str) -> str:
     A strftime-formatted ``upload_to`` is truncated at the first directory that
     contains a format token.
     """
-    upload_to = model._meta.get_field(field_name).upload_to
+    upload_to = cast(FileField, model._meta.get_field(field_name)).upload_to
     if not isinstance(upload_to, str):
         raise ValueError(
             f"{model.__name__}.{field_name} uses a callable upload_to; "

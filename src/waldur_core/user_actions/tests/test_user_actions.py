@@ -1,7 +1,6 @@
 import uuid
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.db import DatabaseError, OperationalError
@@ -10,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.models import User
 from waldur_core.core.tests.helpers import (
     enable_notifications,
     mailed_addresses,
@@ -31,8 +31,6 @@ from waldur_core.user_actions.tasks import (
     cleanup_actions_for_deleted_object,
     cleanup_dangling_user_actions,
 )
-
-User = get_user_model()
 
 
 class FakeActionProvider(BaseActionProvider):

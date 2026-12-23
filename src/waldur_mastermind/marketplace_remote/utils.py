@@ -13,12 +13,12 @@ import uuid
 from collections import defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import FieldDoesNotExist
-from django.core.files.base import ContentFile
+from django.core.files.base import ContentFile, File
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -77,13 +77,23 @@ from waldur_mastermind.marketplace_remote.options import RemoteServiceSecretOpti
 
 if TYPE_CHECKING:
     from waldur_api_client.models.base_public_plan import BasePublicPlan
+    from waldur_api_client.models.base_public_plan_prices import BasePublicPlanPrices
+    from waldur_api_client.models.base_public_plan_quotas import BasePublicPlanQuotas
     from waldur_api_client.models.offering_component import OfferingComponent
     from waldur_api_client.models.offering_user import OfferingUser
     from waldur_api_client.models.order_details import OrderDetails
     from waldur_api_client.models.project import Project
     from waldur_api_client.models.public_offering_details import PublicOfferingDetails
+    from waldur_api_client.models.resource_state import ResourceState
+    from waldur_api_client.types import Unset
 
 logger = logging.getLogger(__name__)
+
+# The SDK asks for UUID objects, but only writes them into the URL or the body, so
+# the ids are passed as the strings they are stored as: hence the suppressions of
+# invalid-argument-type on ``uuid`` and ``user`` below. It also types every field of
+# a response as possibly unset, though a remote Waldur always returns the ones that
+# are cast here.
 
 
 class ProjectEndDatePassed(Exception):
@@ -151,7 +161,7 @@ def get_project_backend_id(project: structure_models.Project):
     return f"{project.customer.uuid}_{project.uuid}"
 
 
-def extract_fields(fields: list[str], remote_dict: dict):
+def extract_fields(fields: Iterable[str], remote_dict: dict):
     extracted_fields = {}
     for field in fields:
         if field in remote_dict:
@@ -417,10 +427,12 @@ def create_remote_project(
             backend_id=remote_project_uuid,
             description=project.description,
             end_date=project.end_date,
-            oecd_fos_2007_code=project.oecd_fos_2007_code,
+            # Sent as it is: the SDK takes the plain code as well as its enum.
+            oecd_fos_2007_code=project.oecd_fos_2007_code,  # ty: ignore[invalid-argument-type]
             is_industry=project.is_industry,
-            type_=project.type
-            and f"{client._base_url}/api/project-types/{project.type.uuid.hex}/",
+            type_=f"{client._base_url}/api/project-types/{project.type.uuid.hex}/"
+            if project.type
+            else None,
         ),
     )
 
@@ -448,7 +460,7 @@ def update_remote_project(request: models.ProjectUpdateRequest):
     remote_projects = projects_list.sync(client=client, backend_id=remote_project_uuid)
     if len(remote_projects) == 1:
         remote_project = remote_projects[0]
-        payload = dict(
+        payload: dict[str, Any] = dict(
             name=remote_project_name,
             description=request.new_description,
             end_date=request.new_end_date,
@@ -458,7 +470,7 @@ def update_remote_project(request: models.ProjectUpdateRequest):
         if any(getattr(remote_project, key) != value for key, value in payload.items()):
             projects_partial_update.sync(
                 client=client,
-                uuid=remote_project.uuid.hex,
+                uuid=cast(uuid.UUID, remote_project.uuid).hex,  # ty: ignore[invalid-argument-type]
                 body=PatchedProjectRequest(**payload),
             )
 
@@ -492,7 +504,10 @@ def sync_resource_team(resource: resources_models.Resource):
     remote_project, _ = get_or_create_remote_project(offering, project, client)
 
     remote_team = project_team_rows(
-        marketplace_resources_team_list.sync(client=client, uuid=resource.backend_id)
+        marketplace_resources_team_list.sync(
+            client=client,
+            uuid=resource.backend_id,  # ty: ignore[invalid-argument-type]
+        )
     )
     remote_permissions = {
         (record.username, record.role): record.uuid.hex for record in remote_team
@@ -509,7 +524,9 @@ def sync_resource_team(resource: resources_models.Resource):
 
     for username, role_name in stale_permissions:
         user_uuid = remote_permissions[username, role_name]
-        remove_project_permission(client, remote_project.uuid.hex, user_uuid, role_name)
+        remove_project_permission(
+            client, cast(uuid.UUID, remote_project.uuid).hex, user_uuid, role_name
+        )
 
     new_and_existing_users = (
         set(local_permissions) | set(remote_permissions)
@@ -522,7 +539,11 @@ def sync_resource_team(resource: resources_models.Resource):
 
         expiration_time = local_permissions[username, role_name].expiration_time
         create_or_update_project_permission(
-            client, remote_project.uuid.hex, user_uuid, role_name, expiration_time
+            client,
+            cast(uuid.UUID, remote_project.uuid).hex,
+            user_uuid,
+            role_name,
+            expiration_time,
         )
 
 
@@ -531,7 +552,7 @@ def create_or_update_project_permission(
     remote_project_uuid: str,
     remote_user_uuid: str,
     role_name: str,
-    expiration_time: datetime.datetime,
+    expiration_time: datetime.datetime | None,
 ):
     from waldur_api_client.api.projects import (
         projects_add_user,
@@ -542,23 +563,29 @@ def create_or_update_project_permission(
     from waldur_api_client.models.user_role_update_request import UserRoleUpdateRequest
 
     permissions = projects_list_users_list.sync(
-        client=client, uuid=remote_project_uuid, user=remote_user_uuid, role=role_name
+        client=client,
+        uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
+        user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
+        # The API also takes the name of a role here.
+        role=role_name,  # ty: ignore[invalid-argument-type]
     )
     if not permissions:
         return projects_add_user.sync(
             client=client,
-            uuid=remote_project_uuid,
+            uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
             body=UserRoleCreateRequest(
-                user=remote_user_uuid, role=role_name, expiration_time=expiration_time
+                user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
+                role=role_name,
+                expiration_time=expiration_time,
             ),
         )
     permission = permissions[0]
     if permission.expiration_time != expiration_time:
         return projects_update_user.sync(
             client=client,
-            uuid=remote_project_uuid,
+            uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
             body=UserRoleUpdateRequest(
-                user=remote_user_uuid,
+                user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                 role=role_name,
                 expiration_time=expiration_time,
             ),
@@ -575,14 +602,18 @@ def remove_project_permission(
     from waldur_api_client.models.user_role_delete_request import UserRoleDeleteRequest
 
     remote_permissions = projects_list_users_list.sync(
-        client=client, uuid=remote_project_uuid, user=remote_user_uuid, role=role_name
+        client=client,
+        uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
+        user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
+        # The API also takes the name of a role here.
+        role=role_name,  # ty: ignore[invalid-argument-type]
     )
     if remote_permissions:
         projects_delete_user.sync_detailed(
             client=client,
-            uuid=remote_project_uuid,
+            uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
             body=UserRoleDeleteRequest(
-                user=remote_user_uuid,
+                user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                 role=role_name,
             ),
         )
@@ -595,7 +626,7 @@ def sync_project_permission(
     project: structure_models.Project,
     role_name: str,
     user,
-    expiration_time: datetime.datetime,
+    expiration_time: datetime.datetime | None,
 ):
     from waldur_api_client.errors import UnexpectedStatus
 
@@ -621,7 +652,7 @@ def sync_project_permission(
 
         try:
             remote_project, _ = get_or_create_remote_project(offering, project, client)
-            remote_project_uuid = remote_project.uuid.hex
+            remote_project_uuid = cast(uuid.UUID, remote_project.uuid).hex
         except ProjectEndDatePassed as e:
             logger.info(
                 "Skipping creation of remote project %s in offering %s: %s",
@@ -829,29 +860,29 @@ def import_order(
     resource: resources_models.Resource,
     remote_order_uuid,
 ):
-    remote_order = remote_order.to_dict()
+    remote_order_data = remote_order.to_dict()
     consumer_reviewed_at = None
     if (
-        "consumer_reviewed_at" in remote_order
-        and remote_order["consumer_reviewed_at"] is not None
+        "consumer_reviewed_at" in remote_order_data
+        and remote_order_data["consumer_reviewed_at"] is not None
     ):
-        consumer_reviewed_at = remote_order["consumer_reviewed_at"]
+        consumer_reviewed_at = remote_order_data["consumer_reviewed_at"]
     # A mirror of the remote order, in whatever state it is there.
     return orders_services.record_executed_order(
         project=project,
         offering=resource.offering,
         resource=resource,
         created_by=get_system_robot(),
-        created=parse_datetime(remote_order["created"]),
+        created=parse_datetime(remote_order_data["created"]),
         consumer_reviewed_by=get_system_robot(),
         consumer_reviewed_at=consumer_reviewed_at,
-        type=parse_order_type(remote_order["type"]),
+        type=parse_order_type(remote_order_data["type"]),
         # NB: As a backend_id of local Order, uuid of a remote Order is used
         backend_id=remote_order_uuid,
-        attributes=remote_order.get("attributes", {}),
-        error_message=remote_order.get("error_message", ""),
-        error_traceback=remote_order.get("error_traceback", ""),
-        state=parse_order_state(remote_order["state"]),
+        attributes=remote_order_data.get("attributes", {}),
+        error_message=remote_order_data.get("error_message", ""),
+        error_traceback=remote_order_data.get("error_traceback", ""),
+        state=parse_order_state(remote_order_data["state"]),
         provider_reviewed_by=get_system_robot(),
     )
 
@@ -901,9 +932,12 @@ def pull_resource_state(local_resource: resources_models.Resource):
         return
     client = get_client_for_offering(local_resource.offering)
     remote_resource = marketplace_resources_retrieve.sync(
-        client=client, uuid=local_resource.backend_id
+        client=client,
+        uuid=local_resource.backend_id,  # ty: ignore[invalid-argument-type]
     )
-    remote_state = parse_resource_state(remote_resource.state.value)
+    remote_state = parse_resource_state(
+        cast("ResourceState", remote_resource.state).value
+    )
     if local_resource.state != remote_state:
         resources_services.sync_resource_from_backend(
             resource=local_resource, state=remote_state
@@ -918,7 +952,7 @@ def import_offering_components(
     for remote_component in remote_components:
         local_component, component_created = catalog_services.upsert_mirrored_component(
             offering=local_offering,
-            type=remote_component.type_,
+            type=cast(str, remote_component.type_),
             fields=extract_fields(
                 OFFERING_COMPONENT_FIELDS, remote_component.to_dict()
             ),
@@ -943,11 +977,11 @@ def import_plans(
     for remote_plan in remote_plans:
         local_plan, _ = catalog_services.upsert_mirrored_plan(
             offering=local_offering,
-            backend_id=remote_plan.uuid.hex,
+            backend_id=cast(uuid.UUID, remote_plan.uuid).hex,
             fields=extract_fields(PLAN_FIELDS, remote_plan.to_dict()),
         )
-        remote_prices = remote_plan.prices.to_dict()
-        remote_quotas = remote_plan.quotas.to_dict()
+        remote_prices = cast("BasePublicPlanPrices", remote_plan.prices).to_dict()
+        remote_quotas = cast("BasePublicPlanQuotas", remote_plan.quotas).to_dict()
         components = set(remote_prices.keys()) | set(remote_quotas.keys())
         for component_type in components:
             remote_price = remote_prices[component_type]
@@ -991,7 +1025,7 @@ def import_plans(
 
 
 def import_offering_thumbnail(
-    local_offering: catalog_models.Offering, thumbnail_url: str | None
+    local_offering: catalog_models.Offering, thumbnail_url: str | Unset | None
 ):
     if thumbnail_url:
         try:
@@ -1043,7 +1077,7 @@ def push_resource_options(local_resource: resources_models.Resource):
         )
         marketplace_resources_update_options.sync(
             client=client,
-            uuid=local_resource.backend_id,
+            uuid=local_resource.backend_id,  # ty: ignore[invalid-argument-type]
             body=ResourceOptionsRequest(options=local_resource.options),
         )
     except (UnexpectedStatus, TransportError) as exc:
@@ -1062,7 +1096,7 @@ def push_resource_end_date(local_resource: resources_models.Resource):
     offering = local_resource.offering
     if (
         local_resource.end_date
-        and local_resource.end_date < timezone.datetime.today().date()
+        and local_resource.end_date < datetime.datetime.today().date()
     ):
         logger.warning(
             "Skipping push of past end date %s for resource %s",
@@ -1138,7 +1172,7 @@ def reconcile_resource_end_date(local_resource: resources_models.Resource):
         )
         return
 
-    today = timezone.datetime.today().date()
+    today = datetime.datetime.today().date()
 
     # If local end_date is in the past, do not push it to remote
     if local_resource.end_date and local_resource.end_date < today:
@@ -1223,7 +1257,7 @@ def fetch_resource_events_from_remote(resource):
 
 
 def get_remote_offerings(
-    client, remote_customer_uuid: str, category_uuid=None, fields=None
+    client, remote_customer_uuid: uuid.UUID | str, category_uuid=None, fields=None
 ):
     from waldur_api_client.api.marketplace_public_offerings import (
         marketplace_public_offerings_list,
@@ -1276,7 +1310,7 @@ def upsert_offering(
     else:
         local_offering, _ = catalog_services.upsert_mirrored_offering(
             type=REMOTE_OFFERING,
-            backend_id=remote_offering.uuid.hex,
+            backend_id=cast(uuid.UUID, remote_offering.uuid).hex,
             customer=local_customer,
             defaults={
                 "state": state,
@@ -1443,7 +1477,8 @@ def import_offering_screenshots(local_offering: catalog_models.Offering):
                 description=remote_screenshot.description,
                 backend_id=remote_screenshot_uuid,
             )
-            screenshot.image.save(f"{screenshot.uuid.hex}", content)
+            # Storage.save wraps a stream that is not a File itself.
+            screenshot.image.save(f"{screenshot.uuid.hex}", cast(File, content))
         except ValueError as e:
             logger.error(
                 "Failed to save image for remote screenshot uuid %s, with image url %s, error: %s",
@@ -1462,7 +1497,7 @@ def import_offering_screenshots(local_offering: catalog_models.Offering):
                 response.raise_for_status()
                 thumbnail_content = response.content
                 screenshot.thumbnail.save(
-                    screenshot.uuid.hex, io.BytesIO(thumbnail_content)
+                    screenshot.uuid.hex, cast(File, io.BytesIO(thumbnail_content))
                 )
             except RemoteCallRefused as e:
                 logger.warning(
@@ -1499,11 +1534,12 @@ def update_offering_related_data(
         import_offering_thumbnail(local_offering, remote_offering.thumbnail)
 
     local_components_map = import_offering_components(
-        local_offering=local_offering, remote_components=remote_offering.components
+        local_offering=local_offering,
+        remote_components=cast("list[OfferingComponent]", remote_offering.components),
     )
     import_plans(
         local_offering=local_offering,
-        remote_plans=remote_offering.plans,
+        remote_plans=cast("list[BasePublicPlan]", remote_offering.plans),
         local_components_map=local_components_map,
     )
     return local_offering

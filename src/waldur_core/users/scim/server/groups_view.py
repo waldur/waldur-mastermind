@@ -143,7 +143,7 @@ def _members_qs(resolved: ResolvedGroup):
     content_type = ContentType.objects.get_for_model(type(resolved.scope))
     return UserRole.objects.filter(
         content_type=content_type,
-        object_id=resolved.scope.id,
+        object_id=resolved.scope.pk,
         role=resolved.role,
         is_active=True,
     ).select_related("user")

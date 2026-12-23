@@ -45,7 +45,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import django_filters
 from django.core.exceptions import ImproperlyConfigured
@@ -236,7 +236,13 @@ class FilterContribution:
                 )
 
 
-class _ContributedOrderingFilterMixin:
+if TYPE_CHECKING:
+    _OrderingFilterHost = django_filters.OrderingFilter
+else:
+    _OrderingFilterHost = object
+
+
+class _ContributedOrderingFilterMixin(_OrderingFilterHost):
     """Runtime ``OrderingFilter`` extension that runs contributed orderings."""
 
     _contributed_orderings: dict[str, OrderContribution]
@@ -276,7 +282,7 @@ class _ContributedOrderingFilterMixin:
                 )
                 continue
 
-            val = self.get_ordering_value(param)  # type: ignore[attr-defined]
+            val = self.get_ordering_value(param)
             if isinstance(val, list | tuple):
                 ordering.extend(val)
             else:

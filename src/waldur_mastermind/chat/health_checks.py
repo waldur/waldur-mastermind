@@ -1,3 +1,5 @@
+from typing import Any
+
 import openai
 from health_check.backends import BaseHealthCheckBackend
 from health_check.exceptions import ServiceUnavailable
@@ -88,7 +90,7 @@ class LLMResponseHealthCheck(BaseHealthCheckBackend):
             # request → token → streamed-response flow.
             # Apply AI_ASSISTANT_COMPLETION_KWARGS so the health check tests the same
             # configuration as production (e.g. reasoning_effort, provider defaults).
-            kwargs = {
+            kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": [{"role": "user", "content": "Reply with exactly: OK"}],
                 "stream": True,

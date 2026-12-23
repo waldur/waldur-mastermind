@@ -3,6 +3,7 @@
 """
 
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 from django.db import models, transaction
 from django.utils import timezone
@@ -13,6 +14,9 @@ from rest_framework.views import exception_handler as drf_exception_handler
 
 from waldur_core.configuration import config
 from waldur_mastermind.chat.models import GlobalAssistantBudget
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 
 class CapacityException(rf_exceptions.APIException):
@@ -26,10 +30,10 @@ class CapacityException(rf_exceptions.APIException):
         status_code: int,
         code: str,
         reset_at: datetime,
-        message: str | None = None,
+        message: "StrOrPromise | None" = None,
     ):
         retry_after_seconds = max(int((reset_at - timezone.now()).total_seconds()), 1)
-        body = {
+        body: dict[str, Any] = {
             "error": "rate_limited"
             if status_code == status.HTTP_429_TOO_MANY_REQUESTS
             else "service_unavailable",

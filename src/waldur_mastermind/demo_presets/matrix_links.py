@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, cast
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
@@ -36,6 +37,10 @@ from django.db import transaction
 
 from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import UuidMixin
+
 
 MATRIX_APP = "waldur_mastermind.matrix_chat"
 
@@ -211,7 +216,7 @@ def restore(links: MatrixLinks | None, output) -> list[str]:
         if model is None:
             continue
         for scope in model.objects.filter(uuid__in=uuids):
-            scopes[content_type_id, str(scope.uuid)] = scope
+            scopes[content_type_id, str(cast("UuidMixin", scope).uuid)] = scope
 
     parked_profile_model, parked_room_model = _parked_models()
     members_by_room = defaultdict(list)

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.contenttypes.prefetch import GenericPrefetch
@@ -123,11 +123,11 @@ class RoomScope:
     select_related: tuple[str, ...] = ()
 
 
-_registry: dict[type, RoomScope] = {}
+_registry: dict[type[Model], RoomScope] = {}
 
 
 def register(
-    model: type,
+    model: type[Model],
     *,
     members: Callable[[Model], QuerySet[User]],
     power_level: Callable[[User, Model], int] | None = None,
@@ -172,7 +172,7 @@ def register(
         export_on_close=export_on_close,
         may_join=may_join,
         kept_from=kept_from,
-        kind=kind or model._meta.model_name,
+        kind=kind or cast(str, model._meta.model_name),
         subtitle=subtitle,
         select_related=tuple(select_related),
     )
@@ -193,12 +193,12 @@ def register(
     return spec
 
 
-def unregister(model: type) -> None:
+def unregister(model: type[Model]) -> None:
     _registry.pop(model, None)
     pre_delete.disconnect(sender=model, dispatch_uid=_deletion_uid(model))
 
 
-def _deletion_uid(model: type) -> str:
+def _deletion_uid(model: type[Model]) -> str:
     return f"waldur_mastermind.matrix_chat.close_room_of_{model._meta.label_lower}"
 
 
@@ -219,7 +219,7 @@ def registered_content_types() -> list[ContentType]:
     return [ContentType.objects.get_for_model(model) for model in _registry]
 
 
-def registrations() -> list[tuple[type, RoomScope]]:
+def registrations() -> list[tuple[type[Model], RoomScope]]:
     return list(_registry.items())
 
 

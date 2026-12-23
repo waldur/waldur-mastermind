@@ -2,6 +2,7 @@ import copy
 import datetime
 import logging
 from decimal import Decimal
+from typing import cast
 
 from django.db import transaction
 from django.db.models import Q
@@ -1129,7 +1130,12 @@ class MarketplaceBillingService:
         - ONE_TIME: Creates a single item if the order type is CREATE.
         - ON_PLAN_SWITCH: Creates a single item if the order type is UPDATE.
         """
-        offering_component = plan_component.component
+        # The callers bill resources on a plan, and skip the components of the
+        # plan without an offering component.
+        offering_component = cast(
+            catalog_models.OfferingComponent, plan_component.component
+        )
+        plan = cast(catalog_models.Plan, resource.plan)
         effective = billing_mode.resolve_component(
             offering_component, plan_component.plan
         )
@@ -1143,7 +1149,7 @@ class MarketplaceBillingService:
             or (is_switch and order_type == OrderTypes.UPDATE)
         ):
             unit_price = plan_component.price
-            unit = resource.plan.unit
+            unit = plan.unit
             quantity = 0
             discount_volume = None
 
@@ -1271,6 +1277,5 @@ class MarketplaceBillingService:
                 measured_unit=billing_mode.resolve_component(
                     offering_component, plan_component.plan
                 ).measured_unit,
-                article_code=offering_component.article_code
-                or resource.plan.article_code,
+                article_code=offering_component.article_code or plan.article_code,
             )

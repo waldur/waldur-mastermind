@@ -949,7 +949,7 @@ def complete_for_selection(decision, proposal_uuids, due_at):
         for proposal_uuid in uuids
         if proposal_uuid not in found
     }
-    for proposal_uuid in sorted(found, key=found.get):
+    for proposal_uuid in sorted(found, key=found.__getitem__):
         try:
             with transaction.atomic():
                 results[proposal_uuid] = _complete_and_open_locked(

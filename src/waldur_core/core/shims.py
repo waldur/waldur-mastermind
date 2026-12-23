@@ -1,4 +1,5 @@
 import unicodedata
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from django.contrib.auth import password_validation
 from django.contrib.auth.hashers import (
@@ -10,11 +11,19 @@ from django.db import models
 from django.utils.crypto import salted_hmac
 from django.utils.translation import gettext_lazy as _
 
+if TYPE_CHECKING:
+    from django.contrib.auth import base_user
+
 
 class AbstractBaseUser(models.Model):
     """
     is_active is removed
     """
+
+    if TYPE_CHECKING:
+        # Set by the concrete user model, EMAIL_FIELD not by every one.
+        USERNAME_FIELD: ClassVar[str]
+        EMAIL_FIELD: ClassVar[str]
 
     password = models.CharField(_("password"), max_length=128)
     last_login = models.DateTimeField(_("last login"), blank=True, null=True)
@@ -34,7 +43,9 @@ class AbstractBaseUser(models.Model):
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         if self._password is not None:
-            password_validation.password_changed(self._password, self)
+            password_validation.password_changed(
+                self._password, cast("base_user.AbstractBaseUser", self)
+            )
             self._password = None
 
     def get_username(self):

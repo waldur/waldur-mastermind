@@ -26,6 +26,7 @@ an entry in ``METHODS`` saying which users can use it.
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import timedelta
+from typing import Any, cast
 
 from django.conf import settings
 from django.db import transaction
@@ -219,7 +220,7 @@ class ReauthenticationRequired(exceptions.APIException):
         )
         # Set after APIException has turned every value into an error string:
         # a client reads it as the number it is.
-        self.detail["reuse_seconds"] = reuse_seconds(action)
+        cast(dict[str, Any], self.detail)["reuse_seconds"] = reuse_seconds(action)
 
 
 class ReauthenticationThrottled(ThrottledWithRetryAfter):

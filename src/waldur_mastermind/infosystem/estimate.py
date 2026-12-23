@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime
 from collections import defaultdict
 from decimal import Decimal
+from typing import cast
 
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -117,7 +118,7 @@ def bound_resources(environment: models.InfosystemEnvironment) -> dict:
     # A binding to a resource that has since moved to another organization is
     # stale: that resource is neither billed to nor changeable by this one.
     return {
-        binding.resource.pk: binding.resource
+        binding.resource_id: binding.resource
         for binding in models.Binding.objects.filter(
             component__environment=environment,
             unbound_at__isnull=True,
@@ -399,8 +400,9 @@ def estimate(
     other_difference = None
     if monthly is not None:
         # Mostly volume discounts that the organization's resources share.
+        # Only a caller without the organization's totals may lack these.
         other_difference = monthly["difference"] - (
-            environment_changed - environment_current
+            environment_changed - cast("Decimal", environment_current)
         )
     return {
         "year": result.current.year,

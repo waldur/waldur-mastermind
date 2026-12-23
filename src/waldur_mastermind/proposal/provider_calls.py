@@ -249,10 +249,10 @@ def open_team_slots(requested_offering) -> list[dict]:
             "step_key": slot.proposal_step.call_step.key,
             "phase": slot.proposal_step.call_step.phase,
             "status": slot.status,
-            "delegate_uuid": slot.delegate.uuid if slot.delegate_id else None,
+            "delegate_uuid": slot.delegate.uuid if slot.delegate else None,
             "delegate_name": (
                 slot.delegate.full_name or slot.delegate.username
-                if slot.delegate_id
+                if slot.delegate
                 else None
             ),
             "delegate_accepted": bool(

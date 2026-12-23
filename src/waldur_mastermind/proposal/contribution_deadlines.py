@@ -45,13 +45,13 @@ import dataclasses
 import logging
 from datetime import datetime
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import DateTimeField, Exists, F, Max, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from waldur_core.core.models import User
 from waldur_mastermind.proposal import (
     activity,
     archive,
@@ -72,7 +72,6 @@ from waldur_mastermind.proposal.enums import (
 )
 
 logger = logging.getLogger(__name__)
-User = get_user_model()
 
 Statuses = StepContributionStatuses
 

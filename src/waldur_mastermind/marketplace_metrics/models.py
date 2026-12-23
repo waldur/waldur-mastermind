@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.contrib.postgres.indexes import BrinIndex
 from django.core.validators import MinValueValidator, RegexValidator
@@ -14,6 +16,9 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 # Dotted lowercase names, as OpenTelemetry semantic conventions write them:
 # "education.course.completions".
@@ -151,6 +156,10 @@ class MetricDefinition(
 
 class OfferingMetric(core_models.UuidMixin, TimeStampedModel):
     """A catalogue metric an offering reports for the resources it provides."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        series: RelatedManager["MetricSeries"]
 
     offering = models.ForeignKey(
         catalog_models.Offering, on_delete=models.CASCADE, related_name="metrics"
@@ -403,7 +412,7 @@ class MetricGoal(core_models.UuidMixin, TimeStampedModel):
         ]
 
     def __str__(self):
-        scope = self.project.name if self.project_id else "default"
+        scope = self.project.name if self.project is not None else "default"
         return f"{self.offering_metric} ({scope}) {self.comparator} {self.value}"
 
     def is_met(self, figure):

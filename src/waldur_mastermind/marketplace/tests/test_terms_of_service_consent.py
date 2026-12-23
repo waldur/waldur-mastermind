@@ -1,9 +1,8 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest import mock
 from uuid import uuid4
 
-from django.contrib.auth import get_user_model
 from django.core import mail
 from django.db import connection
 from django.db.utils import IntegrityError
@@ -66,8 +65,6 @@ from waldur_mastermind.marketplace.tests.factories import (
     ServiceProviderFactory,
 )
 from waldur_mastermind.marketplace.user_actions import DashboardTOSAcceptanceProvider
-
-User = get_user_model()
 
 
 def add_user_to_project(user, project, role=None):
@@ -4355,7 +4352,7 @@ class ToSConsentStatsTest(APITestCase):
         )
         yesterday = timezone.now().date() - timedelta(days=1)
         consent.revocation_date = timezone.make_aware(
-            timezone.datetime.combine(yesterday, timezone.datetime.min.time())
+            datetime.combine(yesterday, datetime.min.time())
         )
         consent.save()
 

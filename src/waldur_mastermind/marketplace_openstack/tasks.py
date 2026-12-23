@@ -67,7 +67,8 @@ def sync_instances_and_volumes_of_tenant(serialized_resource: str):
     utils.terminate_expired_instances_and_volumes_of_tenant(resource)
 
 
-@shared_task(
+# The stubs know no attributes but those of Celery.
+@shared_task(  # ty: ignore[no-matching-overload]
     name="waldur_mastermind.marketplace_openstack.import_new_instances_and_volumes_of_tenant",
     is_background=True,
 )
@@ -322,7 +323,8 @@ def collect_instance_metrics():
 
 
 # Background queue: polls must not hold up orders and other user-facing work.
-@shared_task(
+# The stubs know no attributes but those of Celery.
+@shared_task(  # ty: ignore[no-matching-overload]
     name="waldur_mastermind.marketplace_openstack.collect_resource_metrics",
     is_background=True,
 )

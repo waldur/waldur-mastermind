@@ -1,3 +1,4 @@
+import datetime
 import uuid
 from unittest import mock
 
@@ -623,8 +624,8 @@ class PromptTest(FeedbackTestMixin, test.APITestCase):
         )
 
     def test_survey_outside_window_is_not_shown(self):
-        self.survey.starts_at = timezone.now() + timezone.timedelta(days=1)
-        self.survey.ends_at = timezone.now() + timezone.timedelta(days=2)
+        self.survey.starts_at = timezone.now() + datetime.timedelta(days=1)
+        self.survey.ends_at = timezone.now() + datetime.timedelta(days=2)
         self.survey.save()
         self.assertEqual(self.prompt().status_code, status.HTTP_204_NO_CONTENT)
 
@@ -694,7 +695,7 @@ class PromptTest(FeedbackTestMixin, test.APITestCase):
 
     def test_survey_ending_soonest_wins(self):
         sooner = factories.FeedbackSurveyFactory(
-            ends_at=timezone.now() + timezone.timedelta(days=1)
+            ends_at=timezone.now() + datetime.timedelta(days=1)
         )
         self.assertEqual(self.prompt().data["survey"]["uuid"], sooner.uuid.hex)
 
@@ -776,7 +777,7 @@ class RequestActionsTest(FeedbackTestMixin, test.APITestCase):
         self.assertEqual(self.request.state, States.PENDING)
 
     def test_closed_survey_cannot_be_answered(self):
-        self.survey.ends_at = timezone.now() - timezone.timedelta(minutes=1)
+        self.survey.ends_at = timezone.now() - datetime.timedelta(minutes=1)
         self.survey.save()
         self.assertEqual(self.submit(8).status_code, status.HTTP_409_CONFLICT)
         self.client.force_authenticate(self.user)
@@ -803,7 +804,7 @@ class RequestActionsTest(FeedbackTestMixin, test.APITestCase):
         self.assertEqual(float(answer["max_value"]), 10)
 
     def test_expired_when_survey_ends_or_prompts_run_out(self):
-        self.request.snoozed_until = timezone.now() - timezone.timedelta(minutes=1)
+        self.request.snoozed_until = timezone.now() - datetime.timedelta(minutes=1)
         self.request.save()
         utils.expire_requests()
         self.request.refresh_from_db()
@@ -894,7 +895,7 @@ class RequestActionsTest(FeedbackTestMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(self.prompt().status_code, status.HTTP_204_NO_CONTENT)
         self.request.refresh_from_db()
-        self.request.snoozed_until = timezone.now() - timezone.timedelta(minutes=1)
+        self.request.snoozed_until = timezone.now() - datetime.timedelta(minutes=1)
         self.request.save()
         self.assertEqual(self.prompt().status_code, status.HTTP_200_OK)
 

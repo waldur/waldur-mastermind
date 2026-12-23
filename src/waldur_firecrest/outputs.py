@@ -13,6 +13,7 @@ import io
 import math
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 MAX_SERIES = 8
 MAX_POINTS = 2000
@@ -152,7 +153,7 @@ def parse_csv(text: str, path: str = "") -> OutputSeries:
         raise UnsupportedOutput("No numeric columns to plot.")
     x_values = [_number(row[0]) if row else None for row in data]
     use_index = any(x is None for x in x_values)
-    series = []
+    series: list[dict[str, Any]] = []
     for index in numeric:
         points = [
             [i if use_index else x_values[i], _number(row[index])]

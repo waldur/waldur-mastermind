@@ -2,6 +2,7 @@ import decimal
 import json
 import logging
 from datetime import date, timedelta
+from typing import cast
 
 import openportal
 from django.core.exceptions import ValidationError
@@ -121,7 +122,7 @@ class OpenPortalBoard:
     See also: https://github.com/isambard-sc/openportal
     """
 
-    def __init__(self, destination: openportal.Destination = None):
+    def __init__(self, destination: openportal.Destination | str | None = None):
         # make sure that the OpenPortal config is loaded
         if not config.ensure_config_loaded():
             raise exceptions.OpenPortalError(
@@ -196,7 +197,10 @@ class OpenPortalBoard:
         connected to by the Bridge managed by this board.
         """
         try:
-            return openportal.PortalIdentifier(self._destination.agents[0])
+            # A missing destination is reported below, like any other failure.
+            return openportal.PortalIdentifier(
+                self._destination.agents[0]  # ty: ignore[missing-union-attribute]
+            )
         except Exception as e:
             logger.error(
                 f"Failed to get portal name from destination {self._destination}: {e}"
@@ -470,7 +474,10 @@ class OpenPortalBoard:
             )
             raise exceptions.ManagedProjectRejectedError()
 
-        if managed_project.project.is_expired or managed_project.project.is_removed:
+        # Attached above when it was missing.
+        project = cast(structure_models.Project, managed_project.project)
+
+        if project.is_expired or project.is_removed:
             # any changes to this project are now not allowed - this is rejected
             logger.warning(
                 f"{identifier} is expired or removed, cannot create project."
@@ -564,7 +571,9 @@ class OpenPortalBoard:
             return
 
         identifier = managed_project.get_remote_identifier()
-        project_template: models.ProjectTemplate = managed_project.project_template
+        project_template: models.ProjectTemplate | None = (
+            managed_project.project_template
+        )
         details: openportal.AwardDetails = managed_project.get_details()
 
         if identifier is None or project_template is None or details is None:
@@ -657,7 +666,9 @@ class OpenPortalBoard:
             )
 
         identifier = managed_project.get_remote_identifier()
-        project_template: models.ProjectTemplate = managed_project.project_template
+        project_template: models.ProjectTemplate | None = (
+            managed_project.project_template
+        )
         details: openportal.AwardDetails = managed_project.get_details()
 
         if identifier is None or project_template is None or details is None:
@@ -1063,7 +1074,9 @@ class OpenPortalBoard:
             self._create_local_project(managed_project)
 
         # Always reject updates to removed projects
-        if managed_project.project.is_removed:
+        # _create_local_project sets it or raises.
+        project = cast(structure_models.Project, managed_project.project)
+        if project.is_removed:
             managed_project.reject(
                 utils.get_openportal_robot(),
                 f"{identifier} is removed, cannot update project.",
@@ -1083,8 +1096,8 @@ class OpenPortalBoard:
 
         # Reject updates for expired projects unless still in grace period or reactivating
         if (
-            managed_project.project.is_expired
-            and not managed_project.project.is_in_grace_period
+            project.is_expired
+            and not project.is_in_grace_period
             and not is_reactivating
         ):
             managed_project.reject(
@@ -1105,7 +1118,7 @@ class OpenPortalBoard:
             self._get_local_identifier(managed_project)
 
         # get the project being managed
-        project = managed_project.project
+        project = cast(structure_models.Project, managed_project.project)
 
         # merge in the new details
         logger.debug(f"Merging new details into project {identifier}: {new_details}")
@@ -1199,6 +1212,7 @@ class OpenPortalBoard:
                 # now is what was approved.
                 managed_project.approved_credits = current_rounded
                 managed_project.save(update_fields=["approved_credits"])
+            approved_credits = cast(decimal.Decimal, managed_project.approved_credits)
 
             if new_rounded != current_rounded:
                 logger.debug(
@@ -1246,8 +1260,7 @@ class OpenPortalBoard:
                 needs_review = (
                     not force_approved
                     and new_rounded > current_rounded
-                    and new_rounded - managed_project.approved_credits
-                    >= ALLOCATION_REVIEW_THRESHOLD
+                    and new_rounded - approved_credits >= ALLOCATION_REVIEW_THRESHOLD
                     and needs_approval
                 )
 
@@ -1318,7 +1331,7 @@ class OpenPortalBoard:
                     # approval limit, is the new baseline. One applied only
                     # because it is under the review threshold is not.
                     if (force_approved or not needs_approval) and (
-                        new_rounded > managed_project.approved_credits
+                        new_rounded > approved_credits
                     ):
                         managed_project.approved_credits = new_rounded
                         managed_project.save(update_fields=["approved_credits"])
@@ -1537,8 +1550,9 @@ class OpenPortalBoard:
             if project.description is not None:
                 details.description = str(project.description).strip()
             if managed_project.project_template is not None:
+                # The stub names the parameter `class`, which does not parse.
                 details.project_template = openportal.ProjectTemplate(
-                    managed_project.project_template.name,
+                    managed_project.project_template.name,  # ty: ignore[too-many-positional-arguments]
                 )
             if project.start_date is not None:
                 details.start_date = project.start_date
@@ -1741,7 +1755,7 @@ class OpenPortalBoard:
         self,
         identifier: openportal.ProjectIdentifier,
         date_range: openportal.DateRange,
-    ) -> openportal.UsageReport:
+    ) -> openportal.ProjectUsageReport:
         """
         Get a usage report for a project in OpenPortal for the given date range.
         This returns the usage report, which contains the usage data for the project.
@@ -1802,7 +1816,9 @@ class OpenPortalBoard:
                         f"Failed to get the allocation mapping for {allocation_units} from template {template}: {e}"
                     )
 
-        report = openportal.ProjectUsageReport(managed_project.get_remote_identifier())
+        report: openportal.ProjectUsageReport = openportal.ProjectUsageReport(
+            managed_project.get_remote_identifier()
+        )
         this_month = date.today().month
         this_year = date.today().year
 
@@ -1847,7 +1863,8 @@ class OpenPortalBoard:
                         f"Cached usage report for project {project} for {month}/{year} is not marked complete, but this month is in the past. Will need to refetch in the future to get the completed report."
                     )
 
-                report += cached
+                # The stub says __iadd__ returns None; it returns the report.
+                report += cached  # ty: ignore[invalid-assignment]
             else:
                 # Fall back to building usage from InvoiceItem objects
                 logger.debug(
@@ -2020,7 +2037,7 @@ class OpenPortalBoard:
                 f"No project identifiers found for project {project}"
             )
 
-        report = openportal.ProjectStorageReport(
+        report: openportal.ProjectStorageReport = openportal.ProjectStorageReport(
             managed_project.get_remote_identifier()
         )
 
@@ -2068,7 +2085,8 @@ class OpenPortalBoard:
             # remap_project updates the project identifier and rebuilds
             # all UserIdentifier keys so that report += monthly succeeds.
             monthly.remap_project(managed_project.get_remote_identifier())
-            report += monthly
+            # The stub says __iadd__ returns None; it returns the report.
+            report += monthly  # ty: ignore[invalid-assignment]
 
         # Filter to the exact requested date range (trims partial months
         # at either end of the requested range).

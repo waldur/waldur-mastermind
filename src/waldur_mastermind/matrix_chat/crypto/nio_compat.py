@@ -52,7 +52,8 @@ def _patch_consumed_one_time_key():
         except vodozemac.SessionCreationException as error:
             raise vodozemac.OlmDecryptionException(str(error)) from error
 
-    sessions.InboundSession.decrypt = decrypt
+    # Patches take any arguments, so that nio checks its own.
+    sessions.InboundSession.decrypt = decrypt  # ty: ignore[invalid-assignment]
 
 
 # Room ids of room version 12 have no server part ("!opaque"), and Tuwunel
@@ -121,8 +122,9 @@ def _patch_save_account_once_the_one_time_key_is_used():
                 self._waldur_account_changed = False
                 self.save_account()
 
-    olm_machine.Olm._create_inbound_session = _create_inbound_session
-    olm_machine.Olm.decrypt = decrypt
+    # Patches take any arguments, so that nio checks its own.
+    olm_machine.Olm._create_inbound_session = _create_inbound_session  # ty: ignore[invalid-assignment]
+    olm_machine.Olm.decrypt = decrypt  # ty: ignore[invalid-assignment]
 
 
 def apply():

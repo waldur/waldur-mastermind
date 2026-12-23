@@ -1,5 +1,6 @@
 import logging
 from functools import lru_cache
+from typing import TYPE_CHECKING, Any
 
 import requests
 from django.apps import apps
@@ -30,6 +31,9 @@ from waldur_core.core.utils import (
 )
 from waldur_core.logging.enums import ConsumerAuthorization, ObservableObjectType
 from waldur_core.logging.log import event_context_for, scrub_sensitive
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +164,7 @@ class WebHook(BaseHook):
         )
         # `allow_redirects=False` prevents a public destination from
         # redirecting (302/307) to an internal address mid-flight.
-        common_kwargs = dict(
+        common_kwargs: dict[str, Any] = dict(
             verify=settings.VERIFY_WEBHOOK_REQUESTS,
             timeout=timeout,
             allow_redirects=False,
@@ -231,6 +235,10 @@ class SystemNotification(EventTypesMixin, models.Model):
 
 
 class Event(UuidMixin):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        feed_set: RelatedManager["Feed"]
+
     created = AutoCreatedField(db_index=True)
     event_type = models.CharField(max_length=100, db_index=True)
     message = models.TextField()
@@ -383,6 +391,10 @@ class EventConsumer(UuidMixin, TimeStampedModel):
     that can only accept HTTP calls (an ITSM or CRM listener) needs no STOMP
     client. Matching and authorization are identical for both transports.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        scopes: RelatedManager["EventConsumerScope"]
 
     class Delivery(models.TextChoices):
         RMQ = "rmq", "RabbitMQ queue"

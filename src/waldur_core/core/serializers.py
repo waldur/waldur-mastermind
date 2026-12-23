@@ -4,6 +4,7 @@ import json
 import re
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django import forms
 from django.conf import settings as django_settings
@@ -17,6 +18,7 @@ from django.core.exceptions import (
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.storage import default_storage
 from django.core.validators import MaxLengthValidator, RegexValidator, URLValidator
+from django.db.models import Model
 from django.urls import Resolver404, reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -26,7 +28,11 @@ from modeltranslation.settings import AVAILABLE_LANGUAGES
 from modeltranslation.utils import build_localized_fieldname
 from rest_framework import serializers
 from rest_framework import serializers as rf_serializers
-from rest_framework.fields import Field, empty, lazy_format
+from rest_framework.fields import (
+    Field,
+    empty,
+    lazy_format,  # ty: ignore[missing-module-member]
+)
 from rest_framework.serializers import ListSerializer
 
 from waldur_core.configuration import config, registry
@@ -426,6 +432,10 @@ class GenericRelatedField(Field):
     _default_view_name = "%(model_name)s-detail"
     lookup_fields = ["uuid", "pk"]
 
+    if TYPE_CHECKING:
+        # What DRF's ``context`` reads; set by a filter that has no serializer.
+        _context: dict[str, Any]
+
     def __init__(self, related_models=(), **kwargs):
         super().__init__(**kwargs)
         self._related_models = related_models
@@ -539,7 +549,32 @@ class UserClaimsValidatorMixin:
         return value
 
 
-class ConditionalUniqueValidatedInSerializerMixin:
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _SerializerHost = serializers.Serializer
+    _ModelSerializerHost = serializers.ModelSerializer
+
+    class _FieldsHost:
+        # Not Serializer: some viewsets list RestrictedSerializerMixin too.
+        parent: Field | None
+        context: dict[str, Any]
+
+        def get_fields(self) -> dict[str, Field]: ...
+
+    class _AugmentedSerializerHost(serializers.Serializer):
+        # Not ModelSerializer: some serializers list the mixin after it.
+        Meta: ClassVar[Any]
+
+        def build_unknown_field(self, field_name, model_class) -> Any: ...
+        def get_extra_kwargs(self) -> dict[str, dict[str, Any]]: ...
+else:
+    _SerializerHost = object
+    _ModelSerializerHost = object
+    _FieldsHost = object
+    _AugmentedSerializerHost = object
+
+
+class ConditionalUniqueValidatedInSerializerMixin(_ModelSerializerHost):
     """Leaves conditional UniqueConstraints (such as one active row per
     customer) to the serializer's own validate(), which names the conflicting
     row. Since 3.18.2 DRF generates a UniqueTogetherValidator for them too,
@@ -571,7 +606,7 @@ def protect_fields(serializer, fields):
     return fields
 
 
-class ProtectedFieldsMixin:
+class ProtectedFieldsMixin(_SerializerHost):
     """Enforce ``Meta.protected_fields`` alone, without the rest of
     ``AugmentedSerializerMixin``.
 
@@ -587,7 +622,9 @@ class ProtectedFieldsMixin:
         return protect_fields(self, super().get_fields())
 
 
-class AugmentedSerializerMixin(contributions.BatchFieldsMixin):
+class AugmentedSerializerMixin(
+    contributions.BatchFieldsMixin, _AugmentedSerializerHost
+):
     """
     This mixin provides several extensions to stock Serializer class:
 
@@ -811,7 +848,7 @@ register_meta_option("related_paths", AugmentedSerializerMixin)
 register_meta_option("view_name", AugmentedSerializerMixin)
 
 
-class RestrictedSerializerMixin:
+class RestrictedSerializerMixin(_FieldsHost):
     """
     This mixin allows to specify list of fields to be rendered by serializer.
     It expects that request is available in serializer's context.
@@ -957,7 +994,8 @@ class RenamingMultipleChoiceField(serializers.MultipleChoiceField):
     def to_internal_value(self, data):
         if isinstance(data, (list, tuple, set)):
             data = [self.legacy_names.get(value, value) for value in data]
-        return super().to_internal_value(data)
+        # The stubs type the input as one choice; it is a list of them.
+        return super().to_internal_value(data)  # ty: ignore[invalid-argument-type]
 
 
 class ConstanceSettingsSerializer(serializers.Serializer):
@@ -1020,7 +1058,7 @@ class ConstanceSettingsSerializer(serializers.Serializer):
                 field_class = serializers.CharField
             if not field_class:
                 continue
-            kwargs = dict(required=False)
+            kwargs: dict[str, Any] = dict(required=False)
             if config_type is str:
                 kwargs["allow_blank"] = True
             if config_type == "image_field":
@@ -1315,9 +1353,14 @@ class SlugSerializerMixin(serializers.Serializer):
         help_text="URL-friendly identifier. Only editable by staff users.",
     )
 
-    slug_create_permission = None
+    if TYPE_CHECKING:
+
+        class Meta:
+            model: ClassVar[type[Model]]
+
+    slug_create_permission: PermissionEnum | None = None
     # The model whose slugs must stay unique, when it is not Meta.model.
-    slug_model = None
+    slug_model: type[Model] | None = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -1397,7 +1440,11 @@ class SlugSerializerMixin(serializers.Serializer):
 
         scope, sources = self.get_slug_permission_scope(attrs)
         if not has_permission_on_any_source(
-            self.context["request"], self.slug_create_permission, scope, sources
+            self.context["request"],
+            # Set, or the slug is not writable and this returned above.
+            cast(PermissionEnum, self.slug_create_permission),
+            scope,
+            sources,
         ):
             return attrs
 
@@ -2189,7 +2236,8 @@ def _serialize_allowed_scopes(stored):
             type_key_by_ct[ct_id] = None
             continue
         type_key_by_ct[ct_id] = TYPE_KEY_BY_CT.get((ct.app_label, ct.model))
-        model = ct.model_class()
+        # Only installed models can be bound to.
+        model = cast(type[Model], ct.model_class())
         instances_by_ct[ct_id] = {
             obj.pk: obj for obj in model.objects.filter(pk__in=ids)
         }
@@ -2287,7 +2335,7 @@ class PersonalAccessTokenCreateSerializer(
         if value <= timezone.now():
             raise serializers.ValidationError("Expiration must be in the future.")
         max_days = config.PAT_MAX_LIFETIME_DAYS
-        max_expiry = timezone.now() + timezone.timedelta(days=max_days)
+        max_expiry = timezone.now() + datetime.timedelta(days=max_days)
         if value > max_expiry:
             raise serializers.ValidationError(
                 f"Expiration cannot exceed {max_days} days from now."
@@ -2350,7 +2398,8 @@ class PersonalAccessTokenCreateSerializer(
                     }
                 )
                 continue
-            model = ct.model_class()
+            # TYPE_MAP names installed models only.
+            model = cast(type[Model], ct.model_class())
             instance = model.objects.filter(uuid=uuid_value).first()
             if instance is None:
                 errors.append(f"{type_key} with uuid {uuid_value} does not exist.")
@@ -2370,7 +2419,7 @@ class PersonalAccessTokenCreateSerializer(
                         f"on {type_key} {uuid_value}."
                     )
                     continue
-            resolved.append({"content_type_id": ct.id, "object_id": instance.id})
+            resolved.append({"content_type_id": ct.id, "object_id": instance.pk})
 
         if errors:
             raise serializers.ValidationError({"allowed_scopes": errors})
@@ -2437,7 +2486,8 @@ class DedicatedUserTokenCreateSerializer(
     )
 
     def validate_expires_at(self, value):
-        return PersonalAccessTokenCreateSerializer.validate_expires_at(self, value)
+        # The borrowed method does not use its serializer.
+        return PersonalAccessTokenCreateSerializer.validate_expires_at(self, value)  # ty: ignore[invalid-argument-type]
 
     def validate_username(self, value):
         if User.objects.filter(username=value).exists():
@@ -2622,7 +2672,8 @@ class PatTemplateTargetSerializer(serializers.Serializer):
     )
 
     def get_suggested_username(self, obj) -> str:
-        suggest = self.context.get("dedicated_username")
+        # The base property: DRF collects the declared field of this name.
+        suggest = self.context.get("dedicated_username")  # ty: ignore[missing-attribute]
         if not suggest:
             return ""
         template = obj.template
@@ -2639,7 +2690,7 @@ class StatusSerializer(serializers.Serializer):
     status = serializers.CharField()
 
 
-class AccessSubnetMixin:
+class AccessSubnetMixin(_ModelSerializerHost):
     """Shared mask and provenance rules for the access-subnet serializers.
 
     Two rules, both of which need to know who is acting and therefore cannot

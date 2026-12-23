@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from typing import NoReturn
 
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -52,13 +53,13 @@ class SignInRequired(exceptions.APIException):
         )
 
 
-def raise_for_workspace(error: WorkspaceUnavailable):
+def raise_for_workspace(error: WorkspaceUnavailable) -> NoReturn:
     if error.sign_in_provider:
         raise SignInRequired(str(error), error.sign_in_provider)
     raise exceptions.ValidationError(str(error))
 
 
-def raise_for_firecrest(error: FirecrestException):
+def raise_for_firecrest(error: FirecrestException) -> NoReturn:
     if error.status_code == status.HTTP_404_NOT_FOUND:
         raise exceptions.NotFound(str(error))
     if error.status_code == status.HTTP_401_UNAUTHORIZED and error.sign_in_provider:
@@ -74,7 +75,7 @@ def raise_for_firecrest(error: FirecrestException):
     raise FirecrestUnavailable(str(error))
 
 
-def raise_for_monitor(error: MonitorException):
+def raise_for_monitor(error: MonitorException) -> NoReturn:
     if error.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
         raise exceptions.PermissionDenied(str(error))
     raise FirecrestUnavailable(str(error))

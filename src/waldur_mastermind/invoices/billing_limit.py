@@ -1,6 +1,7 @@
 import datetime
 import logging
 from decimal import Decimal
+from typing import Any, cast
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
@@ -137,7 +138,10 @@ class LimitPeriodProcessor:
         Processes the creation of invoice items for limit-based components,
         handling different limit periods.
         """
-        offering_component = plan_component.component
+        # The callers skip plan components without an offering component.
+        offering_component = cast(
+            catalog_models.OfferingComponent, plan_component.component
+        )
         limit_period = billing_mode.resolve_component(
             offering_component, plan_component.plan
         ).limit_period
@@ -257,7 +261,7 @@ class LimitPeriodProcessor:
         cls,
         limit_period: str,
         date: datetime.date,
-        resource: resources_models.Resource = None,
+        resource: resources_models.Resource | None = None,
     ) -> tuple[datetime.datetime, datetime.datetime]:
         """
         Get the full billing period (start, end) for a given limit period
@@ -287,7 +291,7 @@ class LimitPeriodProcessor:
         cls,
         limit_period: str,
         date: datetime.date,
-        resource: resources_models.Resource = None,
+        resource: resources_models.Resource | None = None,
     ) -> bool:
         """
         Check if billing should be processed for the given date based on the limit period.
@@ -453,7 +457,8 @@ class LimitPeriodProcessor:
         #   this resource's new charges and, with per-customer aggregation, for
         #   every other resource's too. On a still-open earlier invoice that
         #   percent is the invoice's current estimate.
-        parts = {}
+        # Plan component, quantity, price and marker by what tells parts apart.
+        parts: dict[tuple, list[Any]] = {}
         wanted_lines_cache = {}
         for charge, quantity in cls._capacity_given_back(related_invoice_items, -diff):
             if charge is None:
@@ -909,7 +914,9 @@ class LimitPeriodProcessor:
             unit_price=plan_component.price,
             unit=unit,
             quantity=total_quantity,
-            article_code=offering_component.article_code or source.plan.article_code,
+            article_code=offering_component.article_code
+            # The callers bill resources on a plan.
+            or cast(catalog_models.Plan, source.plan).article_code,
             invoice=invoice,
             start=start,
             end=end,
@@ -935,12 +942,16 @@ class LimitPeriodProcessor:
         with the item's own unit rule. Returns False when there is nothing to
         continue, so the caller creates a fresh item.
         """
+        # The caller has checked that the plan component has one.
+        offering_component = cast(
+            catalog_models.OfferingComponent, plan_component.component
+        )
         item = (
             invoice_models.InvoiceItem.objects.filter(
                 resource=source,
                 invoice=invoice,
                 details__plan_uuid=plan_component.plan.uuid.hex,
-                details__offering_component_type=plan_component.component.type,
+                details__offering_component_type=offering_component.type,
                 details__has_key="resource_limit_periods",
                 unit_price__gte=0,
                 end__lt=start,

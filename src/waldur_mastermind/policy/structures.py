@@ -1,15 +1,15 @@
 import decimal
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-
-from . import enums
+from types import FunctionType
 
 
 @dataclass
 class PolicyAction:
-    action_type: enums.PolicyActionTypes
+    #: One of ``enums.PolicyActionTypes``.
+    action_type: str
     method: Callable
-    reset_method: Callable | None = None
+    reset_method: FunctionType | None = None
     options_validator: Callable | None = None
     ignored_fields: Collection[str] | None = None
 

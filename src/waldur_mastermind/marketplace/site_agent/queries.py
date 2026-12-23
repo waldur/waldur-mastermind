@@ -9,7 +9,7 @@ for. Nothing here changes a resource or asks the agent anything.
 import dataclasses
 import datetime
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from django.utils import timezone
 
@@ -71,7 +71,8 @@ def qos_settings(offering) -> QosSettings | None:
     settings = {
         **_mapping(offering.plugin_options),
         **agent_configuration.without_secrets(
-            _mapping(configuration.get("backend_settings"))
+            # The setting comes from a JSON field, so a mapping in it is a dict.
+            cast(dict[str, Any], _mapping(configuration.get("backend_settings")))
         ),
     }
     if agent_configuration.skips_qos_swap(settings) or may_enforce_qos(settings):

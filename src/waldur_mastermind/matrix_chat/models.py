@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -14,6 +16,9 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
 
 from . import scopes
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class CryptoLeaseKinds:
@@ -178,6 +183,11 @@ class RoomStates:
 
 
 class MatrixRoom(core_models.UuidMixin, TimeStampedModel):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        exports: RelatedManager["MatrixHistoryExport"]
+        members: RelatedManager["MatrixRoomMember"]
+
     room_id = models.CharField(
         max_length=255,
         unique=True,

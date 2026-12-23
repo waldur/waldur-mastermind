@@ -133,7 +133,7 @@ class VirtualMachineViewSet(
         ),
     ]
 
-    def vm_tools_are_running(vm):
+    def vm_tools_are_running(vm: models.VirtualMachine):
         if vm.tools_state != models.VirtualMachine.ToolsStates.RUNNING:
             raise rf_serializers.ValidationError("VMware Tools are not running.")
 
@@ -175,7 +175,7 @@ class VirtualMachineViewSet(
         transaction.on_commit(lambda: executors.PortCreateExecutor().execute(port))
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-    def check_number_of_ports(vm):
+    def check_number_of_ports(vm: models.VirtualMachine):
         # Limit of the network adapter per VM is 10 in vSphere 6.7, 6.5 and 6.0
         if vm.port_set.count() >= 10:
             raise rf_serializers.ValidationError(
@@ -200,7 +200,7 @@ class VirtualMachineViewSet(
         transaction.on_commit(lambda: executors.DiskCreateExecutor().execute(disk))
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-    def validate_total_size(vm):
+    def validate_total_size(vm: models.VirtualMachine):
         max_disk_total = serializers.get_int_or_none(
             vm.service_settings.options, "max_disk_total"
         )
@@ -297,7 +297,7 @@ class DiskViewSet(structure_views.ResourceViewSet):
             {"status": _("extend was scheduled")}, status=status.HTTP_202_ACCEPTED
         )
 
-    def validate_total_size(disk):
+    def validate_total_size(disk: models.Disk):
         options = disk.vm.service_settings.options
 
         max_disk = serializers.get_int_or_none(options, "max_disk")

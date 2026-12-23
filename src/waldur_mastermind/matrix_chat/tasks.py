@@ -2,11 +2,11 @@ import base64
 import dataclasses
 import logging
 from datetime import timedelta
+from typing import Any
 
 import httpx
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
-from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import File
 from django.db import transaction
@@ -16,6 +16,7 @@ from django_fsm import TransitionNotAllowed
 
 from waldur_core.configuration import config
 from waldur_core.core import tasks as core_tasks
+from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Project
 
@@ -33,8 +34,6 @@ from . import (
     scopes,
     tickets,
 )
-
-User = get_user_model()
 
 logger = logging.getLogger(__name__)
 
@@ -728,7 +727,7 @@ def _sign_out_devices(matrix_user_id, device_ids):
 # default jitter waits up to 30, 60, ... 600 s per retry, about 25 minutes at
 # most in all, and keeps a bulk deactivation's tasks from retrying in lockstep.
 # Only transport and homeserver errors are worth retrying.
-REVOCATION_RETRY = dict(
+REVOCATION_RETRY: dict[str, Any] = dict(
     autoretry_for=(matrix_client.MatrixClientError, httpx.HTTPError),
     retry_backoff=30,
     retry_backoff_max=600,

@@ -21,7 +21,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Aggregate, Count, F, FloatField, Func, Q
+from django.db.models import Aggregate, Count, F, Field, FloatField, Func, Q
 from django.utils import timezone
 
 from waldur_core.logging import models as logging_models
@@ -41,7 +41,7 @@ class PercentileCont(Aggregate):
     template = (
         "%(function)s(%(percentile)s) WITHIN GROUP (ORDER BY %(expressions)s)%(filter)s"
     )
-    output_field = FloatField()
+    output_field: Field = FloatField()
 
     def __init__(self, expression, percentile, **extra):
         percentile = float(percentile)

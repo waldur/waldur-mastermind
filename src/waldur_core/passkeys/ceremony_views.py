@@ -15,7 +15,6 @@ verified**.
 
 import logging
 
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema
@@ -47,7 +46,6 @@ from waldur_core.passkeys.serializers import (
 )
 
 logger = logging.getLogger(__name__)
-User = get_user_model()
 
 
 def _client_ip(request):

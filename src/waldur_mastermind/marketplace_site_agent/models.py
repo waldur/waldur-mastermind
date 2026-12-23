@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -9,6 +11,11 @@ from waldur_core.core.validators import validate_unix_path
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace_site_agent import enums
 
+if TYPE_CHECKING:
+    import datetime
+
+    from django.db.models.fields.related_descriptors import RelatedManager
+
 
 class AgentIdentity(
     core_models.UuidMixin,
@@ -17,6 +24,14 @@ class AgentIdentity(
     core_models.SlugMixin,
 ):
     """Identity created for each running Waldur Site Agent."""
+
+    if TYPE_CHECKING:
+        # Annotated by delivery_health and tasks.
+        last_run: datetime.datetime | None
+        log_count: int
+
+        # Reverse relations, which ty does not infer.
+        agentservice_set: RelatedManager["AgentService"]
 
     offering = models.ForeignKey(catalog_models.Offering, on_delete=models.CASCADE)
     created_by = models.ForeignKey(
@@ -58,6 +73,10 @@ class AgentIdentity(
 
 class AgentService(core_models.UuidMixin, TimeStampedModel, core_models.NameMixin):
     """Represents a service running within an agent (event processing, usage reporting)."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        agentprocessor_set: RelatedManager["AgentProcessor"]
 
     identity = models.ForeignKey(AgentIdentity, on_delete=models.CASCADE)
     mode = models.CharField(max_length=100, blank=True, null=True)

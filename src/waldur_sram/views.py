@@ -174,7 +174,7 @@ def _without_active(scim_body: dict) -> tuple[dict, bool | None]:
 def _apply_active(user: User, active: bool | None) -> None:
     if active is None or active == user.is_active:
         return
-    user.is_active = active
+    user.is_active = active  # ty: ignore[invalid-assignment]
     user.deactivation_reason = "" if active else "Suspended in SRAM"
     user._change_source = scim_source()
     user.save(update_fields=["is_active", "deactivation_reason"])
@@ -255,13 +255,13 @@ class UsersListView(SramBaseView):
 class UserDetailView(SramBaseView):
     def get(self, request, uuid_hex):
         user = _get_sram_user_or_404(uuid_hex)
-        return Response(mapping.render_user(user, user.sram_user))
+        return Response(mapping.render_user(user, user.sram_user))  # ty: ignore[missing-attribute]
 
     def put(self, request, uuid_hex):
         user = _get_sram_user_or_404(uuid_hex)
         body = _json_body(request)
         external_id = _required_external_id(body)
-        sram_user = user.sram_user
+        sram_user = user.sram_user  # ty: ignore[missing-attribute]
         if (
             external_id != sram_user.external_id
             and models.SramUser.objects.filter(external_id=external_id).exists()

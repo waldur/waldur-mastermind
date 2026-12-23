@@ -1,3 +1,5 @@
+from typing import Any
+
 from waldur_core.core import service_access
 from waldur_core.core.enums import IdentityDeactivationPolicies, ProviderChoices
 from waldur_core.onboarding.enums import ValidationMethod
@@ -343,7 +345,7 @@ CONSTANCE_CONFIG_CHOICES = {
     "OPERATOR_REPORT_DAY_OF_WEEK": OPERATOR_REPORT_DAY_OF_WEEK_CHOICES,
 }
 
-CONSTANCE_CONFIG = {
+CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
     "SITE_NAME": ("Waldur", "Human-friendly name of the Waldur deployment."),
     "SITE_DESCRIPTION": (
         "Your single pane of control for managing projects, teams and resources in a self-service manner.",

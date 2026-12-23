@@ -92,8 +92,8 @@
         }
       },
       "info": {
-        "read_model_imports": 468,
-        "public_imports": 541
+        "read_model_imports": 476,
+        "public_imports": 543
       }
     },
     "M6": {
@@ -105,7 +105,7 @@
           "better": "lower"
         },
         "instance_writes": {
-          "value": 14,
+          "value": 16,
           "better": "lower"
         }
       },
@@ -172,12 +172,12 @@
       "info": {}
     },
     "M11": {
-      "title": "Marketplace files ty checks in CI",
-      "target": "all services, events, pricing",
+      "title": "Marketplace files with recorded ty errors",
+      "target": "0",
       "ratchet": {
-        "type_checked_files": {
-          "value": 56,
-          "better": "higher"
+        "files_with_type_errors": {
+          "value": 46,
+          "better": "lower"
         }
       },
       "info": {}

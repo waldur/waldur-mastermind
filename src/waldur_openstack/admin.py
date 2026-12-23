@@ -1,3 +1,6 @@
+from collections.abc import Callable, Sequence
+from typing import cast
+
 from django import forms
 from django.contrib import admin
 from django.core.exceptions import ValidationError
@@ -126,7 +129,7 @@ class ImageAdmin(structure_admin.BackendModelAdmin):
 
 class NetworkAdmin(structure_admin.ResourceAdmin):
     list_display_links = None
-    list_display = ("is_external", "type") + structure_admin.ResourceAdmin.list_display
+    list_display = ("is_external", "type", *structure_admin.ResourceAdmin.list_display)
     fields = ("name", "tenant", "is_external", "type", "segmentation_id", "state")
 
 
@@ -135,7 +138,8 @@ class SubNetAdmin(structure_admin.ResourceAdmin):
     list_display = (
         "network",
         "gateway_ip",
-    ) + structure_admin.ResourceAdmin.list_display
+        *structure_admin.ResourceAdmin.list_display,
+    )
 
     fields = (
         "name",
@@ -158,35 +162,29 @@ class CustomerOpenStackInline(admin.StackedInline):
 
 class MetadataMixin(admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
-        return super().get_readonly_fields(request, obj) + ("format_metadata",)
+        return (*super().get_readonly_fields(request, obj), "format_metadata")
 
+    @admin.display(description=_("Metadata"))
     def format_metadata(self, obj):
         return format_json_field(obj.metadata)
-
-    format_metadata.allow_tags = True
-    format_metadata.short_description = _("Metadata")
 
 
 class ImageMetadataMixin(admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
-        return super().get_readonly_fields(request, obj) + ("format_image_metadata",)
+        return (*super().get_readonly_fields(request, obj), "format_image_metadata")
 
+    @admin.display(description=_("Image metadata"))
     def format_image_metadata(self, obj):
         return format_json_field(obj.image_metadata)
-
-    format_image_metadata.allow_tags = True
-    format_image_metadata.short_description = _("Image metadata")
 
 
 class ActionDetailsMixin(admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
-        return super().get_readonly_fields(request, obj) + ("format_action_details",)
+        return (*super().get_readonly_fields(request, obj), "format_action_details")
 
+    @admin.display(description=_("Action details"))
     def format_action_details(self, obj):
         return format_json_field(obj.action_details)
-
-    format_action_details.allow_tags = True
-    format_action_details.short_description = _("Action details")
 
 
 class VolumeChangeForm(forms.ModelForm):
@@ -197,14 +195,19 @@ class VolumeChangeForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
-            self.fields["type"].queryset = models.VolumeType.objects.filter(
+            type_field = cast(forms.ModelChoiceField, self.fields["type"])
+            type_field.queryset = models.VolumeType.objects.filter(
                 tenants=self.instance.tenant
             )
-            self.fields["instance"].queryset = models.Instance.objects.filter(
+            instance_field = cast(forms.ModelChoiceField, self.fields["instance"])
+            instance_field.queryset = models.Instance.objects.filter(
                 tenant=self.instance.tenant,
                 project=self.instance.project,
             )
-            self.fields["source_snapshot"].queryset = models.Snapshot.objects.filter(
+            snapshot_field = cast(
+                forms.ModelChoiceField, self.fields["source_snapshot"]
+            )
+            snapshot_field.queryset = models.Snapshot.objects.filter(
                 tenant=self.instance.tenant,
                 project=self.instance.project,
             )
@@ -254,18 +257,23 @@ class InstanceChangeForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
-            self.fields[
-                "security_groups"
-            ].queryset = models.SecurityGroup.objects.filter(
+            security_groups_field = cast(
+                forms.ModelMultipleChoiceField, self.fields["security_groups"]
+            )
+            security_groups_field.queryset = models.SecurityGroup.objects.filter(
                 tenant=self.instance.tenant
             )
 
 
 class InstanceAdmin(ActionDetailsMixin, structure_admin.VirtualMachineAdmin):
-    actions = structure_admin.VirtualMachineAdmin.actions + ["pull"]
+    actions = [
+        *cast(Sequence[Callable | str], structure_admin.VirtualMachineAdmin.actions),
+        "pull",
+    ]
     exclude = ("action_details",)
-    list_filter = structure_admin.VirtualMachineAdmin.list_filter + ("runtime_state",)
-    search_fields = structure_admin.VirtualMachineAdmin.search_fields + (
+    list_filter = (*structure_admin.VirtualMachineAdmin.list_filter, "runtime_state")
+    search_fields = (
+        *structure_admin.VirtualMachineAdmin.search_fields,
         "uuid",
         "backend_id",
         "runtime_state",
@@ -289,10 +297,9 @@ class BackupAdmin(MetadataMixin, admin.ModelAdmin):
     list_display = ("uuid", "name", "instance", "state", "project")
     exclude = ("metadata",)
 
+    @admin.display(description=_("Project"))
     def project(self, obj):
         return obj.instance.project
-
-    project.short_description = _("Project")
 
 
 class NetworkRBACPolicyAdmin(admin.ModelAdmin):

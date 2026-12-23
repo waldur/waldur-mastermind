@@ -1,4 +1,4 @@
-from typing import cast
+from typing import Any, cast
 
 from django.db import models
 from model_utils import FieldTracker
@@ -25,5 +25,6 @@ class Migration(TimeStampedModel, StateMixin, UuidMixin):
     dst_resource = models.ForeignKey(
         to=Resource, related_name="+", on_delete=models.CASCADE
     )
-    mappings = JSONField(null=True, blank=True)
+    # The API stores an empty dict when none are given.
+    mappings = cast(dict[str, Any], JSONField(null=True, blank=True))
     tracker = cast(FieldInstanceTracker, FieldTracker())

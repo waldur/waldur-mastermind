@@ -9,12 +9,17 @@ a week starts on Monday; ``total`` never resets.
 
 import datetime
 from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 
 from dateutil.relativedelta import relativedelta
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.enums import BillingTypes, SpendingLimitPeriods
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
 
 PERIODS = SpendingLimitPeriods.ORDER
 BOUND_KEYS = ("default", "maximum")
@@ -87,7 +92,7 @@ def json_number(amount: Decimal) -> int | float:
     return float(amount)
 
 
-def validate_order(amounts: dict, label: str):
+def validate_order(amounts: dict, label: "StrOrPromise"):
     """A shorter period's amount may not exceed a longer one's."""
     present = [period for period in PERIODS if period in amounts]
     for shorter, longer in zip(present, present[1:]):

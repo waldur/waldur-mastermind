@@ -1,3 +1,5 @@
+import datetime
+
 import factory
 from django.urls import reverse
 from django.utils import timezone
@@ -27,7 +29,7 @@ class OnboardingVerificationFactory(
     error_traceback = ""
     error_message = ""
     expires_at = factory.LazyFunction(
-        lambda: timezone.now() + timezone.timedelta(hours=24)
+        lambda: timezone.now() + datetime.timedelta(hours=24)
     )
 
     @classmethod

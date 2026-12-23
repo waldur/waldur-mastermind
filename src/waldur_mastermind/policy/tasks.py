@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 from datetime import timedelta
+from typing import cast
 
 from celery import shared_task
 from django.core.cache import cache
@@ -56,7 +57,7 @@ def evaluate_policies_async(policy_class_path, filters):
 
 @shared_task
 def evaluate_slurm_resource_policy(
-    resource_uuid: str, component_usage_uuid: str = None
+    resource_uuid: str, component_usage_uuid: str | None = None
 ):
     """
     Background task to evaluate SlurmPeriodicUsagePolicy for a specific resource.
@@ -489,7 +490,9 @@ def notify_about_resource_usage(
                 "resource_name": resource.name,
                 "resource_uuid": resource.uuid,
                 "usage_percentage": usage_percentage,
-                "allocation_limit": policy.component_limits_set.first().limit
+                "allocation_limit": cast(
+                    models.OfferingComponentLimit, policy.component_limits_set.first()
+                ).limit
                 if policy.component_limits_set.exists()
                 else "unknown",
                 "customer_name": customer.name,

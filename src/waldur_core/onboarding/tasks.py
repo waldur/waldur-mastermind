@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from typing import TYPE_CHECKING, cast
 
 from celery import shared_task
 from django.utils import timezone
@@ -11,6 +12,9 @@ from waldur_core.media.validators import parse_email_list
 
 from . import enums
 from .models import OnboardingJustification, OnboardingVerification
+
+if TYPE_CHECKING:
+    from waldur_core.structure.models import Customer
 
 logger = logging.getLogger(__name__)
 
@@ -233,7 +237,7 @@ def send_customer_created_automatically_notification(verification_uuid):
     if not notification_is_enabled("onboarding.customer_created_automatically"):
         return
 
-    customer = verification.customer
+    customer = cast("Customer", verification.customer)
     context = {
         "created_at": customer.created.strftime("%Y-%m-%d %H:%M"),
         "validation_method": verification.get_validation_method_display(),

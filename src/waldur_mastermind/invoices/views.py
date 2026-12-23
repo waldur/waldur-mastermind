@@ -2,6 +2,7 @@ import datetime
 import decimal
 import uuid
 from decimal import Decimal
+from typing import Any
 
 from dateutil.relativedelta import relativedelta
 from django.db import IntegrityError, transaction
@@ -87,7 +88,7 @@ class InvoiceViewSet(
         ],
     }
 
-    def _is_invoice_created(invoice):
+    def _is_invoice_created(invoice: models.Invoice):
         if invoice.state != models.Invoice.States.CREATED:
             raise exceptions.ValidationError(
                 _("Notification only for the created invoice can be sent.")
@@ -265,7 +266,7 @@ class InvoiceViewSet(
     @action(detail=True)
     def stats(self, request, uuid=None):
         invoice: models.Invoice = self.get_object()
-        offerings = {}
+        offerings: dict[str, dict[str, Any]] = {}
         requested_provider_uuid = request.query_params.get("provider_uuid")
         if requested_provider_uuid:
             items = invoice.items.filter(
@@ -818,7 +819,7 @@ class InvoiceItemViewSet(core_views.ActionsViewSet):
             previous_month_date = month_start - relativedelta(months=n)
             query |= utils.month_q(previous_month_date.year, previous_month_date.month)
 
-        total_price: Decimal | None = (
+        total_price: Decimal | int = (
             invoices.filter(query).aggregate(
                 total_price=Sum(F("unit_price") * F("quantity"))
             )["total_price"]
@@ -897,7 +898,11 @@ class InvoiceItemViewSet(core_views.ActionsViewSet):
             .order_by("-invoice__year", "-invoice__month")
         )
 
-        invoices = filter_queryset_for_user(invoices, request.user)
+        # The rows are dicts by now; the filter only narrows the query.
+        invoices = filter_queryset_for_user(
+            invoices,  # ty: ignore[invalid-argument-type]
+            request.user,
+        )
 
         data = self._get_costs_for_entity(invoices, period, month_start)
         return Response(data)
@@ -935,7 +940,11 @@ class InvoiceItemViewSet(core_views.ActionsViewSet):
             .order_by("-invoice__year", "-invoice__month")
         )
 
-        invoices = filter_queryset_for_user(invoices, request.user)
+        # The rows are dicts by now; the filter only narrows the query.
+        invoices = filter_queryset_for_user(
+            invoices,  # ty: ignore[invalid-argument-type]
+            request.user,
+        )
         data = self._get_costs_for_entity(invoices, period, month_start)
         return Response(data)
 
@@ -1038,14 +1047,14 @@ class PaymentViewSet(core_views.ActionsViewSet):
             status=status.HTTP_200_OK,
         )
 
-    def _link_to_invoice_exists(payment):
+    def _link_to_invoice_exists(payment: models.Payment):
         if payment.invoice:
             raise exceptions.ValidationError(_("Link to an invoice exists."))
 
     link_to_invoice_validators = [_link_to_invoice_exists]
     link_to_invoice_serializer_class = serializers.LinkToInvoiceSerializer
 
-    def _link_to_invoice_does_not_exist(payment):
+    def _link_to_invoice_does_not_exist(payment: models.Payment):
         if not payment.invoice:
             raise exceptions.ValidationError(_("Link to an invoice does not exist."))
 
@@ -1113,7 +1122,8 @@ class PaymentViewSet(core_views.ActionsViewSet):
         )
 
 
-@extend_schema(
+# ty does not take AsView, which api_view returns, for a callable.
+@extend_schema(  # ty: ignore[invalid-argument-type]
     request=serializers.FinancialReportEmailSerializer,
     responses={status.HTTP_202_ACCEPTED: StatusSerializer},
 )

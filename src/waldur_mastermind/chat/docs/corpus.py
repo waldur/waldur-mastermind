@@ -28,12 +28,18 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from django.core.cache import cache
 from django.db import transaction
 
 from waldur_core.configuration import config
 from waldur_mastermind.chat.docs.models import DocAudience, DocKind, DocSection
+
+if TYPE_CHECKING:
+    from django.contrib.postgres.fields import ArrayField
+    from django.db.models import CharField
+
 
 logger = logging.getLogger(__name__)
 
@@ -120,19 +126,20 @@ def _parse_line(raw: str, line_no: int) -> dict:
         raise CorpusError(f"line {line_no}: not JSON ({exc})") from exc
     if not isinstance(item, dict):
         raise CorpusError(f"line {line_no}: not an object")
-    path = _text(item, "path", line_no, DocSection._meta.get_field("path").max_length)
+    path_field = cast("CharField", DocSection._meta.get_field("path"))
+    path = _text(item, "path", line_no, path_field.max_length)
     title = item.get("title")
     if not path or not isinstance(title, str) or not title:
         raise CorpusError(f"line {line_no}: path and title are required")
     title = _text(item, "title", line_no)
-    anchor = _text(
-        item, "anchor", line_no, DocSection._meta.get_field("anchor").max_length
-    )
+    anchor_field = cast("CharField", DocSection._meta.get_field("anchor"))
+    anchor = _text(item, "anchor", line_no, anchor_field.max_length)
     audience = item.get("audience") or DocAudience.ALL
     if audience not in DocAudience.values:
         raise CorpusError(f"line {line_no}: unknown audience {audience!r}")
     requires = item.get("requires") or []
-    term_length = DocSection._meta.get_field("requires").base_field.max_length
+    requires_field = cast("ArrayField", DocSection._meta.get_field("requires"))
+    term_length = cast("int", requires_field.base_field.max_length)
     if not isinstance(requires, list) or not all(
         isinstance(term, str) and len(term) <= term_length and "\x00" not in term
         for term in requires

@@ -211,7 +211,7 @@ def get_designated_external_network(tenant: Tenant) -> tuple[str, str | None]:
         .first()
     )
     if customer_default:
-        if customer_default.external_network_ref_id:
+        if customer_default.external_network_ref:
             return customer_default.external_network_ref.backend_id, "organization"
         if customer_default.external_network_id:
             return customer_default.external_network_id, "organization"

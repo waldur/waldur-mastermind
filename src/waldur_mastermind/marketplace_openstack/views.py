@@ -16,6 +16,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import response, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.request import Request
 
 from waldur_core.core import access
 from waldur_core.core import views as core_views
@@ -72,7 +73,7 @@ class MarketplaceTenantViewSet(ExecutorMixin, core_views.ActionsViewSet):
 
     serializer_class = serializers.MarketplaceTenantCreateSerializer
 
-    def delete_permission_check(request, view, obj=None):
+    def delete_permission_check(request: Request, view, obj=None):
         if not obj:
             return
         if obj.service_settings.shared:

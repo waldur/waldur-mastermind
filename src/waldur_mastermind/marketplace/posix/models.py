@@ -1,4 +1,4 @@
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -12,6 +12,9 @@ from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class PosixIdPool(
@@ -36,6 +39,10 @@ class PosixIdPool(
     the allocated value in their ``backend_metadata`` so the GLAuth rendering and
     site-agent contracts stay unchanged.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        identities: RelatedManager["PosixIdentity"]
 
     MIN_ID = 1000
     MAX_ID = 2**32 - 2

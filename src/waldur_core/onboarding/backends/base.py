@@ -22,7 +22,7 @@ class ValidationRequest:
     """
 
     country: str
-    person_identifier: str | dict  # Personal ID
+    person_identifier: str | dict | None  # Personal ID
 
     legal_person_identifier: str | None = None  # Company registration code
     legal_name: str | None = None  # Company name
@@ -192,7 +192,7 @@ class CompanyRegistryBackend(ABC):
         return True
 
     @staticmethod
-    def get_person_identifier_from_user(user: User) -> str | dict:
+    def get_person_identifier_from_user(user: User) -> str | dict | None:
         pass
 
 

@@ -1,6 +1,17 @@
+from typing import NotRequired, TypedDict
+
 from django.db import transaction
 
-SCIENCE_DOMAIN_PRESETS = {
+
+class ScienceDomainPreset(TypedDict):
+    label: str
+    description: str
+    # Code -> (name, [(sub-domain code, sub-domain name), ...])
+    domains: dict[str, tuple[str, list[tuple[str, str]]]]
+    domain_descriptions: NotRequired[dict[str, str]]
+
+
+SCIENCE_DOMAIN_PRESETS: dict[str, ScienceDomainPreset] = {
     "cscs": {
         "label": "CSCS Science Domains",
         "description": "7 domains, 24 sub-domains (Swiss National Supercomputing Centre)",

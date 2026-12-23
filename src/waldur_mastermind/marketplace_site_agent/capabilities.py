@@ -6,10 +6,15 @@ running agent, not the agent version Waldur shipped with: an agent older than
 a capability reports nothing and is treated as lacking it.
 """
 
+from typing import TYPE_CHECKING
+
 from django.utils.translation import gettext_lazy as _
 
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace_site_agent import enums, models
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 
 def _carries_out_releases(offering: catalog_models.Offering) -> bool:
@@ -27,7 +32,9 @@ def _carries_out_releases(offering: catalog_models.Offering) -> bool:
     )
 
 
-def get_release_change_refusal(offering: catalog_models.Offering) -> str | None:
+def get_release_change_refusal(
+    offering: catalog_models.Offering,
+) -> "StrOrPromise | None":
     """Why the agents of ``offering`` cannot carry out release changes, or None.
 
     The agent completes update orders on its own. One whose backend does not

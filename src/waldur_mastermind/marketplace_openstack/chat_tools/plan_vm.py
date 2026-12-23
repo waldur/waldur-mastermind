@@ -17,6 +17,7 @@ State machine:
 """
 
 import uuid
+from typing import cast
 
 from django.core.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -49,7 +50,7 @@ from waldur_mastermind.marketplace_openstack.chat_tools.helpers import (
     resolve_subnet,
     validate_flavor_image,
 )
-from waldur_openstack.models import Flavor, Image
+from waldur_openstack.models import Flavor, Image, Tenant
 
 
 class PlanVMTool(BaseTool):
@@ -170,7 +171,8 @@ class PlanVMTool(BaseTool):
         except (ValueError, DRFValidationError) as e:
             return format_vm_error(str(e))
 
-        tenant = offering.scope
+        # The scope of an instance offering is the tenant.
+        tenant = cast(Tenant, offering.scope)
 
         flavor_query = (arguments.get("flavor") or "").strip()
         image_query = (arguments.get("image") or "").strip()
@@ -193,7 +195,7 @@ class PlanVMTool(BaseTool):
         if not image:
             missing.append("image")
 
-        if missing:
+        if not flavor or not image:
             flavors = [
                 {"name": f.name, "cores": f.cores, "ram": f.ram}
                 for f in Flavor.objects.filter(tenants=tenant).order_by("cores", "ram")

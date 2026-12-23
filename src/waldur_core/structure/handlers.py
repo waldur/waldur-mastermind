@@ -40,7 +40,7 @@ def change_users_quota(sender, instance: UserRole, **kwargs):
     customer.set_quota_usage("nc_user_count", count_customer_users(customer))
 
 
-def revoke_roles_on_project_deletion(sender, instance: Project | None = None, **kwargs):
+def revoke_roles_on_project_deletion(sender, instance: Project, **kwargs):
     """
     When project is deleted, capture user role snapshots before revoking them.
     All project permissions are cascade deleted by Django without emitting role_revoked signal.
@@ -78,7 +78,8 @@ def revoke_roles_on_project_deletion(sender, instance: Project | None = None, **
 
     # 3. Store metadata in project if there are roles to capture
     if user_roles_data:
-        instance.termination_metadata = {
+        # A JSON field takes a dict, though the stubs only let a string in.
+        instance.termination_metadata = {  # ty: ignore[invalid-assignment]
             "terminated_at": timezone.now().isoformat(),
             "terminated_by": current_user.username if current_user else None,
             "terminated_by_first_name": current_user.first_name

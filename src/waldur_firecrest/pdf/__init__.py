@@ -9,6 +9,7 @@ renders, so the PDF shows what the user saw.
 import datetime
 import math
 from pathlib import Path
+from typing import cast
 
 from django.utils import timezone
 
@@ -90,7 +91,9 @@ def _x_ticks(start: float, end: float) -> list[dict]:
     step = next((s for s in X_TICK_STEPS if span / s <= MAX_X_TICKS), X_TICK_STEPS[-1])
     fmt = "%d %b %H:%M" if span > 86400 else "%H:%M"
     # Round in local time, so hourly ticks land on the hour where the reader is.
-    offset = _local(start).utcoffset().total_seconds()
+    # An aware time always has an offset.
+    utcoffset = cast("datetime.timedelta", _local(start).utcoffset())
+    offset = utcoffset.total_seconds()
     first = math.ceil((start + offset) / step) * step - offset
     ticks, moment = [], first
     while moment <= end:

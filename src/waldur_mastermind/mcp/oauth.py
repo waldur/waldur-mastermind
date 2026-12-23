@@ -4,6 +4,7 @@ import functools
 import unicodedata
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import cast
 from urllib.parse import urlencode, urlparse
 
 from oauth2_provider.cimd import SafeMetadataFetcher
@@ -165,7 +166,8 @@ class ThrottledCIMDPermission:
     def has_permission(self, request, client_id) -> bool:
         # DOT passes the oauthlib request, whose headers are a copy of Django's META.
         client = SimpleNamespace(META=dict(request.headers))
-        return ClientRegistrationThrottle().allow_request(client, None)
+        # The throttle reads only META, and no view.
+        return ClientRegistrationThrottle().allow_request(client, None)  # ty: ignore[invalid-argument-type]
 
 
 class MCPMetadataFetcher(SafeMetadataFetcher):
@@ -404,7 +406,10 @@ def get_redirect_hosts(client: AbstractApplication) -> list[str]:
     the code is exchanged.
     """
     hosts = (get_hostname(uri) for uri in client.redirect_uris.split())
-    return list(dict.fromkeys(displayable_host(host) for host in hosts if host))
+    # displayable_host returns None only for no host.
+    return list(
+        dict.fromkeys(cast(str, displayable_host(host)) for host in hosts if host)
+    )
 
 
 def get_client_name(client: AbstractApplication) -> str:

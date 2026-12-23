@@ -8,6 +8,8 @@ User model fields, based on:
 3. Common SAML/eduPerson attribute naming conventions
 """
 
+from typing import cast
+
 from waldur_auth_social.const import PROVIDER_DEFAULTS, WRITABLE_USER_FIELDS
 
 # Human-readable descriptions for Waldur User fields
@@ -160,7 +162,7 @@ def _extract_claims_from_provider_defaults():
     """
     field_to_claims = {}
     for provider_config in PROVIDER_DEFAULTS.values():
-        mapping = provider_config.get("attribute_mapping", {})
+        mapping = cast("dict[str, str]", provider_config.get("attribute_mapping", {}))
         for waldur_field, claims_str in mapping.items():
             if waldur_field not in field_to_claims:
                 field_to_claims[waldur_field] = set()

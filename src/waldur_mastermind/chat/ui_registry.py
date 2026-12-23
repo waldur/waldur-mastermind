@@ -122,7 +122,7 @@ class UIComponentRegistry:
     def get(self, key: str) -> UIComponent | None:
         return self._components.get(key)
 
-    def get_by_trigger(self, tag: str) -> UIComponent | None:
+    def get_by_trigger(self, tag: str | None) -> UIComponent | None:
         if tag is not None:
             key = self._trigger_map.get(tag.lower())
             if key:

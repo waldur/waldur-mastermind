@@ -8,11 +8,12 @@ import copy
 import datetime
 import logging
 from decimal import Decimal
+from typing import Any
 
 from dateutil.relativedelta import relativedelta
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
-from django.db.models import CharField, Count, F, Func, Max, Q
+from django.db.models import CharField, Count, F, Field, Func, Max, Q
 from django.db.models.aggregates import Sum
 from django.db.models.functions import Coalesce, Lower, Trim, TruncDate, TruncMonth
 from django.utils import timezone
@@ -750,7 +751,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             """Custom function to call PostgreSQL jsonb_array_elements_text."""
 
             function = "jsonb_array_elements_text"
-            output_field = CharField()
+            output_field: Field = CharField()
 
         return (
             core_models.User.objects.annotate(
@@ -1982,7 +1983,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Calculate stats for each offering
         start_date = timezone.now() - relativedelta(months=12)
-        result_offerings = []
+        result_offerings: list[dict[str, Any]] = []
 
         for offering in offerings:
             # Resource counts by state

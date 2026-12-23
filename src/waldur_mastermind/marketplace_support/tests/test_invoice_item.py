@@ -1,10 +1,10 @@
+import datetime
 import decimal
 from calendar import monthrange
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from django.test import TransactionTestCase
-from django.utils import timezone
 from freezegun.api import freeze_time
 
 from waldur_core.core import utils as core_utils
@@ -69,7 +69,7 @@ class ResourceCreationInvoiceTest(BaseSupportInvoiceTest):
         self.assertFalse(invoice.items.filter(resource=pending_resource).exists())
 
     def test_existing_invoice_is_updated_on_resource_creation(self):
-        start_date = timezone.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
+        start_date = datetime.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
         end_date = core_utils.month_end(start_date)
         usage_days = periods.get_full_days(start_date, end_date)
         month_days = monthrange(start_date.year, start_date.month)[1]
@@ -88,7 +88,7 @@ class ResourceCreationInvoiceTest(BaseSupportInvoiceTest):
 
 class ResourceDeletionInvoiceTest(BaseSupportInvoiceTest):
     def test_invoice_price_is_not_changed_after_a_while_if_resource_is_deleted(self):
-        start_date = timezone.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
+        start_date = datetime.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
         end_date = core_utils.month_end(start_date)
         usage_days = periods.get_full_days(start_date, end_date)
         month_days = monthrange(start_date.year, start_date.month)[1]
@@ -110,8 +110,8 @@ class ResourceDeletionInvoiceTest(BaseSupportInvoiceTest):
         self.assertEqual(invoice.price, Decimal(expected_price))
 
     def test_invoice_is_created_in_new_month_when_single_item_is_terminated(self):
-        start_date = timezone.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
-        next_month = timezone.datetime(2014, 3, 2, tzinfo=ZoneInfo("UTC"))
+        start_date = datetime.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
+        next_month = datetime.datetime(2014, 3, 2, tzinfo=ZoneInfo("UTC"))
 
         with freeze_time(start_date):
             self.resource.set_state_ok()
@@ -147,7 +147,7 @@ class ResourceDeletionInvoiceTest(BaseSupportInvoiceTest):
 class ResourceStateChangeInvoiceTest(BaseSupportInvoiceTest):
     def setUp(self):
         super().setUp()
-        self.start_date = timezone.datetime(2014, 2, 7, tzinfo=ZoneInfo("UTC"))
+        self.start_date = datetime.datetime(2014, 2, 7, tzinfo=ZoneInfo("UTC"))
 
     def test_invoice_item_is_terminated_when_resource_state_is_changed(self):
         with freeze_time(self.start_date):
@@ -156,7 +156,7 @@ class ResourceStateChangeInvoiceTest(BaseSupportInvoiceTest):
             self.assertEqual(models.Invoice.objects.count(), 1)
             self.invoice = models.Invoice.objects.first()
 
-        termination_date = self.start_date + timezone.timedelta(days=2)
+        termination_date = self.start_date + datetime.timedelta(days=2)
         usage_days = (termination_date - self.start_date).days + 1
         factor = self.get_factor(self.start_date, usage_days)
 

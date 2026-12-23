@@ -246,11 +246,11 @@ def support_or(check):
             return
         check(request, view, obj, *args, **kwargs)
 
-    support_or_check.access_entries = [
+    support_or_check.access_entries = [  # ty: ignore[missing-attribute]
         access.any_of(access.staff_or_support(), *access.describe_check(check))
     ]
-    support_or_check.needs_object = True
-    support_or_check.sources = getattr(check, "sources", None)
+    support_or_check.needs_object = True  # ty: ignore[missing-attribute]
+    support_or_check.sources = getattr(check, "sources", None)  # ty: ignore[missing-attribute]
     support_or_check.__name__ = f"support_or_{getattr(check, '__name__', 'check')}"
     return support_or_check
 

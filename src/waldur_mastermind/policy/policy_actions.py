@@ -1,6 +1,7 @@
 import logging
 import re
 from collections import defaultdict
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -150,6 +151,7 @@ def request_slurm_resource_downscaling(policy: models.Policy):
     if not hasattr(policy, "get_resource_usage_percentage"):
         request_downscaling(policy)
         return
+    policy = cast(models.SlurmPeriodicUsagePolicy, policy)
 
     resources = resources_models.Resource.objects.filter(
         offering=policy.scope, offering__plugin_options__supports_downscaling=True
@@ -374,6 +376,7 @@ def request_slurm_resource_pausing(policy: models.Policy):
     ):
         request_pausing(policy)
         return
+    policy = cast(models.SlurmPeriodicUsagePolicy, policy)
 
     resources = resources_models.Resource.objects.filter(
         offering=policy.scope, offering__plugin_options__supports_pausing=True

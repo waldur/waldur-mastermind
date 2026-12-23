@@ -141,11 +141,11 @@ def resolve_modules(
         result.version = matches[0]
         result.target = build_targets.get(result.version.pk)
 
-    matched = [result for result in results if result.version]
+    matched = [(result, result.version) for result in results if result.version]
     if not matched:
         return results
 
-    package_ids = {result.version.package_id for result in matched}
+    package_ids = {version.package_id for _, version in matched}
     gpu_packages = set(
         models.SoftwareTarget.objects.filter(version__package_id__in=package_ids)
         .exclude(gpu_architectures=[])
@@ -159,10 +159,10 @@ def resolve_modules(
     ):
         package_versions[row["package_id"]].append(row)
 
-    for result in matched:
-        package_id = result.version.package_id
+    for result, matched_version in matched:
+        package_id = matched_version.package_id
         result.has_gpu_build = package_id in gpu_packages
-        current = version_sort_key(result.version.version)
+        current = version_sort_key(matched_version.version)
         result.newer_versions = sorted(
             (
                 row

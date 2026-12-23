@@ -67,7 +67,7 @@ their results; storing them is ``administrative_checks.run_and_store``.
 import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
@@ -77,6 +77,10 @@ from waldur_mastermind.proposal.enums import (
     AdministrativeCheckStatuses,
     ChangeRequestParts,
 )
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +169,7 @@ def registered_checks() -> list[SubmissionCheck]:
     return list(_checks.values())
 
 
-def first_failure(proposal, parts=None) -> tuple[str, str] | None:
+def first_failure(proposal, parts=None) -> "tuple[str, StrOrPromise] | None":
     """The key and reason of the first registered check ``proposal`` fails.
 
     With ``parts`` -- the parts unlocked by open requests for changes --

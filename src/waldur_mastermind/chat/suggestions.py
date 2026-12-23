@@ -10,10 +10,12 @@ looks them up by ``id``.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import cast
 
 from django.db.models import Q
 
 from waldur_core.configuration import config
+from waldur_core.core.models import User
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.managers import (
     get_connected_customers,
@@ -71,6 +73,11 @@ def _own(user, queryset, project="project", customer="project__customer"):
         Q(**{f"{project}__in": get_connected_projects(user)})
         | Q(**{f"{customer}__in": get_connected_customers(user)})
     )
+
+
+def _signed_in(access: AccessContext) -> User:
+    """The caller: suggestions are offered to signed-in users only."""
+    return cast(User, access.user)
 
 
 def _live_resources(access: AccessContext):
@@ -167,7 +174,7 @@ _MARKETPLACE_HIDDEN = "feature:marketplace.hide_marketplace_from_end_users"
 
 
 def _sees_marketplace(access: AccessContext) -> bool:
-    user = access.user
+    user = _signed_in(access)
     if user.is_staff or user.is_support:
         return True
     state = deployment_profile.get_term_states([_MARKETPLACE_HIDDEN])
@@ -183,7 +190,7 @@ def _has_call(access: AccessContext) -> bool:
 
 
 def _reads_invoices(access: AccessContext) -> bool:
-    user = access.user
+    user = _signed_in(access)
     return (
         user.is_staff
         or user.is_support
@@ -205,7 +212,7 @@ def _sees_costs(access: AccessContext) -> bool:
 
 
 def _staff_with_credits(access: AccessContext) -> bool:
-    user = access.user
+    user = _signed_in(access)
     return (user.is_staff or user.is_support) and ProjectCredit.objects.exists()
 
 

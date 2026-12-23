@@ -21,6 +21,7 @@ the homeserver; the records stay readable, and close without touching a room.
 """
 
 import logging
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -1106,7 +1107,7 @@ def check_token(who, proposal_step=None, round_step=None):
         call_id = proposal_step.proposal.round.call_id
     else:
         proposal_id = None
-        call_id = round_step.round.call_id
+        call_id = cast(models.RoundStep, round_step).round.call_id
     if managed_call_ids(who).filter(id=call_id).exists():
         return
     reach = _token_reach(who)
@@ -2159,7 +2160,7 @@ def viewer_state(
         call = (
             proposal_step.proposal.round.call
             if proposal_step is not None
-            else round_step.round.call
+            else cast(models.RoundStep, round_step).round.call
         )
         result = _viewer_state(request or user, user, target, discussion, call, cache)
     if key is not None and cache is not None:

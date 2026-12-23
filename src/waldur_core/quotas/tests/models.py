@@ -1,8 +1,13 @@
+from typing import TYPE_CHECKING
+
 from django.db import models as django_models
 
 from waldur_core.core import models as core_models
 from waldur_core.quotas import fields
 from waldur_core.quotas import models as quotas_models
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class GrandparentModel(
@@ -19,6 +24,10 @@ class GrandparentModel(
 class ParentModel(
     core_models.UuidMixin, quotas_models.QuotaModelMixin, core_models.DescendantMixin
 ):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        second_children: RelatedManager["SecondChildModel"]
+
     parent = django_models.ForeignKey(
         on_delete=django_models.CASCADE, to=GrandparentModel, related_name="children"
     )

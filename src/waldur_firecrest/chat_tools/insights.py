@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
+from waldur_core.core.chart_spec import ChartSpec
 from waldur_firecrest import charts
 from waldur_firecrest.chat_tools.helpers import (
     ALLOCATION_PROPERTY,
@@ -70,7 +71,7 @@ def _time_limit_fit(walltime: list[dict]) -> dict:
     }
 
 
-def _chart_result(summary: str, data: dict, chart: dict) -> dict:
+def _chart_result(summary: str, data: dict, chart: ChartSpec) -> dict:
     return {
         "type": "success",
         "summary": summary,

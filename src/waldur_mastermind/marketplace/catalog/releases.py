@@ -33,7 +33,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
@@ -50,6 +50,10 @@ from waldur_mastermind.marketplace.enums import (
     ReleaseStabilities,
     ReleaseUpgradePolicies,
 )
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
 
 # semver.org's pattern, with an optional leading "v".
 _IDENTIFIER = r"(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)"
@@ -292,13 +296,17 @@ def ordered(
     )
 
 
-def integration_refusal(offering: catalog_models.Offering) -> str | None:
+def integration_refusal(
+    offering: catalog_models.Offering,
+) -> StrOrPromise | None:
     """Why the integration behind ``offering`` supports no releases at all, or
     None (``PluginSpec.supports_releases``)."""
     return plugins.manager.get_release_refusal(offering)
 
 
-def integration_change_refusal(offering: catalog_models.Offering) -> str | None:
+def integration_change_refusal(
+    offering: catalog_models.Offering,
+) -> StrOrPromise | None:
     """Why the integration behind ``offering`` cannot move a resource to
     another release, or None. A site agent that does not report support for
     release changes would mark them done without making them

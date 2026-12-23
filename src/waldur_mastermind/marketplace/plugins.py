@@ -148,7 +148,7 @@ class PluginSpec:
     # to another one now, or None. Only the change is refused: an integration
     # that completes update orders on its own would mark it done without making
     # it.
-    release_change_refusal: Callable[[Offering], str | None] | None = None
+    release_change_refusal: Callable[[Offering], StrOrPromise | None] | None = None
     # What to tell the provider of an offering whose integration leaves the
     # delivery of releases to them, or None. It advises and refuses nothing.
     release_advisory: Callable[[Offering], str | None] | None = None

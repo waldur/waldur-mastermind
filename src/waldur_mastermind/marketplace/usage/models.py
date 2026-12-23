@@ -1,4 +1,4 @@
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -18,6 +18,13 @@ from waldur_mastermind.marketplace import managers
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
 )
+
+if TYPE_CHECKING:
+    # ruff does not read the foreign keys' subscripts, where they are used.
+    from waldur_mastermind.marketplace.accounts.models import OfferingUser  # noqa: F401
+    from waldur_mastermind.marketplace.resources.models import (
+        ResourcePlanPeriod,  # noqa: F401
+    )
 
 
 class CategoryComponentUsage(core_mixins.ScopeMixin):

@@ -1,5 +1,6 @@
 import fnmatch
 import logging
+from typing import TYPE_CHECKING, Any, cast
 
 import rest_framework
 from django.contrib.contenttypes.models import ContentType
@@ -62,6 +63,9 @@ from waldur_core.logging.availability import get_available_event_groups
 from waldur_core.logging.serializers_data_access import (
     GlobalUserDataAccessLogSerializer,
 )
+
+if TYPE_CHECKING:
+    from rest_framework.pagination import BasePagination
 
 logger = logging.getLogger(__name__)
 
@@ -279,7 +283,9 @@ class EventsStatsViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             .annotate(count=Count("*"))
             .order_by("-created__year", "-created__month")
         )
-        paginated_result = self.paginate_queryset(aggregated_result)
+        paginated_result = cast(
+            "list[dict[str, Any]]", self.paginate_queryset(aggregated_result)
+        )
         final_result = [
             {
                 "year": item["created__year"],
@@ -586,7 +592,7 @@ Requires support user permissions.""",
             user_record = {"username": user, "connections": connections}
             output.append(user_record)
 
-        paginator = self.pagination_class()
+        paginator = cast("type[BasePagination]", self.pagination_class)()
         paginated_output = paginator.paginate_queryset(output, request)
         return paginator.get_paginated_response(paginated_output)
 

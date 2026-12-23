@@ -9,6 +9,7 @@ import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import cast
 
 from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
@@ -187,7 +188,9 @@ def to_call_result(result: dict, definition: ToolDefinition) -> types.CallToolRe
     encoded = json.dumps(result["data"], cls=DjangoJSONEncoder, allow_nan=False)
     data = json.loads(encoded)
     # Clients reject such a result without saying why, so it's caught here.
-    if error := schema_error(definition.output_schema, data):
+    # Every tool exposed over MCP declares one.
+    output_schema = cast(dict, definition.output_schema)
+    if error := schema_error(output_schema, data):
         # Where, not what: the value can be personal data.
         logger.error(
             "MCP tool %s broke its output schema at %s (%s).",

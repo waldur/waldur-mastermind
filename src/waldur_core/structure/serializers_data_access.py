@@ -138,7 +138,8 @@ class UserDataAccessLogSerializer(serializers.Serializer):
             "accessed_fields": instance.accessed_fields,
         }
 
-        request = self.context.get("request")
+        # ty takes the ``context`` field for the serializer's own context.
+        request = self.context.get("request")  # ty: ignore[missing-attribute]
         include_details = (
             request
             and request.user

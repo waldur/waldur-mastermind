@@ -4,6 +4,7 @@ import logging
 import os.path
 import tempfile
 import time
+from typing import cast
 from urllib.parse import urlsplit
 
 from cinderclient import exceptions as cinder_exceptions
@@ -13,7 +14,9 @@ from glanceclient import exc as glance_exceptions
 from glanceclient.v2 import client as glance_client
 from keystoneauth1 import exceptions as keystoneauth_exceptions
 from keystoneauth1 import session as keystone_session
+from keystoneauth1.access import AccessInfo
 from keystoneauth1.identity import v3
+from keystoneauth1.identity.base import BaseIdentityPlugin
 from keystoneclient import exceptions as keystone_exceptions
 from keystoneclient.v3 import client as keystone_client
 from neutronclient.client import exceptions as neutron_exceptions
@@ -51,6 +54,10 @@ class TimedSession(keystone_session.Session):
     SDK clients route their HTTP through `Session.request`, so subclassing
     once at session construction time instruments every downstream SDK.
     """
+
+    # Set by _bind_session_cache; absent on a session that is not cached.
+    _waldur_session_key: str
+    _waldur_cached_token: str | None
 
     def __init__(self, *args, session=None, verify: bool | str = True, **kwargs):
         # Inject a QuietSession transport when verification is off so
@@ -283,7 +290,12 @@ def with_timeout(session: keystone_session.Session, seconds: float) -> TimedSess
     request; a session's timeout it does. No new token is fetched, and a token
     refreshed on the new session is cached as the original's would be.
     """
-    timed = TimedSession(auth=session.auth, verify=session.verify, timeout=seconds)
+    timed = TimedSession(
+        auth=session.auth,
+        # keystoneauth also allows None, which this module never passes.
+        verify=cast(bool | str, session.verify),
+        timeout=seconds,
+    )
     session_key = getattr(session, "_waldur_session_key", None)
     if session_key:
         _bind_session_cache(timed, session_key)
@@ -330,8 +342,11 @@ def get_cached_session(session: keystone_session.Session):
         "project_domain_name",
     ):
         cached_session[key] = getattr(session.auth, key)
-    cached_session["token"] = session.auth.auth_ref.auth_token
-    cached_session["auth_state"] = session.auth.get_auth_state()
+    # build_auth makes every session's plugin, always an identity one, and the
+    # session has signed in by now, so there is an access token.
+    auth = cast(BaseIdentityPlugin, session.auth)
+    cached_session["token"] = cast(AccessInfo, auth.auth_ref).auth_token
+    cached_session["auth_state"] = auth.get_auth_state()
     return cached_session
 
 

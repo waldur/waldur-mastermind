@@ -1,4 +1,5 @@
 import re
+from typing import TYPE_CHECKING
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -155,6 +156,10 @@ class DigitalOceanDropletSerializer(structure_serializers.VirtualMachineSerializ
 
 
 class DigitalOceanDropletResizeSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Droplet  # ty: ignore[incompatible-mutable-override]
+
     size = serializers.HyperlinkedRelatedField(
         view_name="digitalocean-size-detail",
         lookup_field="uuid",

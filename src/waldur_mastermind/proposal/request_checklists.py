@@ -8,6 +8,8 @@ of queries, as text: option labels for select questions, file names for file
 questions, a line per row for a repeating group.
 """
 
+from typing import cast
+
 from django.contrib.contenttypes.models import ContentType
 
 from waldur_core.checklist import enums as checklist_enums
@@ -91,8 +93,10 @@ def answers_by_request(requested_resources) -> dict[int, list[tuple]]:
     # Answers are kept per user: the latest one stands for the question.
     latest = {}
     for answer in answers:
-        request_id = answer.completion.scope_object_id
-        if answer.completion.checklist_id != checklist_of.get(request_id):
+        # The filter leaves out answers without a completion.
+        completion = cast(checklist_models.ChecklistCompletion, answer.completion)
+        request_id = completion.scope_object_id
+        if completion.checklist_id != checklist_of.get(request_id):
             continue
         latest[(request_id, answer.question_id)] = answer
     option_labels = _option_labels(

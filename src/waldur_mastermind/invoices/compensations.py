@@ -1,5 +1,6 @@
 import datetime
 import decimal
+from typing import cast
 
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -11,6 +12,7 @@ from waldur_mastermind.billing import handlers as billing_handlers
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.common.mixins import PRICE_DECIMAL_PLACES
 from waldur_mastermind.common.utils import quantize_price
+from waldur_mastermind.marketplace.resources.models import Resource
 
 from . import ledger, log, lots, models
 from .audit import skip_credit_audit
@@ -54,7 +56,7 @@ class MonthlyCompensation:
         self._projects_credits = []
         self._total_compensation = 0
         self._tail = 0
-        self._project_tails: dict[models.ProjectCredit, float] = {}
+        self._project_tails: dict[models.ProjectCredit, decimal.Decimal] = {}
         # What each balance gave up to real usage this run. Measured at the
         # point of each subtraction rather than derived from the compensation
         # items afterwards: the last partial compensation of an exhausted credit
@@ -101,9 +103,7 @@ class MonthlyCompensation:
         )
 
         for item in items:
-            project_credit: models.ProjectCredit = projects_credits.get(
-                item.project, None
-            )
+            project_credit = projects_credits.get(item.project, None)
             # Net of any volume discount paired with this item and of what a
             # deleted credit paid for it (both are negative). Never draw credit
             # below zero.
@@ -146,7 +146,8 @@ class MonthlyCompensation:
                 compensation_details = dict(item.details or {})
                 compensation_details["is_compensation"] = True
                 compensation_details["compensation_of_item"] = item.uuid.hex
-                compensation_project = item.resource.project
+                # An item without a resource is not creditable.
+                compensation_project = cast(Resource, item.resource).project
                 self._compensations.append(
                     models.InvoiceItem(
                         invoice=self.invoice,
@@ -252,13 +253,13 @@ class MonthlyCompensation:
         """Granted credit left once this run's usage is drawn: usage
         draws it first. A simulation that restored this month's applies
         counts what they took from it as still there."""
-        start = self.credit.granted_balance
+        # Asked only while drawing on a credit.
+        credit = cast(models.CustomerCredit, self.credit)
+        start = credit.granted_balance
         if self._customer_restored_draw:
             start += max(
                 decimal.Decimal(0),
-                lots.granted_drawn(
-                    self._written_month_rows().filter(credit=self.credit)
-                ),
+                lots.granted_drawn(self._written_month_rows().filter(credit=credit)),
             )
         return max(decimal.Decimal(0), start - self._customer_usage_draw)
 
@@ -664,7 +665,8 @@ class MonthlyCompensation:
             [
                 c.unit_price * -1
                 for c in self.compensations
-                if c.resource.project == project
+                # A compensation has the resource of the item it pays for.
+                if cast(Resource, c.resource).project == project
             ]
         )
 

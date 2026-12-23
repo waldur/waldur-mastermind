@@ -701,8 +701,11 @@ def appservice_token_state(
     return TokenState.UNKNOWN, _describe_response(response)
 
 
-def ping_appservice(homeserver_url: str, as_token: str, timeout=HTTP_TIMEOUT) -> int:
-    """Have the homeserver call Waldur's ping endpoint; return the round trip in ms.
+def ping_appservice(
+    homeserver_url: str, as_token: str, timeout=HTTP_TIMEOUT
+) -> int | None:
+    """Have the homeserver call Waldur's ping endpoint; return the round trip in ms,
+    or None when the homeserver does not say.
 
     The homeserver answers by calling Waldur with the hs_token (MSC2659), so a
     success proves both tokens and that the homeserver can reach Waldur at the

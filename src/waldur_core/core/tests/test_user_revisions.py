@@ -1,3 +1,4 @@
+import datetime
 from importlib import import_module
 from unittest import mock
 
@@ -329,7 +330,7 @@ class UserRevisionRetentionTest(test.APITestCase):
     def age_all_revisions(self, days):
         Revision.objects.filter(
             pk__in=get_versions(self.user).values_list("revision_id", flat=True)
-        ).update(date_created=timezone.now() - timezone.timedelta(days=days))
+        ).update(date_created=timezone.now() - datetime.timedelta(days=days))
 
     @override_config(USER_REVISION_RETENTION_DAYS=30, USER_REVISION_KEEP_MINIMUM=3)
     def test_old_revisions_beyond_the_minimum_are_pruned(self):

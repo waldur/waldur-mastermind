@@ -94,7 +94,7 @@ class DemoPresetViewSet(rf_viewsets.GenericViewSet):
         },
     )
     @action(detail=False, methods=["GET"], url_path=r"info/(?P<name>[\w_-]+)")
-    def get_preset(self, request, name=None):
+    def get_preset(self, request, name: str):
         """Preview a specific preset."""
         preview = (
             demo_preset_preview.build_preview(name)
@@ -135,7 +135,7 @@ class DemoPresetViewSet(rf_viewsets.GenericViewSet):
         },
     )
     @action(detail=False, methods=["POST"], url_path=r"load/(?P<name>[\w_-]+)")
-    def load_preset(self, request, name=None):
+    def load_preset(self, request, name: str):
         """Load a preset into the database."""
         self._get_allowed_preset_or_404(name)
 

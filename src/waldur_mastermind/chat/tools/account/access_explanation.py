@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import cast
 
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
@@ -495,7 +496,7 @@ def _row_key(row: UserRole) -> tuple[int, int]:
     """The scope key of a grant, from its own columns (no query)."""
     # ScopeMixin declares the content_type foreign key; Django adds its
     # content_type_id column attribute, which the stubs do not declare.
-    content_type_id = row.content_type_id
+    content_type_id = cast("int", row.content_type_id)
     return content_type_id, int(row.object_id or 0)
 
 

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any
 
 from django.contrib.auth.models import UserManager
 from django.contrib.contenttypes.models import ContentType
@@ -6,8 +7,19 @@ from django.db.models import F, Q
 from django.db.models.functions import Now
 from rest_framework.authtoken import models as authtoken_models
 
+if TYPE_CHECKING:
 
-class GenericKeyMixin:
+    class _ManagerHost:
+        """The methods of the manager that GenericKeyMixin is mixed into."""
+
+        def filter(self, *args, **kwargs) -> Any: ...
+        def get(self, *args, **kwargs) -> Any: ...
+        def get_or_create(self, *args, **kwargs) -> Any: ...
+else:
+    _ManagerHost = object
+
+
+class GenericKeyMixin(_ManagerHost):
     """
     Filtering by generic key field
 

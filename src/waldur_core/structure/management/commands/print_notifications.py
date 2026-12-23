@@ -1,10 +1,14 @@
 import re
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.template.loader import engines
+from django.template import engines
 
 from waldur_core.structure.notifications import NOTIFICATIONS
+
+if TYPE_CHECKING:
+    from django.template.backends.django import DjangoTemplates
 
 TAB_OF_4 = " " * 4
 
@@ -18,7 +22,7 @@ class Command(BaseCommand):
     help = """Prints Mastermind notifications with a description and templates"""
 
     def handle(self, *args, **options):
-        file_engine = engines.all()
+        file_engine = cast("list[DjangoTemplates]", engines.all())
         # reset loaders to use only filesystem based
         file_engine[0].engine.loaders = CUSTOM_LOADER_SETTING
         # reset cached_property

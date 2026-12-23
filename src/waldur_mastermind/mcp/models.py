@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.conf import settings
 from django.db import models, transaction
 from django.db.models import OuterRef, Q, StringAgg, Subquery, Value
@@ -62,6 +64,11 @@ class ConnectedApp(UuidMixin, TimeStampedModel):
     the client last called the MCP server, up to ten minutes stale.
     """
 
+    if TYPE_CHECKING:
+        # Annotated by ConnectedAppQuerySet.live.
+        token_scopes: str | None
+        grant_scopes: str | None
+
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
     application = models.ForeignKey(
         settings.OAUTH2_PROVIDER_APPLICATION_MODEL,
@@ -70,7 +77,8 @@ class ConnectedApp(UuidMixin, TimeStampedModel):
     )
     last_used_at = models.DateTimeField(null=True, blank=True)
 
-    objects = ConnectedAppQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast("ConnectedAppQuerySet", ConnectedAppQuerySet.as_manager())
 
     class Meta:
         ordering = ["-created", "id"]

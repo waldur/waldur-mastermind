@@ -121,7 +121,8 @@ class _ResourceListBlockSerializer(_BaseBlockSerializer):
 
 
 class HomeportNavLinkSerializer(serializers.Serializer):
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     url = serializers.CharField()
     variant = serializers.CharField(required=False, allow_blank=True)
     subtitle = serializers.CharField(required=False, allow_blank=True)
@@ -137,7 +138,8 @@ class _HomeportNavBlockSerializer(_BaseBlockSerializer):
 
 class AskUserFormOptionSerializer(serializers.Serializer):
     id = serializers.CharField()
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     description = serializers.CharField(required=False, allow_blank=True)
     value = serializers.CharField(required=False)
 

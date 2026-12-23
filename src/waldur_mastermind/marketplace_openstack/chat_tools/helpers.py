@@ -3,6 +3,7 @@ import math
 import re
 import uuid as uuid_module
 from decimal import Decimal
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
@@ -11,7 +12,7 @@ from django.urls import reverse
 
 from waldur_core.configuration import config
 from waldur_core.core.enums import CoreStates
-from waldur_core.core.models import SshPublicKey
+from waldur_core.core.models import SshPublicKey, User
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import check_pat_permission, get_scope_ids
 from waldur_core.structure.models import Customer, Project
@@ -27,6 +28,9 @@ from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
 from waldur_openstack.models import Flavor, Image, SecurityGroup, SubNet, Tenant
+
+if TYPE_CHECKING:
+    from waldur_core.core.views import UserRequest
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +134,7 @@ def get_offerings(project: Project):
     )
 
 
-def get_offering(user, project: Project, offering_uuid: str = None) -> Offering:
+def get_offering(user, project: Project, offering_uuid: str | None = None) -> Offering:
     """Resolve a single OpenStack Instance offering for the project.
 
     If offering_uuid is given, validates and returns that specific offering.
@@ -455,7 +459,8 @@ def submit_order(
         )
     request = access.as_request("post", data)
     view = OrderViewSet()
-    view.request = request
+    # check_permissions below refuses a caller who is not signed in.
+    view.request = cast("UserRequest", request)
     view.format_kwarg = None
     view.action = "create"
     view.kwargs = {}
@@ -463,12 +468,12 @@ def submit_order(
     serializer = view.get_serializer(data=data)
     serializer.is_valid(raise_exception=True)
     view.perform_create(serializer)
-    order = serializer.instance
+    order = cast(Order, serializer.instance)
 
     logger.info(
         "VM creation order submitted",
         extra={
-            "user_id": access.user.id,
+            "user_id": cast(User, access.user).id,
             "order_uuid": str(order.uuid),
             "project_uuid": str(project.uuid),
             "offering_uuid": str(offering.uuid),
@@ -792,7 +797,7 @@ def list_compatible_projects(access: AccessContext, limit: int = 50) -> list[dic
     the project has at least one active OpenStack Instance offering whose
     tenant has flavors and images synced.
     """
-    user = access.user
+    user = cast(User, access.user)
     if not check_pat_permission(access.request, PermissionEnum.CREATE_ORDER):
         return []
     accessible = access.scope(Project.objects.all())

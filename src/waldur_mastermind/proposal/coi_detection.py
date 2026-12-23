@@ -11,6 +11,7 @@ import itertools
 import logging
 from datetime import date, timedelta
 from difflib import SequenceMatcher
+from typing import Any
 
 from django.db import transaction
 from django.db.models import Q
@@ -190,7 +191,7 @@ def detect_coauthorship_conflicts(
         return conflicts
 
     reviewer_pubs_by_doi = {}
-    reviewer_coauthors = []
+    reviewer_coauthors: list[dict[str, Any]] = []
     for pub in reviewer_pubs:
         if pub.doi:
             reviewer_pubs_by_doi.setdefault(_normalize_doi(pub.doi), pub)

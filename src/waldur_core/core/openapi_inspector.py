@@ -1,5 +1,5 @@
 import re
-from typing import Any
+from typing import Any, cast
 
 from drf_spectacular.drainage import get_override
 from drf_spectacular.openapi import AutoSchema
@@ -211,7 +211,9 @@ class WaldurOpenApiInspector(AutoSchema):
         return [
             OpenApiParameter(
                 name=RestrictedSerializerMixin.FIELDS_PARAM_NAME,
-                type=build_array_type(build_basic_type(OpenApiTypes.STR)),
+                type=build_array_type(
+                    cast(dict[str, Any], build_basic_type(OpenApiTypes.STR))
+                ),
                 location=OpenApiParameter.QUERY,
                 enum=sorted(set(fields)),
             )

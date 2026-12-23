@@ -282,7 +282,9 @@ def on_room_permission_changed(sender, instance, created=None, **kwargs):
             return
         try:
             tasks.sync_rooms_of_role.apply_async(
-                args=[role_id], countdown=ROLE_PERMISSION_SYNC_DELAY
+                # Celery takes a list as well as the tuple of the stubs.
+                args=[role_id],  # ty: ignore[invalid-argument-type]
+                countdown=ROLE_PERMISSION_SYNC_DELAY,
             )
         except Exception:
             # initdb runs on without RabbitMQ, so this must not abort it.

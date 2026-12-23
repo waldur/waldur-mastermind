@@ -8,8 +8,9 @@ This module provides tasks for:
 """
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
@@ -454,11 +455,18 @@ def _sync_resource_consumption(
     # Aggregate sell/buy totals from consumption lines
     if consumption_lines:
         total_sell = sum(
-            _parse_decimal(line.get("Total sell price", 0))
-            for line in consumption_lines
+            (
+                _parse_decimal(line.get("Total sell price", 0))
+                for line in consumption_lines
+            ),
+            Decimal(0),
         )
         total_buy = sum(
-            _parse_decimal(line.get("Total buy price", 0)) for line in consumption_lines
+            (
+                _parse_decimal(line.get("Total buy price", 0))
+                for line in consumption_lines
+            ),
+            Decimal(0),
         )
     else:
         total_sell = consumed_sell
@@ -563,7 +571,7 @@ def _update_component_usage_from_consumption(
     plan_period = get_or_create_plan_period(resource, billing_period)
 
     usage_date = timezone.make_aware(
-        timezone.datetime(billing_period.year, billing_period.month, 1, 0, 0, 0)
+        datetime(billing_period.year, billing_period.month, 1, 0, 0, 0)
     )
 
     usage_models.ComponentUsage.objects.update_or_create(
@@ -1313,7 +1321,7 @@ def _process_customer_billing(
                         # Keep a pending invoice current; an issued one is settled
                         # by reconciliation against what it charged.
                         if _is_open_invoice(invoice_item.invoice):
-                            details = dict(invoice_item.details or {})
+                            details: dict[str, Any] = dict(invoice_item.details or {})
                             update_fields = []
                             # Follow Arrow's price only when Arrow changed it, so
                             # a manual correction in Waldur is not undone.
@@ -2118,8 +2126,8 @@ def _aggregate_subscriptions_for_resources(
     customer_postal_idx = cols.get("End User Post Code", -1)
     customer_country_idx = cols.get("End User Country Code", -1)
 
-    subscriptions = {}
-    customers = {}
+    subscriptions: dict[str, dict[str, Any]] = {}
+    customers: dict[str, dict[str, Any]] = {}
 
     for row in values:
         classification = row[class_idx] if class_idx >= 0 else ""
@@ -2619,7 +2627,7 @@ def _create_component_usages(resource, periods: dict):
             # Parse period (YYYY-MM) to get billing_period date
             year, month = map(int, period.split("-"))
             billing_period = date(year, month, 1)
-            usage_date = timezone.make_aware(timezone.datetime(year, month, 1, 0, 0, 0))
+            usage_date = timezone.make_aware(datetime(year, month, 1, 0, 0, 0))
             plan_period = get_or_create_plan_period(resource, billing_period)
 
             # Get or create ComponentUsage for this period
@@ -2850,7 +2858,8 @@ def _create_invoices_for_customer(
     return results
 
 
-@shared_task(
+# The stubs do not know is_background, a task attribute of Waldur's own.
+@shared_task(  # ty: ignore[no-matching-overload]
     name="waldur_mastermind.waldur_arrow.run_arrow_billing_changes",
     # Runs as long as its Arrow calls take; keep it off the default queue.
     is_background=True,

@@ -236,10 +236,9 @@ class StoredMalformedValueTest(IntakeBase):
             tasks.terminate_resources_if_project_end_date_has_been_reached()
         self.assert_paused(True)
         for resource in self.stored:
-            self.assertEqual(
-                flag_attribution.get_entry(resource, "paused")["source"],
-                flag_attribution.GRACE_PERIOD_SOURCE,
-            )
+            entry = flag_attribution.get_entry(resource, "paused")
+            assert entry is not None
+            self.assertEqual(entry["source"], flag_attribution.GRACE_PERIOD_SOURCE)
 
     def test_migration_0355_attributes_the_grace_pauses(self):
         models.Resource.objects.filter(

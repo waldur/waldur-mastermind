@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlsplit
 
 from django.utils.translation import gettext_lazy as _
@@ -28,6 +28,15 @@ from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import (
     permissions as site_agent_permissions,
 )
+
+AgentTypeName = Literal[
+    "Order processing",
+    "Usage reporting",
+    "Glauth sync",
+    "Resource sync",
+    "Event processing",
+    "unknown",
+]
 
 
 def refuse_agent_configuration_of_other_types(offering_type, agent_configuration):
@@ -107,17 +116,11 @@ class IntegrationStatusSerializer(serializers.ModelSerializer):
 
     def get_agent_type(
         self, integration_status: site_agent_models.IntegrationStatus
-    ) -> Literal[
-        "Order processing",
-        "Usage reporting",
-        "Glauth sync",
-        "Resource sync",
-        "Event processing",
-        "unknown",
-    ]:
-        agent_type_map = {
-            k: v for k, v in site_agent_models.IntegrationStatus.AgentTypes.CHOICES
-        }
+    ) -> AgentTypeName:
+        agent_type_map = cast(
+            dict[int, AgentTypeName],
+            {k: v for k, v in site_agent_models.IntegrationStatus.AgentTypes.CHOICES},
+        )
         return agent_type_map.get(int(integration_status.agent_type), "unknown")
 
 
@@ -377,6 +380,9 @@ class SiteAgentOfferingSelectionSerializer(serializers.Serializer):
     # Whether offerings named by UUID must all exist; see
     # select_site_agent_offerings.
     strict_uuids = True
+
+    if TYPE_CHECKING:
+        context: dict[str, Any]
 
     def selected_offerings(self, attrs, offering_uuids=None):
         service_provider = self.context.get("service_provider")

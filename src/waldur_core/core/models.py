@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import logging
 import re
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
     # The shim is Django's AbstractBaseUser without ``is_active``. The stubs
     # accept only Django's own class as a user, so type checkers see that one.
     from django.contrib.auth.base_user import AbstractBaseUser
+    from django.db.models.fields.related_descriptors import RelatedManager
 else:
     from .shims import AbstractBaseUser
 
@@ -239,7 +241,8 @@ class UuidMixin(models.Model):
     class Meta:
         abstract = True
 
-    uuid: UUID = UUIDField()
+    # What an instance holds, not the field.
+    uuid: UUID = UUIDField()  # ty: ignore[invalid-assignment]
 
 
 class ErrorMessageMixin(models.Model):
@@ -334,7 +337,20 @@ class User(
     logging capabilities, slug generation, and user detail fields.
     """
 
-    id: int
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        changeemailrequest: "ChangeEmailRequest"
+        personal_access_tokens: RelatedManager["PersonalAccessToken"]
+        sshpublickey_set: RelatedManager["SshPublicKey"]
+
+        # Set on an instance by core.handlers while it is saved.
+        _old_values: dict[str, Any]
+        _stored_row_missing: bool
+        _stored_email_changed_at: datetime.datetime | None
+        _stored_email_changed_for: str
+        _skip_revision: bool
+        _change_source: str
+        _email_change: list[str] | None
 
     username = models.CharField(
         _("username"),
@@ -841,7 +857,7 @@ class ImpersonatedUser(User):
     class Meta:
         proxy = True
 
-    impersonator = None
+    impersonator: User | None = None
 
     @property
     def impersonator_uuid(self):
@@ -925,7 +941,7 @@ class TokenScopedUser(User):
         # In place, so that the token's ``user`` and the request's are the
         # same object and agree.
         user.__class__ = cls
-        user._token_grants = (staff_scope, support_scope)
+        cast(TokenScopedUser, user)._token_grants = (staff_scope, support_scope)
         return user
 
     def _account_flag(self, name: str) -> bool:
@@ -956,7 +972,7 @@ class TokenScopedUser(User):
         return self.account_is_staff and self._token_grants[0]
 
     @is_staff.setter
-    def is_staff(self, value: bool) -> None:
+    def is_staff(self, value: bool) -> None:  # ty: ignore[incompatible-property-override]
         self._set_account_flag("is_staff", value)
 
     @property
@@ -969,7 +985,7 @@ class TokenScopedUser(User):
         )
 
     @is_support.setter
-    def is_support(self, value: bool) -> None:
+    def is_support(self, value: bool) -> None:  # ty: ignore[incompatible-property-override]
         self._set_account_flag("is_support", value)
 
     def save(self, **kwargs):
@@ -1916,6 +1932,11 @@ class PersonalAccessToken(UuidMixin, NameMixin, TimeStampedModel):
         on_delete=models.CASCADE,
         related_name="personal_access_tokens",
     )
+
+    if TYPE_CHECKING:
+        # Set by the serializer that creates the token, for its one response.
+        _plaintext_token: str
+
     token_prefix = models.CharField(max_length=10)
     token_hash = models.CharField(max_length=64, unique=True, db_index=True)
     scopes = models.JSONField(default=list)
@@ -1924,7 +1945,10 @@ class PersonalAccessToken(UuidMixin, NameMixin, TimeStampedModel):
     allowed_scopes = models.JSONField(default=list, blank=True)
     # List of canonical CIDR strings. Empty list = no network restriction.
     allowed_networks = models.JSONField(
-        default=list, blank=True, validators=[normalize_network_acl]
+        default=list,
+        blank=True,
+        # Django ignores what a validator returns.
+        validators=[normalize_network_acl],  # ty: ignore[invalid-argument-type]
     )
     expires_at = models.DateTimeField()
     is_active = models.BooleanField(default=True)

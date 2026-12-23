@@ -1789,7 +1789,7 @@ class InstanceFlavorChangeExecutor(core_executors.ActionExecutor):
     @classmethod
     def get_action_details(cls, instance, **kwargs):
         old_flavor_name = kwargs.get("old_flavor_name")
-        new_flavor_name = kwargs.get("flavor").name
+        new_flavor_name = kwargs["flavor"].name
         return {
             "message": f"Change flavor from {old_flavor_name} to {new_flavor_name}",
             "old_flavor_name": old_flavor_name,

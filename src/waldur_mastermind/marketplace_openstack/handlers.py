@@ -169,7 +169,11 @@ def synchronize_instance_name(sender, instance: Instance, created=False, **kwarg
 
         resources_services.sync_resource_from_backend(
             resource=resource,
-            merge={"backend_metadata": {"instance_name": volume.instance.name}},
+            merge={
+                "backend_metadata": {
+                    "instance_name": cast(Instance, volume.instance).name
+                }
+            },
         )
 
 

@@ -1,4 +1,5 @@
 import os
+from typing import cast
 
 from django.http import Http404, HttpResponse
 from django.utils.http import content_disposition_header
@@ -73,9 +74,13 @@ class MediaView(GenericAPIView):
         response = HttpResponse(file.content)
         response.headers["Content-Length"] = file.size
         response.headers["Content-Type"] = _served_type(file)
-        response.headers["Content-Disposition"] = content_disposition_header(
-            as_attachment=not _serve_inline(file),
-            filename=filename,
+        # None only for an inline file without a name.
+        response.headers["Content-Disposition"] = cast(
+            str,
+            content_disposition_header(
+                as_attachment=not _serve_inline(file),
+                filename=filename,
+            ),
         )
         response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
         response.headers["X-Content-Type-Options"] = "nosniff"

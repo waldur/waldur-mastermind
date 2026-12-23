@@ -1,6 +1,6 @@
 import contextlib
 from contextvars import ContextVar
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -19,6 +19,9 @@ from waldur_core.logging.mixins import LoggableMixin
 
 from . import signals
 from .enums import ROLE_DESCRIPTIONS, ROLE_TEMPLATES
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 # Whether system roles found in this context may be cached: not inside work
 # that is always rolled back, whose roles the process must never see.
@@ -42,7 +45,7 @@ class RoleManager(models.Manager):
             _caching_system_roles.reset(token)
 
     def get_system_role(self, name: str, content_type) -> "Role":
-        cache_key = name.value if hasattr(name, "value") else name
+        cache_key = cast("str", name.value) if hasattr(name, "value") else name
         if cache_key in self._cache:
             return self._cache[cache_key]
         defaults = {
@@ -70,6 +73,10 @@ class RoleManager(models.Manager):
 
 
 class Role(DescribableMixin, UuidMixin):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        availability: RelatedManager["RoleAvailability"]
+
     permissions: models.Manager["RolePermission"]
 
     name = models.CharField(db_index=True, max_length=150)

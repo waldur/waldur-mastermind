@@ -1,9 +1,14 @@
+from typing import TYPE_CHECKING
+
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMField, transition
 from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class OfferingMerge(core_models.UuidMixin, TimeStampedModel):
@@ -17,6 +22,10 @@ class OfferingMerge(core_models.UuidMixin, TimeStampedModel):
 
     Offerings are never deleted by a merge: ``Resource.offering`` cascades.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        changes: RelatedManager["OfferingMergeChange"]
 
     class States:
         DRAFT = "draft"

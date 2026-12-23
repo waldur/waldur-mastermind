@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import cast
 from uuid import UUID
 
 from django.apps import apps
@@ -14,7 +15,7 @@ from django.core.exceptions import FieldError
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Field, Model
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -2380,12 +2381,13 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         # Parse date fields
                         if user_data.get("agreement_date"):
                             try:
-                                existing_user.agreement_date = datetime.fromisoformat(
+                                agreement_date = datetime.fromisoformat(
                                     user_data["agreement_date"]
                                 )
-                                if timezone.is_naive(existing_user.agreement_date):
+                                existing_user.agreement_date = agreement_date
+                                if timezone.is_naive(agreement_date):
                                     existing_user.agreement_date = timezone.make_aware(
-                                        existing_user.agreement_date
+                                        agreement_date
                                     )
                             except (ValueError, TypeError):
                                 pass
@@ -4032,12 +4034,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         ct = ContentType.objects.get(
                             app_label=app_label, model=model_name
                         )
-                        scope_obj = (
-                            ct.model_class().objects.filter(uuid=scope_uuid).first()
-                        )
+                        # A stale content type has none: that error is reported below.
+                        scope_model = cast(type[Model], ct.model_class())
+                        scope_obj = scope_model.objects.filter(uuid=scope_uuid).first()
                         if scope_obj:
                             defaults["content_type"] = ct
-                            defaults["object_id"] = scope_obj.id
+                            defaults["object_id"] = scope_obj.pk
                     except Exception as e:
                         self.stdout.write(
                             self.style.WARNING(
@@ -5066,7 +5068,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         self.stats["user_roles"]["errors"] += 1
                         continue
                     # Use the id field instead of UUID
-                    object_id = scope_object.id  # type: ignore[attr-defined]
+                    object_id = scope_object.pk
 
                 # Parse expiration time
                 expiration_time = None
@@ -5746,12 +5748,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         ct = ContentType.objects.get(
                             app_label=app_label, model=model_name
                         )
-                        scope_obj = (
-                            ct.model_class().objects.filter(uuid=scope_uuid).first()
-                        )
+                        # A stale content type has none: that error is reported below.
+                        scope_model = cast(type[Model], ct.model_class())
+                        scope_obj = scope_model.objects.filter(uuid=scope_uuid).first()
                         if scope_obj:
                             scope_content_type = ct
-                            scope_object_id = scope_obj.id
+                            scope_object_id = scope_obj.pk
                         else:
                             self.stdout.write(
                                 self.style.WARNING(
@@ -7743,7 +7745,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         )
                         self.stats["checklist_completions"]["errors"] += 1
                         continue
-                    scope_object_id = scope_object.id
+                    scope_object_id = scope_object.pk
 
                 # A contribution's answers go to that contribution or nowhere:
                 # an id from another deployment may be another proposal's.
@@ -8206,7 +8208,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                                 uuid=scope_uuid
                             ).first()
                             if scope_object:
-                                object_id = scope_object.id
+                                object_id = scope_object.pk
                             else:
                                 self.stdout.write(
                                     self.style.WARNING(
@@ -8429,7 +8431,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                                     uuid=scope_uuid
                                 ).first()
                             if scope_object:
-                                object_id = scope_object.id
+                                object_id = scope_object.pk
                             else:
                                 self.stdout.write(
                                     self.style.WARNING(
@@ -10220,7 +10222,8 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 )
                 continue
             try:
-                share = int(entry.get("share"))
+                # A missing share is a TypeError, reported below.
+                share = int(cast(int | str, entry.get("share")))
             except (TypeError, ValueError):
                 self.stdout.write(
                     self.style.WARNING(
@@ -12731,8 +12734,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     **{
                         field: serializer.validated_data.get(
                             field,
-                            CallAssignmentConfiguration._meta.get_field(
-                                field
+                            cast(
+                                Field,
+                                CallAssignmentConfiguration._meta.get_field(field),
                             ).get_default(),
                         )
                         for field in self.ASSIGNMENT_CONFIGURATION_FIELDS

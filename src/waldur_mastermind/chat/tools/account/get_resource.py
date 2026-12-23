@@ -1,5 +1,7 @@
 """AI Assistant tool: one resource in detail, with its last error and events."""
 
+from typing import Any
+
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     consumer_resources,
@@ -213,7 +215,7 @@ class GetResourceTool(BaseTool):
                 qs, total = exact, 1
 
         # Same keys whether one resource or several matched.
-        data = {
+        data: dict[str, Any] = {
             "resource": None,
             "offering": None,
             "plan": None,

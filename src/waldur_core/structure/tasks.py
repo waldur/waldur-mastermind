@@ -1,6 +1,7 @@
 import functools
 import logging
 from datetime import timedelta
+from typing import cast
 
 from celery import shared_task
 from django.core.exceptions import FieldDoesNotExist
@@ -253,6 +254,7 @@ class SetErredStuckResources(core_tasks.BackgroundTask):
         )
         for model in structure_models.BaseResource.get_all_models():
             for resource in model.objects.filter(modified__lt=cutoff, state__in=states):
+                resource = cast("structure_models.BaseResource", resource)
                 resource.set_erred()
                 resource.error_message = "Provisioning has timed out."
                 resource.save(update_fields=["state", "error_message"])

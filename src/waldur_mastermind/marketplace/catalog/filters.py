@@ -1,4 +1,5 @@
 import json
+from typing import TYPE_CHECKING, cast
 
 import django_filters
 from django.contrib.contenttypes.models import ContentType
@@ -54,6 +55,9 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_provider_customers_by_permission,
     get_connected_serviceproviders,
 )
+
+if TYPE_CHECKING:
+    from rest_framework.request import Request
 
 
 class OfferingTypeMultipleChoiceFilter(LooseMultipleChoiceFilter):
@@ -320,7 +324,7 @@ class OfferingFilter(
         # while detail/retrieve endpoints keep resolving them.
         if not value:
             return queryset
-        return queryset.filter_accessible_for_user(self.request.user)
+        return queryset.filter_accessible_for_user(cast("Request", self.request).user)
 
     def filter_uuid_list(self, queryset, name, value):
         if not value:
@@ -788,7 +792,7 @@ class CategoryFilter(filter_contributions.ContributedFilterSet):
     )
 
     def filter_customer_uuid(self, queryset, name, value):
-        states = self.request.GET.getlist("customers_offerings_state")
+        states = cast("Request", self.request).GET.getlist("customers_offerings_state")
         offerings = catalog_models.Offering.objects.filter(customer__uuid=value)
 
         if states:
@@ -822,7 +826,7 @@ class CategoryFilter(filter_contributions.ContributedFilterSet):
             return queryset
         accessible_offerings = (
             catalog_models.Offering.objects.all().filter_accessible_for_user(
-                self.request.user
+                cast("Request", self.request).user
             )
         )
         return queryset.filter(offerings__in=accessible_offerings).distinct()

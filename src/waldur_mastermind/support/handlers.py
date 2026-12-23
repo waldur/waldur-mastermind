@@ -1,3 +1,5 @@
+from typing import cast
+
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -31,7 +33,7 @@ def get_issue_scopes(issue: Issue) -> set:
 
     project = None
     try:
-        project = Project.all_objects.get(id=project_id)
+        project = cast(Project, Project.all_objects.get(id=project_id))
     except Project.DoesNotExist:
         pass
     if project:

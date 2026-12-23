@@ -7,6 +7,7 @@ It creates temporary clients using provided credentials without saving them.
 
 import logging
 from dataclasses import dataclass
+from typing import Any, cast
 
 import requests
 from atlassian import ServiceDesk
@@ -84,7 +85,7 @@ class AtlassianDiscoveryService:
         if not url.endswith("/"):
             url += "/"
 
-        base_kwargs = {
+        base_kwargs: dict[str, Any] = {
             "url": url,
             "verify_ssl": self.credentials.verify_ssl,
         }
@@ -256,15 +257,19 @@ class AtlassianDiscoveryService:
 
     def _get_all_fields(self) -> list:
         """Get all fields from Jira REST API."""
-        return self.client.get("rest/api/2/field")
+        # The endpoint returns a list; the client's stub knows only of objects.
+        return cast(list, self.client.get("rest/api/2/field"))
 
     def _enrich_fields_with_request_type_info(
         self, fields: list[dict], project_id: str, request_type_id: str
     ):
         """Enrich fields with required flag from request type."""
         try:
-            rt_fields = self.client.get(
-                f"rest/servicedeskapi/servicedesk/{project_id}/requesttype/{request_type_id}/field"
+            rt_fields = cast(
+                dict,
+                self.client.get(
+                    f"rest/servicedeskapi/servicedesk/{project_id}/requesttype/{request_type_id}/field"
+                ),
             )
             required_ids = {
                 f["fieldId"]
@@ -285,7 +290,7 @@ class AtlassianDiscoveryService:
             List of priority dictionaries
         """
         try:
-            priorities = self.client.get("rest/api/2/priority/")
+            priorities = cast(list, self.client.get("rest/api/2/priority/"))
             result = []
             for priority in priorities:
                 result.append(

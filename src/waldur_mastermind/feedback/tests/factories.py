@@ -1,3 +1,5 @@
+import datetime
+
 import factory
 from django.urls import reverse
 from django.utils import timezone
@@ -20,9 +22,9 @@ class FeedbackSurveyFactory(
         checklist_type=checklist_enums.ChecklistTypes.FEEDBACK,
     )
     starts_at = factory.LazyFunction(
-        lambda: timezone.now() - timezone.timedelta(days=1)
+        lambda: timezone.now() - datetime.timedelta(days=1)
     )
-    ends_at = factory.LazyFunction(lambda: timezone.now() + timezone.timedelta(days=7))
+    ends_at = factory.LazyFunction(lambda: timezone.now() + datetime.timedelta(days=7))
 
     @factory.post_generation
     def audience_rules(self, create, extracted, **kwargs):

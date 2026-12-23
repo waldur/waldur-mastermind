@@ -500,4 +500,5 @@ def register_structure_hooks() -> None:
         extend_schema(
             responses=catalog_serializers.ServiceProviderSerializer(many=True),
         )(providers_action)
-        providers_action._marketplace_providers_schema_applied = True
+        # A marker on the function, which its type does not know.
+        providers_action._marketplace_providers_schema_applied = True  # ty: ignore[missing-attribute]

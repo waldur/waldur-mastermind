@@ -1,3 +1,4 @@
+import datetime
 from unittest import mock
 
 import httpx
@@ -202,9 +203,9 @@ class TokenAuthenticationTest(test.APITestCase):
     def test_token_expires_based_on_user_token_lifetime(self):
         user = User.objects.get(username=self.username)
         configured_token_lifetime = settings.WALDUR_CORE.get(
-            "TOKEN_LIFETIME", timezone.timedelta(hours=1)
+            "TOKEN_LIFETIME", datetime.timedelta(hours=1)
         )
-        user_token_lifetime = configured_token_lifetime - timezone.timedelta(seconds=40)
+        user_token_lifetime = configured_token_lifetime - datetime.timedelta(seconds=40)
         user.token_lifetime = user_token_lifetime.seconds
         user.save()
 
@@ -256,7 +257,7 @@ class TokenAuthenticationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         token1 = response.data["token"]
 
-        mocked_now = timezone.now() + timezone.timedelta(seconds=user.token_lifetime)
+        mocked_now = timezone.now() + datetime.timedelta(seconds=user.token_lifetime)
         with freeze_time(mocked_now):
             response = self.client.post(
                 self.auth_url,
@@ -266,14 +267,14 @@ class TokenAuthenticationTest(test.APITestCase):
             self.assertNotEqual(token1, token2)
 
     def test_refresh_token_positive(self):
-        next_time = timezone.now() + timezone.timedelta(hours=1)
+        next_time = timezone.now() + datetime.timedelta(hours=1)
         token, _ = Token.objects.get_or_create(user=self.user)
         with freeze_time(next_time):
             token = refresh_token(self.user)
         self.assertGreater(token.created, timezone.now())
 
     def test_refresh_token_negative(self):
-        next_time = timezone.now() + timezone.timedelta(seconds=10)
+        next_time = timezone.now() + datetime.timedelta(seconds=10)
         token, _ = Token.objects.get_or_create(user=self.user)
         with freeze_time(next_time):
             token = refresh_token(self.user)
@@ -289,7 +290,7 @@ class TokenAuthenticationTest(test.APITestCase):
         self.user.save()
         original, _ = Token.objects.get_or_create(user=self.user)
 
-        expired_time = timezone.now() + timezone.timedelta(seconds=20)
+        expired_time = timezone.now() + datetime.timedelta(seconds=20)
         with freeze_time(expired_time):
             # Simulate losing the rotation race: our create() collides on the
             # unique user constraint. The atomic savepoint rolls back our
@@ -314,7 +315,7 @@ class TokenAuthenticationTest(test.APITestCase):
         original_created = token.created
 
         # 1799 seconds is less than 3600 / 2 = 1800 debounce interval
-        frozen_time = original_created + timezone.timedelta(seconds=1799)
+        frozen_time = original_created + datetime.timedelta(seconds=1799)
         with freeze_time(frozen_time):
             refresh_token(self.user)
 
@@ -331,7 +332,7 @@ class TokenAuthenticationTest(test.APITestCase):
         original_created = token.created
 
         # 1801 seconds is more than 3600 / 2 = 1800 debounce interval
-        frozen_time = original_created + timezone.timedelta(seconds=1801)
+        frozen_time = original_created + datetime.timedelta(seconds=1801)
         with freeze_time(frozen_time):
             refresh_token(self.user)
 
@@ -348,7 +349,7 @@ class TokenAuthenticationTest(test.APITestCase):
         original_created = token.created
 
         # 599 seconds is less than the 600s default interval
-        frozen_time = original_created + timezone.timedelta(seconds=599)
+        frozen_time = original_created + datetime.timedelta(seconds=599)
         with freeze_time(frozen_time):
             refresh_token(self.user)
 
@@ -365,7 +366,7 @@ class TokenAuthenticationTest(test.APITestCase):
         original_created = token.created
 
         # 601 seconds is more than the 600s default interval
-        frozen_time = original_created + timezone.timedelta(
+        frozen_time = original_created + datetime.timedelta(
             seconds=DEFAULT_TOKEN_UPDATE_INTERVAL.total_seconds() + 1
         )
         with freeze_time(frozen_time):
@@ -385,7 +386,7 @@ class TokenAuthenticationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         original_token = response.data["token"]
 
-        year_ahead = timezone.now() + timezone.timedelta(days=365)
+        year_ahead = timezone.now() + datetime.timedelta(days=365)
         with freeze_time(year_ahead):
             response = self.client.post(
                 self.auth_url,
@@ -406,7 +407,7 @@ class TokenAuthenticationTest(test.APITestCase):
         user.token_lifetime = None
         user.save()
 
-        last_refresh_time = timezone.now() + timezone.timedelta(
+        last_refresh_time = timezone.now() + datetime.timedelta(
             seconds=original_token_lifetime
         )
         with freeze_time(last_refresh_time):

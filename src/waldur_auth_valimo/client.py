@@ -1,7 +1,9 @@
 import logging
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urljoin
 
-import lxml.etree  # noqa: S410
+# lxml.etree is a compiled module without stubs.
+import lxml.etree  # noqa: S410  # ty: ignore[import-not-found]
 import requests
 from django.conf import settings as django_settings
 from django.utils import timezone
@@ -46,9 +48,14 @@ class Response:
 
 
 class Request:
-    url = NotImplemented
-    template = NotImplemented
-    response_class = NotImplemented
+    if TYPE_CHECKING:
+        url: str
+        template: str
+        response_class: type[Response]
+    else:
+        url = NotImplemented
+        template = NotImplemented
+        response_class = NotImplemented
     settings = getattr(django_settings, "WALDUR_AUTH_VALIMO", {})
 
     @classmethod
@@ -269,4 +276,6 @@ class StatusRequest(Request):
             return super().execute(**kwargs)
         except RequestError as e:
             # If request was timed out or user canceled login - Valimo would return response with status 500
-            return ErredStatusResponse(e.response.content)
+            # Request.execute raises RequestError only with the response it got.
+            response = cast(requests.Response, e.response)
+            return ErredStatusResponse(response.content)

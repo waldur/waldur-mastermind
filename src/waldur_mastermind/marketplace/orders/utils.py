@@ -531,7 +531,7 @@ def get_new_order_notification_recipients(order) -> list:
         ) | _get_users_holding_roles(order.offering, role_names)
         # One account per address, the first by id: accounts that share an
         # address get the mail once, as when this returned addresses.
-        by_address = {}
+        by_address: dict[str, User] = {}
         for user in (
             holders.distinct()
             .exclude(email="")

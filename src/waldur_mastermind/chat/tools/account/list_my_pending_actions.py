@@ -26,6 +26,7 @@ restriction.
 """
 
 import datetime
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
@@ -485,7 +486,8 @@ def _omission(access: AccessContext, kind: str) -> str | None:
         if not needed:
             return None
     else:
-        needed = _TOKEN_PERMISSIONS[kind]
+        # None only for join requests, handled above.
+        needed = cast("list[PermissionEnum]", _TOKEN_PERMISSIONS[kind])
     held = [p for p in needed if access.holds_token_permission(p)]
     if not held:
         return TOKEN_PERMISSION

@@ -25,6 +25,7 @@ import ipaddress
 import logging
 import socket
 import time
+from typing import cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -310,7 +311,8 @@ def resolve_and_check(host, port=None) -> list[str]:
     for family, _, _, _, sockaddr in addrinfo:
         if family not in (socket.AF_INET, socket.AF_INET6):
             continue
-        address = sockaddr[0]
+        # A string for the two families above.
+        address = cast(str, sockaddr[0])
         check_address(address, host)
         if address not in addresses:
             addresses.append(address)

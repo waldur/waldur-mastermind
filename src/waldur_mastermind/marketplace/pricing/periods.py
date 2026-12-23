@@ -28,7 +28,7 @@ def get_full_hours(start, end):
     return int(full_hours)
 
 
-def get_quantity(unit, start, end) -> decimal.Decimal:
+def get_quantity(unit, start, end) -> decimal.Decimal | int:
     """
     For fixed components this method computes number of billing periods resource
     was used from the time it was purchased or from the start of current month

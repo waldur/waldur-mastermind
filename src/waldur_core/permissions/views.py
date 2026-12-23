@@ -1,5 +1,6 @@
 import logging
 import uuid
+from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
@@ -25,6 +26,7 @@ from rest_framework import permissions as rf_permissions
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
@@ -59,7 +61,23 @@ from waldur_core.permissions.utils import (
 
 from . import enums, filters, models, serializers
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from rest_framework.viewsets import GenericViewSet
+
+    from waldur_core.core.views import UserRequest
+
+    # The viewsets ``UserRoleMixin`` is added to.
+    _ViewSetBase = GenericViewSet
+else:
+    _ViewSetBase = object
+
 logger = logging.getLogger(__name__)
+
+
+def _string_array_schema() -> dict[str, Any]:
+    return build_array_type(cast("dict[str, Any]", build_basic_type(OpenApiTypes.STR)))
 
 
 def get_role_permission_set(role) -> set[str]:
@@ -174,6 +192,9 @@ def validate_scope_not_soft_deleted(scope):
     ),
 )
 class RoleViewSet(ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = models.Role.objects.select_related("content_type")
     serializer_class = serializers.RoleDetailsSerializer
     lookup_field = "uuid"
@@ -198,7 +219,7 @@ class RoleViewSet(ActionsViewSet):
         )
         user = self.request.user
         if getattr(user, "is_authenticated", False) and (
-            user.is_staff or user.is_support
+            cast("User", user).is_staff or cast("User", user).is_support
         ):
             return qs
         # A non-staff user must not see other organizations' private roles (which
@@ -486,6 +507,9 @@ class CustomerRoleConcealmentViewSet(ActionsViewSet):
     conceal the last role that can grant access at its own scope.
     """
 
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = models.CustomerRoleConcealment.objects.select_related(
         "role", "content_type"
     ).order_by("role__name")
@@ -686,7 +710,7 @@ def _get_offering_for_scope(scope):
     return offering
 
 
-class UserRoleMixin:
+class UserRoleMixin(_ViewSetBase):
     """Mixin to provide user role management functionality for viewsets."""
 
     # The actions check in their body, and the serializers they validate
@@ -767,14 +791,14 @@ class UserRoleMixin:
             ),
             OpenApiParameter(
                 name="role",
-                type=build_array_type(build_basic_type(OpenApiTypes.STR)),
+                type=_string_array_schema(),
                 location=OpenApiParameter.QUERY,
                 description="Role UUID or name. Repeat to filter by several roles.",
                 extensions={"x-waldur-operation-id": "roles_retrieve"},
             ),
             OpenApiParameter(
                 name="role_template",
-                type=build_array_type(build_basic_type(OpenApiTypes.STR)),
+                type=_string_array_schema(),
                 location=OpenApiParameter.QUERY,
                 description=(
                     "Role name. Matches that role and organization copies of it. "
@@ -789,14 +813,14 @@ class UserRoleMixin:
             ),
             OpenApiParameter(
                 "field",
-                build_array_type(build_basic_type(OpenApiTypes.STR)),
+                _string_array_schema(),
                 OpenApiParameter.QUERY,
                 enum=serializers.UserRoleDetailsSerializer.Meta.fields,
                 description="Fields to include in response",
             ),
             OpenApiParameter(
                 "o",
-                build_array_type(build_basic_type(OpenApiTypes.STR)),
+                _string_array_schema(),
                 OpenApiParameter.QUERY,
                 enum=[
                     "username",
@@ -854,7 +878,10 @@ class UserRoleMixin:
             except User.DoesNotExist:
                 pass
         if hasattr(self, "get_user_roles_queryset"):
-            queryset = self.get_user_roles_queryset(scope, user)
+            queryset = cast(
+                "Callable[..., QuerySet[models.UserRole]]",
+                self.get_user_roles_queryset,
+            )(scope, user)
         else:
             queryset = get_permissions(scope, user)
 
@@ -1360,6 +1387,9 @@ def filter_user_permissions_by_ip_address(
     ),
 )
 class UserPermissionViewSet(ReadOnlyModelViewSet):
+    if TYPE_CHECKING:
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
+
     queryset = models.UserRole.objects.select_related(
         "user", "role", "created_by", "revoked_by"
     )

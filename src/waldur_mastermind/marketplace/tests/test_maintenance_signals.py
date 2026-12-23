@@ -1,3 +1,5 @@
+import datetime
+
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -52,10 +54,10 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         self.assertEqual(admin_announcement.type, AdminAnnouncement.Type.INFORMATION)
 
         # Check timing - should be 60 minutes before scheduled start
-        expected_active_from = maintenance.scheduled_start - timezone.timedelta(
+        expected_active_from = maintenance.scheduled_start - datetime.timedelta(
             minutes=60
         )
-        expected_active_to = maintenance.scheduled_end + timezone.timedelta(hours=1)
+        expected_active_to = maintenance.scheduled_end + datetime.timedelta(hours=1)
 
         self.assertEqual(admin_announcement.active_from, expected_active_from)
         self.assertEqual(admin_announcement.active_to, expected_active_to)
@@ -72,7 +74,7 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
             description="Test announcement",
             type=AdminAnnouncement.Type.INFORMATION,
             active_from=timezone.now(),
-            active_to=timezone.now() + timezone.timedelta(hours=2),
+            active_to=timezone.now() + datetime.timedelta(hours=2),
         )
         maintenance.admin_announcement = admin_announcement
         maintenance.save()
@@ -559,7 +561,7 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         maintenance.save()
         maintenance.refresh_from_db()
 
-        new_scheduled_end = maintenance.scheduled_end + timezone.timedelta(hours=3)
+        new_scheduled_end = maintenance.scheduled_end + datetime.timedelta(hours=3)
         maintenance.scheduled_end = new_scheduled_end
         maintenance.save()
 
@@ -567,7 +569,7 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         admin_announcement.refresh_from_db()
         self.assertEqual(
             admin_announcement.active_to,
-            new_scheduled_end + timezone.timedelta(minutes=60),
+            new_scheduled_end + datetime.timedelta(minutes=60),
         )
 
     @override_config(
@@ -588,7 +590,7 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         maintenance.save()
         maintenance.refresh_from_db()
 
-        early_end = maintenance.scheduled_end - timezone.timedelta(hours=1)
+        early_end = maintenance.scheduled_end - datetime.timedelta(hours=1)
         maintenance.actual_end = early_end
         maintenance.complete_maintenance()
         maintenance.save()
@@ -597,7 +599,7 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         admin_announcement.refresh_from_db()
         self.assertEqual(
             admin_announcement.active_to,
-            early_end + timezone.timedelta(minutes=60),
+            early_end + datetime.timedelta(minutes=60),
         )
         # Content is regenerated: the original text stays, with a completion
         # indicator appended so the banner does not imply it is still running.
@@ -665,7 +667,7 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         admin_announcement = maintenance.admin_announcement
         original_active_to = admin_announcement.active_to
 
-        extended_end = maintenance.scheduled_end + timezone.timedelta(hours=4)
+        extended_end = maintenance.scheduled_end + datetime.timedelta(hours=4)
         maintenance.scheduled_end = extended_end
         maintenance.save()
 
@@ -673,7 +675,7 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         self.assertGreater(admin_announcement.active_to, original_active_to)
         self.assertEqual(
             admin_announcement.active_to,
-            extended_end + timezone.timedelta(minutes=60),
+            extended_end + datetime.timedelta(minutes=60),
         )
 
     def test_in_progress_offering_change_updates_announcement(self):
@@ -746,5 +748,5 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         admin_announcement = maintenance.admin_announcement
         self.assertEqual(
             admin_announcement.active_to,
-            maintenance.scheduled_end + timezone.timedelta(minutes=30),
+            maintenance.scheduled_end + datetime.timedelta(minutes=30),
         )

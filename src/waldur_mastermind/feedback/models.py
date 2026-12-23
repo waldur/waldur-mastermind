@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from django.contrib.contenttypes.fields import GenericRelation
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -11,9 +13,16 @@ from waldur_core.core import models as core_models
 from waldur_core.permissions import models as permissions_models
 from waldur_core.structure import models as structure_models
 
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
 
 class FeedbackSurvey(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
     """A feedback questionnaire shown to its audience after login during its window."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        audience_rules: RelatedManager["FeedbackAudienceRule"]
 
     intro = models.TextField(
         blank=True, help_text=_("Markdown text shown above the questions.")
@@ -104,6 +113,10 @@ class FeedbackRequest(core_models.UuidMixin, TimeStampedModel):
 
 class FeedbackCollector(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
     """Who may send in-context feedback from any page, and how."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        audience_rules: RelatedManager["FeedbackAudienceRule"]
 
     description = models.TextField(blank=True, help_text=_("For staff only."))
     intro = models.TextField(

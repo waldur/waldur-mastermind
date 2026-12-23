@@ -3,6 +3,7 @@ report of a period."""
 
 import csv
 import io
+from typing import cast
 
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -100,7 +101,7 @@ class CSVRenderer(renderers.BaseRenderer):
         writer.writerow(columns)
         for item in items:
             writer.writerow([_cell(item.get(column)) for column in columns])
-        return buffer.getvalue().encode(self.charset)
+        return buffer.getvalue().encode(cast("str", self.charset))
 
 
 def report_html(environment, runs, period_from, period_to) -> str:

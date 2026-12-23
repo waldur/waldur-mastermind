@@ -1,4 +1,5 @@
 import datetime
+from typing import TYPE_CHECKING, cast
 
 from django.db import models
 from django.db.models import Q, UniqueConstraint
@@ -20,6 +21,9 @@ from waldur_mastermind.marketplace.enums import (
 
 from . import managers
 from .options import ApiKeysPluginOptions
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class ResourceApiKey(
@@ -45,6 +49,10 @@ class ResourceApiKey(
     Its ``description`` is a note, such as which environment uses the key. It is
     not a setting of the key: no command carries it, and editing it issues none.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        daily_usages: RelatedManager["ResourceApiKeyDailyUsage"]
 
     States = ResourceApiKeyStates
     Actions = ResourceApiKeyActions
@@ -186,7 +194,10 @@ class ResourceApiKey(
         ),
     )
 
-    objects = managers.ResourceApiKeyQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast(
+        "managers.ResourceApiKeyQuerySet", managers.ResourceApiKeyQuerySet.as_manager()
+    )
 
     class Meta:
         app_label = "marketplace"

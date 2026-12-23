@@ -5,6 +5,7 @@ Keeping these registrations in ``marketplace`` lets ``waldur_core.logging`` and
 """
 
 import logging
+from typing import TYPE_CHECKING, cast
 
 from django.db.models import Exists, OuterRef, Q
 from rest_framework import serializers
@@ -26,6 +27,10 @@ from waldur_core.users.scim.hooks import (
 from waldur_mastermind.marketplace.catalog import pat_catalog
 
 from . import enums, models
+
+if TYPE_CHECKING:
+    from rest_framework.views import APIView
+
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +223,7 @@ def register_core_hooks() -> None:
             return combine_or(
                 bound,
                 pat_catalog.shared_offerings_q(
-                    ids, view.request.user, _consumed_offering_ids
+                    ids, cast("APIView", view).request.user, _consumed_offering_ids
                 ),
             )
         return bound

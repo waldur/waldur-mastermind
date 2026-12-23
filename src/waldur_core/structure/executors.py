@@ -103,7 +103,8 @@ class BaseCleanupExecutor(core_executors.BaseExecutor):
         if not cleanup_tasks:
             return core_tasks.EmptyTask()
 
-        return chain(cleanup_tasks)
+        # The stubs leave out that chain also takes a single list.
+        return chain(cleanup_tasks)  # ty: ignore[invalid-argument-type]
 
 
 class ProjectCleanupExecutor(core_executors.BaseExecutor):
@@ -118,7 +119,8 @@ class ProjectCleanupExecutor(core_executors.BaseExecutor):
         if not cleanup_tasks:
             return core_tasks.EmptyTask()
 
-        return chain(cleanup_tasks)
+        # The stubs leave out that chain also takes a single list.
+        return chain(cleanup_tasks)  # ty: ignore[invalid-argument-type]
 
     @classmethod
     def get_success_signature(cls, instance, serialized_instance, **kwargs):

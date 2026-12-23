@@ -127,7 +127,7 @@ class VolumeViewSet(structure_views.ResourceViewSet):
     create_executor = executors.VolumeCreateExecutor
     delete_executor = executors.VolumeDeleteExecutor
 
-    def _has_instance(volume):
+    def _has_instance(volume: models.Volume):
         if not volume.instance:
             raise core_exceptions.IncorrectStateException(
                 _("Volume is already detached.")

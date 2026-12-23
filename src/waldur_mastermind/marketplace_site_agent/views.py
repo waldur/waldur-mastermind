@@ -1,6 +1,7 @@
 import logging
 from collections import defaultdict
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any
 
 from celery import current_app
 from django.contrib.contenttypes.models import ContentType
@@ -61,6 +62,9 @@ from waldur_mastermind.marketplace_site_agent.utils import (
     push_user_role_sync_message,
     resolve_offering_agent_authorization,
 )
+
+if TYPE_CHECKING:
+    from waldur_core.core.views import UserRequest
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +240,7 @@ class AgentIdentityViewSet(ActionsViewSet):
         return qs.filter(base_q).distinct()
 
     @access.describes(MANAGES_OFFERING_AGENT)
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: "UserRequest", view, obj=None):
         # The offering the request names decides who may create, so the
         # request is validated first: an empty or malformed body is a 400, and
         # the serializer refuses an offering the caller cannot manage (403)
@@ -255,7 +259,7 @@ class AgentIdentityViewSet(ActionsViewSet):
         serializer.save(created_by=self.request.user)
 
     @access.describes(MANAGES_AGENT_IDENTITY, needs_object=True)
-    def _check_agent_identity_permission(request, view, obj=None):
+    def _check_agent_identity_permission(request: "UserRequest", view, obj=None):
         if not obj:
             if not request.user.is_authenticated:
                 raise PermissionDenied("Authentication required")
@@ -270,7 +274,7 @@ class AgentIdentityViewSet(ActionsViewSet):
         # repeat the role queries and open a window in which a concurrently
         # revoked role turns an already-authorised registration into a blank
         # attribution (and, for a PAT caller, a skipped audit event).
-        request.offering_agent_authorization = authorization
+        request.offering_agent_authorization = authorization  # ty: ignore[missing-attribute]
 
     # `update` (PUT) is included: without it, ActionsPermission finds no
     # `update_permissions`, falls back to an empty `unsafe_methods_permissions`,
@@ -790,7 +794,7 @@ class AgentServiceViewSet(ActionsViewSet):
         return models.AgentService.objects.filter(base_q).distinct()
 
     @access.describes(MANAGES_AGENT_IDENTITY, needs_object=True)
-    def _check_agent_service_permission(request, view, obj=None):
+    def _check_agent_service_permission(request: "UserRequest", view, obj=None):
         if not obj:
             if not request.user.is_authenticated:
                 raise PermissionDenied("Authentication required")
@@ -952,7 +956,7 @@ class AgentProcessorViewSet(ActionsViewSet):
         return models.AgentProcessor.objects.filter(base_q).distinct()
 
     @access.describes(MANAGES_AGENT_IDENTITY, needs_object=True)
-    def _check_agent_processor_permission(request, view, obj=None):
+    def _check_agent_processor_permission(request: "UserRequest", view, obj=None):
         if not obj:
             if not request.user.is_authenticated:
                 raise PermissionDenied("Authentication required")
@@ -1267,7 +1271,7 @@ Requires support user permissions.""",
 
         # Get all subscription queues for lookup
         queues_by_offering = {}
-        agent_queues_by_consumer = {}
+        agent_queues_by_consumer: dict[str, dict[str, Any]] = {}
         # A broker without statistics lists queues without a consumer count
         # and lists no connections, so neither proves an agent disconnected.
         consumer_stats_available = True

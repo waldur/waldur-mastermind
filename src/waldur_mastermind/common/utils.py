@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import ROUND_UP, Decimal
-from typing import cast
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import structlog
@@ -33,7 +33,7 @@ def quantize_price(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"), rounding=ROUND_UP)
 
 
-def get_headers(user: core_models.User) -> dict[str, str]:
+def get_headers(user: core_models.User) -> dict[str, Any]:
     """
     It is assumed that localhost is specified in ALLOWED_HOSTS Django setting
     so that internal API requests are allowed.

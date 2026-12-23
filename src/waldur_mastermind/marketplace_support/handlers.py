@@ -1,10 +1,12 @@
 import logging
 from datetime import datetime
+from typing import Any, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.template import Context, Template
+from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
 from django.utils import timezone, translation
 
@@ -98,7 +100,7 @@ def _update_order_output_safely(order: orders_models.Order, issue: Issue):
     """
     try:
         # Collect only public information
-        output_data = {
+        output_data: dict[str, Any] = {
             "timestamp": datetime.now().isoformat(),
             "issue_key": issue.key,
             "issue_status": issue.status,
@@ -124,7 +126,7 @@ def _update_order_output_safely(order: orders_models.Order, issue: Issue):
                 "-created"
             )[:3]
             if public_comments:
-                output_data["recent_public_updates"] = [
+                recent_updates: list[dict[str, Any]] = [
                     {
                         "date": comment.created.isoformat()
                         if comment.created
@@ -135,6 +137,7 @@ def _update_order_output_safely(order: orders_models.Order, issue: Issue):
                     }
                     for comment in public_comments
                 ]
+                output_data["recent_public_updates"] = recent_updates
         except Exception as e:
             logger.warning(f"Failed to fetch comments for order {order.uuid}: {e}")
 
@@ -235,7 +238,9 @@ def update_order_if_issue_was_complete(
     is_order = (
         isinstance(issue.resource, orders_models.Order) if has_resource else False
     )
-    offering_type = issue.resource.offering.type if is_order else None
+    offering_type = (
+        cast(orders_models.Order, issue.resource).offering.type if is_order else None
+    )
     is_support_offering = offering_type == SUPPORT_OFFERING if offering_type else False
     resolved_value = issue.resolved
 
@@ -507,8 +512,11 @@ def _create_issue_for_project_membership_changed(instance, summary):
             ).first()
             setattr(offering, "offering_user", offering_user)
 
-        template = get_template(
-            "marketplace_support/create_project_membership_update_issue.txt"
+        template = cast(
+            DjangoTemplate,
+            get_template(
+                "marketplace_support/create_project_membership_update_issue.txt"
+            ),
         ).template
         description = template.render(
             Context(
@@ -582,8 +590,9 @@ def _create_issue_for_resource_membership_changed(
         "projects/{project_uuid}/", project_uuid=project.uuid.hex
     )
 
-    template = get_template(
-        "marketplace_support/create_resource_membership_update_issue.txt"
+    template = cast(
+        DjangoTemplate,
+        get_template("marketplace_support/create_resource_membership_update_issue.txt"),
     ).template
     description = template.render(
         Context(
@@ -716,7 +725,9 @@ def _create_issue_for_ssh_key_change(ssh_key, summary):
         )
     )
 
-    template = get_template("marketplace_support/ssh_key_change_issue.txt").template
+    template = cast(
+        DjangoTemplate, get_template("marketplace_support/ssh_key_change_issue.txt")
+    ).template
     description = template.render(
         Context(
             {

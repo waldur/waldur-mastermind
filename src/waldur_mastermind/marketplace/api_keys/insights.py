@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from django.db.models import QuerySet
 
@@ -26,6 +26,7 @@ from waldur_core.core.chart_spec import (
     ChartAnnotation,
     ChartSeries,
     ChartSpec,
+    ChartValue,
     chart,
     fit,
     series,
@@ -484,7 +485,7 @@ def keys_chart(
             for day in days
         ]
         if any(y > 0 for _, y in points):
-            items.append(series(names[key_id], points))
+            items.append(series(names[key_id], cast("list[list[ChartValue]]", points)))
     if rest:
         other_points = [
             [
@@ -501,7 +502,13 @@ def keys_chart(
             for day in days
         ]
         if any(y > 0 for _, y in other_points):
-            items.append(series("Other keys", other_points, tone="neutral"))
+            items.append(
+                series(
+                    "Other keys",
+                    cast("list[list[ChartValue]]", other_points),
+                    tone="neutral",
+                )
+            )
     return chart(
         "stacked_bar",
         "Spend per day by key",

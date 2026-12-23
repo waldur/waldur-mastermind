@@ -3,6 +3,8 @@ reviewers holding work on the proposal, never the applicant team on an
 evaluator's audience, never someone a conflict of interest stands against,
 and the applicant only about the steps they are told of."""
 
+import datetime
+
 from django.core import mail
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.test import override_settings
@@ -43,7 +45,7 @@ class StepMailAudienceTestBase(StepInputsTestMixin, test.APITestCase):
         self.step_instance = self.instance(self.consolidated_step)
         self.step_instance.outcome = "done"
         self.step_instance.completed_at = timezone.now()
-        self.step_instance.deadline = timezone.now() + timezone.timedelta(days=1)
+        self.step_instance.deadline = timezone.now() + datetime.timedelta(days=1)
         self.step_instance.save()
         models.CallWorkflowStepNotificationRule.objects.filter(
             workflow_step__call=self.call

@@ -113,7 +113,7 @@ class VirtualMachineStartExecutor(core_executors.ActionExecutor):
                 "pull_virtual_machine",
             )
         )
-        return chain(_tasks)
+        return chain(*_tasks)
 
 
 class VirtualMachineStopExecutor(core_executors.ActionExecutor):
@@ -169,7 +169,7 @@ class VirtualMachineResetExecutor(core_executors.ActionExecutor):
                 "pull_virtual_machine",
             )
         )
-        return chain(_tasks)
+        return chain(*_tasks)
 
 
 class VirtualMachineSuspendExecutor(core_executors.ActionExecutor):

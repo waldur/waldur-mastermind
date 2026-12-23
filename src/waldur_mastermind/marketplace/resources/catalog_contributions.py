@@ -5,6 +5,8 @@ so ``catalog`` serializers and views do not import ``resources`` or call through
 ``catalog.offering_resources`` for read-only resource metadata and counts.
 """
 
+from uuid import UUID
+
 from django.db.models import Count, IntegerField, OuterRef, Q
 from django.db.models.functions import Coalesce
 from rest_framework import serializers
@@ -37,7 +39,7 @@ def load_offering_scope_resources(offerings, ctx):
             content_type_id=offering.content_type_id,
             object_id=offering.object_id,
         )
-    by_scope: dict[tuple[int, int], tuple[object, str]] = {}
+    by_scope: dict[tuple[int, int], tuple[UUID, str]] = {}
     for (
         content_type_id,
         object_id,

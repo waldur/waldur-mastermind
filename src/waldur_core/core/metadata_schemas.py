@@ -80,12 +80,14 @@ class PermissionEnumStaticSerializer(serializers.DictField):
 
 
 class PermissionDescriptionOptionSerializer(serializers.Serializer):
-    label = serializers.CharField(help_text="Human-readable permission label")
+    label = serializers.CharField(  # ty: ignore[invalid-assignment]
+        help_text="Human-readable permission label"
+    )
     value = AllPermissionEnumField(help_text="Permission enum value")
 
 
 class PermissionDescriptionSerializer(serializers.Serializer):
-    label = serializers.CharField(help_text="Category name")
+    label = serializers.CharField(help_text="Category name")  # ty: ignore[invalid-assignment]
     options = PermissionDescriptionOptionSerializer(
         many=True, help_text="List of permissions in this category"
     )
@@ -146,7 +148,7 @@ class FeatureMetadataResponseSerializer(serializers.Serializer):
 
 class SettingsItemOptionSerializer(serializers.Serializer):
     value = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class SettingsItemSerializer(serializers.Serializer):

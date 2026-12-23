@@ -3,6 +3,7 @@ import decimal
 import json
 import logging
 import re
+from typing import cast
 
 import openportal
 from django.conf import settings as django_settings
@@ -11,6 +12,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.models import User
 from waldur_core.structure.backend import ServiceBackend
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.invoices import models as invoice_models
@@ -120,7 +122,9 @@ class RemoteOpenPortalBackend(ServiceBackend):
             if user_id not in active_user_ids:
                 domain_events.publish(
                     events.RemoteAssociationDeleted(
-                        allocation=allocation, user=association.user
+                        # The filter leaves out associations without a user.
+                        allocation=allocation,
+                        user=cast(User, association.user),
                     )
                 )
                 association.delete()
@@ -714,7 +718,10 @@ class RemoteOpenPortalBackend(ServiceBackend):
         allocation = self._add_allocated_project(allocation)
 
         default_limits = django_settings.WALDUR_OPENPORTAL["DEFAULT_LIMITS"]
-        allocation.node_limit = decimal.Decimal(default_limits["NODE"])
+        # The field converts the value on save.
+        allocation.node_limit = decimal.Decimal(  # ty: ignore[invalid-assignment]
+            default_limits["NODE"]
+        )
         allocation.save()
 
         if allocation.has_project_identifier():

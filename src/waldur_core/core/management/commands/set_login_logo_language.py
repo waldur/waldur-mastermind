@@ -1,4 +1,5 @@
 import os
+from typing import cast
 
 from django.core.files.storage import default_storage
 from django.core.management import BaseCommand
@@ -65,7 +66,8 @@ class Command(BaseCommand):
                 )
             return
 
-        # Save the image file
+        # Save the image file. Without --remove, --file was checked above.
+        file_path = cast(str, file_path)
         try:
             with open(file_path, "rb") as image_file:
                 filename = os.path.basename(file_path)

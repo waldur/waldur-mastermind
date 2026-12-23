@@ -23,6 +23,10 @@ infosystem spans leave it out rather than count each such offering as one.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, overload
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.catalog.models import Offering
 
 # What to select_related on an offering, prefixed with its path, so that
 # resolving its site reads nothing more.
@@ -52,7 +56,11 @@ def _mapping(offering):
     return getattr(offering, "infosystem_site", None) if offering else None
 
 
-def site_of(offering) -> Site | None:
+@overload
+def site_of(offering: None) -> None: ...
+@overload
+def site_of(offering: Offering) -> Site: ...
+def site_of(offering: Offering | None) -> Site | None:
     """The site of ``offering``'s resources; None without an offering."""
     if offering is None:
         return None

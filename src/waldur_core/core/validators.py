@@ -254,7 +254,8 @@ def validate_template_syntax(value):
     try:
         template.Template(value)
     except template.exceptions.TemplateSyntaxError as e:
-        raise ValidationError(e)
+        # Django takes any object as the message and shows its text.
+        raise ValidationError(e)  # ty: ignore[invalid-argument-type]
 
 
 def validate_ssh_public_key(ssh_key):

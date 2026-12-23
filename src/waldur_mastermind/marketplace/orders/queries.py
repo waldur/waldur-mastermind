@@ -20,6 +20,7 @@ component's ``limit_amount`` and ``max_available_limit``, and derived limits.
 """
 
 import decimal
+from typing import Any, cast
 
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
@@ -66,7 +67,7 @@ def validate_orderable_limits(limits, offering, plan) -> None:
     except serializers.ValidationError as exc:
         detail = exc.detail
         if isinstance(detail, dict) and "limits" in detail:
-            detail = detail["limits"]
+            detail = cast("dict[str, Any]", detail)["limits"]
         raise serializers.ValidationError({"limits": detail})
     except (TypeError, ValueError, decimal.InvalidOperation):
         # A value stored before limits were typed (null, "") is no amount.

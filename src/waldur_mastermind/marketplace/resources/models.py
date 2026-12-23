@@ -53,6 +53,8 @@ from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.resources import lifecycle
 
 if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
     from waldur_mastermind.marketplace.orders.models import Order
     from waldur_mastermind.marketplace.usage.models import (
         ComponentQuota,
@@ -317,6 +319,10 @@ class Resource(
     Eventually it is expected that core resource model is going to be superseded by
     marketplace resource model as a primary mean.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        order_set: RelatedManager["Order"]
 
     id: int
     offering_id: int

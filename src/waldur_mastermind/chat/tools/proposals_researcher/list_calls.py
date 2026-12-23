@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.db.models import Q
 from django.utils import timezone
 
@@ -16,6 +18,10 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.proposal.enums import CallStates, RoundStatuses
 from waldur_mastermind.proposal.managers import round_open_q
 from waldur_mastermind.proposal.models import Call
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+
 
 _VALID_CALL_STATES = {s for s, _ in CallStates.CHOICES}
 _VALID_ROUND_STATUSES = set(RoundStatuses.VALUES)
@@ -149,7 +155,8 @@ Skip-ahead is fine and expected.\
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         manager_uuid = (arguments.get("manager_uuid") or "").strip()
         manager_name = (arguments.get("manager_name") or "").strip()
         search = (arguments.get("search") or "").strip()

@@ -10,6 +10,7 @@ usually drives CI: deleting one without warning takes pipelines down rather
 than merely forcing a re-login.
 """
 
+import datetime
 from io import StringIO
 
 from django.core.management import call_command
@@ -22,7 +23,7 @@ from waldur_core.structure.tests import factories as structure_factories
 
 
 def make_pat(user, name="ci", scopes=None):
-    expires = timezone.now() + timezone.timedelta(days=365)
+    expires = timezone.now() + datetime.timedelta(days=365)
     _full, prefix, digest = PersonalAccessToken.generate_token(expires)
     return PersonalAccessToken.objects.create(
         user=user,

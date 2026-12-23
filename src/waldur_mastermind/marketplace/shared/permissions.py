@@ -21,12 +21,13 @@ def any_permission(*permission_functions):
                 pass
         permission_functions[-1](request, view, scope)
 
-    check.sources = [
+    # Read by the permission description; ty knows no attributes on functions.
+    check.sources = [  # ty: ignore[missing-attribute]
         source
         for permission_function in permission_functions
         for source in permission_function.sources
     ]
-    check.access_entries = [
+    check.access_entries = [  # ty: ignore[missing-attribute]
         access.any_of(
             *[
                 entry
@@ -35,7 +36,7 @@ def any_permission(*permission_functions):
             ]
         )
     ]
-    check.needs_object = any(
+    check.needs_object = any(  # ty: ignore[missing-attribute]
         access.needs_object(permission_function)
         for permission_function in permission_functions
     )

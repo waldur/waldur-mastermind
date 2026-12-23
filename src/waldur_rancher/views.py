@@ -1,12 +1,12 @@
 import functools
 import logging
 import operator
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings as django_settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
@@ -25,7 +25,6 @@ from waldur_core.core import access
 from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
 from waldur_core.core.enums import CoreStates
-from waldur_core.core.models import User
 from waldur_core.core.permissions import ActionsPermission, has_staff_access
 from waldur_core.core.serializers import DetailSerializer
 from waldur_core.structure import exceptions as structure_exceptions
@@ -56,8 +55,14 @@ from waldur_rancher.exceptions import RancherException
 
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _ViewSetHost = viewsets.GenericViewSet
+else:
+    _ViewSetHost = object
 
-class OptionalReadonlyViewset:
+
+class OptionalReadonlyViewset(_ViewSetHost):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         if not django_settings.WALDUR_RANCHER["READ_ONLY_MODE"]:
@@ -366,7 +371,9 @@ class CatalogViewSet(OptionalReadonlyViewset, core_views.ActionsViewSet):
         )
         scope = get_object_or_404(qs, uuid=settings_uuid)
         ctype = ContentType.objects.get_for_model(ServiceSettings)
-        return self.queryset.filter(content_type=ctype, object_id=scope.id)
+        return cast("QuerySet[models.Catalog]", self.queryset).filter(
+            content_type=ctype, object_id=scope.id
+        )
 
     def filter_catalogs_for_cluster(self, cluster_uuid):
         qs = filter_queryset_for_user(
@@ -374,7 +381,7 @@ class CatalogViewSet(OptionalReadonlyViewset, core_views.ActionsViewSet):
             user=self.request.user,
         )
         cluster = get_object_or_404(qs, uuid=cluster_uuid)
-        return self.queryset.filter(
+        return cast("QuerySet[models.Catalog]", self.queryset).filter(
             Q(
                 content_type=ContentType.objects.get_for_model(models.Cluster),
                 object_id=cluster.id,
@@ -395,8 +402,10 @@ class CatalogViewSet(OptionalReadonlyViewset, core_views.ActionsViewSet):
         subqueries = [query for query in subqueries if query]
         if subqueries:
             visible_scopes = functools.reduce(operator.or_, subqueries)
-            return self.queryset.filter(visible_scopes)
-        return self.queryset.none()
+            return cast("QuerySet[models.Catalog]", self.queryset).filter(
+                visible_scopes
+            )
+        return cast("QuerySet[models.Catalog]", self.queryset).none()
 
     def get_filtered_subquery(self, queryset):
         ids = filter_queryset_for_user(
@@ -459,7 +468,7 @@ class CatalogViewSet(OptionalReadonlyViewset, core_views.ActionsViewSet):
 
     def check_catalog_permissions(self, scope):
         """``MANAGES_CATALOG`` describes this check."""
-        user = cast(User, self.request.user)
+        user = self.request.user
         if has_staff_access(self.request):
             return
         if isinstance(scope, ServiceSettings):
@@ -585,9 +594,9 @@ class UserViewSet(core_views.ReadOnlyActionsViewSet):
     lookup_field = "uuid"
 
 
-class YamlMixin:
-    get_yaml_method = NotImplemented
-    put_yaml_method = NotImplemented
+class YamlMixin(_ViewSetHost):
+    get_yaml_method = cast(str, NotImplemented)
+    put_yaml_method = cast(str, NotImplemented)
     # GET looks the object up as retrieve does; PUT is checked as other writes.
     access_filtered_actions = ("yaml",)
 
@@ -612,8 +621,8 @@ class YamlMixin:
                 return response.Response(status=status.HTTP_200_OK)
 
 
-class SyncDestroyMixin:
-    delete_scope_method = NotImplemented
+class SyncDestroyMixin(_ViewSetHost):
+    delete_scope_method = cast(str, NotImplemented)
 
     def destroy(self, request, *args, **kwargs):
         scope = self.get_object()

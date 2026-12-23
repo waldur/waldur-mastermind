@@ -6,6 +6,7 @@ for (vCPU, RAM, disk...)."""
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from django.db.models import Prefetch
 
@@ -63,7 +64,7 @@ def current_capacity(infosystem, category, user) -> list[dict]:
         for index, (kind, _label) in enumerate(enums.EnvironmentKinds.CHOICES)
     }
     mappings = {}
-    rows = []
+    rows: list[dict[str, Any]] = []
     for environment in environments:
         resources = {}
         for component in environment.components.all():

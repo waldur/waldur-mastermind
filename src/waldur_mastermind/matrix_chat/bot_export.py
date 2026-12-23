@@ -52,6 +52,8 @@ import re
 import tempfile
 import time
 import zipfile
+from collections.abc import Awaitable, Callable
+from typing import IO, cast
 from urllib.parse import quote
 
 import httpx
@@ -192,8 +194,8 @@ class ExportFiles:
     """An export's files, encrypted under ``data_key``, ready to be stored."""
 
     data_key: bytes = dataclasses.field(repr=False)
-    messages: object
-    media: object
+    messages: IO[bytes]
+    media: IO[bytes] | None
     message_count: int
     media_count: int
 
@@ -378,7 +380,7 @@ class RoomExporter:
         should_yield=None,
         memory_lock=None,
         priority=0,
-        identity_of=None,
+        identity_of: Callable[[str], Awaitable[tuple]] | None = None,
         now=time.monotonic,
     ):
         self.client = client
@@ -417,7 +419,9 @@ class RoomExporter:
 
     async def _sender_identity(self, sender):
         if sender not in self._identities:
-            self._identities[sender] = await self._identity_of(sender)
+            # Callers check that there is one.
+            identity_of = cast(Callable[[str], Awaitable[tuple]], self._identity_of)
+            self._identities[sender] = await identity_of(sender)
         return self._identities[sender]
 
     @contextlib.asynccontextmanager

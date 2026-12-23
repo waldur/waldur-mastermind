@@ -24,6 +24,7 @@ import copy
 import dataclasses
 import math
 from decimal import Decimal
+from typing import Any, TypedDict, cast
 
 from django.db import transaction
 from django.db.models import Q
@@ -44,10 +45,16 @@ from . import enums, estimate, models, template_library
 TIERS = {"small": Decimal("0.5"), "medium": Decimal(1), "large": Decimal(2)}
 DEFAULT_TIER = "medium"
 
+
+class EnvironmentProfile(TypedDict):
+    count: int | None
+    size: Decimal
+
+
 # Environment profiles: how many of each function an environment of that
 # kind runs, and how big. Production runs the template as it is; the others
 # run one of each, at half the size.
-PROFILES = {
+PROFILES: dict[str, EnvironmentProfile] = {
     enums.EnvironmentKinds.PRODUCTION: {"count": None, "size": Decimal(1)},
     enums.EnvironmentKinds.STAGING: {"count": None, "size": Decimal("0.5")},
     enums.EnvironmentKinds.TEST: {"count": 1, "size": Decimal("0.5")},
@@ -170,7 +177,7 @@ def _component_map(offering, category) -> dict:
     return found
 
 
-def _offerings(component: models.TemplateComponent, customer):
+def _offerings(component: models.TemplateComponent | _CapacityNeed, customer):
     if component.category_id is None:
         return catalog_models.Offering.objects.none()
     offerings = catalog_models.Offering.objects.filter(
@@ -397,7 +404,8 @@ def quote(
         if chosen is None:
             complete = False
         else:
-            total += chosen.monthly
+            # Set above on every candidate that fits.
+            total += cast(Decimal, chosen.monthly)
         rows.append(
             {
                 "component": component,
@@ -475,7 +483,7 @@ def capacity_quote(
     offerings = _offerings(need, customer)
     if offering is not None:
         offerings = [o for o in offerings if o.pk == offering.pk]
-    results = []
+    results: list[dict[str, Any]] = []
     for item in offerings:
         rows = []
         complete = True

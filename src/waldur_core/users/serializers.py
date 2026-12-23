@@ -1,4 +1,5 @@
 import re
+from typing import cast
 
 from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema_field
@@ -440,7 +441,7 @@ class GroupInvitationUpdateSerializer(
         return value
 
     def validate(self, attrs):
-        invitation = self.instance
+        invitation = cast("models.GroupInvitation", self.instance)
 
         if not invitation.is_active:
             raise serializers.ValidationError(
@@ -652,7 +653,7 @@ class InvitationUpdateSerializer(serializers.ModelSerializer):
     def validate_role(self, role):
         """Validate that the new role is compatible with the invitation's scope"""
         if role:
-            invitation = self.instance
+            invitation = cast("models.Invitation", self.instance)
             model_class = role.content_type.model_class()
             if model_class and not isinstance(invitation.scope, model_class):
                 raise serializers.ValidationError(
@@ -668,7 +669,7 @@ class InvitationUpdateSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         """Ensure invitation is in a state that allows editing"""
-        invitation = self.instance
+        invitation = cast("models.Invitation", self.instance)
         if invitation.state not in [
             InvitationState.PENDING,
             InvitationState.PENDING_PROJECT,
@@ -1204,7 +1205,9 @@ class MicroAppSettingSerializer(serializers.HyperlinkedModelSerializer):
     def validate(self, attrs):
         config = attrs.get("config")
         if config is not None:
-            name = attrs.get("name") or self.instance.name
+            # ``name`` is required to create a setting.
+            setting = cast("models.MicroAppSetting", self.instance)
+            name = attrs.get("name") or setting.name
             errors = micro_app_config.config_errors(
                 config, micro_apps_registry.declared_settings(name)
             )
@@ -1217,7 +1220,7 @@ class UserFeatureStateSerializer(serializers.Serializer):
     key = serializers.CharField()
     scope = serializers.ChoiceField(choices=features.SCOPES)
     enabled = serializers.BooleanField()
-    source = serializers.ChoiceField(
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=("global", "rule", "off"),
         help_text="'global': on for everyone. 'rule': on for this user through "
         "the listed rules. 'off': off for this user.",

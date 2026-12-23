@@ -234,7 +234,7 @@ def event_settings(configuration) -> dict[str, Any]:
     stored = configuration.get("event_settings") or {}
     return {
         name: stored[name]
-        for name in site_agent_configuration.EventSettingsSerializer().fields
+        for name in site_agent_configuration.EventSettingsSerializer().fields.keys()
         if stored.get(name) is not None
     }
 
@@ -244,7 +244,7 @@ def agent_settings(configuration) -> dict[str, Any]:
     stored = configuration.get("agent_settings") or {}
     return {
         name: stored[name]
-        for name in site_agent_configuration.AgentSettingsSerializer().fields
+        for name in site_agent_configuration.AgentSettingsSerializer().fields.keys()
         if stored.get(name) is not None
     }
 
@@ -483,7 +483,7 @@ class _SecretList:
     with_placeholders = True
 
     def __init__(self):
-        self.secrets: list[dict[str, object]] = []
+        self.secrets: list[dict[str, Any]] = []
         self.legacy_offerings = False
 
     def add_secret(

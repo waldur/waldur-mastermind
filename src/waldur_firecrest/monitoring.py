@@ -21,12 +21,13 @@ import math
 import statistics
 import time
 from collections import defaultdict
+from typing import Any, TypedDict, cast
 from urllib.parse import quote, urlparse
 
 import requests
 
 from waldur_core.configuration import config
-from waldur_core.core.chart_spec import MAX_SERIES, chart, series
+from waldur_core.core.chart_spec import MAX_SERIES, ChartSpec, chart, series
 
 from . import allowlist, insights
 from .options import FirecrestPluginOptions
@@ -192,11 +193,7 @@ def job_from_rows(rows: list[dict]) -> dict:
         or (len(nodes) or None)
     )
     cpu_times = [accounting.get("UserCPU"), accounting.get("SystemCPU")]
-    peaks = [
-        (row.get("sacct") or {}).get("MaxRSS")
-        for row in rows
-        if (row.get("sacct") or {}).get("MaxRSS")
-    ]
+    peaks = [peak for row in rows if (peak := (row.get("sacct") or {}).get("MaxRSS"))]
     memory_per_node = main.get("requested_memory_per_node")
     time_limit = main.get("time_limit")
     return {
@@ -220,7 +217,7 @@ def job_from_rows(rows: list[dict]) -> dict:
             "end": _epoch(main.get("end_time")),
             "elapsed": accounting.get("ElapsedRaw"),
             "limit": time_limit * 60 if time_limit is not None else None,
-            "totalCpu": sum(cpu_times)
+            "totalCpu": sum(cast("list[float]", cpu_times))
             if all(value is not None for value in cpu_times)
             else None,
         },
@@ -275,7 +272,7 @@ def _round(value, digits=1):
     return None if value is None else round(value, digits)
 
 
-def _per_card_charts(cards: list[dict]) -> list[dict]:
+def _per_card_charts(cards: list[dict]) -> list[ChartSpec]:
     """GPU use, memory and power: a grey line per GPU and the mean over GPUs.
 
     A chart holds MAX_SERIES series; past that the GPUs are summarised by
@@ -342,7 +339,9 @@ def _per_card_charts(cards: list[dict]) -> list[dict]:
     return specs
 
 
-def _node_sum_charts(nodes: dict) -> list[dict]:
+def _node_sum_charts(
+    nodes: dict,
+) -> tuple[list[ChartSpec], defaultdict[int, float], defaultdict[int, float]]:
     """CPU cores used and host memory, summed over the job's nodes."""
     cores = defaultdict(float)
     memory = defaultdict(float)
@@ -391,9 +390,18 @@ def _node_sum_charts(nodes: dict) -> list[dict]:
     )
 
 
+class _ProcessGroup(TypedDict):
+    nodes: set[str]
+    samples: int
+    cpu: list[float]
+    rss: float
+
+
 def _processes(tree: dict) -> list[dict]:
     """The job's processes grouped by command, busiest first."""
-    groups = defaultdict(lambda: {"nodes": set(), "samples": 0, "cpu": [], "rss": 0})
+    groups: defaultdict[str, _ProcessGroup] = defaultdict(
+        lambda: {"nodes": set(), "samples": 0, "cpu": [], "rss": 0}
+    )
     for node, data in ((tree or {}).get("nodes") or {}).items():
         for process in (data.get("processes") or {}).values():
             group = groups[process.get("cmd") or "?"]
@@ -443,7 +451,7 @@ def job_performance(client: MonitorClient, job: dict, now: float | None = None) 
         )
 
     used_gpus = {uuid for data in samples.values() for uuid in data.get("gpus") or {}}
-    cards = []
+    cards: list[dict[str, Any]] = []
     if used_gpus:
         for node in _job_nodes(job, samples):
             for card in (client.node_gpu_timeseries(node, window) or {}).get(node, []):

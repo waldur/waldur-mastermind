@@ -1,3 +1,6 @@
+from typing import cast
+
+from django.db.models import Field
 from rest_framework import serializers
 
 from waldur_core.permissions.models import Role
@@ -70,8 +73,8 @@ class SramProjectRuleSerializer(serializers.HyperlinkedModelSerializer):
             "project_pattern", instance.project_pattern if instance else None
         )
         if pattern is None:
-            pattern = models.SramProjectRule._meta.get_field(
-                "project_pattern"
+            pattern = cast(
+                Field, models.SramProjectRule._meta.get_field("project_pattern")
             ).get_default()
         match = attrs.get(
             "project_match",

@@ -11,10 +11,11 @@ those apps (`ensure_room`).
 
 import logging
 from datetime import timedelta
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import CharField, Q
 from django.utils import timezone
 
 from waldur_core.core import access
@@ -111,7 +112,8 @@ def _create_room(scope, name, created_by):
     """
     # An overlong name would otherwise raise inside the caller's transaction,
     # such as project creation when auto-create is on.
-    max_length = models.MatrixRoom._meta.get_field("room_name").max_length
+    room_name = cast(CharField, models.MatrixRoom._meta.get_field("room_name"))
+    max_length = room_name.max_length
     try:
         with transaction.atomic():
             room = models.MatrixRoom.objects.create(

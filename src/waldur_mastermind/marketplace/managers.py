@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, Any
+
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.db import models as django_models
@@ -26,6 +28,17 @@ from waldur_mastermind.marketplace.enums import (
     OfferingVisibilityModes,
 )
 
+if TYPE_CHECKING:
+    # The querysets name them only in strings, which ruff does not read.
+    # tach-ignore(type-only: the querysets say which model they return)
+    from waldur_mastermind.marketplace.catalog.models import (  # noqa: F401
+        Offering,
+        Plan,
+    )
+
+    # tach-ignore(type-only: the querysets say which model they return)
+    from waldur_mastermind.marketplace.resources.models import Resource  # noqa: F401
+
 
 def _model(name: str):
     """A marketplace model, read from the app registry when a query runs.
@@ -50,7 +63,7 @@ class MixinManager(core_managers.GenericKeyMixin, django_models.Manager):
     pass
 
 
-class OfferingQuerySet(django_models.QuerySet):
+class OfferingQuerySet(django_models.QuerySet["Offering"]):
     # What filter_for_user leaves. Change the two together.
     USER_VISIBILITY = (
         "Offerings of organizations where the caller holds a role, of service "
@@ -342,12 +355,15 @@ class OfferingQuerySet(django_models.QuerySet):
         return self.filter(Q(shared=True) | Q(project__uuid=value))
 
 
-class OfferingManager(MixinManager):
+class OfferingManager(
+    core_managers.GenericKeyMixin,
+    django_models.Manager["Offering", OfferingQuerySet],
+):
     def get_queryset(self) -> OfferingQuerySet:
         return OfferingQuerySet(self.model, using=self._db)
 
 
-class ResourceQuerySet(django_models.QuerySet["models.Resource"]):
+class ResourceQuerySet(django_models.QuerySet["Resource"]):
     # What filter_for_service_consumer leaves. Change the two together.
     CONSUMER_VISIBILITY = (
         f"Resources of projects where the caller holds "
@@ -512,12 +528,15 @@ def get_user_managed_service_provider_customer_ids(user):
     )
 
 
-class ResourceManager(MixinManager):
+class ResourceManager(
+    core_managers.GenericKeyMixin,
+    django_models.Manager["Resource", ResourceQuerySet],
+):
     def get_queryset(self) -> ResourceQuerySet:
         return ResourceQuerySet(self.model, using=self._db)
 
 
-class PlanQuerySet(django_models.QuerySet):
+class PlanQuerySet(django_models.QuerySet["Plan"]):
     def filter_for_customer(self, value):
         customer = structure_models.Customer.objects.get(uuid=value)
         return self.filter(
@@ -529,7 +548,10 @@ class PlanQuerySet(django_models.QuerySet):
         )
 
 
-class PlanManager(MixinManager):
+class PlanManager(
+    core_managers.GenericKeyMixin,
+    django_models.Manager["Plan", PlanQuerySet],
+):
     def get_queryset(self):
         return PlanQuerySet(self.model, using=self._db)
 
@@ -563,7 +585,7 @@ def get_connected_offerings(user, role=None):
 
 def get_connected_offerings_by_permission(
     user, permission
-) -> django_models.QuerySet[int]:
+) -> django_models.QuerySet[Any, int]:
     """Offering ids on which the user holds ``permission``.
 
     Matched on each grant's own role permissions, as ``has_permission`` does,

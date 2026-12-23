@@ -35,9 +35,9 @@ import logging
 import re
 import threading
 from datetime import timedelta
+from typing import cast
 
 import httpx
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.http import HttpRequest
@@ -47,6 +47,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework.request import Request
 
 from waldur_core.configuration import config
+from waldur_core.core.models import User
 from waldur_core.core.utils import format_homeport_link
 from waldur_mastermind.chat import access as chat_access
 from waldur_mastermind.chat import models as chat_models
@@ -59,8 +60,6 @@ from waldur_mastermind.support import serializers as support_serializers
 from waldur_mastermind.support import views as support_views
 
 from . import bot_state, commands, formatting, matrix_client, models, project_facts
-
-User = get_user_model()
 
 logger = logging.getLogger(__name__)
 
@@ -644,6 +643,9 @@ def _assistant_draft(user, guarded, facts):
     ):
         logger.warning("The AI assistant's ticket draft could not be read")
         return None, "The AI assistant was not used: its answer could not be read."
+    # Checked to be strings above.
+    draft_title = cast(str, draft_title)
+    draft_description = cast(str, draft_description)
     if not draft_description.strip():
         return None, "The AI assistant was not used: its draft had no description."
     summary_max = support_backend.get_active_backend().summary_max_length

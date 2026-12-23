@@ -1,4 +1,5 @@
 import functools
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from requests import exceptions as requests_exceptions
@@ -324,7 +325,7 @@ class ZammadBackend:
         customer_id,
         waldur_user_email,
         group=None,
-        tags: list[str] = "",
+        tags: Iterable[str] = "",
     ):
         group = (
             group or self._get_config("ZAMMAD_GROUP") or self.get_groups()[0]["name"]

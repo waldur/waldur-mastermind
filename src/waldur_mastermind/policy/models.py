@@ -1,6 +1,7 @@
 import datetime
 import decimal
 import logging
+from typing import TYPE_CHECKING
 
 import reversion
 from dateutil.relativedelta import relativedelta
@@ -54,7 +55,25 @@ class Policy(
 ):
     trigger_class = NotImplemented
     observable_classes = [resources_models.Resource]
-    available_actions: set[str] = NotImplemented
+
+    if TYPE_CHECKING:
+        # Every concrete policy sets these.
+        available_actions: set[str]
+        actions: models.CharField
+
+        @property
+        def scope(
+            self,
+        ) -> (
+            structure_models.Project
+            | structure_models.Customer
+            | catalog_models.Offering
+        ): ...
+
+    else:
+        available_actions = NotImplemented
+        actions = NotImplemented
+        scope = NotImplemented
 
     has_fired = models.BooleanField(default=False)
     fired_datetime = models.DateTimeField(null=True, blank=True, editable=False)
@@ -70,8 +89,6 @@ class Policy(
         blank=True,
         help_text=_("Fields for saving actions extra data. Keys are name of actions."),
     )
-    actions = NotImplemented
-    scope = NotImplemented
 
     @staticmethod
     def get_scope_from_observable_object(observable_object):
@@ -120,6 +137,12 @@ class Policy(
 
 class EstimatedCostPolicyMixin(invoices_models.PeriodMixin):
     trigger_class = invoices_models.InvoiceItem
+
+    if TYPE_CHECKING:
+        # Each policy with the mixin reads its own scope's items.
+        def _cost_inputs(
+            self, compensation=None
+        ) -> tuple[models.QuerySet[invoices_models.InvoiceItem], decimal.Decimal]: ...
 
     limit_cost = models.IntegerField()
 

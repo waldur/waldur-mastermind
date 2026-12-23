@@ -1,3 +1,4 @@
+import datetime
 from decimal import Decimal
 
 import factory
@@ -936,7 +937,10 @@ class BackendResourceRequestFactory(
         return url if action is None else url + action + "/"
 
 
-class MaintenanceAnnouncementFactory(factory.django.DjangoModelFactory):
+class MaintenanceAnnouncementFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.MaintenanceAnnouncement],
+):
     class Meta:
         model = models.MaintenanceAnnouncement
 
@@ -944,7 +948,7 @@ class MaintenanceAnnouncementFactory(factory.django.DjangoModelFactory):
     message = factory.Sequence(lambda n: f"Maintenance message {n}")
     scheduled_start = factory.LazyFunction(timezone.now)
     scheduled_end = factory.LazyAttribute(
-        lambda o: o.scheduled_start + timezone.timedelta(hours=2)
+        lambda o: o.scheduled_start + datetime.timedelta(hours=2)
     )
     service_provider = factory.SubFactory(ServiceProviderFactory)
     created_by = factory.SubFactory(structure_factories.UserFactory)
@@ -965,7 +969,10 @@ class MaintenanceAnnouncementFactory(factory.django.DjangoModelFactory):
         return url if action is None else url + action + "/"
 
 
-class MaintenanceAnnouncementOfferingFactory(factory.django.DjangoModelFactory):
+class MaintenanceAnnouncementOfferingFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.MaintenanceAnnouncementOffering],
+):
     class Meta:
         model = models.MaintenanceAnnouncementOffering
 
@@ -990,7 +997,10 @@ class MaintenanceAnnouncementOfferingFactory(factory.django.DjangoModelFactory):
         return url if action is None else url + action + "/"
 
 
-class MaintenanceAnnouncementTemplateFactory(factory.django.DjangoModelFactory):
+class MaintenanceAnnouncementTemplateFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.MaintenanceAnnouncementTemplate],
+):
     class Meta:
         model = models.MaintenanceAnnouncementTemplate
 
@@ -1014,7 +1024,10 @@ class MaintenanceAnnouncementTemplateFactory(factory.django.DjangoModelFactory):
         return url if action is None else url + action + "/"
 
 
-class MaintenanceAnnouncementOfferingTemplateFactory(factory.django.DjangoModelFactory):
+class MaintenanceAnnouncementOfferingTemplateFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.MaintenanceAnnouncementOfferingTemplate],
+):
     class Meta:
         model = models.MaintenanceAnnouncementOfferingTemplate
 
@@ -1230,7 +1243,10 @@ class OfferingSoftwareCatalogFactory(
         return url if action is None else url + action + "/"
 
 
-class OfferingPartitionFactory(factory.django.DjangoModelFactory):
+class OfferingPartitionFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.OfferingPartition],
+):
     """Factory for OfferingPartition model."""
 
     class Meta:
@@ -1290,7 +1306,10 @@ class OfferingPartitionFactory(factory.django.DjangoModelFactory):
         return url if action is None else url + action + "/"
 
 
-class SlurmOfferingQoSFactory(factory.django.DjangoModelFactory):
+class SlurmOfferingQoSFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.SlurmOfferingQoS],
+):
     """Factory for OfferingQoS model."""
 
     class Meta:
@@ -1302,7 +1321,10 @@ class SlurmOfferingQoSFactory(factory.django.DjangoModelFactory):
     max_time = 1440
 
 
-class SlurmPartitionQoSFactory(factory.django.DjangoModelFactory):
+class SlurmPartitionQoSFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.SlurmPartitionQoS],
+):
     """Factory for PartitionQoS model."""
 
     class Meta:

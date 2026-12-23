@@ -9,13 +9,14 @@ organization the two can differ in such a month.
 
 import datetime
 from decimal import Decimal
+from typing import Any
 
 from dateutil.relativedelta import relativedelta
 from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
 from waldur_core.configuration import config
-from waldur_core.core.chart_spec import chart, series
+from waldur_core.core.chart_spec import ChartSpec, chart, series
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
 from waldur_core.structure.managers import get_projects_with_visible_billing
@@ -127,7 +128,7 @@ def _one(queryset, uuid: str, name: str, kind: str):
     return matches[0], ""
 
 
-def cost_chart(title: str, rows: list[dict], currency: str, link: str) -> dict:
+def cost_chart(title: str, rows: list[dict], currency: str, link: str) -> ChartSpec:
     """Stacked bars of incurred cost and compensation per month.
 
     Compensation is negative, so it stacks below zero; each bar's tooltip
@@ -353,7 +354,7 @@ class ChartCostsTool(BaseTool):
             if (row["cost_year"], row["cost_month"]) >= (first.year, first.month)
         }
         current = timezone.localdate().replace(day=1)
-        rows = []
+        rows: list[dict[str, Any]] = []
         for month in _months(months):
             row = by_month.get((month.year, month.month), {})
             label = format_date(month, "M Y")

@@ -655,7 +655,8 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
     daily_usages = ComponentDailyUsageItemSerializer(
         many=True,
         required=False,
-        max_length=MAX_DAILY_USAGE_ITEMS,
+        # many=True hands it to the ListSerializer.
+        max_length=MAX_DAILY_USAGE_ITEMS,  # ty: ignore[unknown-argument]
         help_text="Usage of usage-based components per UTC date. The month's "
         "usage is then the sum of its days, and a month total for a month that "
         "has daily amounts is rejected. Needed for day and week spending limits. "

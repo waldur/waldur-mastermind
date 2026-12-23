@@ -1964,7 +1964,7 @@ class ImportStructureCommandTest(TestCase):
         from django.utils import timezone
 
         self.assertGreater(
-            resource2.created, timezone.now() - timezone.timedelta(hours=1)
+            resource2.created, timezone.now() - datetime.timedelta(hours=1)
         )
 
     def test_import_component_usages_creates_new_usages(self):

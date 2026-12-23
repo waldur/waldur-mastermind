@@ -1,4 +1,4 @@
-from datetime import UTC
+from datetime import UTC, timedelta
 
 from django.test import TestCase
 from django.utils import timezone
@@ -18,7 +18,7 @@ class TimeBasedRoleTest(TestCase):
 
     def test_create_role_with_expiration_time(self):
         """Test creating a user role with expiration time."""
-        expiration_time = timezone.now() + timezone.timedelta(days=30)
+        expiration_time = timezone.now() + timedelta(days=30)
 
         user_role = utils.add_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
@@ -31,7 +31,7 @@ class TimeBasedRoleTest(TestCase):
         """Test setting expiration time on existing role."""
         user_role = utils.add_user(self.customer, self.user, self.role)
 
-        expiration_time = timezone.now() + timezone.timedelta(days=15)
+        expiration_time = timezone.now() + timedelta(days=15)
         user_role.set_expiration_time(expiration_time)
 
         user_role.refresh_from_db()
@@ -40,7 +40,7 @@ class TimeBasedRoleTest(TestCase):
     def test_role_expiration_stored_correctly(self):
         """Test that expired roles are stored with correct expiration time."""
         # Create role that expires in the past
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - timedelta(days=1)
         user_role = utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -57,7 +57,7 @@ class TimeBasedRoleTest(TestCase):
 
     def test_future_expiration_grants_permission(self):
         """Test that roles with future expiration grant permissions."""
-        future_expiration = timezone.now() + timezone.timedelta(days=30)
+        future_expiration = timezone.now() + timedelta(days=30)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=future_expiration
         )
@@ -84,7 +84,7 @@ class TimeBasedRoleTest(TestCase):
 
     def test_has_user_with_expiration_check_false(self):
         """Test has_user with expiration_time=False (current time check)."""
-        future_expiration = timezone.now() + timezone.timedelta(days=30)
+        future_expiration = timezone.now() + timedelta(days=30)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=future_expiration
         )
@@ -95,7 +95,7 @@ class TimeBasedRoleTest(TestCase):
 
     def test_has_user_with_expiration_check_false_expired(self):
         """Test has_user with expiration_time=False for expired role."""
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - timedelta(days=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -107,32 +107,32 @@ class TimeBasedRoleTest(TestCase):
 
     def test_has_user_with_specific_future_time(self):
         """Test has_user checking if role will be valid at specific future time."""
-        expiration_time = timezone.now() + timezone.timedelta(days=30)
+        expiration_time = timezone.now() + timedelta(days=30)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
         )
 
         # Check if role will be valid in 15 days
-        check_time = timezone.now() + timezone.timedelta(days=15)
+        check_time = timezone.now() + timedelta(days=15)
         result = utils.has_user(self.customer, self.user, expiration_time=check_time)
         self.assertTrue(result)
 
     def test_has_user_with_specific_time_after_expiration(self):
         """Test has_user checking role validity after expiration."""
-        expiration_time = timezone.now() + timezone.timedelta(days=15)
+        expiration_time = timezone.now() + timedelta(days=15)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
         )
 
         # Check if role will be valid in 30 days (after expiration)
-        check_time = timezone.now() + timezone.timedelta(days=30)
+        check_time = timezone.now() + timedelta(days=30)
         result = utils.has_user(self.customer, self.user, expiration_time=check_time)
         self.assertFalse(result)
 
     def test_has_user_permanent_role_only(self):
         """Test has_user with expiration_time=None (permanent roles only)."""
         # Create temporary role
-        future_expiration = timezone.now() + timezone.timedelta(days=30)
+        future_expiration = timezone.now() + timedelta(days=30)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=future_expiration
         )
@@ -169,7 +169,7 @@ class TimeBasedRoleTest(TestCase):
         """Test updating user role expiration time via utils function."""
         utils.add_user(self.customer, self.user, self.role)
 
-        new_expiration = timezone.now() + timezone.timedelta(days=60)
+        new_expiration = timezone.now() + timedelta(days=60)
         result = utils.update_user(
             self.customer, self.user, self.role, expiration_time=new_expiration
         )
@@ -199,7 +199,7 @@ class TimeBasedRoleTest(TestCase):
         utils.delete_user(self.customer, self.user, permanent_role)
 
         # Add role with expiration
-        temp_expiration = timezone.now() + timezone.timedelta(days=30)
+        temp_expiration = timezone.now() + timedelta(days=30)
         utils.add_user(
             self.customer, self.user, permanent_role, expiration_time=temp_expiration
         )
@@ -225,7 +225,7 @@ class TimeBasedRoleQueryTest(TestCase):
         from django.contrib.contenttypes.models import ContentType
 
         # Create expired role
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - timedelta(days=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -241,7 +241,7 @@ class TimeBasedRoleQueryTest(TestCase):
         CustomerRole.SUPPORT.add_permission(PermissionEnum.UPDATE_OFFERING)
 
         # Create expired role
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - timedelta(days=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -258,7 +258,7 @@ class TimeBasedRoleQueryTest(TestCase):
         initial_count = utils.count_users(self.customer)
 
         # Add user with expired role
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - timedelta(days=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -271,7 +271,7 @@ class TimeBasedRoleQueryTest(TestCase):
     def test_get_users_includes_expired_roles(self):
         """Test that get_users includes users with expired roles."""
         # Add user with expired role
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - timedelta(days=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -289,7 +289,7 @@ class TimeBasedRoleQueryTest(TestCase):
         self.assertIsNone(user_role.expiration_time)
 
         # Update expiration time
-        new_expiration = timezone.now() + timezone.timedelta(days=30)
+        new_expiration = timezone.now() + timedelta(days=30)
         user_role.expiration_time = new_expiration
         user_role.save()
 
@@ -300,7 +300,7 @@ class TimeBasedRoleQueryTest(TestCase):
     def test_get_permissions_with_expired_user_roles(self):
         """Test that get_permissions includes expired user roles."""
         # Add user with expired role
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - timedelta(days=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -321,7 +321,7 @@ class RoleExpirationEdgeCasesTest(TestCase):
 
     def test_exact_expiration_time_boundary(self):
         """Test role validity at exact expiration time."""
-        expiration_time = timezone.now() + timezone.timedelta(seconds=1)
+        expiration_time = timezone.now() + timedelta(seconds=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
         )
@@ -340,7 +340,7 @@ class RoleExpirationEdgeCasesTest(TestCase):
         )
 
         # Check slightly after expiration
-        check_time = expiration_time + timezone.timedelta(microseconds=1)
+        check_time = expiration_time + timedelta(microseconds=1)
         result = utils.has_user(self.customer, self.user, expiration_time=check_time)
         self.assertFalse(result)
 
@@ -349,9 +349,7 @@ class RoleExpirationEdgeCasesTest(TestCase):
 
         # Create expiration in different timezone
         utc = UTC
-        expiration_time = timezone.now().replace(tzinfo=utc) + timezone.timedelta(
-            days=1
-        )
+        expiration_time = timezone.now().replace(tzinfo=utc) + timedelta(days=1)
 
         user_role = utils.add_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
@@ -367,7 +365,7 @@ class RoleExpirationEdgeCasesTest(TestCase):
         utils.add_user(self.customer, permanent_user, self.role)
 
         # User with future expiration
-        future_expiration = timezone.now() + timezone.timedelta(days=30)
+        future_expiration = timezone.now() + timedelta(days=30)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=future_expiration
         )

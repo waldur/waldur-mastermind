@@ -6,6 +6,11 @@ the logging middleware, both of which load early enough that importing
 is therefore by type name rather than isinstance.
 """
 
+from typing import TYPE_CHECKING, TypeGuard
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import PersonalAccessToken
+
 AUTH_METHOD_SESSION = "session"
 AUTH_METHOD_PAT = "pat"
 AUTH_METHOD_TOKEN = "token"
@@ -50,7 +55,7 @@ def get_auth_method(auth) -> str:
     return AUTH_METHOD_UNKNOWN
 
 
-def is_pat_auth(auth) -> bool:
+def is_pat_auth(auth) -> "TypeGuard[PersonalAccessToken]":
     return get_auth_method(auth) == AUTH_METHOD_PAT
 
 

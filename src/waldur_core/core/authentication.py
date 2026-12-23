@@ -1,7 +1,9 @@
+import datetime
 import hashlib
 import logging
 from collections.abc import Callable
 from enum import StrEnum
+from typing import cast
 
 import httpx
 import jwt
@@ -47,7 +49,7 @@ logger = logging.getLogger(__name__)
 IMPERSONATED_USER_HEADER = settings.WALDUR_CORE.get(
     "REQUEST_HEADER_IMPERSONATED_USER_UUID"
 )
-DEFAULT_TOKEN_UPDATE_INTERVAL = timezone.timedelta(seconds=600)
+DEFAULT_TOKEN_UPDATE_INTERVAL = datetime.timedelta(seconds=600)
 
 
 def refresh_token(user: models.User) -> Token:
@@ -58,7 +60,7 @@ def refresh_token(user: models.User) -> Token:
     token, created = Token.objects.get_or_create(user=user)
 
     if user.token_lifetime:
-        lifetime = timezone.timedelta(seconds=user.token_lifetime)
+        lifetime = datetime.timedelta(seconds=user.token_lifetime)
 
         if token.created < timezone.now() - lifetime:
             # Rotate the expired token. Wrap in a savepoint and tolerate a
@@ -81,7 +83,7 @@ def refresh_token(user: models.User) -> Token:
         # To avoid race-conditions if token is updated simultaneously,
         # and to reduce DB load, we use debouncing.
         if user.token_lifetime:
-            interval = timezone.timedelta(seconds=user.token_lifetime / 2)
+            interval = datetime.timedelta(seconds=user.token_lifetime / 2)
         else:
             interval = DEFAULT_TOKEN_UPDATE_INTERVAL
         if token.created < timezone.now() - interval:
@@ -126,7 +128,7 @@ def set_authentication_method(
     request.session[AUTHENTICATION_METHOD_KEY] = authentication_method
 
 
-def get_authentication_method(request: HttpRequest) -> AuthenticationMethod:
+def get_authentication_method(request: HttpRequest) -> AuthenticationMethod | None:
     return request.session.get(AUTHENTICATION_METHOD_KEY)
 
 
@@ -220,7 +222,7 @@ class ImpersonationAuthentication(DRFTokenAuthentication):
             raise exceptions.AuthenticationFailed(_("User inactive or deleted."))
 
         if token.user.token_lifetime:
-            lifetime = timezone.timedelta(seconds=token.user.token_lifetime)
+            lifetime = datetime.timedelta(seconds=token.user.token_lifetime)
 
             if token.created < timezone.now() - lifetime:
                 raise exceptions.AuthenticationFailed(_("Token has expired."))
@@ -238,9 +240,13 @@ class ImpersonationAuthentication(DRFTokenAuthentication):
                     _("Impersonation requires a passkey-verified session.")
                 )
 
-            impersonated_user = models.ImpersonatedUser.all_objects.filter(
-                uuid=impersonated_user_uuid
-            ).first()
+            # The manager is declared on User and typed for it.
+            impersonated_user = cast(
+                models.ImpersonatedUser | None,
+                models.ImpersonatedUser.all_objects.filter(
+                    uuid=impersonated_user_uuid
+                ).first(),
+            )
 
             if impersonated_user:
                 set_user_context(impersonated_user)

@@ -2,6 +2,7 @@ import factory
 from rest_framework.reverse import reverse
 
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.types import BaseMetaFactory
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.infosystem import enums, models
 
@@ -12,7 +13,9 @@ def enable_environments():
         Feature.objects.update_or_create(key=key, defaults={"value": True})
 
 
-class InfosystemFactory(factory.django.DjangoModelFactory):
+class InfosystemFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.Infosystem]
+):
     class Meta:
         model = models.Infosystem
 
@@ -28,7 +31,10 @@ class InfosystemFactory(factory.django.DjangoModelFactory):
         return url + f"{action}/" if action else url
 
 
-class InfosystemEnvironmentFactory(factory.django.DjangoModelFactory):
+class InfosystemEnvironmentFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.InfosystemEnvironment],
+):
     class Meta:
         model = models.InfosystemEnvironment
 
@@ -47,7 +53,9 @@ class InfosystemEnvironmentFactory(factory.django.DjangoModelFactory):
         )
 
 
-class ComponentFactory(factory.django.DjangoModelFactory):
+class ComponentFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.Component]
+):
     class Meta:
         model = models.Component
 
@@ -63,7 +71,9 @@ class ComponentFactory(factory.django.DjangoModelFactory):
         )
 
 
-class BindingFactory(factory.django.DjangoModelFactory):
+class BindingFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.Binding]
+):
     class Meta:
         model = models.Binding
 

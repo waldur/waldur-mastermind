@@ -4,7 +4,7 @@ import logging
 import mimetypes
 from collections import defaultdict
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -20,7 +20,7 @@ from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.files.storage import default_storage
 from django.db import connection, connections, transaction
-from django.db.models import ForeignKey, ProtectedError, Q, RestrictedError
+from django.db.models import CharField, ForeignKey, ProtectedError, Q, RestrictedError
 from django.http import FileResponse, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from django.utils.cache import get_conditional_response
@@ -407,7 +407,7 @@ class ObtainAuthToken(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        token = refresh_token(user)
+        token = refresh_token(cast(models.User, user))
         user.last_login = timezone.now()
         user.save(update_fields=["last_login"])
         set_authentication_method(request, AuthenticationMethod.LOCAL, user)
@@ -765,6 +765,15 @@ def exception_handler(exc, context):
     return rf_exception_handler(exc, context)
 
 
+if TYPE_CHECKING:
+    from rest_framework.request import Request
+
+    class UserRequest(Request):
+        """A request that only a signed-in user can make."""
+
+        user: models.User  # ty: ignore[incompatible-property-override]
+
+
 class ActionsViewSet(viewsets.ModelViewSet):
     """
     Treats all endpoint actions in the same way.
@@ -797,6 +806,11 @@ class ActionsViewSet(viewsets.ModelViewSet):
         class MyView(ActionsViewSet):
             disabled_actions = ['create']  # error 405 will be returned on POST request
     """
+
+    if TYPE_CHECKING:
+        # IsAuthenticated is the default permission. A view that lets anonymous
+        # callers in declares ``request: Request`` again.
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     disabled_actions = []
     # Actions that open their own transactions instead of running in the
@@ -884,7 +898,7 @@ def get_public_settings(request=None):
     cached_settings = cache.get("API_CONFIGURATION")
     if cached_settings:
         return cached_settings
-    public_settings = {}
+    public_settings: dict[str, Any] = {}
 
     public_settings["FEATURES"] = get_feature_values()
 
@@ -973,7 +987,8 @@ def get_public_settings(request=None):
     return public_settings
 
 
-@extend_schema(
+# ty does not take AsView, which api_view returns, for a callable.
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get public configuration",
     description="Returns a dictionary of public settings for the Waldur deployment. This includes feature flags, authentication methods, and other configuration details that are safe to expose to any user.",
     request=None,
@@ -1050,7 +1065,7 @@ def _parse_bracket_notation(data):
     request=None,
     responses={status.HTTP_200_OK: ConstanceSettingsSerializer},
 )
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     methods=["POST"],
     summary="Update overridable settings",
     description="Updates one or more settings in the database. Requires staff permissions. Support users cannot update settings.",
@@ -1087,7 +1102,7 @@ def override_db_settings(request):
     return Response(status=status.HTTP_200_OK)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get where overridden settings come from",
     description=(
         "Lists every setting that has a value of its own or that the "
@@ -1107,7 +1122,7 @@ def override_settings_sources(request):
     return Response(SettingSourceSerializer(rows, many=True).data)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Update feature flags",
     description="Allows administrators to enable or disable specific feature flags in the system. The request should be a dictionary where keys are feature sections and values are dictionaries of feature keys and their boolean state.",
     request=dict,
@@ -1194,10 +1209,26 @@ def logout_failed(code: LogoutFailureCode):
     return redirect_with(url_template, code=LogoutFailureCode(code).value)
 
 
-class CheckExtensionMixin:
+if TYPE_CHECKING:
+
+    class _CreateViewSetHost(mixins.CreateModelMixin, viewsets.GenericViewSet): ...
+
+    class _UpdateViewSetHost(mixins.UpdateModelMixin, viewsets.GenericViewSet): ...
+
+    # What the mixins below are mixed into.
+    _APIViewHost = APIView
+    _ViewSetHost = viewsets.GenericViewSet
+else:
+    _CreateViewSetHost = object
+    _UpdateViewSetHost = object
+    _APIViewHost = object
+    _ViewSetHost = object
+
+
+class CheckExtensionMixin(_APIViewHost):
     """Raise exception if extension is disabled"""
 
-    extension_name = NotImplemented
+    extension_name = cast(str, NotImplemented)
 
     def initial(self, request, *args, **kwargs):
         conf = getattr(settings, self.extension_name, None)
@@ -1206,10 +1237,10 @@ class CheckExtensionMixin:
         return super().initial(request, *args, **kwargs)
 
 
-class ConstanceCheckExtensionMixin:
+class ConstanceCheckExtensionMixin(_APIViewHost):
     """Raise exception if extension is disabled"""
 
-    extension_name = NotImplemented
+    extension_name = cast(str, NotImplemented)
 
     def initial(self, request, *args, **kwargs):
         conf = getattr(config, f"{self.extension_name}_ENABLED", None)
@@ -1233,7 +1264,7 @@ class ExtraContextTemplateView(TemplateView):
         return context
 
 
-class CreateReversionMixin:
+class CreateReversionMixin(_CreateViewSetHost):
     """Mixin to automatically create revision tracking for create operations."""
 
     def perform_create(self, serializer):
@@ -1243,7 +1274,7 @@ class CreateReversionMixin:
             reversion.set_comment("Created via REST API")
 
 
-class UpdateReversionMixin:
+class UpdateReversionMixin(_UpdateViewSetHost):
     """Mixin to automatically create revision tracking for update operations."""
 
     def perform_update(self, serializer):
@@ -1253,7 +1284,7 @@ class UpdateReversionMixin:
             reversion.set_comment("Updated via REST API")
 
 
-class HistoryViewSetMixin:
+class HistoryViewSetMixin(_ViewSetHost):
     """
     Mixin that adds version history endpoints to ViewSets.
 
@@ -1966,8 +1997,8 @@ Requires support user permissions.""",
     )
     def get(self, request, *args, **kwargs):
         today = timezone.now().date()
-        week_ago = today - timezone.timedelta(days=7)
-        month_ago = today - timezone.timedelta(days=30)
+        week_ago = today - timedelta(days=7)
+        month_ago = today - timedelta(days=30)
 
         # Get query parameters
         table_name_filter = request.query_params.get("table_name")
@@ -2127,7 +2158,7 @@ def _build_logo_response(
     return response
 
 
-@extend_schema(exclude=True)
+@extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @permission_classes((rf_permissions.AllowAny,))
 def get_whitelabeling_logo(request, logo_type, default_image=None):
@@ -2267,7 +2298,7 @@ def _fetch_latest_github_tag(timeout):
     return valid_tags[-1][1]
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get application version",
     description=(
         "Retrieves the current installed version of the application. "
@@ -3239,10 +3270,14 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
             user = models.User(
                 username=username,
                 first_name=template.name[
-                    : models.User._meta.get_field("first_name").max_length
+                    : cast(
+                        CharField, models.User._meta.get_field("first_name")
+                    ).max_length
                 ],
                 last_name=", ".join(getattr(target, "name", "") for target in targets)[
-                    : models.User._meta.get_field("last_name").max_length
+                    : cast(
+                        CharField, models.User._meta.get_field("last_name")
+                    ).max_length
                 ],
                 registration_method="dedicated_token_user",
                 can_use_personal_access_tokens=True,

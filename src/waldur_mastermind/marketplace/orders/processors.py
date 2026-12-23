@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING, Any
 
 from django.db import models as django_models
 from django.db import transaction
@@ -203,6 +204,11 @@ class CreateResourceProcessor(AbstractCreateResourceProcessor):
 
 
 class AbstractUpdateResourceProcessor(BaseOrderProcessor):
+    if TYPE_CHECKING:
+        # Of the subclasses whose orders end in validate_request.
+        def get_post_data(self) -> Any: ...
+        def get_serializer_class(self) -> Any: ...
+
     def fail_limit_update(self, error_message) -> None:
         """Fail the limit update or renewal order with ``error_message``.
 

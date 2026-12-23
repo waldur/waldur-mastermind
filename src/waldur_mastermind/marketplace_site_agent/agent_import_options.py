@@ -10,7 +10,7 @@ permission and side effects.
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, cast
 
 from django.db import transaction
 from django.urls import reverse
@@ -459,7 +459,8 @@ def run_import(request, view, offering, data: dict[str, Any]) -> dict[str, objec
             offering.refresh_from_db()
             apply_component_differences(request, offering, components)
             if data["apply_policy"]:
-                policy.apply()
+                # Without one, errors["policy"] has refused the import above.
+                cast(PolicyImport, policy).apply()
     result = {
         "offerings": imported.offerings,
         "selected_index": imported.selected_index,

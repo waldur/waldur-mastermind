@@ -4,6 +4,7 @@ import functools
 import logging
 import mimetypes
 import os
+from typing import cast
 
 from django.core.files.base import ContentFile
 from django.utils.timezone import now
@@ -42,7 +43,7 @@ def reraise_exceptions(msg=None):
             try:
                 return func(self, *args, **kwargs)
             except ZammadBackendError as e:
-                raise ValidationError(e)
+                raise ValidationError(str(e))
 
         return wrapped
 
@@ -113,7 +114,8 @@ class ZammadServiceBackend(SupportBackend):
             issue.summary,
             issue.description,
             support_user.backend_id,
-            support_user.user.email,  # support user in this case is always connected to a waldur user
+            # support user in this case is always connected to a waldur user
+            cast(WaldurUser, support_user.user).email,
             tags=[self._get_config("SITE_NAME")],
         )
         issue.backend_id = zammad_issue.id
@@ -325,11 +327,14 @@ class ZammadServiceBackend(SupportBackend):
     def create_zammad_user_for_support_user(
         self, support_user: models.SupportUser
     ) -> ZammadUser:
+        # Only a support user pulled from a desk may have no Waldur user, and that
+        # one has a backend id already.
+        waldur_user = cast(WaldurUser, support_user.user)
         zammad_user = self.manager.add_user(
-            login=support_user.user.username,
-            email=support_user.user.email,
-            firstname=support_user.user.first_name,
-            lastname=support_user.user.last_name,
+            login=waldur_user.username,
+            email=waldur_user.email,
+            firstname=waldur_user.first_name,
+            lastname=waldur_user.last_name,
         )
         support_user.backend_id = zammad_user.id
         support_user.save()
@@ -398,7 +403,7 @@ class ZammadServiceBackend(SupportBackend):
 
     @reraise_exceptions()
     def create_attachment(self, attachment: models.Attachment):
-        filename = os.path.basename(attachment.file.name)
+        filename = os.path.basename(cast(str, attachment.file.name))
         mime_type = attachment.mime_type
 
         if not mime_type:

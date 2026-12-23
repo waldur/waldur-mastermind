@@ -1,5 +1,7 @@
 """AI Assistant tool: one project in detail, with its team."""
 
+from typing import TYPE_CHECKING, cast
+
 from waldur_core.permissions.utils import get_permissions
 from waldur_core.structure.views import ProjectViewSet
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -28,6 +30,10 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+
 
 # Same keys whether one project or several matched: a single match fills
 # project, organization and team, several fill matches.
@@ -131,7 +137,8 @@ class GetProjectTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         error = unknown_arguments(arguments, self.definition)
         if error:
             return {"type": "validation_error", "summary": error}

@@ -2,7 +2,7 @@ import enum
 import json
 import uuid
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import meteorjson
 from django.db.models.enums import ChoicesType
@@ -88,4 +88,4 @@ class PlainTextRenderer(renderers.BaseRenderer):
     def render(self, data, accepted_media_type=None, renderer_context=None):
         if isinstance(data, dict):
             data = json.dumps(data)
-        return data.encode(self.charset)
+        return data.encode(cast(str, self.charset))

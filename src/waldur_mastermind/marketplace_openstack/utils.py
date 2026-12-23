@@ -1,6 +1,6 @@
 import ipaddress
 import logging
-from typing import cast
+from typing import Any, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
@@ -148,10 +148,12 @@ def import_instance_metadata(resource: resources_models.Resource):
         "image_name": instance.image_name,
     }
     bootable_volume = instance.volumes.filter(bootable=True).first()
-    if bootable_volume and (bootable_volume.image or bootable_volume.image_name):
-        metadata["system_volume_image_name"] = (
-            bootable_volume.image_name or bootable_volume.image.name
-        )
+    if bootable_volume:
+        image = bootable_volume.image
+        if bootable_volume.image_name:
+            metadata["system_volume_image_name"] = bootable_volume.image_name
+        elif image:
+            metadata["system_volume_image_name"] = image.name
     resources_services.sync_resource_from_backend(
         resource=resource, merge={"backend_metadata": metadata}
     )
@@ -1515,7 +1517,7 @@ def create_marketplace_resource(
         )
         return existing
 
-    common_kwargs = {
+    common_kwargs: dict[str, Any] = {
         # backend_id is None if instance is being restored from backup because
         # on database level there's uniqueness constraint enforced for backend_id
         # but in marketplace resource backend_is not nullable

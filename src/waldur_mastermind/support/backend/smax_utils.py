@@ -76,7 +76,7 @@ class Issue:
     organisation_name: str | None = None
     project_name: str | None = None
     resource_name: str | None = None
-    category_id: str | None = None
+    category_id: str | int | None = None
 
 
 @dataclass

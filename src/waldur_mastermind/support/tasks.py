@@ -4,6 +4,7 @@ import os
 import uuid
 from datetime import timedelta
 from smtplib import SMTPException
+from typing import TYPE_CHECKING, Any, cast
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
@@ -13,6 +14,7 @@ from django.core.files.base import ContentFile
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import F, Q
 from django.template import Context, Template
+from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
 from django.utils import timezone
 from markdownify import markdownify
@@ -30,6 +32,9 @@ from .utils import (
     get_feedback_link,
     get_issue_thread_headers,
 )
+
+if TYPE_CHECKING:
+    from .backend.atlassian import ServiceDeskBackend
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +243,7 @@ def _send_email(
     html_template,
     text_template,
     subject_template,
-    receiver: core_models.User = None,
+    receiver: core_models.User | None = None,
     extra_context=None,
     notification_key=None,
 ):
@@ -269,7 +274,7 @@ def _send_email(
             )
             return
 
-    context = {
+    context: dict[str, Any] = {
         "issue_url": core_utils.format_homeport_link(
             "support/issue/{uuid}/", uuid=issue.uuid
         ),
@@ -312,7 +317,7 @@ def _send_email(
 
     # The feedback mail's links carry a token that leaves feedback as the
     # caller: the email log keeps them removed.
-    log_options = {}
+    log_options: dict[str, Any] = {}
     if notification_key:
         app, event_type = notification_key.split(".", 1)
         secrets = core_utils.notification_secrets(app, event_type, context)
@@ -343,27 +348,33 @@ def _send_issue_notification(issue: models.Issue, template, *args, **kwargs):
         text_template = Template(notification_template.text)
         subject_template = Template(notification_template.subject)
     except models.TemplateStatusNotification.DoesNotExist:
-        html_template = get_template(
-            "support/notification_%s_message.html" % template
+        html_template = cast(
+            DjangoTemplate,
+            get_template("support/notification_%s_message.html" % template),
         ).template
-        text_template = get_template(
-            "support/notification_%s_message.txt" % template
+        text_template = cast(
+            DjangoTemplate,
+            get_template("support/notification_%s_message.txt" % template),
         ).template
-        subject_template = get_template(
-            "support/notification_%s_subject.txt" % template
+        subject_template = cast(
+            DjangoTemplate,
+            get_template("support/notification_%s_subject.txt" % template),
         ).template
     _send_email(issue, html_template, text_template, subject_template, *args, **kwargs)
 
 
 def _send_issue_feedback(issue, template, *args, **kwargs):
-    html_template = get_template(
-        "support/notification_%s_message.html" % template
+    html_template = cast(
+        DjangoTemplate,
+        get_template("support/notification_%s_message.html" % template),
     ).template
-    text_template = get_template(
-        "support/notification_%s_message.txt" % template
+    text_template = cast(
+        DjangoTemplate,
+        get_template("support/notification_%s_message.txt" % template),
     ).template
-    subject_template = get_template(
-        "support/notification_%s_subject.txt" % template
+    subject_template = cast(
+        DjangoTemplate,
+        get_template("support/notification_%s_subject.txt" % template),
     ).template
     _send_email(issue, html_template, text_template, subject_template, *args, **kwargs)
 
@@ -410,7 +421,7 @@ def sync_request_types():
     if not hasattr(active_backend, "pull_request_types"):
         return
 
-    backend.get_active_backend().pull_request_types()
+    cast("ServiceDeskBackend", backend.get_active_backend()).pull_request_types()
 
 
 @shared_task(name="waldur_mastermind.support.sync_issues")

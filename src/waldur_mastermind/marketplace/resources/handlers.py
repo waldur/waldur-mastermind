@@ -197,7 +197,8 @@ def soft_delete_resource_projects_when_resource_is_terminated(
         return
     if instance.state != ResourceStates.TERMINATED:
         return
-    for resource_project in instance.projects.filter(is_removed=False):
+    # A reverse relation from a later context, so the model does not declare it.
+    for resource_project in instance.projects.filter(is_removed=False):  # ty: ignore[missing-attribute]
         resource_project.delete(soft=True, terminated_by=None)
 
 

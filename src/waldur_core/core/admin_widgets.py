@@ -10,6 +10,7 @@ import functools
 import json
 import math
 import re
+from typing import TYPE_CHECKING
 
 from django import forms
 from django.conf import settings
@@ -23,18 +24,20 @@ from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core import fields as core_fields
 
+if TYPE_CHECKING:
+    _WidgetHost = forms.Widget
+else:
+    _WidgetHost = object
 
-class CopyButtonMixin:
+
+class CopyButtonMixin(_WidgetHost):
     """Mixin to add copy-to-clipboard functionality to form fields in Django admin."""
-
-    # Set by the forms.Widget this is mixed into.
-    attrs: dict
 
     class Media:
         js = (settings.STATIC_URL + "landing/js/copy2clipboard.js",)
 
     def render(self, name, value, attrs=None, renderer=None):
-        result = super().render(name, value, attrs, renderer)  # type: ignore[misc]
+        result = super().render(name, value, attrs, renderer)
         target = (attrs or {}).get("id") or self.attrs.get("id")
         if not target:
             # Nothing to point the button at, so no button.
@@ -227,7 +230,8 @@ class AdminJsonField(forms.JSONField):
 
     def _clean_bound_field(self, bf):
         if self.disabled:
-            return super()._clean_bound_field(bf)  # type: ignore[attr-defined]
+            # Private in Django, so not in the stubs.
+            return super()._clean_bound_field(bf)  # ty: ignore[missing-attribute]
         value = self.to_python(bf.data)
         stored = self._shown(bf.initial)
         if self._dump(value) == self._dump(stored) and value is not None:
@@ -302,5 +306,5 @@ def install_admin_json_fields():
             kwargs = {**admin_json_formfield_kwargs(db_field), **kwargs}
         return original(self, db_field, request, **kwargs)
 
-    formfield_for_dbfield.installs_admin_json_fields = True  # type: ignore[attr-defined]
-    BaseModelAdmin.formfield_for_dbfield = formfield_for_dbfield
+    formfield_for_dbfield.installs_admin_json_fields = True  # ty: ignore[missing-attribute]
+    BaseModelAdmin.formfield_for_dbfield = formfield_for_dbfield  # ty: ignore[invalid-assignment]

@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime
+from typing import TYPE_CHECKING, Any, cast
 
 import reversion
 from django.conf import settings as django_settings
@@ -29,6 +30,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import SAFE_METHODS
+from rest_framework.request import Request
 from rest_framework.response import Response
 
 from waldur_core.checklist import mixins as checklist_mixins
@@ -268,7 +270,7 @@ class CustomerViewSet(
     access_filtered_actions = ("stats", "providers")
 
     def get_queryset(self):
-        user = self.request.user
+        user = cast("core_models.User", self.request.user)
         queryset = super().get_queryset()
 
         if user.is_staff or user.is_support:
@@ -656,8 +658,8 @@ class CustomerUsersViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             )
         return self._customer
 
-    def get_serializer_context(self) -> dict[str, any]:
-        ctx = super().get_serializer_context()
+    def get_serializer_context(self) -> dict[str, Any]:
+        ctx = cast("dict[str, Any]", super().get_serializer_context())
         ctx["customer"] = self.get_customer()
         return ctx
 
@@ -1699,6 +1701,11 @@ _USER_UPDATE_SCHEMA = extend_schema(
 
 @extend_schema_view(update=_USER_UPDATE_SCHEMA, partial_update=_USER_UPDATE_SCHEMA)
 class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may confirm an email.
+        # Buffered by UserSerializer while it renders a list.
+        _data_access_log_entries: list
+
     queryset = core_models.User.all_objects.all()
     serializer_class = serializers.UserSerializer
     me_serializer_class = serializers.UserMeSerializer
@@ -1742,7 +1749,8 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
         if not self.request.user.is_authenticated:
             return qs.none()
         qs = serializers.UserSerializer.eager_load(qs, self.request)
-        if self.request.user.is_staff or self.request.user.is_support:
+        user = cast("core_models.User", self.request.user)
+        if user.is_staff or user.is_support:
             return qs
         return qs.filter(is_active=True)
 
@@ -2850,7 +2858,14 @@ def check_resource_backend_id(resource):
         raise ValidationError(_("Resource does not have backend ID."))
 
 
-class CreateRequiresProjectAdminMixin:
+if TYPE_CHECKING:
+    # The viewsets ``CreateRequiresProjectAdminMixin`` is added to.
+    class _CreateViewSetBase(mixins.CreateModelMixin, viewsets.GenericViewSet): ...
+else:
+    _CreateViewSetBase = object
+
+
+class CreateRequiresProjectAdminMixin(_CreateViewSetBase):
     """Let only those who may change a resource create one.
 
     Writes are checked with ``is_administrator`` on the object written to. A
@@ -2899,7 +2914,7 @@ class CreateRequiresProjectAdminMixin:
     def describe_create_access(self):
         # With the view's own context: schema generation and the coverage
         # test give it a mock request, as some serializers expect one.
-        serializer = self.get_serializer()
+        serializer = cast("rf_serializers.Serializer", self.get_serializer())
         field = serializer.fields.get(self.create_scope_field)
         if field is None or field.read_only:
             return []
@@ -3031,6 +3046,9 @@ class ResourceViewSet(
 
 
 class OrganizationGroupViewSet(core_views.ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = (
         models.OrganizationGroup.objects.all()
         .order_by("name")
@@ -3062,6 +3080,9 @@ class AffiliatedOrganizationReportRowSerializer(rf_serializers.Serializer):
 
 
 class AffiliatedOrganizationViewSet(core_views.ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = (
         models.AffiliatedOrganization.objects.all()
         .order_by("name")
@@ -3088,6 +3109,7 @@ class AffiliatedOrganizationViewSet(core_views.ActionsViewSet):
         user = self.request.user
         if not user.is_authenticated:
             return qs.none()
+        user = cast("core_models.User", user)
         if user.is_staff or user.is_support:
             return qs
         # Non-staff: only affiliations approved for at least one customer the
@@ -3170,6 +3192,9 @@ class AffiliatedOrganizationViewSet(core_views.ActionsViewSet):
 
 
 class ScienceDomainViewSet(core_views.ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = (
         models.ScienceDomain.objects.all()
         .order_by(Length("code"), "code", "name")
@@ -3222,6 +3247,9 @@ class ScienceDomainViewSet(core_views.ActionsViewSet):
 
 
 class ScienceSubDomainViewSet(core_views.ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = (
         models.ScienceSubDomain.objects.all()
         .select_related("domain")
@@ -3259,6 +3287,9 @@ class ScienceSubDomainViewSet(core_views.ActionsViewSet):
     ),
 )
 class UserAgreementsViewSet(ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     serializer_class = serializers.UserAgreementSerializer
     permission_classes = (core_permissions.ActionsPermission,)
     unsafe_methods_permissions = [permissions.is_staff]
@@ -3910,7 +3941,7 @@ class CustomerProjectMetadataComplianceProjectsViewSet(
 
     def get_serializer_context(self):
         """Add checklist to serializer context for efficient data loading."""
-        context = super().get_serializer_context()
+        context = cast("dict[str, Any]", super().get_serializer_context())
 
         try:
             customer = self.get_customer()
@@ -3991,7 +4022,7 @@ class CustomerProjectMetadataQuestionAnswersViewSet(
 
     def get_serializer_context(self):
         """Add customer to serializer context for efficient data loading."""
-        context = super().get_serializer_context()
+        context = cast("dict[str, Any]", super().get_serializer_context())
 
         try:
             customer = self.get_customer()

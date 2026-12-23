@@ -510,7 +510,7 @@ def send_monthly_invoicing_reports_about_customers():
     """Send monthly invoicing reports via email to configured recipients."""
     if settings.WALDUR_INVOICES["INVOICE_REPORTING"]["ENABLE"]:
         report = utils.get_monthly_invoicing_reports()
-        today = timezone.datetime.today()
+        today = datetime.datetime.today()
         filename = "%02d_%04d_invoice_report.html" % (today.month, today.year)
         subject = "Financial report for %02d-%04d" % (
             today.month,

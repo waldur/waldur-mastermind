@@ -115,7 +115,7 @@ class ChartValueField(serializers.JSONField):
 
 class ChartAxisSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=AXIS_TYPES, default="value")
-    label = serializers.CharField(
+    label = serializers.CharField(  # ty: ignore[invalid-assignment]
         required=False, allow_blank=True, max_length=MAX_LABEL_LENGTH
     )
     unit = serializers.CharField(
@@ -139,7 +139,9 @@ class ChartAxisSerializer(serializers.Serializer):
 
 class ChartSeriesSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=MAX_LABEL_LENGTH)
-    style = serializers.ChoiceField(choices=SERIES_STYLES, default="solid")
+    style = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
+        choices=SERIES_STYLES, default="solid"
+    )
     tone = serializers.ChoiceField(choices=TONES, required=False)
     y_axis = serializers.ChoiceField(
         choices=Y_AXES,
@@ -201,7 +203,7 @@ class ChartAnnotationSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=ANNOTATION_TYPES)
     value = serializers.FloatField()
     value_end = serializers.FloatField(required=False, allow_null=True)
-    label = serializers.CharField(
+    label = serializers.CharField(  # ty: ignore[invalid-assignment]
         required=False, allow_blank=True, max_length=MAX_LABEL_LENGTH
     )
     tone = serializers.ChoiceField(choices=TONES, default="neutral")
@@ -215,7 +217,7 @@ class ChartAnnotationSerializer(serializers.Serializer):
 
 
 class ChartLinkSerializer(serializers.Serializer):
-    label = serializers.CharField(max_length=MAX_LABEL_LENGTH)
+    label = serializers.CharField(max_length=MAX_LABEL_LENGTH)  # ty: ignore[invalid-assignment]
     url = serializers.CharField(max_length=MAX_URL_LENGTH)
 
     def validate_url(self, url):
@@ -244,9 +246,15 @@ class ChartSpecSerializer(serializers.Serializer):
     x = ChartAxisSerializer()
     y = ChartAxisSerializer()
     y2 = ChartAxisSerializer(required=False, help_text="Right-hand value axis.")
-    series = ChartSeriesSerializer(many=True, max_length=MAX_SERIES)
+    # With many=True, max_length goes to the ListSerializer.
+    series = ChartSeriesSerializer(
+        many=True,
+        max_length=MAX_SERIES,  # ty: ignore[unknown-argument]
+    )
     annotations = ChartAnnotationSerializer(
-        many=True, required=False, max_length=MAX_ANNOTATIONS
+        many=True,
+        required=False,
+        max_length=MAX_ANNOTATIONS,  # ty: ignore[unknown-argument]
     )
     link = ChartLinkSerializer(required=False)
     empty_message = serializers.CharField(

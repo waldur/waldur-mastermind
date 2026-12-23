@@ -1,10 +1,11 @@
 import ipaddress
 import socket
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db.models import Max
+from django.db.models import Field, Max
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
@@ -66,7 +67,8 @@ def validate_store_endpoint(value: str) -> str:
     if _local_address(host):
         raise refused
     try:
-        resolved = {info[4][0] for info in socket.getaddrinfo(host, None)}
+        # An IP address: the first item is a number for other families only.
+        resolved = {cast(str, info[4][0]) for info in socket.getaddrinfo(host, None)}
     except (OSError, UnicodeError):
         # Unresolvable now: nothing to tell, and the store will not work
         # until it resolves.
@@ -137,7 +139,8 @@ class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
         return data
 
     def validate(self, attrs):
-        customer = attrs.get("customer") or self.instance.customer
+        # Required of a new row, so without it there is an instance.
+        customer = attrs.get("customer") or cast(models.DRStore, self.instance).customer
         if (
             self.instance
             and "customer" in attrs
@@ -202,9 +205,8 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        fields["capability_name"].choices = {
-            name: name for name in preflight.known_descriptors()
-        }
+        capability_name = cast(serializers.ChoiceField, fields["capability_name"])
+        capability_name.choices = {name: name for name in preflight.known_descriptors()}
         return fields
 
     def get_target_name(self, profile) -> str:
@@ -245,7 +247,10 @@ class DRProfileSerializer(serializers.HyperlinkedModelSerializer):
         return offering
 
     def validate(self, attrs):
-        customer = attrs.get("customer") or self.instance.customer
+        # Required of a new row, so without it there is an instance.
+        customer = (
+            attrs.get("customer") or cast(models.DRProfile, self.instance).customer
+        )
         if (
             self.instance
             and "customer" in attrs
@@ -758,7 +763,7 @@ class DRTimingSerializer(serializers.Serializer):
 class DRGateConfirmationSerializer(serializers.Serializer):
     secret_name = serializers.CharField()
     given = serializers.IntegerField()
-    required = serializers.IntegerField()
+    required = serializers.IntegerField()  # ty: ignore[invalid-assignment]
     confirmed_by = serializers.ListField(child=serializers.CharField())
 
 
@@ -803,6 +808,9 @@ class DRGateRunSerializer(serializers.Serializer):
 
 
 class DROperationSerializer(serializers.HyperlinkedModelSerializer):
+    if TYPE_CHECKING:
+        context: dict[str, Any]
+
     environment = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
     environment_name = serializers.ReadOnlyField(source="environment.name")
     requested_by_name = serializers.SerializerMethodField()
@@ -1269,7 +1277,7 @@ class DRRecoveryGapSerializer(serializers.Serializer):
 
 
 class DRRecoveryPlanSerializer(serializers.Serializer):
-    source = serializers.ChoiceField(
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=[("package", "package"), ("manifest", "manifest")],
         help_text="package: the newest complete package's manifest; manifest: "
         "the infosystem as it is now, while there is no package.",
@@ -1310,7 +1318,7 @@ class DRPlanSlotSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The key of the step the slot follows; null at the start.",
     )
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 # Who may add a gate: whoever may change the infosystem; an approval or a
@@ -1399,7 +1407,7 @@ class DRGateSerializer(serializers.HyperlinkedModelSerializer):
             return attrs[name]
         if self.instance is not None:
             return getattr(self.instance, name)
-        return models.DRGate._meta.get_field(name).get_default()
+        return cast(Field, models.DRGate._meta.get_field(name)).get_default()
 
     def validate(self, attrs):
         request = self.context["request"]

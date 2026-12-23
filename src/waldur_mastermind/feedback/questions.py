@@ -37,7 +37,8 @@ _NESTED_FIELDS = ("key", "options", "conditions")
 
 class SurveyQuestionOptionSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField(max_length=255)
+    # A field named like an attribute of the base class.
+    label = serializers.CharField(max_length=255)  # ty: ignore[invalid-assignment]
 
 
 class SurveyQuestionConditionSerializer(serializers.Serializer):
@@ -56,7 +57,8 @@ class SurveyQuestionSerializer(serializers.Serializer):
     key = serializers.CharField()
     description = serializers.CharField(max_length=DESCRIPTION_LENGTH)
     question_type = serializers.ChoiceField(choices=SURVEY_QUESTION_TYPES)
-    required = serializers.BooleanField(default=False)
+    # A field named like an attribute of the base class.
+    required = serializers.BooleanField(default=False)  # ty: ignore[invalid-assignment]
     user_guidance = serializers.CharField(default="", allow_blank=True)
     min_value = serializers.DecimalField(
         max_digits=20, decimal_places=4, required=False, allow_null=True
@@ -321,8 +323,12 @@ def dump_question_set(checklist: checklist_models.Checklist) -> list[dict]:
 
 
 def _question_set_serializer(**kwargs):
+    # With many=True the arguments are those of ListSerializer.
     return SurveyQuestionSerializer(
-        many=True, allow_empty=False, max_length=100, **kwargs
+        many=True,
+        allow_empty=False,
+        max_length=100,  # ty: ignore[unknown-argument]
+        **kwargs,
     )
 
 

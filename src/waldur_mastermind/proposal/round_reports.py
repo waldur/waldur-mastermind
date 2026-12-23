@@ -14,10 +14,10 @@ conflict of interest with. Kept apart from the workflow engine, which calls
 in here when a proposal reaches a round step already opened.
 """
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count, F, Q
 
+from waldur_core.core.models import User
 from waldur_mastermind.proposal import call_team, models, proposal_roles
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
@@ -28,8 +28,6 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
     parse_contributor_source,
 )
-
-User = get_user_model()
 
 
 def round_step_of(call_round, call_step):

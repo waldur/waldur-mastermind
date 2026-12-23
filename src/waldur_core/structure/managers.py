@@ -85,7 +85,8 @@ def filter_queryset_for_user[T: Model](
         return queryset
 
     try:
-        permissions = queryset.model.Permissions
+        # Models that filter by role declare it; the others are handled below.
+        permissions = queryset.model.Permissions  # ty: ignore[invalid-attribute-access]
     except AttributeError:
         return queryset
 
@@ -222,7 +223,9 @@ def get_read_only_only_project_ids(user, project_ids=None) -> set:
     return granted - set(otherwise_visible)
 
 
-def _projects_with_visible(user, open_levels) -> QuerySet[int]:
+def _projects_with_visible(
+    user, open_levels
+) -> "QuerySet[structure_models.Project, int]":
     """Ids of the projects the user holds a role on whose organization's
     project_billing_visibility is one of ``open_levels``, or ``managers`` with
     the user a manager or administrator of the project."""
@@ -246,7 +249,9 @@ def _projects_with_visible(user, open_levels) -> QuerySet[int]:
     )
 
 
-def get_projects_with_visible_billing(user) -> QuerySet[int]:
+def get_projects_with_visible_billing(
+    user,
+) -> "QuerySet[structure_models.Project, int]":
     """Ids of the projects whose costs ``user`` sees through a role on the
     project itself, as each organization's ``project_billing_visibility``
     allows. Roles on the organization are not considered here: callers check
@@ -254,7 +259,7 @@ def get_projects_with_visible_billing(user) -> QuerySet[int]:
     return _projects_with_visible(user, [structure_models.ProjectBillingVisibility.ALL])
 
 
-def get_projects_with_visible_credit(user) -> QuerySet[int]:
+def get_projects_with_visible_credit(user) -> "QuerySet[structure_models.Project, int]":
     """Ids of the projects whose credit ``user`` sees through a role on the
     project itself. Credit stays open to every project role unless the
     organization shows project billing to managers only: hiding costs from a
@@ -509,7 +514,7 @@ def pat_filter_end_date_change_requests(ids):
     )
 
 
-def get_connected_customers(user, role=None) -> QuerySet[int]:
+def get_connected_customers(user, role=None) -> QuerySet[Model, int]:
     """Customer **ids** the user holds a role on, despite the name.
 
     Use ``filter(customer__in=...)``; a membership test needs
@@ -519,7 +524,7 @@ def get_connected_customers(user, role=None) -> QuerySet[int]:
     return get_scope_ids(user, ctype, role)
 
 
-def get_connected_projects(user, role=None) -> QuerySet[int]:
+def get_connected_projects(user, role=None) -> QuerySet[Model, int]:
     """Project **ids** the user holds a role on, despite the name.
 
     Use ``filter(project__in=...)``; a membership test needs
@@ -529,7 +534,7 @@ def get_connected_projects(user, role=None) -> QuerySet[int]:
     return get_scope_ids(user, ctype, role)
 
 
-def get_connected_customers_by_permission(user, permission) -> QuerySet[int]:
+def get_connected_customers_by_permission(user, permission) -> QuerySet[Model, int]:
     """Customer **ids** on which the user holds ``permission``.
 
     Each grant is matched on its own role's permissions, as ``has_permission``
@@ -541,7 +546,7 @@ def get_connected_customers_by_permission(user, permission) -> QuerySet[int]:
     return get_scope_ids(user, ctype, permission=permission)
 
 
-def get_connected_projects_by_permission(user, permission) -> QuerySet[int]:
+def get_connected_projects_by_permission(user, permission) -> QuerySet[Model, int]:
     """Project **ids** on which the user holds ``permission``.
 
     Matched on each grant's own role permissions, as for

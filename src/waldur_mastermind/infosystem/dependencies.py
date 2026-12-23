@@ -67,6 +67,7 @@ from __future__ import annotations
 import dataclasses
 import ipaddress
 from collections import defaultdict, deque
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
@@ -369,7 +370,8 @@ class _Topology:
         for subnet in subnets:
             if subnet.router_id and subnet.is_connected:
                 self.routers[subnet.pk].add(subnet.router_id)
-                self.router_names[subnet.router_id] = subnet.router.name
+                router = cast("openstack_models.Router", subnet.router)
+                self.router_names[subnet.router_id] = router.name
         interfaces = list(
             openstack_models.Port.objects.filter(
                 network_id__in={subnet.network_id for subnet in subnets},

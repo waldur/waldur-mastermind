@@ -11,6 +11,8 @@ Deactivation (``active=false`` or DELETE) is routed through
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+
 from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -58,6 +60,9 @@ from waldur_core.users.scim.server.ssh_keys import (
     remove_ssh_keys,
     sync_ssh_keys,
 )
+
+if TYPE_CHECKING:
+    from django.db.models import Field
 
 
 class UsersBaseView(APIView):
@@ -139,11 +144,14 @@ def _primary_email(emails) -> str | None:
     return None
 
 
-USERNAME_MAX_LENGTH = User._meta.get_field("username").max_length
+USERNAME_MAX_LENGTH = cast(
+    "int", cast("Field", User._meta.get_field("username")).max_length
+)
 
 
 def _normalize_username(raw: str) -> str:
-    return matching.normalize_username(raw)
+    # None only without ``strict``.
+    return cast("str", matching.normalize_username(raw))
 
 
 @transaction.atomic

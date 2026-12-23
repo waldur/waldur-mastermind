@@ -7,7 +7,7 @@ This module implements validation for Estonian companies using the official
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import requests
 
@@ -104,7 +104,7 @@ class EstonianAriregisterBackend(CompanyRegistryBackend):
         """
         try:
             verified_company_data = self._fetch_company_from_ariregister(
-                request.legal_person_identifier
+                cast("str", request.legal_person_identifier)
             )
 
             if not verified_company_data:
@@ -119,7 +119,7 @@ class EstonianAriregisterBackend(CompanyRegistryBackend):
                 )
 
             is_authorized, verified_user_roles = self._check_authorization(
-                request.person_identifier, verified_company_data
+                cast("str", request.person_identifier), verified_company_data
             )
             normalized_data = self._normalize_company_data(verified_company_data)
 
@@ -127,7 +127,7 @@ class EstonianAriregisterBackend(CompanyRegistryBackend):
             address_details = None
             if is_authorized:
                 address_details = self._fetch_company_address_details(
-                    request.legal_person_identifier
+                    cast("str", request.legal_person_identifier)
                 )
 
             company_data_dict = normalized_data.__dict__.copy()

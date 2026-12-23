@@ -135,7 +135,8 @@ def _merge_impact_analysis(entries, current_version, target_version):
     return entries, analysis
 
 
-@extend_schema(
+# ty does not take AsView, which api_view returns, for a callable.
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get pending changelog",
     description="Returns the changelog entries this deployment has not seen yet, grouped by each newer version, "
     "with relevance matching and impact analysis results.",
@@ -203,7 +204,7 @@ def changelog_pending(request):
     return Response(serializer.data)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get changelog for a specific version",
     description="Returns the full changelog for a specific release version.",
     responses={200: serializers.ChangelogReleaseSerializer},
@@ -230,7 +231,7 @@ def changelog_detail(request, version):
     return Response(serializer.data)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get changelog delta for a version",
     description="Returns only the incremental changes since the previous version (since_previous entries).",
     responses={200: serializers.ChangelogReleaseSerializer},
@@ -257,7 +258,7 @@ def changelog_delta(request, version):
     return Response(serializer.data)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Compare changelog between two versions",
     description="Returns merged delta entries between two arbitrary versions. "
     "Useful for seeing what changed between e.g. rc.5 and rc.12.",
@@ -311,7 +312,7 @@ def changelog_compare(request, from_version, to_version):
     return Response(serializer.data)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="List changelog entries",
     description="Returns a flat, paginated list of changelog entries for all pending versions, "
     "or, with `release`, the entries that release introduced. "
@@ -492,7 +493,7 @@ def changelog_entries_list(request):
     return Response(serializer.data)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get upgrade report",
     description="Returns a Markdown upgrade report, maintenance announcement text and "
     "upgrade commands covering every changelog entry pending for this deployment, "
@@ -530,7 +531,7 @@ def changelog_upgrade_report(request):
     return Response(serializer.data)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="List changelog releases",
     description="Returns every release in the changelog index, newest first, each marked "
     "as the release this deployment runs, pending (newer) or older.",

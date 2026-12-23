@@ -5,6 +5,8 @@ uses, against genuine ES256 signatures — nothing about the verification is
 mocked out.
 """
 
+import datetime
+
 from django.test import TestCase
 from django.utils import timezone
 
@@ -178,7 +180,7 @@ class RegistrationTest(TestCase):
 
     def test_expired_ceremony_is_refused(self):
         ceremony, options = services.start_registration(self.user)
-        ceremony.expires_at = timezone.now() - timezone.timedelta(seconds=1)
+        ceremony.expires_at = timezone.now() - datetime.timedelta(seconds=1)
         ceremony.save(update_fields=["expires_at"])
         response = self.authenticator.register(options["challenge"], RP_ID, ORIGIN)
 
@@ -353,7 +355,7 @@ class CeremonyPurgeTest(TestCase):
 
         user = structure_factories.UserFactory()
         stale, _ = services.start_registration(user)
-        stale.expires_at = timezone.now() - timezone.timedelta(minutes=1)
+        stale.expires_at = timezone.now() - datetime.timedelta(minutes=1)
         stale.save(update_fields=["expires_at"])
 
         cleanup_expired_ceremonies()
@@ -363,7 +365,7 @@ class CeremonyPurgeTest(TestCase):
     def test_expired_ceremonies_are_purged(self):
         user = structure_factories.UserFactory()
         stale, _ = services.start_registration(user)
-        stale.expires_at = timezone.now() - timezone.timedelta(minutes=1)
+        stale.expires_at = timezone.now() - datetime.timedelta(minutes=1)
         stale.save(update_fields=["expires_at"])
         fresh, _ = services.start_registration(user)
 

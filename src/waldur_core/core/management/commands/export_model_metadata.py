@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import yaml
 from django.apps import apps
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -37,8 +39,8 @@ FIELD_TYPE_MAPPING = {
 class Command(BaseCommand):
     help = "Collect and export metadata about Django models"
 
-    def handle(self, *args: any, **options: any) -> None:
-        model_metadata: dict[str, dict[str, any]] = {}
+    def handle(self, *args: Any, **options: Any) -> None:
+        model_metadata: dict[str, dict[str, Any]] = {}
         seen_tables = set()
 
         for app_config in apps.get_app_configs():
@@ -56,7 +58,9 @@ class Command(BaseCommand):
                 for field in model._meta.get_fields():
                     if not isinstance(field, ManyToManyField):
                         continue
-                    model_metadata[field.remote_field.through._meta.db_table] = {
+                    # Set once the models are loaded.
+                    through = cast(type[models.Model], field.remote_field.through)
+                    model_metadata[through._meta.db_table] = {
                         "columns": {
                             "id": {"type": "PositiveInteger"},
                             f"{field.m2m_column_name()}": {
@@ -76,11 +80,11 @@ class Command(BaseCommand):
             end="",
         )
 
-    def _get_model_metadata(self, model: type[models.Model]) -> dict[str, any]:
+    def _get_model_metadata(self, model: type[models.Model]) -> dict[str, Any]:
         """
         Collect comprehensive metadata for a given model
         """
-        model_info: dict[str, any] = {
+        model_info: dict[str, Any] = {
             "columns": {},
             "app_label": model._meta.app_label,
             "model": model._meta.model_name,
@@ -90,10 +94,8 @@ class Command(BaseCommand):
         for field in model._meta.get_fields():
             if type(field).__name__ in BLACKLIST_FIELD_TYPES:
                 continue
-            if (
-                getattr(field, "related_model", None)
-                and field.related_model._meta.app_label not in WHITELIST_APPS
-            ):
+            related_model = getattr(field, "related_model", None)
+            if related_model and related_model._meta.app_label not in WHITELIST_APPS:
                 continue
             match field:
                 case field if hasattr(field, "field") and isinstance(
@@ -107,7 +109,8 @@ class Command(BaseCommand):
                 case ManyToManyRel():
                     continue
 
-            field_info = self._get_field_metadata(field)
+            # Reverse relations are skipped above.
+            field_info = self._get_field_metadata(cast(Field, field))
             if field_info:  # Only add if we got valid field info
                 field_name = field.name
                 if isinstance(field, ForeignKey | OneToOneField):
@@ -116,14 +119,14 @@ class Command(BaseCommand):
 
         return model_info
 
-    def _get_field_metadata(self, field: Field) -> dict[str, any]:
+    def _get_field_metadata(self, field: Field) -> dict[str, Any]:
         """
         Extract detailed metadata for a specific field
         """
         field_type = type(field).__name__.replace("Field", "")
         field_type = FIELD_TYPE_MAPPING.get(field_type, field_type)
 
-        field_info: dict[str, any] = {
+        field_info: dict[str, Any] = {
             "type": field_type,
         }
 

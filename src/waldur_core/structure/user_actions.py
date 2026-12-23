@@ -1,15 +1,13 @@
 from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 
+from waldur_core.core.models import User
 from waldur_core.core.user_attributes import get_user_missing_mandatory_attributes
 from waldur_core.user_actions.providers import (
     BaseDashboardProvider,
     register_dashboard_provider,
 )
-
-User = get_user_model()
 
 
 class ProfileCompletenessProvider(BaseDashboardProvider):

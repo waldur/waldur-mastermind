@@ -1,3 +1,4 @@
+import datetime
 from unittest.mock import Mock, patch
 
 from django.contrib.contenttypes.models import ContentType
@@ -118,7 +119,7 @@ class PermissionsSystemIntegrationTest(test.APITestCase):
     def test_time_based_permissions_lifecycle(self):
         """Test complete lifecycle of time-based permissions."""
         # Add temporary role
-        expiration_time = timezone.now() + timezone.timedelta(days=30)
+        expiration_time = timezone.now() + datetime.timedelta(days=30)
         temporary_role = CustomerRole.SUPPORT
         temporary_role.add_permission(PermissionEnum.LIST_ORDERS)
 
@@ -143,7 +144,7 @@ class PermissionsSystemIntegrationTest(test.APITestCase):
         self.assertIn(self.regular_user, users_with_permission)
 
         # Test has_user with time checking
-        future_check = timezone.now() + timezone.timedelta(days=15)
+        future_check = timezone.now() + datetime.timedelta(days=15)
         self.assertTrue(
             utils.has_user(
                 self.customer,
@@ -154,7 +155,7 @@ class PermissionsSystemIntegrationTest(test.APITestCase):
         )
 
         # Test has_user past expiration
-        past_expiration_check = timezone.now() + timezone.timedelta(days=45)
+        past_expiration_check = timezone.now() + datetime.timedelta(days=45)
         self.assertFalse(
             utils.has_user(
                 self.customer,
@@ -165,7 +166,7 @@ class PermissionsSystemIntegrationTest(test.APITestCase):
         )
 
         # Update expiration time
-        new_expiration = timezone.now() + timezone.timedelta(days=60)
+        new_expiration = timezone.now() + datetime.timedelta(days=60)
         utils.update_user(
             self.customer,
             self.regular_user,
@@ -174,7 +175,7 @@ class PermissionsSystemIntegrationTest(test.APITestCase):
         )
 
         # Now should work with later check
-        later_check = timezone.now() + timezone.timedelta(days=45)
+        later_check = timezone.now() + datetime.timedelta(days=45)
         self.assertTrue(
             utils.has_user(
                 self.customer,

@@ -1,4 +1,5 @@
 import re
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlparse
 
 import requests
@@ -17,6 +18,9 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.user_attributes import get_federated_identity_sync_allowed_fields
 
 from . import discovery, models
+
+if TYPE_CHECKING:
+    from rest_framework.exceptions import ErrorDetail
 
 
 class AuthSerializer(serializers.Serializer):
@@ -107,7 +111,9 @@ class IdentityProviderSerializer(serializers.ModelSerializer):
             try:
                 url_field.run_validation(url)
             except ValidationError as e:
-                raise ValidationError(f"Invalid redirect URL {url}: {e.detail[0]}")
+                # A field reports its errors as a list.
+                detail = cast("list[ErrorDetail]", e.detail)
+                raise ValidationError(f"Invalid redirect URL {url}: {detail[0]}")
 
             # Parse URL for additional validation
             parsed = urlparse(url)
@@ -324,7 +330,8 @@ class IdentityBridgeRequestSerializer(serializers.Serializer):
         max_length=128,
         help_text="CUID / username of the user to create or update.",
     )
-    source = serializers.CharField(
+    # A field named like an attribute of the base class.
+    source = serializers.CharField(  # ty: ignore[invalid-assignment]
         max_length=100,
         help_text="ISD source identifier, e.g. 'isd:puhuri'. Must match ^[a-z]+:[a-zA-Z0-9._-]+$.",
     )
@@ -453,7 +460,8 @@ class IdentityBridgeRemoveSerializer(serializers.Serializer):
         max_length=128,
         help_text="CUID / username of the user to remove from the ISD.",
     )
-    source = serializers.CharField(
+    # A field named like an attribute of the base class.
+    source = serializers.CharField(  # ty: ignore[invalid-assignment]
         max_length=100,
         help_text="ISD source identifier, e.g. 'isd:puhuri'. Must match ^[a-z]+:[a-zA-Z0-9._-]+$.",
     )

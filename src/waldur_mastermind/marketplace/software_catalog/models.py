@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -7,6 +9,9 @@ from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
 
 from . import managers
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
@@ -29,6 +34,11 @@ class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
     owner (upstream ones, and those staff pushed without an offering) share
     one namespace.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        packages: RelatedManager["SoftwarePackage"]
+        pending_imports: RelatedManager["PendingSoftwareCatalogImport"]
 
     CATALOG_TYPE_CHOICES = [
         ("binary_runtime", _("Binary Runtime (EESSI)")),
@@ -89,7 +99,11 @@ class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
     last_successful_update = models.DateTimeField(null=True, blank=True)
     update_errors = models.TextField(blank=True)
 
-    objects = managers.SoftwareCatalogQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast(
+        "managers.SoftwareCatalogQuerySet",
+        managers.SoftwareCatalogQuerySet.as_manager(),
+    )
 
     class Meta:
         constraints = [
@@ -125,6 +139,11 @@ class SoftwarePackage(core_models.UuidMixin, TimeStampedModel):
 
     Includes common fields across EESSI, Spack, and other package systems.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        versions: RelatedManager["SoftwareVersion"]
+        extensions: RelatedManager["SoftwarePackage"]
 
     catalog = models.ForeignKey(
         SoftwareCatalog, on_delete=models.CASCADE, related_name="packages"
@@ -187,6 +206,10 @@ class SoftwareVersion(core_models.UuidMixin, TimeStampedModel):
 
     Stores common version metadata and catalog-specific data in flexible fields.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        targets: RelatedManager["SoftwareTarget"]
 
     package = models.ForeignKey(
         SoftwarePackage, on_delete=models.CASCADE, related_name="versions"
@@ -313,6 +336,10 @@ class OfferingSoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
     """
     Link between offerings and software catalogs with enabled targets.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        availability: RelatedManager["OfferingSoftwareAvailability"]
 
     offering = models.ForeignKey(
         "Offering", on_delete=models.CASCADE, related_name="software_catalogs"

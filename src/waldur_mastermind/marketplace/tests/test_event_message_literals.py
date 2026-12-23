@@ -1,5 +1,7 @@
 """Names, descriptions and reasons show in event messages as written."""
 
+import datetime
+
 from django.utils import timezone
 from rest_framework import status, test
 
@@ -160,7 +162,7 @@ class PlantedPlaceholderTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
         response = self.client.post(
             self.url + "set_end_date_by_staff/",
-            {"end_date": (timezone.now() + timezone.timedelta(days=30)).date()},
+            {"end_date": (timezone.now() + datetime.timedelta(days=30)).date()},
             format="json",
             HTTP_X_FORWARDED_FOR="203.0.113.77",
             HTTP_USER_AGENT="StaffBrowser/9.9",

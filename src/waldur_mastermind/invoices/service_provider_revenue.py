@@ -7,9 +7,10 @@ marketplace does not read, and the route, operation id and schema component
 stay those clients already use.
 """
 
+import datetime
+
 from dateutil.relativedelta import relativedelta
 from django.db.models import F, Sum
-from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions as rf_permissions
 from rest_framework import serializers, viewsets
@@ -83,7 +84,7 @@ class ServiceProviderRevenueViewSet(viewsets.GenericViewSet):
     )
     @action(detail=True, methods=["GET"])
     def revenue(self, request, uuid=None):
-        start = month_start(timezone.datetime.today()) - relativedelta(years=1)
+        start = month_start(datetime.datetime.today()) - relativedelta(years=1)
         service_provider: catalog_models.ServiceProvider = self.get_object()
         data = monthly_revenue(service_provider.customer, start)
         return Response(ServiceProviderRevenues(data, many=True).data)

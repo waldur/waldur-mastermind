@@ -1,4 +1,5 @@
 import logging
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 
@@ -174,16 +175,15 @@ def send_account_message(
     if get_skip_side_effects():
         return
     action = "create" if created else "delete"
-    project = account.project
+    # The API neither creates a service account without a project nor clears it.
+    project = cast(structure_models.Project, account.project)
     username = ""
     observable_object_type = logging_enums.ObservableObjectType.SERVICE_ACCOUNT
     match account:
-        case service_account if isinstance(
-            account, accounts_models.ProjectServiceAccount
-        ):
+        case accounts_models.ProjectServiceAccount() as service_account:
             username = service_account.username
             observable_object_type = logging_enums.ObservableObjectType.SERVICE_ACCOUNT
-        case course_account if isinstance(account, accounts_models.CourseAccount):
+        case accounts_models.CourseAccount() as course_account:
             username = course_account.user.username if course_account.user else ""
             observable_object_type = logging_enums.ObservableObjectType.COURSE_ACCOUNT
     payload = {
@@ -198,7 +198,8 @@ def send_account_message(
     logger.info("Sending %s message for the %s", action, account)
 
     offering_ids = set(
-        project.resource_set.filter(
+        # The relation belongs to marketplace, which structure may not import.
+        project.resource_set.filter(  # ty: ignore[missing-attribute]
             offering__type=SITE_AGENT_OFFERING,
         )
         .exclude(state=ResourceStates.TERMINATED)

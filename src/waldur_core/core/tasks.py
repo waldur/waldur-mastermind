@@ -1,15 +1,17 @@
 import copy
+import datetime
 import hashlib
 import json
 import logging
 import threading
 import traceback
 from io import StringIO
+from typing import cast
 from uuid import uuid4
 
 from celery import Task as CeleryTask
 from celery import current_app, shared_task
-from celery.app.task import _reprtask
+from celery.app.task import _reprtask  # ty: ignore[missing-module-member]
 from celery.local import Proxy
 from celery.result import AsyncResult
 from celery.worker.request import Request
@@ -105,7 +107,7 @@ class TaskType(type):
                     app = base._app
                     break
             else:
-                app = current_app._get_current_object()
+                app = cast(Proxy, current_app)._get_current_object()
         attrs["_app"] = app
 
         # - Automatically generate missing/empty name.
@@ -605,7 +607,7 @@ def log_celery_task(request):
 
 
 # XXX: drop the hack and use shadow name in celery 4.0
-Request.__str__ = log_celery_task
+Request.__str__ = log_celery_task  # ty: ignore[invalid-assignment]
 
 
 class PollRuntimeStateTask(Task):
@@ -863,7 +865,7 @@ def sample_table_sizes():
 
     # Clean up old history entries
     retention_days = config.TABLE_GROWTH_RETENTION_DAYS
-    cutoff_date = today - timezone.timedelta(days=retention_days)
+    cutoff_date = today - datetime.timedelta(days=retention_days)
     deleted_count, _ = models.DailyTableSizeHistory.objects.filter(
         date__lt=cutoff_date
     ).delete()
@@ -890,8 +892,8 @@ def check_table_growth_alerts():
         return
 
     today = timezone.now().date()
-    week_ago = today - timezone.timedelta(days=7)
-    month_ago = today - timezone.timedelta(days=30)
+    week_ago = today - datetime.timedelta(days=7)
+    month_ago = today - datetime.timedelta(days=30)
 
     weekly_threshold = config.TABLE_GROWTH_WEEKLY_THRESHOLD_PERCENT
     monthly_threshold = config.TABLE_GROWTH_MONTHLY_THRESHOLD_PERCENT

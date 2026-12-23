@@ -50,7 +50,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Seq
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from operator import attrgetter
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django.core.exceptions import (
     FieldDoesNotExist,
@@ -236,7 +236,13 @@ def _class_batches(cls: type) -> list[Contribution]:
     return batches
 
 
-class BatchFieldsMixin:
+if TYPE_CHECKING:
+    _SerializerHost = serializers.Serializer
+else:
+    _SerializerHost = object
+
+
+class BatchFieldsMixin(_SerializerHost):
     """Serializer mixin enabling class-level ``batch_fields`` declarations.
 
     ``AugmentedSerializerMixin`` inherits this mixin, so serializers using
@@ -249,7 +255,7 @@ class BatchFieldsMixin:
     batch_fields: tuple[Contribution, ...] = ()
 
     def get_fields(self):
-        fields = super().get_fields()  # type: ignore[misc]
+        fields = super().get_fields()
         registry.extend_fields(cast(serializers.Serializer, self), fields)
         return fields
 

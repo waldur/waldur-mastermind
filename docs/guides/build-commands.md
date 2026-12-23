@@ -16,6 +16,7 @@
 - **Lint code**: `uvx prek run --all-files`
 - **Format code**: `uvx prek run --all-files`
 - **Check code style**: `uvx prek run --all-files`
+- **Check types**: `uv run ty check` (see [Type checking](type-checking.md))
 
 ## Markdown Linting
 

@@ -10,7 +10,7 @@ from ipaddress import (
     ip_address,
     ip_network,
 )
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.contrib.auth import password_validation
@@ -73,6 +73,9 @@ from waldur_openstack.utils import (
 
 from . import models
 from .permissions import can_manage_network_project, can_manage_project
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 logger = logging.getLogger(__name__)
 
@@ -506,7 +509,8 @@ class AllocationCandidatesQuerySerializer(serializers.Serializer):
             "'VCPU:4,MEMORY_MB:8192,DISK_GB:10'."
         ),
     )
-    required = serializers.CharField(
+    # A field may be named like an attribute of Field; DRF moves it to _declared_fields.
+    required = serializers.CharField(  # ty: ignore[invalid-assignment]
         required=False,
         allow_blank=True,
         help_text=(
@@ -1198,6 +1202,10 @@ class OpenStackSecurityGroupSerializer(
 
 
 class OpenStackSecurityGroupUpdateSerializer(serializers.ModelSerializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.SecurityGroup  # ty: ignore[incompatible-mutable-override]
+
     class Meta(structure_serializers.BaseResourceSerializer.Meta):
         model = models.SecurityGroup
         fields = ("name", "description")
@@ -1923,6 +1931,10 @@ class OpenStackStaticRouteSerializer(serializers.Serializer):
 
 
 class OpenStackRouterSetRoutesSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Router  # ty: ignore[incompatible-mutable-override]
+
     routes = OpenStackStaticRouteSerializer(many=True)
 
     def validate(self, attrs):
@@ -2135,7 +2147,9 @@ class AvailableExternalNetworkSerializer(serializers.Serializer):
     backend_id = serializers.CharField()
     name = serializers.CharField()
     description = serializers.CharField()
-    source = serializers.ChoiceField(choices=["global", "rbac"])
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
+        choices=["global", "rbac"]
+    )
     subnets = AvailableExternalNetworkSubnetSerializer(many=True)
 
 
@@ -2160,7 +2174,7 @@ class TopologyNodeSerializer(serializers.Serializer):
 
 
 class TopologyEdgeSerializer(serializers.Serializer):
-    source = serializers.CharField()
+    source = serializers.CharField()  # ty: ignore[invalid-assignment]
     target = serializers.CharField()
     kind = serializers.ChoiceField(
         choices=[
@@ -2184,7 +2198,9 @@ class TenantTopologySerializer(serializers.Serializer):
 class EffectiveRouteSerializer(serializers.Serializer):
     destination = serializers.CharField()
     nexthop = serializers.IPAddressField(allow_null=True)
-    source = serializers.ChoiceField(choices=["default", "connected", "static"])
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
+        choices=["default", "connected", "static"]
+    )
     subnet_uuid = serializers.CharField(allow_null=True, required=False)
     subnet_name = serializers.CharField(allow_blank=True, required=False)
     subnet_cidr = serializers.CharField(allow_blank=True, required=False)
@@ -2357,7 +2373,7 @@ def _port_subnets(port: models.Port):
         )
     )
     if port.subnet_id and all(subnet.pk != port.subnet_id for subnet in subnets):
-        subnets.append(port.subnet)
+        subnets.append(cast(models.SubNet, port.subnet))
     return subnets
 
 
@@ -2841,7 +2857,7 @@ class NetworkRBACPolicySerializer(
         read_only_fields = ("uuid", "created", "backend_id")
 
     @extend_schema_field(serializers.CharField())
-    def get_target_label(self, obj: models.NetworkRBACPolicy) -> str:
+    def get_target_label(self, obj: models.NetworkRBACPolicy) -> "StrOrPromise":
         return obj.target_tenant.name if obj.target_tenant_id else _("All projects")
 
     @extend_schema_field(serializers.ChoiceField(choices=RbacPolicyDirections.choices))
@@ -3519,6 +3535,10 @@ def _generate_subnet_allocation_pool(cidr):
 
 
 class OpenStackTenantChangePasswordSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Tenant  # ty: ignore[incompatible-mutable-override]
+
     user_password = serializers.CharField(
         max_length=50,
         allow_blank=True,
@@ -4881,6 +4901,10 @@ class OpenStackVolumeSerializer(structure_serializers.BaseResourceSerializer):
 
 
 class OpenStackVolumeExtendSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Volume  # ty: ignore[incompatible-mutable-override]
+
     disk_size = serializers.IntegerField(min_value=1, label="Disk size")
 
     def validate_disk_size(self, disk_size):
@@ -4912,6 +4936,10 @@ class VolumeAttachSerializer(
     structure_serializers.PermissionFieldFilteringMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Volume  # ty: ignore[incompatible-mutable-override]
+
     class Meta:
         model = models.Volume
         fields = ["instance"]
@@ -4965,6 +4993,10 @@ class VolumeAttachSerializer(
 
 
 class OpenStackVolumeRetypeSerializer(serializers.HyperlinkedModelSerializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Volume  # ty: ignore[incompatible-mutable-override]
+
     class Meta:
         model = models.Volume
         fields = ["type"]
@@ -6319,6 +6351,10 @@ class InstanceRescueSerializer(serializers.Serializer):
     https://specs.openstack.org/openstack/nova-specs/specs/ussuri/implemented/virt-bfv-instance-rescue.html).
     """
 
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Instance  # ty: ignore[incompatible-mutable-override]
+
     rescue_image = serializers.HyperlinkedRelatedField(
         view_name="openstack-image-detail",
         lookup_field="uuid",
@@ -6376,6 +6412,10 @@ class InstanceRescueSerializer(serializers.Serializer):
 
 
 class InstanceFlavorChangeSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Instance  # ty: ignore[incompatible-mutable-override]
+
     flavor = serializers.HyperlinkedRelatedField(
         view_name="openstack-flavor-detail",
         lookup_field="uuid",
@@ -6426,6 +6466,10 @@ class InstanceFlavorChangeSerializer(serializers.Serializer):
 
 
 class OpenStackInstanceSecurityGroupsUpdateSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Instance | models.Port  # ty: ignore[incompatible-mutable-override]
+
     security_groups = serializers.HyperlinkedRelatedField(
         many=True,
         view_name="openstack-sgp-detail",
@@ -6502,6 +6546,10 @@ class OpenStackInstanceAllowedAddressPairsUpdateSerializer(serializers.Serialize
 
 
 class OpenStackInstancePortsUpdateSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Instance  # ty: ignore[incompatible-mutable-override]
+
     ports = OpenStackCreatePortSerializer(many=True)
 
     @staticmethod
@@ -6593,6 +6641,10 @@ class OpenStackInstancePortsUpdateSerializer(serializers.Serializer):
 
 
 class OpenStackInstanceFloatingIPsUpdateSerializer(serializers.Serializer):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Instance  # ty: ignore[incompatible-mutable-override]
+
     floating_ips = OpenStackCreateFloatingIPSerializer(many=True, required=False)
 
     def validate(self, attrs):
@@ -7139,7 +7191,7 @@ class OpenStackRouterInterfaceSerializer(serializers.Serializer):
                 # it, as after a share is gone; then the subnet names it, and a
                 # port on a network known by neither is refused.
                 network_id = port.network_id or (
-                    port.subnet.network_id if port.subnet_id else None
+                    port.subnet.network_id if port.subnet else None
                 )
                 if not removing and (
                     network_id is None or not tenant.may_put_ports_on(network_id)

@@ -5,6 +5,7 @@ import re
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
 
 import httpx
 import openai
@@ -16,6 +17,10 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
     strip_html_to_text,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+
+if TYPE_CHECKING:
+    from openai.types.chat import ChatCompletionMessageParam
+
 
 # Char-based caps as a ~4-char/token proxy — keeps the judge prompt small and cost predictable.
 TRANSCRIPT_CHAR_CAP = 12_000
@@ -473,7 +478,7 @@ def call_judge_llm(messages: list[dict]) -> JudgeResponse:
     )
     response = client.chat.completions.create(
         model=config.AI_ASSISTANT_MODEL,
-        messages=messages,
+        messages=cast("list[ChatCompletionMessageParam]", messages),
         max_tokens=JUDGE_MAX_TOKENS,
         # temperature=0.0 for reproducible verdicts; some providers reject it but it's widely supported.
         temperature=0.0,

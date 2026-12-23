@@ -17,6 +17,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from email.utils import make_msgid
 from itertools import chain, groupby
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 import jwt
@@ -33,7 +34,9 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import CharField, F, Func, Subquery, Value
 from django.db.models.fields import PositiveIntegerField
-from django.db.models.sql.query import get_order_dir
+from django.db.models.sql.query import (
+    get_order_dir,  # ty: ignore[missing-module-member]
+)
 from django.http import HttpRequest, QueryDict
 from django.template import Context
 from django.template.loader import get_template, render_to_string
@@ -41,14 +44,17 @@ from django.urls import resolve
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 from django.utils.html import escape
-from requests.packages.urllib3 import exceptions
 from rest_framework.fields import BooleanField
 from rest_framework.serializers import ValidationError
 from rest_framework.settings import api_settings
+from urllib3 import exceptions
 
 from waldur_core.configuration import config
 from waldur_core.core import hooks as core_hooks
 from waldur_core.core.clean_html import clean_rendered_html
+
+if TYPE_CHECKING:
+    from django.template.backends.django import Template as DjangoTemplate
 
 logger = logging.getLogger(__name__)
 
@@ -270,7 +276,7 @@ def format_text(template_name, context):
     and a run of blank lines collapsed to one; content lines are kept as they
     are. HTML bodies are rendered separately and are not affected.
     """
-    template = get_template(template_name).template
+    template = cast("DjangoTemplate", get_template(template_name)).template
     text = template.render(Context(context, autoescape=False))
     text = _WHITESPACE_ONLY_LINE.sub("", text)
     text = _BLANK_LINE_RUN.sub("\n\n", text)
@@ -543,7 +549,7 @@ def send_mail(
 
     email_log = EmailLog.objects.create(
         subject=redact(subject, log_redactions),
-        body=redact(email.body, log_redactions),
+        body=redact(cast(str, email.body), log_redactions),
         emails=logged_emails,
     )
     if on_logged is not None:
@@ -1368,7 +1374,8 @@ def network_acl_widens(current: list[str], new: list[str]) -> bool:
         except ValueError:
             return True
         if not any(
-            network.version == outer.version and network.subnet_of(outer)
+            # The comparison of versions leaves two networks of one class.
+            network.version == outer.version and network.subnet_of(outer)  # ty: ignore[invalid-argument-type]
             for outer in allowed
         ):
             return True
@@ -1511,10 +1518,12 @@ class SubqueryCount(Subquery):
     # Custom Count function to just perform simple count on any queryset without grouping.
     # Source: https://gist.github.com/bblanchon/9e158058fe360e93b1c5d5ce5310015e
     template = "(SELECT count(*) FROM (%(subquery)s) _count)"
-    output_field = PositiveIntegerField()
+    output_field = PositiveIntegerField()  # ty: ignore[incompatible-mutable-override]
 
 
 class SubqueryAggregate(Subquery):
+    # Set by the subclass, as in Django's Func.
+    function: str
     template = '(SELECT %(function)s(_agg."%(column)s") FROM (%(subquery)s) _agg)'
 
     def __init__(self, queryset, column, output_field=None, **extra):

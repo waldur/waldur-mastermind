@@ -2,6 +2,7 @@ from collections import defaultdict
 from typing import cast
 
 from django.db import transaction
+from django.db.models import QuerySet
 from netaddr import IPNetwork
 from rest_framework import serializers
 
@@ -173,12 +174,14 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
         user = request.user
         # A write: global support, which only reads, and a staff token without
         # the staff scope reach only what the user's roles do.
-        fields["src_resource"].queryset = filter_queryset_for_user(
-            fields["src_resource"].queryset, user, sees_all=has_staff_access(request)
+        src_field = cast(serializers.SlugRelatedField, fields["src_resource"])
+        src_field.queryset = filter_queryset_for_user(
+            cast(QuerySet, src_field.queryset), user, sees_all=has_staff_access(request)
         )
-        fields["dst_offering"].queryset = fields[
-            "dst_offering"
-        ].queryset.filter_by_ordering_availability_for_user(user)
+        offering_field = cast(serializers.SlugRelatedField, fields["dst_offering"])
+        offering_field.queryset = (
+            offering_field.queryset.filter_by_ordering_availability_for_user(user)
+        )
         return fields
 
     def validate(self, attrs):
@@ -189,7 +192,7 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
             )
         src_tenant = cast(Tenant, src_resource.scope)
 
-        dst_offering: Resource = attrs["dst_offering"]
+        dst_offering: Offering = attrs["dst_offering"]
         dst_settings = cast(ServiceSettings, dst_offering.scope)
         dst_project = src_resource.project
 
@@ -304,8 +307,8 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
                     and _generate_subnet_allocation_pool(subnet_cidr)
                     or src_subnet.allocation_pools,
                 )
-        group_map: dict[str, SecurityGroup] = {}
-        rules_map: dict[str, SecurityGroupRule] = {}
+        group_map: dict[int, SecurityGroup] = {}
+        rules_map: dict[int, SecurityGroupRule] = {}
         for src_group in src_tenant.security_groups.all():
             dst_group = SecurityGroup.objects.create(
                 service_settings=dst_settings,
@@ -332,7 +335,7 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
         ).exclude(remote_group__isnull=True):
             dst_rule = rules_map.get(src_rule.id)
             if dst_rule:
-                dst_group = group_map.get(src_rule.remote_group.id)
+                dst_group = group_map.get(cast(SecurityGroup, src_rule.remote_group).id)
                 if dst_group:
                     dst_rule.remote_group = dst_group
                     dst_rule.save(update_fields=["remote_group"])

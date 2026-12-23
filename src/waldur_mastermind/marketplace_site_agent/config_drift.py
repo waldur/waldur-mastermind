@@ -27,7 +27,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
-from typing import Any
+from typing import Any, cast
 
 from django.utils import timezone
 
@@ -281,7 +281,7 @@ def report_loaded_version(identity, agent_mode: str, version: str) -> dict[str, 
         defaults={"configuration_version": version, "reported_at": timezone.now()},
     )
     current = config_builder.offering_agent_config(identity.offering)
-    prune(identity.offering, current["version"])
+    prune(identity.offering, cast(str, current["version"]))
     return report_status(report, current)
 
 

@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, Any
+
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -191,6 +193,9 @@ def unique_dependencies(dependencies):
 
 
 class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
+    if TYPE_CHECKING:
+        context: dict[str, Any]
+
     offering = serializers.SlugRelatedField(
         slug_field="uuid",
         # The queryset is deliberately unfiltered: a type whitelist here would
@@ -777,6 +782,9 @@ class SiteAgentLogCreateSerializer(serializers.Serializer):
     level = serializers.ChoiceField(choices=enums.LogLevel.CHOICES)
     message = serializers.CharField()
     module = serializers.CharField(max_length=255)
+
+    if TYPE_CHECKING:
+        context: dict[str, Any]
 
     def validate_agent_identity_uuid(self, agent_identity):
         request = self.context.get("request")

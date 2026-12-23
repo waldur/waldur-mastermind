@@ -312,7 +312,7 @@ class UserManagementUtilsTest(TestCase):
         utils.add_user(self.customer, self.user, self.role)
 
         # Then update expiration
-        expiration_time = timezone.now() + timezone.timedelta(days=30)
+        expiration_time = timezone.now() + datetime.timedelta(days=30)
         result = utils.update_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
         )
@@ -324,7 +324,7 @@ class UserManagementUtilsTest(TestCase):
         """Test updating non-existent user role returns False."""
         from django.utils import timezone
 
-        expiration_time = timezone.now() + timezone.timedelta(days=30)
+        expiration_time = timezone.now() + datetime.timedelta(days=30)
         result = utils.update_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
         )
@@ -385,13 +385,13 @@ class HasUserUtilTest(TestCase):
         """Test has_user with time-based role checking."""
         from django.utils import timezone
 
-        expiration_time = timezone.now() + timezone.timedelta(days=30)
+        expiration_time = timezone.now() + datetime.timedelta(days=30)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=expiration_time
         )
 
         # Check if user will have role in 15 days
-        future_time = timezone.now() + timezone.timedelta(days=15)
+        future_time = timezone.now() + datetime.timedelta(days=15)
         result = utils.has_user(self.customer, self.user, expiration_time=future_time)
         self.assertTrue(result)
 
@@ -399,7 +399,7 @@ class HasUserUtilTest(TestCase):
         """Test has_user with expired role."""
         from django.utils import timezone
 
-        past_expiration = timezone.now() - timezone.timedelta(days=1)
+        past_expiration = timezone.now() - datetime.timedelta(days=1)
         utils.add_user(
             self.customer, self.user, self.role, expiration_time=past_expiration
         )
@@ -640,7 +640,7 @@ class OnlyOneProjectManagerTest(TestCase):
             self.project,
             expired_manager,
             ProjectRole.MANAGER,
-            expiration_time=timezone.now() - timezone.timedelta(days=1),
+            expiration_time=timezone.now() - datetime.timedelta(days=1),
         )
 
         utils.validate_role_grant(self.project, self.other_user, ProjectRole.MANAGER)
@@ -711,7 +711,7 @@ class TemplateAwareRoleMatchingTest(TestCase):
             self.project,
             expiring,
             self.clone,
-            expiration_time=timezone.now() + timezone.timedelta(days=1),
+            expiration_time=timezone.now() + datetime.timedelta(days=1),
         )
         self.assertTrue(utils.has_user(self.project, expiring, ProjectRole.MEMBER))
         # Not a permanent role
@@ -726,7 +726,7 @@ class TemplateAwareRoleMatchingTest(TestCase):
                 self.project,
                 expiring,
                 ProjectRole.MEMBER,
-                expiration_time=timezone.now() + timezone.timedelta(days=2),
+                expiration_time=timezone.now() + datetime.timedelta(days=2),
             )
         )
 

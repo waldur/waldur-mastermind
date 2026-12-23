@@ -273,7 +273,7 @@ class AllocationCleanupTest(test.APITestCase):
         self.resource.save()
 
         # Set project end date to past date
-        self.project.end_date = timezone.now() - timezone.timedelta(days=10)
+        self.project.end_date = timezone.now() - datetime.timedelta(days=10)
         self.project.save()
 
     def test_erred_resource_triggers_cleanup(self):

@@ -649,7 +649,7 @@ class DemoPresetManager:
         output.write(f"\nGenerated billing for {invoice_count} resources\n")
 
     @classmethod
-    def _generate_credit_history(cls, output: StringIO, file_path: Path = None):
+    def _generate_credit_history(cls, output: StringIO, file_path: Path | None = None):
         """
         Generate historical credit consumption for credited customers.
 

@@ -16,6 +16,7 @@ import logging
 import time
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.db import transaction
@@ -217,7 +218,9 @@ def evaluate_assertion(result, assertion, call_steps, views) -> dict:
         role = wanted.get("role")
         if role:
             # What the role's own dashboard reads, through the real endpoint.
-            view = views.get(role) or {"error": f"No preview as '{role}'."}
+            view: dict[str, Any] = views.get(role) or {
+                "error": f"No preview as '{role}'."
+            }
             if "error" in view:
                 return _check(False, assertion, view["error"], step=key)
             text = view["labels"].get(key)

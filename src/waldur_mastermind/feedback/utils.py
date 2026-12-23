@@ -1,4 +1,5 @@
 import collections
+import datetime
 import uuid
 
 from django.contrib.contenttypes.models import ContentType
@@ -112,7 +113,7 @@ def get_prompt(user):
             .filter(Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now))
             .update(
                 prompt_count=F("prompt_count") + 1,
-                snoozed_until=now + timezone.timedelta(days=survey.snooze_days),
+                snoozed_until=now + datetime.timedelta(days=survey.snooze_days),
                 modified=now,
             )
         )
@@ -364,7 +365,7 @@ def delete_old_screenshots():
     days = config.FEEDBACK_SCREENSHOT_RETENTION_DAYS
     if not days or days <= 0:
         return 0
-    cutoff = timezone.now() - timezone.timedelta(days=days)
+    cutoff = timezone.now() - datetime.timedelta(days=days)
     reports = (
         models.FeedbackReport.objects.filter(
             state__in=models.FeedbackReport.States.CLOSED, closed_at__lt=cutoff

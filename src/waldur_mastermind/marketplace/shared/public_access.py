@@ -1,11 +1,23 @@
+from typing import TYPE_CHECKING
+
 from rest_framework import permissions as rf_permissions
+from rest_framework.request import Request
+from rest_framework.viewsets import GenericViewSet
 
 from waldur_core.configuration import config
 from waldur_core.core import access
 
+if TYPE_CHECKING:
+    ViewSetBase = GenericViewSet
+else:
+    ViewSetBase = object
 
-class PublicViewsetMixin:
+
+class PublicViewsetMixin(ViewSetBase):
     """Mixin to allow anonymous access to offerings when configured."""
+
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
 
     public_actions = ("list", "retrieve")
 

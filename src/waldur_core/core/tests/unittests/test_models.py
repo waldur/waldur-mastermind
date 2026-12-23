@@ -1,7 +1,8 @@
+import datetime
+
 from django.conf import settings
 from django.db import models
 from django.test import TestCase
-from django.utils import timezone
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import User, generate_slug
@@ -12,7 +13,7 @@ class TestModels(TestCase):
         self,
     ):
         waldur_core_settings = settings.WALDUR_CORE.copy()
-        waldur_core_settings["TOKEN_LIFETIME"] = timezone.timedelta(days=1)
+        waldur_core_settings["TOKEN_LIFETIME"] = datetime.timedelta(days=1)
 
         with self.settings(WALDUR_CORE=waldur_core_settings):
             token_lifetime = settings.WALDUR_CORE["TOKEN_LIFETIME"]
@@ -23,7 +24,7 @@ class TestModels(TestCase):
     @override_config(API_TOKEN_MAX_LIFETIME_MINUTES=30)
     def test_default_token_lifetime_is_held_to_limit(self):
         waldur_core_settings = settings.WALDUR_CORE.copy()
-        waldur_core_settings["TOKEN_LIFETIME"] = timezone.timedelta(days=1)
+        waldur_core_settings["TOKEN_LIFETIME"] = datetime.timedelta(days=1)
 
         with self.settings(WALDUR_CORE=waldur_core_settings):
             user = User.objects.create(username="test1")

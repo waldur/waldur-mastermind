@@ -1,4 +1,3 @@
-from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -6,9 +5,7 @@ from django.utils import timezone
 from model_utils.models import TimeStampedModel
 
 from waldur_core.core.fields import JSONField
-from waldur_core.core.models import UuidMixin
-
-User = get_user_model()
+from waldur_core.core.models import User, UuidMixin
 
 
 class UserAction(UuidMixin, TimeStampedModel):

@@ -142,9 +142,9 @@ class SwedenRegisterBackend(CompanyRegistryBackend):
 
     def validate_company(self, request: ValidationRequest) -> ValidationResult:
         try:
-            person_identifier = request.person_identifier
+            person_identifier = cast("str", request.person_identifier)
             verified_company_data = self._get_verified_company_data(
-                request.legal_person_identifier
+                cast("str", request.legal_person_identifier)
             )
             is_authorized, verified_user_roles = self._check_authorization(
                 person_identifier, verified_company_data

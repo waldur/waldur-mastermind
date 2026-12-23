@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timedelta
+from typing import Any, cast
 
 from asgiref.sync import sync_to_async
 from django.db import connections, transaction
@@ -267,7 +268,10 @@ def authenticate(
     Both in one trip to the few ORM threads, which every caller shares.
     """
     token = verify_token(raw_token, client_ip) if raw_token else None
-    if token is not None and not token.claims.get("missing_scope"):
+    # verify_token always sets claims.
+    if token is not None and not cast(dict[str, Any], token.claims).get(
+        "missing_scope"
+    ):
         return token, None
     return token, oauth.get_resource_url(host)
 

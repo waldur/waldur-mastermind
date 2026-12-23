@@ -1,8 +1,9 @@
 """Signal handlers bridging marketplace MaintenanceAnnouncement to AdminAnnouncement."""
 
+import datetime
 import logging
 from operator import attrgetter
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
@@ -15,6 +16,10 @@ from waldur_mastermind.notifications.maintenance_utils import (
     MaintenanceAnnouncementTemplate,
 )
 from waldur_mastermind.notifications.models import AdminAnnouncement
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.maintenance.models import MaintenanceAnnouncement
+
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +99,7 @@ def _compute_announcement_window(maintenance):
     )
 
     start_reference = maintenance.actual_start or maintenance.scheduled_start
-    active_from = start_reference - timezone.timedelta(minutes=notify_before_minutes)
+    active_from = start_reference - datetime.timedelta(minutes=notify_before_minutes)
 
     effective_end = maintenance.actual_end or maintenance.scheduled_end
     # During an overrun the scheduled_end may be in the past; keep the banner
@@ -106,7 +111,7 @@ def _compute_announcement_window(maintenance):
         and timezone.now() > effective_end
     ):
         effective_end = max(effective_end, timezone.now())
-    active_to = effective_end + timezone.timedelta(minutes=trailing_buffer_minutes)
+    active_to = effective_end + datetime.timedelta(minutes=trailing_buffer_minutes)
 
     return active_from, active_to
 
@@ -279,9 +284,10 @@ def load_announcement_maintenances(announcements, ctx):
     """The maintenance announcement behind each admin announcement, with its
     provider and affected offerings, in two queries."""
     # marketplace's model, reached through the relation rather than imported.
-    maintenance_model = AdminAnnouncement._meta.get_field(
-        "maintenance_announcement"
-    ).related_model
+    maintenance_model = cast(
+        "type[MaintenanceAnnouncement]",
+        AdminAnnouncement._meta.get_field("maintenance_announcement").related_model,
+    )
     return {
         maintenance.admin_announcement_id: maintenance
         for maintenance in maintenance_model.objects.filter(

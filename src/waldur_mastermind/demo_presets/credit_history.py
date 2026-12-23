@@ -91,7 +91,7 @@ def _billable_resources(project) -> list:
 
 def generate_credit_history(
     months: int = DEFAULT_MONTHS,
-    stdout: StringIO = None,
+    stdout: StringIO | None = None,
     patterns: dict | None = None,
 ):
     """Bill and compensate the past `months` months for every credited customer.

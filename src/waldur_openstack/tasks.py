@@ -1,4 +1,6 @@
+import datetime
 import logging
+from typing import TYPE_CHECKING, cast
 
 from celery import shared_task
 from django.conf import settings
@@ -27,6 +29,10 @@ from waldur_openstack.exceptions import (
 )
 
 from . import events, models
+
+if TYPE_CHECKING:
+    from waldur_core.core import executors as core_executors
+
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +205,7 @@ class SendSignalTenantPullSucceeded(core_tasks.Task):
 def mark_as_erred_old_tenants_in_deleting_state():
     """Mark OpenStack tenants as erred if they have been in deleting state for more than 1 day."""
     models.Tenant.objects.filter(
-        modified__lte=timezone.now() - timezone.timedelta(days=1),
+        modified__lte=timezone.now() - datetime.timedelta(days=1),
         state=CoreStates.DELETING,
     ).update(
         state=CoreStates.ERRED,
@@ -366,7 +372,13 @@ class VolumeExtendErredTask(core_tasks.ErrorStateTransitionTask):
 
 
 class BaseDeleteExpiredResourcesTask(core_tasks.BackgroundTask):
-    model = NotImplemented
+    if TYPE_CHECKING:
+        model: type[models.Backup | models.Snapshot]
+
+        def _get_delete_executor(self) -> type[core_executors.BaseExecutor]: ...
+
+    else:
+        model = NotImplemented
 
     @transaction.atomic
     def run(self):
@@ -411,7 +423,7 @@ class LimitedPerTypeThrottleMixin:
         tenant: models.Tenant = resource.tenant
         if tenant:
             key = f"max_concurrent_provision_{resource._meta.object_name.lower()}"
-            settings_limit = tenant.service_settings.options.get(key)
+            settings_limit = cast(dict, tenant.service_settings.options).get(key)
             if settings_limit:
                 return settings_limit
         return default_limit
@@ -552,7 +564,7 @@ def sync_federated_tenant_access():
 @shared_task(name="openstack.mark_stuck_updating_tenants_as_erred")
 def mark_stuck_updating_tenants_as_erred():
     tenants_stuck = models.Tenant.objects.exclude(update_triggered=None).filter(
-        update_triggered__lte=timezone.now() - timezone.timedelta(hours=2),
+        update_triggered__lte=timezone.now() - datetime.timedelta(hours=2),
         state=CoreStates.UPDATING,
     )
     for tenant in tenants_stuck:

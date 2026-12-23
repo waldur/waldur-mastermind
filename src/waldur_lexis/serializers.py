@@ -1,3 +1,5 @@
+from typing import cast
+
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -97,7 +99,10 @@ class LexisLinkCreateSerializer(serializers.HyperlinkedModelSerializer):
         ).order_by("type")
 
         if previous_accounts.exists():
-            last_type = previous_accounts.last().type
+            last_account = cast(
+                "accounts_models.RobotAccount", previous_accounts.last()
+            )
+            last_type = last_account.type
             last_number = int(last_type[-3:])
             number = str(last_number + 1).zfill(3)
         else:

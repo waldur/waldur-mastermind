@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.db.models import Avg, Count
 
 from waldur_core.checklist.models import Answer, ChecklistCompletion
@@ -25,6 +27,9 @@ from waldur_mastermind.proposal.permissions import (
     user_can_view_review_scores,
 )
 from waldur_mastermind.proposal.utils import get_proposal_duration_months
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
 
 
 class ReviewAssistantTool(BaseTool):
@@ -82,7 +87,8 @@ class ReviewAssistantTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         proposal_uuid = (arguments.get("uuid") or "").strip()
         proposal_slug = (arguments.get("slug") or "").strip()
         proposal_name = (arguments.get("name") or "").strip()
@@ -196,7 +202,7 @@ class ReviewAssistantTool(BaseTool):
             avg_resources=Count("requestedresource", distinct=True),
         )
 
-        avg_resource_limits = {}
+        avg_resource_limits: dict[str, dict[str, float]] = {}
         if call:
             all_resources = RequestedResource.objects.filter(
                 proposal__round__call=call

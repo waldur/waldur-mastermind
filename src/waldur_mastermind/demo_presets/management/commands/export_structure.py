@@ -3,6 +3,7 @@ import logging
 import os
 import time
 from collections import defaultdict
+from typing import cast
 from uuid import UUID
 
 from django.contrib.contenttypes.models import ContentType
@@ -1693,7 +1694,7 @@ class Command(BaseCommand):
             {
                 "uuid": group.uuid.hex,
                 "service_provider_uuid": group.service_provider.uuid.hex,
-                "project_uuid": group.project.uuid.hex if group.project_id else None,
+                "project_uuid": group.project.uuid.hex if group.project else None,
                 "name": group.name,
                 "gid": group.gid,
             }
@@ -2402,12 +2403,10 @@ class Command(BaseCommand):
                 row["contributor_source"] = (
                     f"{proposal_roles.ROLE_REF_PREFIX}{role.uuid.hex}"
                 )
-            row["checklist_uuid"] = (
-                step.checklist.uuid.hex if step.checklist_id else None
-            )
+            row["checklist_uuid"] = step.checklist.uuid.hex if step.checklist else None
             row["completer_proposal_role"] = (
                 step.completer_proposal_role.key
-                if step.completer_proposal_role_id
+                if step.completer_proposal_role
                 else None
             )
             row["assigns_roles"] = sorted(r.key for r in step.assigns_roles.all())
@@ -2449,10 +2448,10 @@ class Command(BaseCommand):
                     if instance.completed_at
                     else None,
                     "completed_by_uuid": instance.completed_by.uuid.hex
-                    if instance.completed_by_id
+                    if instance.completed_by
                     else None,
                     "internal_notes": instance.internal_notes,
-                    "run_uuid": instance.run.uuid.hex if instance.run_id else None,
+                    "run_uuid": instance.run.uuid.hex if instance.run else None,
                     # The steps it reads, as fixed with the proposal's path:
                     # they may differ from the call step's inputs today.
                     "input_steps": sorted(s.key for s in instance.input_steps.all()),
@@ -2832,7 +2831,8 @@ class Command(BaseCommand):
         return [
             {
                 "uuid": rule.uuid.hex,
-                "collector_uuid": rule.collector.uuid.hex,
+                # Set, as the queryset below requires.
+                "collector_uuid": cast(FeedbackCollector, rule.collector).uuid.hex,
                 "user_affiliations": rule.user_affiliations,
                 "user_email_patterns": rule.user_email_patterns,
                 "user_identity_sources": rule.user_identity_sources,
@@ -2990,7 +2990,7 @@ class Command(BaseCommand):
                         for field in proposal.science_fields.all()
                     ],
                     # The panel evaluating it, by its key in the call.
-                    "panel_key": proposal.panel.key if proposal.panel_id else None,
+                    "panel_key": proposal.panel.key if proposal.panel else None,
                     "slug": proposal.slug,
                     "created": proposal.created.isoformat()
                     if proposal.created
@@ -3212,10 +3212,10 @@ class Command(BaseCommand):
                     "proposal_uuid": step.proposal.uuid.hex,
                     "step": step.call_step.key,
                     "requested_offering_uuid": contribution.requested_offering.uuid.hex
-                    if contribution.requested_offering_id
+                    if contribution.requested_offering
                     else None,
                     "contributor_uuid": contribution.contributor.uuid.hex
-                    if contribution.contributor_id
+                    if contribution.contributor
                     else None,
                     "is_additional": contribution.is_additional,
                     "is_lead": contribution.is_lead,
@@ -3224,10 +3224,10 @@ class Command(BaseCommand):
                     "conditions": contribution.conditions,
                     "comment": contribution.comment,
                     "review_uuid": contribution.review.uuid.hex
-                    if contribution.review_id
+                    if contribution.review
                     else None,
                     "assignment_item_uuid": contribution.assignment_item.uuid.hex
-                    if contribution.assignment_item_id
+                    if contribution.assignment_item
                     else None,
                     "due_at": contribution.due_at.isoformat()
                     if contribution.due_at

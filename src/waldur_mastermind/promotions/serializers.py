@@ -1,5 +1,6 @@
 import datetime
 from collections import defaultdict
+from typing import cast
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -82,9 +83,12 @@ class CampaignSerializer(
         user = self.context["request"].user
         offerings = attrs.get("offerings", [])
         required_offerings = attrs.get("required_offerings", [])
-        service_provider: catalog_models.ServiceProvider = attrs.get(
-            "service_provider"
-        ) or (self.instance.service_provider if self.instance else None)
+        # Required on create, so there is always one.
+        service_provider = cast(
+            catalog_models.ServiceProvider,
+            attrs.get("service_provider")
+            or (self.instance.service_provider if self.instance else None),
+        )
 
         if (
             not user.is_staff
@@ -212,7 +216,7 @@ class CampaignSerializer(
         required_offerings = validated_data.pop("required_offerings", [])
         campaign = super().update(instance, validated_data)
 
-        if self.instance.state == models.Campaign.States.DRAFT:
+        if instance.state == models.Campaign.States.DRAFT:
             campaign.offerings.clear()
             campaign.offerings.add(*offerings)
 

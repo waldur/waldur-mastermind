@@ -9,6 +9,7 @@ This command:
 """
 
 from decimal import Decimal
+from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -321,7 +322,7 @@ class Command(BaseCommand):
         vendor_idx = cols.get("Vendor Name", -1)
         offer_name_idx = cols.get("Offer Name", -1)
 
-        subscriptions = {}
+        subscriptions: dict[str, dict[str, Any]] = {}
 
         for row in values:
             classification = row[class_idx] if class_idx >= 0 else ""

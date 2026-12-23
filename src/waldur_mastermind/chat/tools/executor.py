@@ -1,7 +1,9 @@
 import logging
+from typing import cast
 
 from django.core.exceptions import PermissionDenied
 
+from waldur_core.core.models import User
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.chat.input_guards import (
@@ -61,7 +63,8 @@ class ToolExecutor:
     def _user_log_extra(self) -> dict:
         if self._is_anonymous:
             return {"user_id": None, "username": "anonymous"}
-        return {"user_id": self.user.id, "username": self.user.username}
+        user = cast(User, self.user)
+        return {"user_id": user.id, "username": user.username}
 
     def execute_tool(
         self, tool_name: str, arguments: dict, confirmation_token: str | None = None
@@ -112,12 +115,19 @@ class ToolExecutor:
             if tool.definition.requires_confirmation:
                 if not confirmation_token:
                     return tool.refusal(NEEDS_CONFIRMATION)
+                # A tool that requires confirmation takes the token.
                 return tool.execute(
-                    self.access, arguments, confirmation_token=confirmation_token
+                    self.access,
+                    arguments,
+                    confirmation_token=confirmation_token,  # ty: ignore[unknown-argument]
                 )
             if tool.name is ToolName.SEARCH_TOOLS:
                 # The one tool whose answer is the caller's tool set.
-                return tool.execute(self.access, arguments, permitted=self.permitted)
+                return tool.execute(
+                    self.access,
+                    arguments,
+                    permitted=self.permitted,  # ty: ignore[unknown-argument]
+                )
             return tool.execute(self.access, arguments)
 
         except PermissionDenied:

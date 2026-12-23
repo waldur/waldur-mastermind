@@ -14,6 +14,8 @@ Pure shape validator: no DB queries, no side effects. Mirrors
 arguments and forwarding a UI signal.
 """
 
+from typing import cast
+
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool, ToolDefinition
 from waldur_mastermind.chat.tools.enums import ToolName
@@ -184,8 +186,8 @@ class AskUserTool(BaseTool):
         for idx, q in enumerate(questions):
             ok, payload = self._normalise_question(idx, q)
             if not ok:
-                return self._reject(payload)
-            normalised.append(payload)
+                return self._reject(cast("str", payload))
+            normalised.append(cast("dict", payload))
 
         ui_data: dict = {"questions": normalised}
         context = arguments.get("context")

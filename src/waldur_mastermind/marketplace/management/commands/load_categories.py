@@ -1,4 +1,5 @@
 import os
+from typing import Any
 
 from django.core.files import File
 from django.core.management.base import BaseCommand
@@ -450,7 +451,7 @@ def populate_category(category_code, category, sections):
 
 def load_category(category_short):
     category_name, category_description = available_categories[category_short]
-    args = dict(title=category_name, description=category_description)
+    args: dict[str, Any] = dict(title=category_name, description=category_description)
 
     new_category, _ = Category.objects.get_or_create(**args)
     if category_name == "vm":

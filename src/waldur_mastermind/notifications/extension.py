@@ -1,4 +1,4 @@
-from django.utils import timezone
+import datetime
 
 from waldur_core.core import WaldurExtension
 
@@ -23,7 +23,7 @@ class NotificationsExtension(WaldurExtension):
         return {
             "send-scheduled-broadcast-notifications": {
                 "task": "waldur_mastermind.notifications.send_scheduled_broadcast_messages",
-                "schedule": timezone.timedelta(hours=12),
+                "schedule": datetime.timedelta(hours=12),
                 "args": (),
             },
         }

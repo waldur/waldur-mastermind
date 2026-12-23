@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING
 
 from django.db.models import Q, Sum
 from django.utils import timezone
@@ -49,7 +50,13 @@ from . import (
 logger = logging.getLogger(__name__)
 
 
-class PolicyEventsMixin:
+if TYPE_CHECKING:
+    _PolicyViewSetHost = ActionsViewSet
+else:
+    _PolicyViewSetHost = object
+
+
+class PolicyEventsMixin(_PolicyViewSetHost):
     """Log policy changes made through the API.
 
     Policies are saved by the background tasks too (has_fired, fired_datetime),

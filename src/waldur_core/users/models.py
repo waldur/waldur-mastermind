@@ -323,7 +323,7 @@ class PermissionRequest(core_mixins.ReviewMixin, core_models.UuidMixin):
     )
 
     @transaction.atomic
-    def approve(self, user: core_models.User, comment: str = None):
+    def approve(self, user: core_models.User, comment: str | None = None):
         super().approve(user, comment)
 
         created_project = None
