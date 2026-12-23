@@ -74,6 +74,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
 
 from waldur_mastermind.proposal.enums import (
+    ADMINISTRATIVE_CHECK_SEVERITY,
     AdministrativeCheckStatuses,
     ChangeRequestParts,
 )
@@ -399,7 +400,7 @@ def run_administrative_checks(proposal, config) -> list[tuple[str, CheckResult]]
         try:
             with transaction.atomic():
                 result = check.run(proposal, params)
-            if result.status not in AdministrativeCheckStatuses.SEVERITY:
+            if result.status not in ADMINISTRATIVE_CHECK_SEVERITY:
                 raise ValueError(f"Unknown status {result.status!r}.")
         except Exception:
             logger.exception(

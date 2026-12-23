@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from waldur_core.core.models import User
 
 
-_VALID_PROPOSAL_STATES = {s for s, _ in ProposalStates.CHOICES}
+_VALID_PROPOSAL_STATES = {s for s, _ in ProposalStates.choices}
 
 
 class ListProposalsTool(BaseTool):

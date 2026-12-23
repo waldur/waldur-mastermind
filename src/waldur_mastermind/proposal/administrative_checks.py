@@ -47,6 +47,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_mastermind.proposal import models, submission_checks
 from waldur_mastermind.proposal.enums import AdministrativeCheckStatuses as Statuses
+from waldur_mastermind.proposal.enums import worst_administrative_check
 
 ORGANIZATION_COUNTRY = "organization_country"
 EMAIL_DOMAIN = "email_domain"
@@ -117,7 +118,7 @@ def _person(user, roles) -> dict:
 
 
 def _summarise(people, passed, warned, failed) -> tuple[str, str]:
-    status = Statuses.worst(person["status"] for person in people)
+    status = worst_administrative_check(person["status"] for person in people)
     if not people:
         return Statuses.WARNING, str(_("The proposal has nobody on its team."))
     if status == Statuses.FAIL:

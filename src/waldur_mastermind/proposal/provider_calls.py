@@ -15,7 +15,15 @@ provider organisation answers requests but does not assess.
 """
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models import (
+    Count,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    TextChoices,
+    Value,
+)
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -33,16 +41,11 @@ from waldur_mastermind.proposal.enums import (
 )
 
 
-class TeamParts:
+class TeamParts(TextChoices):
     """How an offering's team takes part in a step."""
 
-    COMPLETES = "completes"
-    CONTRIBUTES = "contributes"
-
-    CHOICES = (
-        (COMPLETES, "The offering managers complete the step"),
-        (CONTRIBUTES, "Each requested offering's team contributes"),
-    )
+    COMPLETES = "completes", "The offering managers complete the step"
+    CONTRIBUTES = "contributes", "Each requested offering's team contributes"
 
 
 # Proposals a provider is shown: an applicant's draft is not an application yet.

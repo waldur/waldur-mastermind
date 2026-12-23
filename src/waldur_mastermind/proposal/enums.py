@@ -1,5 +1,4 @@
 import uuid
-from typing import Final
 
 from django.db import models
 
@@ -1044,33 +1043,19 @@ AWARD_RESPONSE_KEY = "award_response"
 # =============================================================================
 
 
-class CallStates:
-    DRAFT = "draft"
-    ACTIVE = "active"
-    ARCHIVED = "archived"
-
-    CHOICES = (
-        (DRAFT, "Draft"),
-        (ACTIVE, "Active"),
-        (ARCHIVED, "Archived"),
-    )
+class CallStates(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    ACTIVE = "active", "Active"
+    ARCHIVED = "archived", "Archived"
 
 
-class RoundStatuses:
-    SCHEDULED: Final = "scheduled"
-    OPEN: Final = "open"
-    ENDED: Final = "ended"
-
-    CHOICES = (
-        (SCHEDULED, "Round is scheduled"),
-        (OPEN, "Round is open"),
-        (ENDED, "Round is ended"),
-    )
-
-    VALUES = [val for (val, _) in CHOICES]
+class RoundStatuses(models.TextChoices):
+    SCHEDULED = "scheduled", "Round is scheduled"
+    OPEN = "open", "Round is open"
+    ENDED = "ended", "Round is ended"
 
 
-class RoundLifecycleStates:
+class RoundLifecycleStates(models.TextChoices):
     """Where a round stands after its cut-off.
 
     Before the cut-off a round has no stored state: ``scheduled`` and ``open``
@@ -1078,26 +1063,28 @@ class RoundLifecycleStates:
     ``evaluating``; the rest are call manager actions.
     """
 
-    EVALUATING = "evaluating"
-    DECIDING = "deciding"
-    RESULTS_PUBLISHED = "results_published"
-    CLOSED = "closed"
-
-    CHOICES = (
-        (EVALUATING, "Evaluating"),
-        (DECIDING, "Deciding"),
-        (RESULTS_PUBLISHED, "Results published"),
-        (CLOSED, "Closed"),
-    )
-
-    # Decisions made in these states are announced as they are made.
-    PUBLISHED = frozenset({RESULTS_PUBLISHED, CLOSED})
-    # The round's ranking is what the decision body works from: fixed once
-    # the round goes to it.
-    RANKING_LOCKED = frozenset({DECIDING, RESULTS_PUBLISHED, CLOSED})
+    EVALUATING = "evaluating", "Evaluating"
+    DECIDING = "deciding", "Deciding"
+    RESULTS_PUBLISHED = "results_published", "Results published"
+    CLOSED = "closed", "Closed"
 
 
-class ApplicantVisibilityTimings:
+# Decisions made in these states are announced as they are made.
+PUBLISHED_ROUND_STATES = frozenset(
+    {RoundLifecycleStates.RESULTS_PUBLISHED, RoundLifecycleStates.CLOSED}
+)
+# The round's ranking is what the decision body works from: fixed once
+# the round goes to it.
+RANKING_LOCKED_ROUND_STATES = frozenset(
+    {
+        RoundLifecycleStates.DECIDING,
+        RoundLifecycleStates.RESULTS_PUBLISHED,
+        RoundLifecycleStates.CLOSED,
+    }
+)
+
+
+class ApplicantVisibilityTimings(models.TextChoices):
     """When the applicant team learns how a step of the evaluation ended.
 
     ``on_completion`` shows it as soon as the step ends: its outcome and
@@ -1111,16 +1098,11 @@ class ApplicantVisibilityTimings:
     step, say) is decided then.
     """
 
-    ON_COMPLETION = "on_completion"
-    AT_RESULTS_PUBLICATION = "at_results_publication"
-
-    CHOICES = (
-        (ON_COMPLETION, "On completion of the step"),
-        (AT_RESULTS_PUBLICATION, "At publication of the results"),
-    )
+    ON_COMPLETION = "on_completion", "On completion of the step"
+    AT_RESULTS_PUBLICATION = "at_results_publication", "At publication of the results"
 
 
-class ResultsPublication:
+class ResultsPublication(models.TextChoices):
     """When applicants learn the outcome of the allocation decision.
 
     ``immediately`` announces each decision as it is made. ``with_round``
@@ -1128,16 +1110,11 @@ class ResultsPublication:
     round's results, which announces them all at once.
     """
 
-    IMMEDIATELY = "immediately"
-    WITH_ROUND = "with_round"
-
-    CHOICES = (
-        (IMMEDIATELY, "Immediately"),
-        (WITH_ROUND, "With the round"),
-    )
+    IMMEDIATELY = "immediately", "Immediately"
+    WITH_ROUND = "with_round", "With the round"
 
 
-class TeamScopes:
+class TeamScopes(models.TextChoices):
     """Where a call's panel members and reviewers are named.
 
     ``call``: on the call, the same people for every round. ``round``: on
@@ -1145,16 +1122,11 @@ class TeamScopes:
     round's too. The call's managers run every round either way.
     """
 
-    CALL = "call"
-    ROUND = "round"
-
-    CHOICES = (
-        (CALL, "The same team for every round"),
-        (ROUND, "A team per round"),
-    )
+    CALL = "call", "The same team for every round"
+    ROUND = "round", "A team per round"
 
 
-class PanelReads:
+class PanelReads(models.TextChoices):
     """Which proposals a call's panel member reads as the panel.
 
     ``all``: every submitted proposal of the rounds they sit for.
@@ -1163,16 +1135,11 @@ class PanelReads:
     still reads every one, as the panel of panels.
     """
 
-    ALL = "all"
-    OWN_PANEL = "own_panel"
-
-    CHOICES = (
-        (ALL, "Every submitted proposal of the round"),
-        (OWN_PANEL, "The proposals of their own panel"),
-    )
+    ALL = "all", "Every submitted proposal of the round"
+    OWN_PANEL = "own_panel", "The proposals of their own panel"
 
 
-class UndecidedAtRoundCompletion:
+class UndecidedAtRoundCompletion(models.TextChoices):
     """What completing a round does with proposals still without a decision.
 
     ``refuse`` refuses to complete the round until every proposal of it is
@@ -1180,32 +1147,25 @@ class UndecidedAtRoundCompletion:
     completes the round.
     """
 
-    REFUSE = "refuse"
-    REJECT = "reject"
-
-    CHOICES = (
-        (REFUSE, "Refuse to complete the round"),
-        (REJECT, "Reject them"),
-    )
+    REFUSE = "refuse", "Refuse to complete the round"
+    REJECT = "reject", "Reject them"
 
 
-class EligibilityReasonCodes:
+class EligibilityReasonCodes(models.TextChoices):
     """Which eligibility check a caller fails, so a client can tell the
     applicant why they cannot apply without showing every check's wording."""
 
-    USER_RESTRICTIONS = "user_restrictions"
-    APPLICANT_CAPACITY = "applicant_capacity"
-
-    CHOICES = (
-        (USER_RESTRICTIONS, "The call's restrictions on the applicant's account"),
-        (
-            APPLICANT_CAPACITY,
-            "The managing organization's limit on proposals held per applicant",
-        ),
+    USER_RESTRICTIONS = (
+        "user_restrictions",
+        "The call's restrictions on the applicant's account",
+    )
+    APPLICANT_CAPACITY = (
+        "applicant_capacity",
+        "The managing organization's limit on proposals held per applicant",
     )
 
 
-class AdministrativeCheckStatuses:
+class AdministrativeCheckStatuses(models.TextChoices):
     """The verdict of an automatic administrative check on a proposal.
 
     A check informs whoever does the administrative check; none of these
@@ -1213,28 +1173,24 @@ class AdministrativeCheckStatuses:
     missing, or the check itself failing to run.
     """
 
-    PASS = "pass"
-    WARNING = "warning"
-    FAIL = "fail"
-
-    CHOICES = (
-        (PASS, "Pass"),
-        (WARNING, "Warning"),
-        (FAIL, "Fail"),
-    )
-
-    # Worst last: a check over several people reports the worst of theirs.
-    SEVERITY = {PASS: 0, WARNING: 1, FAIL: 2}
-
-    @classmethod
-    def worst(cls, statuses, default=PASS):
-        statuses = list(statuses)
-        if not statuses:
-            return default
-        return max(statuses, key=cls.SEVERITY.__getitem__)
+    PASS = "pass", "Pass"
+    WARNING = "warning", "Warning"
+    FAIL = "fail", "Fail"
 
 
-class BudgetEnforcement:
+# Worst last: a check over several people reports the worst of theirs.
+ADMINISTRATIVE_CHECK_SEVERITY: dict[str, int] = {
+    AdministrativeCheckStatuses.PASS: 0,
+    AdministrativeCheckStatuses.WARNING: 1,
+    AdministrativeCheckStatuses.FAIL: 2,
+}
+
+
+def worst_administrative_check(statuses, default=AdministrativeCheckStatuses.PASS):
+    return max(statuses, key=ADMINISTRATIVE_CHECK_SEVERITY.__getitem__, default=default)
+
+
+class BudgetEnforcement(models.TextChoices):
     """How a call holds its allocation decisions to its resource budgets.
 
     ``soft`` lets a call manager approve an award past what remains of a
@@ -1242,90 +1198,54 @@ class BudgetEnforcement:
     award; only staff may override it, with a reason.
     """
 
-    SOFT = "soft"
-    HARD = "hard"
-
-    CHOICES = (
-        (SOFT, "Soft: approving past the budget needs an override"),
-        (HARD, "Hard: an award past the budget is refused"),
-    )
+    SOFT = "soft", "Soft: approving past the budget needs an override"
+    HARD = "hard", "Hard: an award past the budget is refused"
 
 
-class OnDepletedBudget:
+class OnDepletedBudget(models.TextChoices):
     """What allocating a round in submission order does with a proposal whose
     award no longer fits what remains of the budgets: decline it, or leave it
     for the call managers to decide by hand."""
 
-    DECLINE = "decline"
-    LEAVE = "leave"
-
-    CHOICES = (
-        (DECLINE, "Decline it"),
-        (LEAVE, "Leave it undecided"),
-    )
+    DECLINE = "decline", "Decline it"
+    LEAVE = "leave", "Leave it undecided"
 
 
-class DeadlineRules:
+class DeadlineRules(models.TextChoices):
     """How a proposal's step got its deadline: counted from a duration, its
     round's fixed due date, or anything else (set by hand, kept when the step
     was reopened, or none)."""
 
-    DURATION = "duration"
-    FIXED = "fixed"
-    MANUAL = ""
-
-    CHOICES = (
-        (DURATION, "Counted from a duration"),
-        (FIXED, "The round's due date"),
-        (MANUAL, "Set otherwise"),
-    )
+    DURATION = "duration", "Counted from a duration"
+    FIXED = "fixed", "The round's due date"
+    MANUAL = "", "Set otherwise"
 
 
-class NonWorkingDayKinds:
+class NonWorkingDayKinds(models.TextChoices):
     """Why a day is not worked on a call's working calendar."""
 
-    WEEKEND = "weekend"
-    PUBLIC_HOLIDAY = "public_holiday"
-    CLOSURE = "closure"
-    CALL = "call"
-
-    CHOICES = (
-        (WEEKEND, "Weekend"),
-        (PUBLIC_HOLIDAY, "Public holiday"),
-        (CLOSURE, "Organization closure"),
-        (CALL, "Call non-working day"),
-    )
+    WEEKEND = "weekend", "Weekend"
+    PUBLIC_HOLIDAY = "public_holiday", "Public holiday"
+    CLOSURE = "closure", "Organization closure"
+    CALL = "call", "Call non-working day"
 
 
-class ScheduleSources:
+class ScheduleSources(models.TextChoices):
     """Where a step's planned due date in a round comes from."""
 
-    CALL = "call"
-    ROUND_DURATION = "round_duration"
-    FIXED = "fixed"
-
-    CHOICES = (
-        (CALL, "The call's duration"),
-        (ROUND_DURATION, "The round's duration"),
-        (FIXED, "The round's fixed due date"),
-    )
+    CALL = "call", "The call's duration"
+    ROUND_DURATION = "round_duration", "The round's duration"
+    FIXED = "fixed", "The round's fixed due date"
 
 
-class ScheduleWarnings:
-    NON_WORKING_DAY = "non_working_day"
-    PAST_DECISION_DATE = "past_decision_date"
-    BEFORE_START = "before_start"
-    NO_DURATION = "no_duration"
-
-    CHOICES = (
-        (NON_WORKING_DAY, "Moved off a non-working day"),
-        (PAST_DECISION_DATE, "Due after the round's decision date"),
-        (BEFORE_START, "Due before the step starts"),
-        (NO_DURATION, "No duration"),
-    )
+class ScheduleWarnings(models.TextChoices):
+    NON_WORKING_DAY = "non_working_day", "Moved off a non-working day"
+    PAST_DECISION_DATE = "past_decision_date", "Due after the round's decision date"
+    BEFORE_START = "before_start", "Due before the step starts"
+    NO_DURATION = "no_duration", "No duration"
 
 
-class EvaluationStart:
+class EvaluationStart(models.TextChoices):
     """When a submitted proposal's review workflow starts.
 
     ``on_submission`` starts the first enabled step as soon as the applicant
@@ -1334,16 +1254,11 @@ class EvaluationStart:
     batch of a cut-off at once and no check starts while the round is open.
     """
 
-    ON_SUBMISSION = "on_submission"
-    AT_CUTOFF = "at_cutoff"
-
-    CHOICES = (
-        (ON_SUBMISSION, "On submission"),
-        (AT_CUTOFF, "At the round cut-off"),
-    )
+    ON_SUBMISSION = "on_submission", "On submission"
+    AT_CUTOFF = "at_cutoff", "At the round cut-off"
 
 
-class ResourceTemplateSelectionModes:
+class ResourceTemplateSelectionModes(models.TextChoices):
     """How many of a call's resource templates one proposal may request.
 
     ``multiple`` lets an applicant combine templates. ``single`` treats them as
@@ -1351,16 +1266,11 @@ class ResourceTemplateSelectionModes:
     most one resource request.
     """
 
-    SINGLE = "single"
-    MULTIPLE = "multiple"
-
-    CHOICES = (
-        (SINGLE, "Single"),
-        (MULTIPLE, "Multiple"),
-    )
+    SINGLE = "single", "Single"
+    MULTIPLE = "multiple", "Multiple"
 
 
-class OrderAuthors:
+class OrderAuthors(models.TextChoices):
     """Who the orders a call places when it grants resources are attributed to.
 
     Allocation authorises the spend through the call review, not through the
@@ -1369,72 +1279,47 @@ class OrderAuthors:
     raising a helpdesk ticket, and who Waldur addresses its order mail to.
     """
 
-    APPLICANT = "applicant"
-    PROJECT_MANAGER = "project_manager"
-    CALL_MANAGER = "call_manager"
-    SPECIFIC_USER = "specific_user"
-
-    CHOICES = (
-        (APPLICANT, "Proposal applicant"),
-        (PROJECT_MANAGER, "Project manager"),
-        (CALL_MANAGER, "Call manager"),
-        (SPECIFIC_USER, "Named contact"),
-    )
-
-    VALUES = [val for (val, _) in CHOICES]
+    APPLICANT = "applicant", "Proposal applicant"
+    PROJECT_MANAGER = "project_manager", "Project manager"
+    CALL_MANAGER = "call_manager", "Call manager"
+    SPECIFIC_USER = "specific_user", "Named contact"
 
 
-class RequestedOfferingStates:
-    REQUESTED = "requested"
-    ACCEPTED = "accepted"
-    CANCELED = "canceled"
-
-    CHOICES = (
-        (REQUESTED, "Requested"),
-        (ACCEPTED, "Accepted"),
-        (CANCELED, "Canceled"),
-    )
+class RequestedOfferingStates(models.TextChoices):
+    REQUESTED = "requested", "Requested"
+    ACCEPTED = "accepted", "Accepted"
+    CANCELED = "canceled", "Canceled"
 
 
-class AwardedItemResponses:
+class AwardedItemResponses(models.TextChoices):
     """The applicant's answer to an item awarded on a call offering they may
     decline (``RequestedOffering.optional_to_accept``). Blank when nobody was
     asked: the item is not optional, or the award response lapsed."""
 
-    ACCEPTED = "accepted"
-    DECLINED = "declined"
-
-    CHOICES = (
-        (ACCEPTED, "Accepted"),
-        (DECLINED, "Declined"),
-    )
+    ACCEPTED = "accepted", "Accepted"
+    DECLINED = "declined", "Declined"
 
 
-class ProposalStates:
-    DRAFT = "draft"
-    SUBMITTED = "submitted"
-    IN_REVIEW = "in_review"
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
-    CANCELED = "canceled"
+class ProposalStates(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    SUBMITTED = "submitted", "Submitted"
+    IN_REVIEW = "in_review", "In review"
+    ACCEPTED = "accepted", "Accepted"
+    REJECTED = "rejected", "Rejected"
+    CANCELED = "canceled", "Canceled"
 
-    CHOICES = (
-        (DRAFT, "Draft"),
-        (SUBMITTED, "Submitted"),
-        (IN_REVIEW, "In review"),
-        (ACCEPTED, "Accepted"),
-        (REJECTED, "Rejected"),
-        (CANCELED, "Canceled"),
-    )
 
-    # Terminal states: the allocation decision has been made, so the granted
-    # duration is final. Everything else is still pending and keeps following
-    # the call configuration.
-    ALLOCATED_STATES = frozenset({ACCEPTED, REJECTED, CANCELED})
-
-    # Submitted and not yet decided: the states in which a proposal may be
-    # given to reviewers.
-    UNDER_EVALUATION = frozenset({SUBMITTED, IN_REVIEW})
+# Terminal states: the allocation decision has been made, so the granted
+# duration is final. Everything else is still pending and keeps following
+# the call configuration.
+ALLOCATED_PROPOSAL_STATES = frozenset(
+    {ProposalStates.ACCEPTED, ProposalStates.REJECTED, ProposalStates.CANCELED}
+)
+# Submitted and not yet decided: the states in which a proposal may be
+# given to reviewers.
+PROPOSAL_STATES_UNDER_EVALUATION = frozenset(
+    {ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW}
+)
 
 
 class ReviewStates:
@@ -2020,66 +1905,44 @@ class KeywordSearchModes:
     )
 
 
-class BulkRoundCadence:
+class BulkRoundCadence(models.TextChoices):
     """Cadence options for the rounds_bulk_set action.
 
-    ``CHOICES`` is fed to the request serializer's ``ChoiceField`` and
-    therefore propagates to the OpenAPI schema as ``CadenceEnum``.
-    ``INTERVAL_MONTHS`` maps each non-custom value to the number of months
-    between successive rounds. ``CUSTOM`` is intentionally absent from
-    ``INTERVAL_MONTHS`` because its interval comes from the request body's
-    ``custom_interval_months`` field.
+    The choices are fed to the request serializer's ``ChoiceField`` and
+    therefore propagate to the OpenAPI schema as ``CadenceEnum``.
     """
 
-    MONTHLY = "monthly"
-    QUARTERLY = "quarterly"
-    BIANNUAL = "biannual"
-    YEARLY = "yearly"
-    CUSTOM = "custom"
-
-    CHOICES = (
-        (MONTHLY, "Monthly"),
-        (QUARTERLY, "Quarterly"),
-        (BIANNUAL, "Biannual"),
-        (YEARLY, "Yearly"),
-        (CUSTOM, "Custom interval"),
-    )
-
-    INTERVAL_MONTHS = {
-        MONTHLY: 1,
-        QUARTERLY: 3,
-        BIANNUAL: 6,
-        YEARLY: 12,
-    }
+    MONTHLY = "monthly", "Monthly"
+    QUARTERLY = "quarterly", "Quarterly"
+    BIANNUAL = "biannual", "Biannual"
+    YEARLY = "yearly", "Yearly"
+    CUSTOM = "custom", "Custom interval"
 
 
-class ProposalFieldStates:
+# Months between successive rounds. CUSTOM is left out: its interval is the
+# ``custom_interval_months`` of the request.
+BULK_ROUND_INTERVAL_MONTHS: dict[str, int] = {
+    BulkRoundCadence.MONTHLY: 1,
+    BulkRoundCadence.QUARTERLY: 3,
+    BulkRoundCadence.BIANNUAL: 6,
+    BulkRoundCadence.YEARLY: 12,
+}
+
+
+class ProposalFieldStates(models.TextChoices):
     """How a call treats one Project details field on the submission form.
 
     Ordered by how much the call demands of the applicant: ``HIDDEN`` is not
     asked at all, ``OPTIONAL`` is asked, ``REQUIRED`` blocks submission while
-    empty. ``DEMAND`` gives that order a number so the locking rule can compare
-    two states without spelling out every pair.
+    empty.
     """
 
-    HIDDEN = "hidden"
-    OPTIONAL = "optional"
-    REQUIRED = "required"
-
-    CHOICES = (
-        (HIDDEN, "Hidden"),
-        (OPTIONAL, "Optional"),
-        (REQUIRED, "Required"),
-    )
-
-    DEMAND = {
-        HIDDEN: 0,
-        OPTIONAL: 1,
-        REQUIRED: 2,
-    }
+    HIDDEN = "hidden", "Hidden"
+    OPTIONAL = "optional", "Optional"
+    REQUIRED = "required", "Required"
 
 
-class ProposalFieldUsages:
+class ProposalFieldUsages(models.TextChoices):
     """Where a Project details field is consumed once it is collected.
 
     Surfaced per field on the call configuration API so a call manager can see
@@ -2088,22 +1951,15 @@ class ProposalFieldUsages:
     the translated UI copy.
     """
 
-    APPLICANT_FORM = "applicant_form"
-    REVIEWER_COMMENT = "reviewer_comment"
-    REVIEWER_MATCHING = "reviewer_matching"
-    MANAGER_LISTS = "manager_lists"
-    AI_ASSISTANT = "ai_assistant"
-    EXPORT_IMPORT = "export_import"
-    APPLICANT_MAIL_COPIES = "applicant_mail_copies"
-
-    CHOICES = (
-        (APPLICANT_FORM, "Applicant form"),
-        (REVIEWER_COMMENT, "Reviewer field comments"),
-        (REVIEWER_MATCHING, "Automatic reviewer matching"),
-        (MANAGER_LISTS, "Call manager lists"),
-        (AI_ASSISTANT, "AI assistant context"),
-        (EXPORT_IMPORT, "Export and import"),
-        (APPLICANT_MAIL_COPIES, "Copies of the mail to the applicant"),
+    APPLICANT_FORM = "applicant_form", "Applicant form"
+    REVIEWER_COMMENT = "reviewer_comment", "Reviewer field comments"
+    REVIEWER_MATCHING = "reviewer_matching", "Automatic reviewer matching"
+    MANAGER_LISTS = "manager_lists", "Call manager lists"
+    AI_ASSISTANT = "ai_assistant", "AI assistant context"
+    EXPORT_IMPORT = "export_import", "Export and import"
+    APPLICANT_MAIL_COPIES = (
+        "applicant_mail_copies",
+        "Copies of the mail to the applicant",
     )
 
 
@@ -2215,32 +2071,20 @@ PROJECT_DESCRIPTION_TEMPLATE_HELP = (
 )
 
 
-class ContractStates:
+class ContractStates(models.TextChoices):
     """Where an expert's contract for a round stands."""
 
-    NOT_REQUIRED = "not_required"
-    NONE = "none"
-    SENT = "sent"
-    SIGNED = "signed"
-
-    CHOICES = (
-        (NOT_REQUIRED, "The call requires no contract"),
-        (NONE, "No contract recorded"),
-        (SENT, "Recorded, not yet signed"),
-        (SIGNED, "Signed"),
-    )
+    NOT_REQUIRED = "not_required", "The call requires no contract"
+    NONE = "none", "No contract recorded"
+    SENT = "sent", "Recorded, not yet signed"
+    SIGNED = "signed", "Signed"
 
 
-class ReportStates:
+class ReportStates(models.TextChoices):
     """Where a rapporteur's report on a proposal stands."""
 
-    DUE = "due"
-    SUBMITTED = "submitted"
-
-    CHOICES = (
-        (DUE, "Due"),
-        (SUBMITTED, "Submitted"),
-    )
+    DUE = "due", "Due"
+    SUBMITTED = "submitted", "Submitted"
 
 
 class WorkflowChangeKinds(models.TextChoices):

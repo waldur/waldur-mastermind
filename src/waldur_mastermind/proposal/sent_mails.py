@@ -29,10 +29,10 @@ from waldur_core.logging.enums import EventType
 from waldur_mastermind.proposal import models, proposal_roles
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    PUBLISHED_ROUND_STATES,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     ProposalStates,
-    RoundLifecycleStates,
     WorkflowStepInstanceStatuses,
 )
 
@@ -242,7 +242,7 @@ def _due_result_notice(call_round):
             decision_released=True,
         )
     )
-    if call_round.lifecycle_state in RoundLifecycleStates.PUBLISHED:
+    if call_round.lifecycle_state in PUBLISHED_ROUND_STATES:
         due |= Q(decision_held=True)
     return (
         models.Proposal.objects.filter(round=call_round)

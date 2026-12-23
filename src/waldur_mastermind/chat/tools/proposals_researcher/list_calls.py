@@ -23,8 +23,8 @@ if TYPE_CHECKING:
     from waldur_core.core.models import User
 
 
-_VALID_CALL_STATES = {s for s, _ in CallStates.CHOICES}
-_VALID_ROUND_STATUSES = set(RoundStatuses.VALUES)
+_VALID_CALL_STATES = {s for s, _ in CallStates.choices}
+_VALID_ROUND_STATUSES = set(RoundStatuses.values)
 
 
 class ListCallsTool(BaseTool):

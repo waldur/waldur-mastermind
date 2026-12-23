@@ -115,7 +115,7 @@ class Facet:
     label: str | None = None
     choices: Iterable[tuple[Any, "StrOrPromise"]] | None = None
     normalize: Callable[[Any], Any] | None = None
-    labels: Iterable[tuple[Any, str]] | None = None
+    labels: Iterable[tuple[Any, "StrOrPromise"]] | None = None
     array: bool = False
     describe: Callable[[list], dict] | None = None
     visible: Callable[[Any, Any], Any] | None = None

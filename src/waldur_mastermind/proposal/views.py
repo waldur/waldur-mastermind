@@ -2288,7 +2288,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             state_filter = request.query_params.getlist("state")
             if state_filter:
                 # Get valid state values from the enum
-                valid_states = {choice[0] for choice in RequestedOfferingStates.CHOICES}
+                valid_states = {choice[0] for choice in RequestedOfferingStates.choices}
                 # Filter to only include valid state values
                 valid_state_filter = [s for s in state_filter if s in valid_states]
                 if valid_state_filter:
@@ -2636,7 +2636,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 OpenApiTypes.STR,
                 OpenApiParameter.QUERY,
                 many=True,
-                enum=[state for state, _label in ProposalStates.CHOICES],
+                enum=[state for state, _label in ProposalStates.choices],
                 description="Limit the export to proposals in these states.",
             ),
         ],
@@ -2650,7 +2650,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         queryset = exports.proposal_queryset(
             call,
             round_uuid=_export_uuid(request, "round_uuid"),
-            states=_export_states(request, "proposal_state", ProposalStates.CHOICES),
+            states=_export_states(request, "proposal_state", ProposalStates.choices),
             applicant_uuid=_export_uuid(request, "created_by_uuid"),
             proposal_uuids=_export_uuids(request, "proposal_uuid"),
             name=request.query_params.get("proposal_name"),
@@ -7847,7 +7847,7 @@ def _call_stats(call):
 
     def block(c):
         return {
-            "proposals": totalled(c, "proposals", ProposalStates.CHOICES),
+            "proposals": totalled(c, "proposals", ProposalStates.choices),
             "reviews": totalled(c, "reviews", models.Review.States.CHOICES),
             "admin_approved": c["admin_approved"],
             "missing_admin_checks": c["missing_admin_checks"],
@@ -14002,7 +14002,7 @@ class OfferingDemandViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
                 OpenApiTypes.STR,
                 OpenApiParameter.QUERY,
                 many=True,
-                enum=list(offering_demand.DemandGroups.ORDER),
+                enum=offering_demand.DemandGroups.values,
                 description="Only these groups of proposal states.",
             ),
         ]
@@ -14030,7 +14030,9 @@ class OfferingDemandViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
                 raise exceptions.ValidationError({name: _("Not a valid UUID.")})
         groups = params.getlist("state_group")
         unknown = [
-            group for group in groups if group not in offering_demand.DemandGroups.ORDER
+            group
+            for group in groups
+            if group not in offering_demand.DemandGroups.values
         ]
         if unknown:
             raise exceptions.ValidationError(

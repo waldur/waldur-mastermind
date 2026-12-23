@@ -485,7 +485,7 @@ def close_open_reviews_on_decision(sender, instance, created=False, **kwargs):
     """
     if created or not instance.tracker.has_changed("state"):
         return
-    if instance.state not in enums.ProposalStates.ALLOCATED_STATES:
+    if instance.state not in enums.ALLOCATED_PROPOSAL_STATES:
         return
     with transaction.atomic():
         # The assignments first: an accept holds its item's lock while it

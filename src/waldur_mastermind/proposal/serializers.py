@@ -492,7 +492,7 @@ class EligibilityReasonSerializer(serializers.Serializer):
     """One check the caller fails."""
 
     code = serializers.ChoiceField(
-        choices=EligibilityReasonCodes.CHOICES,
+        choices=EligibilityReasonCodes.choices,
         help_text=(
             "Which check failed: the call's user restrictions, or the managing "
             "organization's limit on proposals held per applicant."
@@ -1144,7 +1144,7 @@ class ProposalReviewSerializer(
     call_name = serializers.ReadOnlyField(source="proposal.round.call.name")
     call_state = serializers.ChoiceField(
         source="proposal.round.call.state",
-        choices=CallStates.CHOICES,
+        choices=CallStates.choices,
         read_only=True,
         help_text="The state of the call: an archived call is read-only.",
     )
@@ -2453,7 +2453,7 @@ class ProposalBudgetEntrySerializer(serializers.Serializer):
 
 class ProposalBudgetSerializer(serializers.Serializer):
     budget_enforcement = serializers.ChoiceField(
-        choices=enums.BudgetEnforcement.CHOICES
+        choices=enums.BudgetEnforcement.choices
     )
     entries = ProposalBudgetEntrySerializer(many=True)
 
@@ -2500,7 +2500,7 @@ class ProposalFieldMetadataSerializer(serializers.Serializer):
     """
 
     field = serializers.CharField()
-    state = serializers.ChoiceField(choices=ProposalFieldStates.CHOICES)
+    state = serializers.ChoiceField(choices=ProposalFieldStates.choices)
     allowed_states = serializers.ListField(child=serializers.CharField())
     locked_reason = serializers.CharField(allow_null=True)
     usage = serializers.ListField(child=serializers.CharField())
@@ -2515,7 +2515,7 @@ def get_proposal_field_metadata(call) -> list[dict]:
     """
     states = models.CallProposalFieldConfig.get_states_for_call(call)
     has_proposals = call.has_proposals()
-    every_state = [state for state, _label in ProposalFieldStates.CHOICES]
+    every_state = [state for state, _label in ProposalFieldStates.choices]
     metadata = []
     for field_name, usage in PROPOSAL_CONFIGURABLE_FIELDS.items():
         current = states[field_name]
@@ -4062,7 +4062,7 @@ class ProviderRequestedResourceSerializer(NestedRequestedResourceSerializer):
     )
     proposal_slug = serializers.ReadOnlyField(source="proposal.slug")
     proposal_state = serializers.ChoiceField(
-        source="proposal.state", choices=ProposalStates.CHOICES, read_only=True
+        source="proposal.state", choices=ProposalStates.choices, read_only=True
     )
     call_name = serializers.ReadOnlyField(source="proposal.round.call.name")
     call_uuid = serializers.UUIDField(
@@ -4131,7 +4131,7 @@ class ProviderRequestedOfferingSerializer(NestedRequestedOfferingSerializer):
     call_name = serializers.ReadOnlyField(source="call.name")
     call_uuid = serializers.UUIDField(source="call.uuid", read_only=True, format="hex")
     call_state = serializers.ChoiceField(
-        source="call.state", choices=CallStates.CHOICES, read_only=True
+        source="call.state", choices=CallStates.choices, read_only=True
     )
     created_by_name = serializers.ReadOnlyField(source="created_by.full_name")
     created_by_email = serializers.ReadOnlyField(source="created_by.email")
@@ -4372,7 +4372,7 @@ class OfferingTeamStepSerializer(serializers.Serializer):
     order = serializers.IntegerField()
     duration_in_days = serializers.IntegerField(allow_null=True)
     team_part = serializers.ChoiceField(
-        choices=provider_calls.TeamParts.CHOICES,
+        choices=provider_calls.TeamParts.choices,
         help_text="Whether the offering managers complete the step or contribute to it.",
     )
     per_requested_offering = serializers.BooleanField(
@@ -4773,12 +4773,12 @@ class ProtectedCallSerializer(PublicCallSerializer):
         source="panel_vice_chair.full_name"
     )
     order_author = serializers.ChoiceField(
-        choices=OrderAuthors.CHOICES,
+        choices=OrderAuthors.choices,
         required=False,
         help_text="Whose name the orders for resources granted by this call carry.",
     )
     evaluation_start = serializers.ChoiceField(
-        choices=EvaluationStart.CHOICES,
+        choices=EvaluationStart.choices,
         required=False,
         help_text=(
             "When a submitted proposal's evaluation starts: on submission, or "
@@ -4787,7 +4787,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
         ),
     )
     publish_results = serializers.ChoiceField(
-        choices=ResultsPublication.CHOICES,
+        choices=ResultsPublication.choices,
         required=False,
         help_text=(
             "When applicants learn the allocation decision: immediately, or "
@@ -4797,7 +4797,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
         ),
     )
     team_scope = serializers.ChoiceField(
-        choices=TeamScopes.CHOICES,
+        choices=TeamScopes.choices,
         required=False,
         help_text=(
             "Where the call's panel members and reviewers are named: on the "
@@ -7133,7 +7133,7 @@ class ProposalSerializer(
     call_name = serializers.ReadOnlyField(source="round.call.name", read_only=True)
     call_state = serializers.ChoiceField(
         source="round.call.state",
-        choices=CallStates.CHOICES,
+        choices=CallStates.choices,
         read_only=True,
         help_text=(
             "The state of the proposal's call: an archived call's proposals are "
@@ -11638,7 +11638,7 @@ class BulkRoundCreateRequestSerializer(serializers.ModelSerializer):
     sense across a series and are explicitly disallowed in bulk mode.
     """
 
-    cadence = serializers.ChoiceField(choices=BulkRoundCadence.CHOICES, required=True)
+    cadence = serializers.ChoiceField(choices=BulkRoundCadence.choices, required=True)
     custom_interval_months = serializers.IntegerField(
         min_value=1, required=False, allow_null=True
     )
@@ -12538,7 +12538,7 @@ class MyAssignmentBatchSerializer(serializers.Serializer):
     call_uuid = serializers.UUIDField()
     call_name = serializers.CharField()
     call_state = serializers.ChoiceField(
-        choices=CallStates.CHOICES,
+        choices=CallStates.choices,
         help_text="The state of the call: an archived call is read-only.",
     )
     status = serializers.CharField()
@@ -13049,7 +13049,7 @@ class ExpertContractRowSerializer(serializers.Serializer):
     round_uuid = serializers.SerializerMethodField()
     round_name = serializers.SerializerMethodField()
     assignments = ExpertAssignmentSerializer(many=True)
-    contract_state = serializers.ChoiceField(choices=ContractStates.CHOICES)
+    contract_state = serializers.ChoiceField(choices=ContractStates.choices)
     pending = serializers.BooleanField(
         help_text=(
             "The expert's assignments here wait for a signed contract and "
@@ -13183,7 +13183,7 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
     call_name = serializers.ReadOnlyField(source="proposal.round.call.name")
     call_state = serializers.ChoiceField(
         source="proposal.round.call.state",
-        choices=CallStates.CHOICES,
+        choices=CallStates.choices,
         read_only=True,
         help_text="The state of the call: an archived call is read-only.",
     )
@@ -13578,7 +13578,7 @@ class PanelAssignmentSummaryHoldingSerializer(serializers.Serializer):
     is_lead = serializers.BooleanField()
     approval_state = serializers.ChoiceField(choices=PickApprovalStates.CHOICES)
     report_state = serializers.ChoiceField(
-        choices=ReportStates.CHOICES,
+        choices=ReportStates.choices,
         allow_null=True,
         help_text=(
             "The holder's report on the proposal, through this role since it "
@@ -13608,7 +13608,7 @@ class PanelAssignmentSummaryExpertSerializer(serializers.Serializer):
     )
     availability_set_by_office = serializers.BooleanField()
     contract_state = serializers.ChoiceField(
-        choices=ContractStates.CHOICES,
+        choices=ContractStates.choices,
         help_text=(
             "The expert's contract for the round, a contract for the whole "
             "call included: not_required on a call that requires none, else "
@@ -15433,7 +15433,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
     applicant_visible = serializers.SerializerMethodField()
     applicant_visibility_timing = serializers.ChoiceField(
         source="call_step.applicant_visibility_timing",
-        choices=enums.ApplicantVisibilityTimings.CHOICES,
+        choices=enums.ApplicantVisibilityTimings.choices,
         read_only=True,
         help_text=(
             "When the applicant learns how the step ended: on_completion, or "
@@ -17759,7 +17759,7 @@ class WorkingCalendarSerializer(serializers.Serializer):
 
 class DayOffSerializer(serializers.Serializer):
     date = serializers.DateField()
-    kind = serializers.ChoiceField(choices=NonWorkingDayKinds.CHOICES)
+    kind = serializers.ChoiceField(choices=NonWorkingDayKinds.choices)
     name = serializers.CharField()
 
 
@@ -17829,7 +17829,7 @@ class RoundScheduleStepSerializer(serializers.Serializer):
     )
     # A field named like an attribute of the base class.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
-        choices=ScheduleSources.CHOICES,
+        choices=ScheduleSources.choices,
         allow_null=True,
         help_text="Where the due date comes from.",
     )
@@ -17844,7 +17844,7 @@ class RoundScheduleStepSerializer(serializers.Serializer):
         "non-working day.",
     )
     warnings = serializers.ListField(
-        child=serializers.ChoiceField(choices=ScheduleWarnings.CHOICES)
+        child=serializers.ChoiceField(choices=ScheduleWarnings.choices)
     )
     conditional = serializers.BooleanField(
         help_text="The step runs only on some proposals; planned as if taken."
@@ -17944,7 +17944,7 @@ class CallCalendarQuerySerializer(serializers.Serializer):
 
 class CallCalendarEventSerializer(serializers.Serializer):
     uid = serializers.CharField(help_text="Stable identifier of the event.")
-    kind = serializers.ChoiceField(choices=call_calendar.EventKinds.CHOICES)
+    kind = serializers.ChoiceField(choices=call_calendar.EventKinds.choices)
     title = serializers.CharField()
     start = serializers.DateTimeField()
     end = serializers.DateTimeField(
@@ -17963,9 +17963,9 @@ class CallCalendarEventSerializer(serializers.Serializer):
     step_key = serializers.CharField(allow_blank=True)
     step_name = serializers.CharField(allow_blank=True)
     # A field named like an attribute of the base class.
-    source = serializers.ChoiceField(choices=ScheduleSources.CHOICES, allow_null=True)  # ty: ignore[invalid-assignment]
+    source = serializers.ChoiceField(choices=ScheduleSources.choices, allow_null=True)  # ty: ignore[invalid-assignment]
     warnings = serializers.ListField(
-        child=serializers.ChoiceField(choices=ScheduleWarnings.CHOICES)
+        child=serializers.ChoiceField(choices=ScheduleWarnings.choices)
     )
 
 
@@ -18094,7 +18094,7 @@ class AllocateInSubmissionOrderSerializer(serializers.Serializer):
         help_text="Only plan the decisions and return the plan; decide nothing.",
     )
     on_depleted = serializers.ChoiceField(
-        choices=enums.OnDepletedBudget.CHOICES,
+        choices=enums.OnDepletedBudget.choices,
         default=enums.OnDepletedBudget.DECLINE,
         help_text=(
             "What to do with a proposal whose award no longer fits what "
@@ -18531,7 +18531,7 @@ class WorkflowDescriptionChecklistSerializer(serializers.Serializer):
 class WorkflowDescriptionApplicantSerializer(serializers.Serializer):
     visible = serializers.BooleanField()
     visibility_timing = serializers.ChoiceField(
-        choices=enums.ApplicantVisibilityTimings.CHOICES,
+        choices=enums.ApplicantVisibilityTimings.choices,
         help_text=(
             "When the applicant learns how the step ended: on its completion, "
             "or once the proposal's decision is released to them."
@@ -19194,7 +19194,7 @@ class RoundMissingResultNoticeSerializer(serializers.Serializer):
     proposal_uuid = serializers.UUIDField(format="hex")
     proposal_name = serializers.CharField()
     proposal_slug = serializers.CharField()
-    proposal_state = serializers.ChoiceField(choices=ProposalStates.CHOICES)
+    proposal_state = serializers.ChoiceField(choices=ProposalStates.choices)
     notice = serializers.ChoiceField(
         choices=sent_mails.ResultNotices.choices,
         help_text="The notice due: decision, the results mail telling the "
@@ -19533,7 +19533,7 @@ class DryRunStepStateSerializer(serializers.Serializer):
         ),
     )
     deadline_source = serializers.ChoiceField(
-        choices=ScheduleSources.CHOICES, allow_null=True
+        choices=ScheduleSources.choices, allow_null=True
     )
     duration_in_days = serializers.IntegerField(
         allow_null=True,
@@ -19698,7 +19698,7 @@ CHECK_TEXT_MAX = 2000
 CHECK_KEY_MAX = 150
 
 STEP_STATUSES = [status for status, _ in WorkflowStepInstanceStatuses.CHOICES]
-PROPOSAL_STATE_VALUES = [state for state, _ in ProposalStates.CHOICES]
+PROPOSAL_STATE_VALUES = [state for state, _ in ProposalStates.choices]
 LABEL_AUDIENCES = list(step_status_labels.AUDIENCES)
 
 
@@ -20222,7 +20222,7 @@ class NotificationPreviewSerializer(serializers.Serializer):
     )
     deadline_source = serializers.ChoiceField(
         choices=[
-            *ScheduleSources.CHOICES,
+            *ScheduleSources.choices,
             ("example", "No duration or fixed date: an example date"),
         ],
         allow_null=True,
@@ -20287,7 +20287,7 @@ class OfferingDemandSerializer(serializers.Serializer):
     call_uuid = serializers.UUIDField(source="call.uuid", format="hex")
     call_name = serializers.CharField(source="call.name")
     call_state = serializers.ChoiceField(
-        source="call.state", choices=CallStates.CHOICES
+        source="call.state", choices=CallStates.choices
     )
     round_uuid = serializers.UUIDField(source="round.uuid", format="hex")
     round_name = serializers.CharField(source="round.name")
@@ -20296,10 +20296,10 @@ class OfferingDemandSerializer(serializers.Serializer):
         source="round.cutoff_time", allow_null=True
     )
     round_status = serializers.ChoiceField(
-        source="round.status", choices=RoundStatuses.CHOICES
+        source="round.status", choices=RoundStatuses.choices
     )
     state_group = serializers.ChoiceField(
-        choices=offering_demand.DemandGroups.CHOICES,
+        choices=offering_demand.DemandGroups.choices,
         help_text=(
             "pending: submitted or in review; accepted; closed: rejected or "
             "canceled. Drafts are not counted."

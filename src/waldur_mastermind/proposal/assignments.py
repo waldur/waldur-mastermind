@@ -23,7 +23,9 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.permissions import _get_customer
 from waldur_mastermind.proposal import expert_contracts, models, rankings
-from waldur_mastermind.proposal.enums import ProposalStates
+from waldur_mastermind.proposal.enums import (
+    PROPOSAL_STATES_UNDER_EVALUATION,
+)
 
 # Conflicts of interest that block an assignment until they are resolved.
 BLOCKING_COI_STATUSES = ("pending", "recused")
@@ -82,7 +84,7 @@ def check_reviewer_workload_limit(pool_entry, new_assignments, override, user):
 
 def is_under_evaluation(proposal):
     """Only proposals being evaluated may be given to reviewers."""
-    return proposal.state in ProposalStates.UNDER_EVALUATION
+    return proposal.state in PROPOSAL_STATES_UNDER_EVALUATION
 
 
 def _assigned_proposal_ids(pool_entry, proposal_ids):
