@@ -7174,6 +7174,20 @@ class Review(
         return managers.filter_reviews_for_user(user)
 
     @property
+    def open_reopening(self) -> "ProposalChangeRequest | None":
+        """The request the review was reopened with for its reviewer to
+        revise, until they submit it again; None otherwise."""
+        if self.state != self.States.IN_REVIEW:
+            return None
+        try:
+            contribution = self.contribution
+        except ObjectDoesNotExist:
+            return None
+        return next(
+            (row for row in contribution.change_requests.all() if row.is_open), None
+        )
+
+    @property
     def step_deadline(self) -> datetime | None:
         """The deadline of the workflow step the review contributes to: the
         round's due date for the step when one is set, else the step's
@@ -7207,7 +7221,13 @@ class Review(
         deadlines. A review created by accepting an assignment is also due no
         earlier than its assignment batch's deadline, so extending the batch
         deadline moves the deadline of the reviews accepted from it.
+
+        A review reopened for its reviewer is due when it was reopened for,
+        whatever its step's deadline was.
         """
+        reopening = self.open_reopening
+        if reopening is not None:
+            return reopening.due_at
         end_date = self.step_deadline
         if end_date is None:
             duration = self.proposal.round.review_duration_in_days
@@ -9416,6 +9436,9 @@ class StepContribution(
     their ``Review`` and ``AssignmentItem`` and are linked here.
     """
 
+    if TYPE_CHECKING:
+        change_requests: RelatedManager["ProposalChangeRequest"]
+
     proposal_step = models.ForeignKey(
         ProposalWorkflowStepInstance,
         on_delete=models.CASCADE,
@@ -9835,6 +9858,14 @@ class StepContributionVersion(TimeStampedModel, core_models.UuidMixin):
             "The answers to the step's form: [{question_uuid, question, "
             "user_uuid, answer_data}]. A file answer names its stored file, "
             "which is kept."
+        ),
+    )
+    review = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "A review's contribution: the scores and comments of the review, "
+            "by field name. Empty for any other."
         ),
     )
     submitted_by = models.ForeignKey["core_models.User | None"](

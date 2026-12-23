@@ -474,6 +474,14 @@ def close_open_reviews_on_decision(sender, instance, created=False, **kwargs):
         # creates the review, so once the items are locked a review accepted
         # concurrently is committed and selected below, and no other is made.
         _expire_pending_assignments(instance)
+        # Before the open reviews are closed: one being revised stands as it
+        # was submitted, scores included.
+        contribution_versions.end_revisions(
+            instance,
+            enums.ChangeRequestResolutions.WITHDRAWN
+            if instance.state == enums.ProposalStates.CANCELED
+            else enums.ChangeRequestResolutions.CANCELLED,
+        )
         # Locked: a submission being saved concurrently is waited for, and
         # the review it submitted is then left alone.
         reviews = list(
@@ -487,12 +495,6 @@ def close_open_reviews_on_decision(sender, instance, created=False, **kwargs):
             modified=timezone.now(),
         )
         contributions.withdraw_open_of_reviews(reviews)
-        contribution_versions.end_revisions(
-            instance,
-            enums.ChangeRequestResolutions.WITHDRAWN
-            if instance.state == enums.ProposalStates.CANCELED
-            else enums.ChangeRequestResolutions.CANCELLED,
-        )
         with activity.without_actor():
             for review in reviews:
                 review.state = models.Review.States.REJECTED

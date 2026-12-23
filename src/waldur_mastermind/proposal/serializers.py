@@ -87,6 +87,7 @@ from waldur_mastermind.proposal import (
     change_requests,
     coi_declarations,
     contribution_deadlines,
+    contribution_versions,
     my_tasks,
     notification_overrides,
     offering_demand,
@@ -1053,6 +1054,58 @@ class ReadRestrictedSerializerMixin(core_serializers.RestrictedSerializerMixin):
         return super().get_fields()
 
 
+class StepContributionReopeningSerializer(serializers.Serializer):
+    """The latest time a contribution was reopened for its contributor."""
+
+    change_request_uuid = serializers.UUIDField(format="hex")
+    message = serializers.CharField(help_text="What is to change.")
+    reopened_at = serializers.DateTimeField()
+    reopened_by_name = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "Who reopened it. Null for whoever reads it only as an input of "
+            "their own step."
+        ),
+    )
+    due_at = serializers.DateTimeField(allow_null=True)
+    is_being_revised = serializers.BooleanField(
+        help_text="Whether it has not been submitted again since."
+    )
+    resubmitted_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "When it was submitted again. Null while it is being revised, and "
+            "when the reopening ended without that."
+        ),
+    )
+
+
+def reopening_of(change_requests, tells_author) -> dict | None:
+    """The latest of a contribution's ``change_requests``, as shown where the
+    contribution, or its review, is; None when it was never reopened."""
+    latest = max(change_requests, key=lambda row: row.pk, default=None)
+    if latest is None:
+        return None
+    author = latest.requested_by if tells_author else None
+    return StepContributionReopeningSerializer(
+        {
+            "change_request_uuid": latest.uuid,
+            "message": latest.message,
+            "reopened_at": latest.created,
+            "reopened_by_name": (
+                (author.full_name or author.username) if author else None
+            ),
+            "due_at": latest.due_at,
+            "is_being_revised": latest.is_open,
+            "resubmitted_at": (
+                latest.closed_at
+                if latest.resolution == ChangeRequestResolutions.SUBMITTED
+                else None
+            ),
+        }
+    ).data
+
+
 class ProposalReviewSerializer(
     ReadRestrictedSerializerMixin,
     core_serializers.AugmentedSerializerMixin,
@@ -1161,6 +1214,15 @@ class ProposalReviewSerializer(
             "scale, or their weighted sum on a call that sums them."
         ),
     )
+    reopening = serializers.SerializerMethodField(
+        help_text=(
+            "The latest time the call's managers reopened the review for its "
+            "reviewer, with what is to change. Null when they never did, and "
+            "for a reader not told of it: the applicant team, and the other "
+            "reviewers. While it is being revised, whoever reads it as an "
+            "input of their own step reads no scores or comments."
+        )
+    )
 
     class Meta:
         model = models.Review
@@ -1212,6 +1274,7 @@ class ProposalReviewSerializer(
             "coi_declaration_text",
             "override_workload_limit",
             "submitted_at",
+            "reopening",
             "created",
             "modified",
         )
@@ -1353,6 +1416,21 @@ class ProposalReviewSerializer(
             return _("Reviewer")
         return _("Reviewer %(index)s") % {"index": index}
 
+    @extend_schema_field(StepContributionReopeningSerializer(allow_null=True))
+    def get_reopening(self, obj):
+        user = getattr(self.context.get("request"), "user", None)
+        contribution = getattr(obj, "contribution", None)
+        if user is None or contribution is None:
+            return None
+        access = self._reviewer_visibility(user).access(obj)
+        if access != "full" and not (
+            access == "other" and self.context.get("as_inputs")
+        ):
+            return None
+        return reopening_of(
+            contribution.change_requests.all(), tells_author=access == "full"
+        )
+
     def _reviewer_visibility(self, user) -> "ReviewerVisibility":
         # One per listing, so its memos span every row.
         cached = self.context.get("_reviewer_visibility")
@@ -1391,6 +1469,12 @@ class ProposalReviewSerializer(
         # reviewer sent a review back: that is for the call team alone.
         data.pop("summary_private_comment", None)
         data.pop("decline_reason", None)
+        if self.context.get("as_inputs") and instance.open_reopening is not None:
+            # Being revised: what is being written is not the reviewer's
+            # word yet.
+            for field in contribution_versions.REVIEW_FIELDS:
+                if field in data:
+                    data[field] = {} if field == "criteria_scores" else None
         return data
 
     def create(self, validated_data):
@@ -1590,7 +1674,9 @@ class ProtectedProposalListSerializer(serializers.HyperlinkedModelSerializer):
         if not user or not request:
             return []
 
-        reviews_qs = obj.review_set.all()
+        reviews_qs = obj.review_set.prefetch_related(
+            "contribution__change_requests__requested_by"
+        )
         on_team = proposal_roles.is_on_applicant_team(user, obj)
 
         if user.is_staff or (
@@ -6866,7 +6952,13 @@ class CancelChangeRequestSerializer(serializers.Serializer):
 
 
 class ReopenContributionSerializer(serializers.Serializer):
-    contribution_uuid = serializers.UUIDField()
+    contribution_uuid = serializers.UUIDField(
+        required=False, help_text="The contribution to reopen."
+    )
+    review_uuid = serializers.UUIDField(
+        required=False,
+        help_text="The review to reopen, in place of its contribution_uuid.",
+    )
     message = serializers.CharField(
         help_text=(
             "What is to change, for the contributor. Never shown to the applicant."
@@ -6878,10 +6970,17 @@ class ReopenContributionSerializer(serializers.Serializer):
         default=None,
         help_text=(
             "When the revised contribution is due, in the future. By default "
-            "with its step while that is active, else after the step's "
-            "duration, counted from now."
+            "with its step while that is active, else, and for a review, "
+            "after the step's duration, counted from now."
         ),
     )
+
+    def validate(self, attrs):
+        if ("contribution_uuid" in attrs) == ("review_uuid" in attrs):
+            raise serializers.ValidationError(
+                _("Name either the contribution or the review to reopen.")
+            )
+        return attrs
 
     def validate_due_at(self, value):
         if value is not None and value <= timezone.now():
@@ -8567,32 +8666,6 @@ def conceals_applicant_contributor(context, obj, attribute) -> bool:
     return obj.contributor_id in team
 
 
-class StepContributionReopeningSerializer(serializers.Serializer):
-    """The latest time a contribution was reopened for its contributor."""
-
-    change_request_uuid = serializers.UUIDField(format="hex")
-    message = serializers.CharField(help_text="What is to change.")
-    reopened_at = serializers.DateTimeField()
-    reopened_by_name = serializers.CharField(
-        allow_null=True,
-        help_text=(
-            "Who reopened it. Null for whoever reads it only as an input of "
-            "their own step."
-        ),
-    )
-    due_at = serializers.DateTimeField(allow_null=True)
-    is_being_revised = serializers.BooleanField(
-        help_text="Whether it has not been submitted again since."
-    )
-    resubmitted_at = serializers.DateTimeField(
-        allow_null=True,
-        help_text=(
-            "When it was submitted again. Null while it is being revised, and "
-            "when the reopening ended without that."
-        ),
-    )
-
-
 class StepContributionSerializer(serializers.Serializer):
     """One contribution to a proposal's workflow step.
 
@@ -8723,24 +8796,7 @@ class StepContributionSerializer(serializers.Serializer):
             and not proposal_roles.is_on_applicant_team(access.user, latest.proposal)
         ):
             return None
-        author = latest.requested_by if told else None
-        return StepContributionReopeningSerializer(
-            {
-                "change_request_uuid": latest.uuid,
-                "message": latest.message,
-                "reopened_at": latest.created,
-                "reopened_by_name": (
-                    (author.full_name or author.username) if author else None
-                ),
-                "due_at": latest.due_at,
-                "is_being_revised": latest.is_open,
-                "resubmitted_at": (
-                    latest.closed_at
-                    if latest.resolution == ChangeRequestResolutions.SUBMITTED
-                    else None
-                ),
-            }
-        ).data
+        return reopening_of(reopenings, tells_author=told)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

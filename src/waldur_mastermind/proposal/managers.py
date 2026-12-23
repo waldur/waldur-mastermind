@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.contrib.contenttypes.models import ContentType
 from django.db import models as django_models
 from django.db.models import (
+    BooleanField,
     Case,
     DateTimeField,
     Exists,
@@ -10,6 +11,8 @@ from django.db.models import (
     F,
     OuterRef,
     Q,
+    Subquery,
+    Value,
     When,
 )
 from django.db.models.functions import Coalesce, Greatest
@@ -38,6 +41,7 @@ from .enums import (
     ResponsibleRoles,
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
+    ReviewStates,
     StepContributionStatuses,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
@@ -160,18 +164,45 @@ class ReviewQuerySet(django_models.QuerySet):
         own_deadline = Coalesce(
             step_deadline, round_deadline, output_field=DateTimeField()
         )
-        return self.filter(
-            Q(contribution__proposal_step__deadline__isnull=False)
-            | Q(proposal__round__review_duration_in_days__gt=0)
-        ).alias(
-            review_deadline=Greatest(
+        due = Greatest(
+            own_deadline,
+            Coalesce(
+                F("assignment_item__batch__expires_at"),
                 own_deadline,
-                Coalesce(
-                    F("assignment_item__batch__expires_at"),
-                    own_deadline,
-                    output_field=DateTimeField(),
-                ),
                 output_field=DateTimeField(),
+            ),
+            output_field=DateTimeField(),
+        )
+        # Reopened for its reviewer, a review is due when it was reopened for
+        # (``Review.open_reopening``), which may be never.
+        reopening = models.ProposalChangeRequest.objects.filter(
+            contribution__review=OuterRef("pk"), closed_at__isnull=True
+        )
+        return (
+            self.alias(
+                is_reopened=Case(
+                    When(state=ReviewStates.IN_REVIEW, then=Exists(reopening)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+                reopened_due_at=Subquery(reopening.values("due_at")[:1]),
+            )
+            .filter(
+                Q(is_reopened=True, reopened_due_at__isnull=False)
+                | (
+                    Q(is_reopened=False)
+                    & (
+                        Q(contribution__proposal_step__deadline__isnull=False)
+                        | Q(proposal__round__review_duration_in_days__gt=0)
+                    )
+                )
+            )
+            .alias(
+                review_deadline=Case(
+                    When(is_reopened=True, then=F("reopened_due_at")),
+                    default=due,
+                    output_field=DateTimeField(),
+                )
             )
         )
 

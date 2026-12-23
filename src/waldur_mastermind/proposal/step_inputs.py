@@ -120,6 +120,7 @@ def _submitted_reviews(instance):
     reviews = models.Review.objects.filter(
         proposal_id=instance.proposal_id, state=models.Review.States.SUBMITTED
     ).select_related("proposal__round__call__manager__customer", "reviewer")
+    reviews = reviews.prefetch_related("contribution__change_requests__requested_by")
     # In the order their anonymous labels number them, so the place of a
     # review in the list tells no more than its label.
     reviews = reviews.order_by(*contributions.ANONYMOUS_ORDER)
@@ -132,6 +133,22 @@ def _submitted_reviews(instance):
     if review_step is not None and review_step.pk == instance.call_step_id:
         return list(reviews.filter(contribution__isnull=True))
     return []
+
+
+def _reviews_being_revised(instance):
+    """The reviews given in the completed step ``instance`` that were
+    reopened for their reviewers and are not in again yet."""
+    return list(
+        models.Review.objects.filter(
+            state=models.Review.States.IN_REVIEW,
+            contribution__in=contributions.revisions(instance.proposal).filter(
+                proposal_step=instance
+            ),
+        )
+        .select_related("proposal__round__call__manager__customer", "reviewer")
+        .prefetch_related("contribution__change_requests__requested_by")
+        .order_by(*contributions.ANONYMOUS_ORDER)
+    )
 
 
 def step_outputs(user, instance, access=None):
@@ -185,6 +202,13 @@ def step_outputs(user, instance, access=None):
             and not (applicant_side and access.awaits_results(input_instance))
             else []
         )
+        if not applicant_side:
+            # Marked as being revised, and listed without what is being
+            # written; the applicant is not told.
+            reviews = sorted(
+                [*reviews, *_reviews_being_revised(input_instance)],
+                key=lambda review: review.uuid.hex,
+            )
         outputs.append(StepOutput(input_instance, readable, reviews, applicant_side))
     return outputs
 

@@ -805,8 +805,8 @@ revised is in, the step's outcome is recomputed; a change of it or of the step's
 score is logged as `proposal_step_revised`. No step starts, ends or reopens
 because of it, whatever the new outcome.
 
-It is refused once the allocation decision is made or held, for applicant steps
-and steps without contributions, and for reviews. A contribution still being
+It is refused once the allocation decision is made or held, and for applicant
+steps and steps without contributions. A contribution still being
 revised when the proposal is decided goes back to what was submitted, and its
 request is closed as `cancelled` (`contribution_versions.end_revisions`): the
 decision is made on that version.
@@ -815,6 +815,16 @@ decision is made on that version.
 `StepContributionVersion`: the answers, outcome, conditions, recommended amounts
 and comment, who submitted them and when. It is never changed afterwards, and the
 files its answers name are kept. No endpoint shows it yet.
+
+**A scientific review** is reopened by the same endpoint, named by `review_uuid`
+in place of `contribution_uuid`. Only that review is reopened. It goes back to
+`in_review` with its scores and comments kept, and its reviewer submits it with
+`POST /api/proposal-reviews/{uuid}/submit/` as before. Unlike other contributions
+it is always due after the step's duration, counted from now, unless `due_at`
+says otherwise, and it is not canceled when that passes. The reviewer and the
+call team read the message, who reopened it and whether it is in again in the
+review's `reopening`; the review keeps its anonymous label. A review without a
+contribution, made outside a review step, is refused.
 
 ### Completing a round
 

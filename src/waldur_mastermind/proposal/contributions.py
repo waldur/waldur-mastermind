@@ -3338,6 +3338,15 @@ def attach_review(review, assignment_item=None):
         contribution.save(update_fields=[*update_fields, "modified"])
         if not was_submitted:
             _announce_submitted(contribution)
+        if contribution.status == Statuses.SUBMITTED:
+            # A reopened review handed in again closes its reopening.
+            change_requests.close_open_of_contributions(
+                [contribution], ChangeRequestResolutions.SUBMITTED, review.reviewer
+            )
+        elif contribution.status in Statuses.CLOSED:
+            change_requests.close_open_of_contributions(
+                [contribution], ChangeRequestResolutions.WITHDRAWN
+            )
     return contribution
 
 

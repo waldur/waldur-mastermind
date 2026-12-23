@@ -2382,10 +2382,11 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
     (``contribution_versions.settle``).
 
     ``due_at`` is when the contribution is due: by default with its step, or
-    on a completed one after the step's duration, counted from now. Not for a
-    review, which keeps its own states, nor for an applicant's form. The
-    caller holds the proposal's, the step's and the contribution's row locks,
-    in that order, inside a transaction.
+    on a completed one, and for a review, after the step's duration, counted
+    from now. A review goes back to its reviewer with its contribution, its
+    scores and comments kept. Not for an applicant's form. The caller holds
+    the proposal's, the step's, the review's and the contribution's row
+    locks, in that order, inside a transaction.
     Returns the request recording the reopening.
     """
     call_step = instance.call_step
@@ -2394,10 +2395,9 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
             f"The contribution is {contribution.status}: only a submitted one "
             "is reopened."
         )
-    if contribution.review_id is not None:
-        raise ChangeRequestError(
-            "A review is not reopened here: it keeps its own states."
-        )
+    review = contribution.review
+    if review is not None and review.state != models.Review.States.SUBMITTED:
+        raise ChangeRequestError("Only a submitted review is reopened.")
     if (
         call_step.kind == StepKinds.APPLICANT_ACTION
         or not call_step.collects_contributions
@@ -2424,7 +2424,7 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
                 "assessment does not reopen it."
             )
         _reactivate(proposal, instance)
-    if revised and due_at is None:
+    if due_at is None and (revised or review is not None):
         due_at = _revision_due(proposal, instance)
     contribution.proposal_step = instance
     change_request = models.ProposalChangeRequest.objects.create(
@@ -2466,5 +2466,11 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
             "modified",
         ]
     )
+    if review is not None:
+        # After its contribution, which follows the review's state
+        # (``contributions.attach_review``) and is then up to date.
+        review.state = models.Review.States.IN_REVIEW
+        review.submitted_at = None
+        review.save(update_fields=["state", "submitted_at", "modified"])
     _announce_change(change_request, NotificationRuleTriggers.CONTRIBUTION_REOPENED)
     return change_request

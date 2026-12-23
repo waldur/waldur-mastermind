@@ -593,6 +593,10 @@ def log_change_request(change_request, trigger):
         "change_request_uuid": change_request.uuid.hex,
     }
     if trigger == NotificationRuleTriggers.CONTRIBUTION_REOPENED:
+        review = change_request.contribution.review
+        if review is not None:
+            # On the review's feed as well, as every event of a review.
+            context.update(scopes=[review, proposal], review=review)
         _emit(
             "A contribution to step {step_name} of proposal {proposal_name} "
             "was reopened.",

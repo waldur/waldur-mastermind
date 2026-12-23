@@ -26,6 +26,20 @@ from waldur_mastermind.proposal.enums import (
 # What is copied as it is, and put back by ``restore``.
 FIELDS = ("outcome", "conditions", "recommended_limits", "comment", "submitted_at")
 
+# What the reviewer writes in a review, copied with its contribution.
+REVIEW_FIELDS = (
+    "summary_score",
+    "criteria_scores",
+    "summary_public_comment",
+    "summary_private_comment",
+    "comment_project_title",
+    "comment_project_summary",
+    "comment_project_description",
+    "comment_project_supporting_documentation",
+    "comment_resource_requests",
+    "comment_team",
+)
+
 
 def _completion(contribution):
     checklist = contribution.proposal_step.call_step.checklist
@@ -91,7 +105,36 @@ def save(contribution, change_request, step_score):
         answers=answers,
         submitted_by=contribution.contributor,
         step_score=step_score,
+        review=_review_values(contribution.review) if contribution.review_id else {},
         **{field: getattr(contribution, field) for field in FIELDS},
+    )
+
+
+def _review_values(review):
+    """The scores and comments of ``review``, as JSON holds them."""
+    values = {field: getattr(review, field) for field in REVIEW_FIELDS}
+    if values["summary_score"] is not None:
+        values["summary_score"] = str(values["summary_score"])
+    return values
+
+
+def _restore_review(review, version):
+    """Make ``review`` what it was when submitted; its contribution already
+    is, so nobody is told of a submission."""
+    for field in REVIEW_FIELDS:
+        if field in version.review:
+            setattr(review, field, version.review[field])
+    review.state = models.Review.States.SUBMITTED
+    review.rejection_cause = ""
+    review.submitted_at = version.submitted_at
+    review.save(
+        update_fields=[
+            *REVIEW_FIELDS,
+            "state",
+            "rejection_cause",
+            "submitted_at",
+            "modified",
+        ]
     )
 
 
@@ -110,6 +153,8 @@ def restore(contribution, version):
     for field in FIELDS:
         setattr(contribution, field, getattr(version, field))
     contribution.save(update_fields=["status", *FIELDS, "modified"])
+    if contribution.review_id:
+        _restore_review(contribution.review, version)
     completion = _completion(contribution)
     if completion is None:
         return
@@ -177,9 +222,15 @@ def end_revisions(proposal, resolution=ChangeRequestResolutions.CANCELLED):
     ids = list(contributions.revisions(proposal).values_list("pk", flat=True))
     if not ids:
         return
+    # A review's row before its contribution's, as submitting it takes them.
+    list(
+        models.Review.objects.select_for_update(of=("self",))
+        .filter(contribution__in=ids)
+        .order_by("pk")
+    )
     revised = list(
         models.StepContribution.objects.select_for_update(of=("self",))
-        .select_related("proposal_step__call_step__checklist")
+        .select_related("proposal_step__call_step__checklist", "review")
         .filter(pk__in=ids)
         .order_by("pk")
     )
