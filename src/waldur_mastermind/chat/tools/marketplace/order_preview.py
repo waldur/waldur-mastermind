@@ -406,7 +406,7 @@ def dependents(access: AccessContext, resource: resources_models.Resource) -> di
         .order_by("name", "pk")
     )
     total = queryset.count()
-    states = dict(ResourceStates.CHOICES)
+    states = dict(ResourceStates.choices)
     rows = [
         {
             "uuid": str(item.uuid),

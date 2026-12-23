@@ -262,7 +262,7 @@ class RemoteResourceSyncStatusSerializer(serializers.Serializer):
     )
     remote_state = serializers.ChoiceField(
         read_only=True,
-        choices=ResourceStates.CHOICES,
+        choices=ResourceStates.choices,
         allow_null=True,
         help_text="Remote resource state",
     )
@@ -284,7 +284,7 @@ class RemoteResourceOrderSerializer(serializers.Serializer):
 
     order_uuid = serializers.UUIDField(read_only=True, help_text="Order UUID")
     remote_state = serializers.ChoiceField(
-        read_only=True, choices=OrderStates.CHOICES, help_text="Remote order state"
+        read_only=True, choices=OrderStates.choices, help_text="Remote order state"
     )
     local_state = serializers.SerializerMethodField(
         read_only=True, help_text="Local order state"

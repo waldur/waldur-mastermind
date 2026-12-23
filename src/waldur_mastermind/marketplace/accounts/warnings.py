@@ -54,6 +54,7 @@ from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOpt
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.plugin_options import AccountPluginOptions
 from waldur_mastermind.marketplace.enums import (
+    LIVE_OFFERING_USER_STATES,
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     SITE_AGENT_OFFERING,
     AccountScopes,
@@ -220,11 +221,11 @@ def account_conditions(offering_ids) -> dict:
     """
     facts = _offering_facts(offering_ids)
     cutoff = timezone.now() - stuck_after()
-    live = Q(state__in=OfferingUserStates.LIVE_STATES)
+    live = Q(state__in=LIVE_OFFERING_USER_STATES)
     error = Q(state__in=ERROR_STATES)
 
     other_live_accounts = accounts_models.OfferingUser.objects.filter(
-        state__in=OfferingUserStates.LIVE_STATES,
+        state__in=LIVE_OFFERING_USER_STATES,
         username=OuterRef("username"),
     ).exclude(user_id=OuterRef("user_id"))
     # Two people with one username clash inside an offering, and across a

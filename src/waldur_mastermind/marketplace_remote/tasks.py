@@ -54,7 +54,9 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
     REMOTE_OFFERING,
+    TERMINAL_ORDER_STATES,
     MaintenanceState,
     MissingUsagePolicies,
     OfferingStates,
@@ -117,7 +119,7 @@ logger = logging.getLogger(__name__)
 # are cast here.
 
 # For logging purposes only
-ORDER_STATES_MAP = {key: val for key, val in OrderStates.CHOICES}
+ORDER_STATES_MAP = {key: val for key, val in OrderStates.choices}
 # The local order is already past its own reviews, so a remote order that still
 # waits for approval, its project or its start date counts as executing here.
 LOGICAL_LOCAL_ORDER_STATES_MAP = {
@@ -973,7 +975,7 @@ class OrderPullTask(BackgroundPullTask):
 
     def set_instance_erred(self, instance: orders_models.Order, error_message):
         """Mark order as erred and save error message."""
-        if instance.state in OrderStates.PENDING_STATES:
+        if instance.state in PENDING_ORDER_STATES:
             orders_services.fail_order(
                 order_or_resource=instance,
                 error_message=error_message,
@@ -988,7 +990,7 @@ class OrderStatePullTask(OrderPullTask):
     def pull(self, local_order: orders_models.Order):
         super().pull(local_order)
         local_order.refresh_from_db()
-        if local_order.state not in OrderStates.TERMINAL_STATES:
+        if local_order.state not in TERMINAL_ORDER_STATES:
             self.retry()
 
 
@@ -1006,7 +1008,7 @@ class OrderListPullTask(BackgroundListPullTask):
     def get_pulled_objects(self):
         return (
             orders_models.Order.objects.filter(offering__type=REMOTE_OFFERING)
-            .exclude(state__in=OrderStates.TERMINAL_STATES)
+            .exclude(state__in=TERMINAL_ORDER_STATES)
             .exclude(backend_id="")
         )
 
@@ -1085,7 +1087,7 @@ def pull_offering_orders(serialized_offering):
     offering = deserialize_instance(serialized_offering)
     orders = (
         orders_models.Order.objects.filter(offering=offering)
-        .exclude(state__in=OrderStates.TERMINAL_STATES)
+        .exclude(state__in=TERMINAL_ORDER_STATES)
         .exclude(backend_id="")
     )
     for order in orders:
@@ -2265,7 +2267,7 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
     ):
         """Create or update local maintenance announcement from remote data."""
         maintenance_state_map = {
-            label: value for value, label in MaintenanceState.CHOICES
+            label: value for value, label in MaintenanceState.choices
         }
         defaults = {
             "name": remote_maintenance.name,

@@ -65,7 +65,7 @@ def check_terminate_state(resource: resources_models.Resource) -> None:
     ):
         return
 
-    states_names = dict(ResourceStates.CHOICES)
+    states_names = dict(ResourceStates.choices)
     ok_or_erred = ", ".join(
         str(states_names[state]) for state in (ResourceStates.OK, ResourceStates.ERRED)
     )

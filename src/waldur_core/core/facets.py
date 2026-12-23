@@ -11,7 +11,7 @@ still have rows and how many::
             Facet("customer", field="customer__uuid", label="customer__name",
                   params=("customer_uuid", "customer")),
             Facet("state", field="state", params=("state",),
-                  choices=OfferingStates.CHOICES),
+                  choices=OfferingStates.choices),
         )
 
 Faceting is disjunctive. A facet is counted under every parameter of the

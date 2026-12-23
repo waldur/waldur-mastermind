@@ -682,8 +682,7 @@ class Offering(
         [], Literal["Draft", "Active", "Paused", "Archived", "Unavailable"]
     ]
 
-    class States(OfferingStates):
-        pass
+    States = OfferingStates
 
     # Displayed as a full-width hero cover image on offering/resource detail views.
     MAX_IMAGE_SIZE = DEFAULT_HERO_MAX_SIZE
@@ -808,7 +807,7 @@ class Offering(
     documentation_url = models.URLField(blank=True)
     country = models.CharField(max_length=2, blank=True)
     type = models.CharField(max_length=100)
-    state = FSMIntegerField(default=States.DRAFT, choices=States.CHOICES)
+    state = FSMIntegerField(default=States.DRAFT, choices=States.choices)
     paused_reason = models.TextField(blank=True)
     organization_groups = models.ManyToManyField(
         structure_models.OrganizationGroup, related_name="offerings", blank=True

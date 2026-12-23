@@ -273,9 +273,9 @@ class ParityTest(CommandTestBase):
             CustomerRole.SUPPORT.add_permission(PermissionEnum.CREATE_MATRIX_ROOM),
             self.fixture.customer.add_user(self.member, CustomerRole.SUPPORT),
         ),
-        "no email": lambda self: type(self.member)
-        .objects.filter(pk=self.member.pk)
-        .update(email=""),
+        "no email": lambda self: (
+            type(self.member).objects.filter(pk=self.member.pk).update(email="")
+        ),
         "customer room": lambda self: models.MatrixRoom.objects.filter(
             pk=self.room.pk
         ).update(

@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import role_scopes
 from waldur_mastermind.marketplace.enums import (
+    DELETION_FLOW_OFFERING_USER_STATES,
     OfferingUserStates,
     PosixIdSources,
     ResourceStates,
@@ -435,7 +436,7 @@ def restore_provider_account(account) -> bool:
     a provider that parks departing entries re-enables them by name and uid, so
     minting new ones here would leave it a stranger to re-enable.
     """
-    if account.state not in OfferingUserStates.DELETION_FLOW_STATES:
+    if account.state not in DELETION_FLOW_OFFERING_USER_STATES:
         return False
     old_state = account.get_state_display()
     account.restore()
@@ -467,7 +468,7 @@ def restore_offering_user(offering_user) -> bool:
     A provider-backed row reads through its ServiceProviderAccount, so that is
     restored first and the row re-pulls its identity from it.
     """
-    if offering_user.state not in OfferingUserStates.DELETION_FLOW_STATES:
+    if offering_user.state not in DELETION_FLOW_OFFERING_USER_STATES:
         return False
     old_state = offering_user.get_state_display()
     offering = offering_user.offering

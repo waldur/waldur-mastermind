@@ -233,7 +233,7 @@ class AgentIdentityViewSet(ActionsViewSet):
 
         if user.is_identity_manager and user.managed_isds:
             base_q = base_q | Q(
-                offering__state__in=marketplace_enums.OfferingStates.ISD_ALLOWED_STATES,
+                offering__state__in=marketplace_enums.ISD_ALLOWED_OFFERING_STATES,
                 created_by=user,
             )
 
@@ -787,7 +787,7 @@ class AgentServiceViewSet(ActionsViewSet):
 
         if user.is_identity_manager and user.managed_isds:
             base_q = base_q | Q(
-                identity__offering__state__in=marketplace_enums.OfferingStates.ISD_ALLOWED_STATES,
+                identity__offering__state__in=marketplace_enums.ISD_ALLOWED_OFFERING_STATES,
                 identity__created_by=user,
             )
 
@@ -949,7 +949,7 @@ class AgentProcessorViewSet(ActionsViewSet):
 
         if user.is_identity_manager and user.managed_isds:
             base_q = base_q | Q(
-                service__identity__offering__state__in=marketplace_enums.OfferingStates.ISD_ALLOWED_STATES,
+                service__identity__offering__state__in=marketplace_enums.ISD_ALLOWED_OFFERING_STATES,
                 service__identity__created_by=user,
             )
 

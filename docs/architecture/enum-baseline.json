@@ -221,22 +221,6 @@
       "Invoice.States",
       "PaymentType"
     ],
-    "src/waldur_mastermind/marketplace/enums.py": [
-      "ImpactLevel",
-      "MaintenanceState",
-      "MaintenanceType",
-      "OfferingStates",
-      "OfferingUserStates",
-      "OrderStates",
-      "OrderTypes",
-      "ResourceStates",
-      "RobotAccountStates",
-      "ServiceAccountState"
-    ],
-    "src/waldur_mastermind/marketplace/site_agent/models.py": [
-      "IntegrationStatus.AgentTypes",
-      "IntegrationStatus.States"
-    ],
     "src/waldur_mastermind/marketplace_metrics/enums.py": [
       "Comparators",
       "DefinitionStates",
@@ -252,9 +236,6 @@
     ],
     "src/waldur_mastermind/marketplace_script/models.py": [
       "DryRun.States"
-    ],
-    "src/waldur_mastermind/marketplace_script/serializers.py": [
-      "DryRunTypes"
     ],
     "src/waldur_mastermind/marketplace_site_agent/enums.py": [
       "AgentHealthProblems",

@@ -791,7 +791,7 @@ def provision_awarded_item(
             "Order %s allocated from proposal %s is %s.",
             order.uuid,
             awarded.proposal.uuid,
-            dict(OrderStates.CHOICES).get(order.state, order.state),
+            dict(OrderStates.choices).get(order.state, order.state),
         )
     return resource
 

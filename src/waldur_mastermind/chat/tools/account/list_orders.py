@@ -34,11 +34,11 @@ if TYPE_CHECKING:
     from waldur_core.core.models import User
 
 
-_STATE_LABELS = dict(OrderStates.CHOICES)
-_STATE_BY_LABEL = {label: value for value, label in OrderStates.CHOICES}
+_STATE_LABELS = dict(OrderStates.choices)
+_STATE_BY_LABEL = {str(state.label): state.value for state in OrderStates}
 # "pending" is what people ask for; it covers every state waiting on someone.
 _PENDING_LABELS = [label for label in _STATE_BY_LABEL if label.startswith("pending-")]
-_TYPE_LABELS = dict(OrderTypes.CHOICES)
+_TYPE_LABELS = dict(OrderTypes.choices)
 
 
 OUTPUT_SCHEMA = obj(

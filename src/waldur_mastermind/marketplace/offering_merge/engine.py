@@ -75,12 +75,12 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
+    PENDING_ORDER_STATES,
     REMOTE_OFFERING,
     SITE_AGENT_OFFERING,
     SUPPORT_OFFERING,
     OfferingStates,
     OfferingUserStates,
-    OrderStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.offering_merge import models as offering_merge_models
@@ -798,7 +798,7 @@ class _MergeContext:
     def _check_pending_orders(self):
         pending = list(
             orders_models.Order.objects.filter(
-                offering_id__in=self.source_ids, state__in=OrderStates.PENDING_STATES
+                offering_id__in=self.source_ids, state__in=PENDING_ORDER_STATES
             ).values_list("uuid", flat=True)
         )
         if pending:
@@ -2281,7 +2281,7 @@ class _UndoPlan:
         pending = list(
             orders_models.Order.objects.filter(
                 resource_id__in=list(self.resource_source),
-                state__in=OrderStates.PENDING_STATES,
+                state__in=PENDING_ORDER_STATES,
             ).values_list("uuid", flat=True)
         )
         if pending:

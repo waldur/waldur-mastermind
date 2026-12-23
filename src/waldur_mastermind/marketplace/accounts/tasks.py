@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
+    LIVE_OFFERING_USER_STATES,
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     CourseAccountState,
     OfferingUserStates,
@@ -900,7 +901,7 @@ def request_provider_account_deletion_for_user(
     other one depends on. Only when nothing live still reads through it does the
     account itself move to DELETION_REQUESTED.
     """
-    live_states = list(OfferingUserStates.LIVE_STATES)
+    live_states = list(LIVE_OFFERING_USER_STATES)
     pending_states = [
         OfferingUserStates.DELETION_REQUESTED,
         OfferingUserStates.DELETING,

@@ -251,7 +251,7 @@ class ExplainInvoiceCompensationsTool(BaseTool):
                 {
                     "resource_uuid": str(res.uuid),
                     "resource_name": res.name,
-                    "state": dict(ResourceStates.CHOICES).get(res.state, res.state),
+                    "state": dict(ResourceStates.choices).get(res.state, res.state),
                     "hidden_from_user": res.state == ResourceStates.TERMINATED,
                     "gross": Decimal("0"),
                     "compensation": Decimal("0"),

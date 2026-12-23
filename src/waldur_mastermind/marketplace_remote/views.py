@@ -57,6 +57,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
 )
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
+    TERMINAL_ORDER_STATES,
     OfferingStates,
     OrderStates,
     OrderTypes,
@@ -469,7 +470,7 @@ class PullOrderView(GenericAPIView):
         if not is_uuid_like(item_uuid):
             raise ValidationError("UUID is invalid.")
         qs = orders_models.Order.objects.filter(offering__type=REMOTE_OFFERING).exclude(
-            state__in=OrderStates.TERMINAL_STATES
+            state__in=TERMINAL_ORDER_STATES
         )
         return get_object_or_404(qs, uuid=item_uuid)
 

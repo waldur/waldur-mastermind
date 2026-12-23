@@ -45,6 +45,7 @@ from waldur_mastermind.marketplace.catalog.options import (
 )
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
     OfferingStates,
     OrderStates,
     OrderTypes,
@@ -900,9 +901,7 @@ def lock_resource_and_executing_order(
         )
         resolved_type = order_type if order_type is not None else locked_order.type
         allowed_states = (
-            OrderStates.PENDING_STATES
-            if allow_pending_order
-            else (OrderStates.EXECUTING,)
+            PENDING_ORDER_STATES if allow_pending_order else (OrderStates.EXECUTING,)
         )
         if locked_order.state not in allowed_states:
             if allow_pending_order and skip_finished:

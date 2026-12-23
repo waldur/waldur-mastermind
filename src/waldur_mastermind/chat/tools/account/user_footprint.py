@@ -126,7 +126,7 @@ GENERIC_ACCOUNT_WORDS = frozenset(
 _WORD_SEPARATORS = re.compile(r"[._\-+\d]+")
 
 # Offering accounts still present on the backend.
-LIVE_OFFERING_USER_STATES = (
+PRESENT_OFFERING_USER_STATES = (
     OfferingUserStates.CREATION_REQUESTED,
     OfferingUserStates.CREATING,
     OfferingUserStates.PENDING_ACCOUNT_LINKING,
@@ -156,10 +156,12 @@ RULES = {
     FP007: (LOW, f"SSH key older than {STALE_SSH_KEY_DAYS} days"),
 }
 
-_ORDER_STATE_LABELS = dict(OrderStates.CHOICES)
-_ORDER_TYPE_LABELS = dict(OrderTypes.CHOICES)
-_RESOURCE_STATE_LABELS = dict(ResourceStates.CHOICES)
-_OFFERING_USER_STATE_LABELS = dict(OfferingUserStates.CHOICES)
+_ORDER_STATE_LABELS = dict(OrderStates.choices)
+_ORDER_TYPE_LABELS = dict(OrderTypes.choices)
+_RESOURCE_STATE_LABELS = dict(ResourceStates.choices)
+_OFFERING_USER_STATE_LABELS = {
+    state.value: str(state.label) for state in OfferingUserStates
+}
 
 
 def offering_user_state(state: int) -> str:
@@ -1002,7 +1004,7 @@ def rule_self_granted_role(view, target, roles: TargetRoles) -> list[dict]:
 
 
 def rule_orphaned_offering_user(view, accounts, reach) -> list[dict]:
-    live = [a for a in accounts if a.state in LIVE_OFFERING_USER_STATES]
+    live = [a for a in accounts if a.state in PRESENT_OFFERING_USER_STATES]
     if not live:
         return []
     reached = set(
@@ -1091,7 +1093,7 @@ def offboarding_checklist(view, target, grants, accounts, keys, tokens, api) -> 
             f"{grant.row.role.name}. {note}".strip(),
         )
     for account in accounts:
-        if account.state in LIVE_OFFERING_USER_STATES:
+        if account.state in PRESENT_OFFERING_USER_STATES:
             add(
                 "remove_offering_user",
                 "offering_user",

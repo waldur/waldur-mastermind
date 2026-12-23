@@ -346,7 +346,7 @@ class ResourceFilter(
     # A column: no row can repeat, and a DISTINCT over the resource list
     # only costs.
     state = core_filters.MappedMultipleChoiceFilter(
-        ResourceStates.CHOICES, label="Resource state", distinct=False
+        ResourceStates.choices, label="Resource state", distinct=False
     )
     runtime_state = django_filters.CharFilter(
         field_name="backend_metadata__runtime_state", label="Runtime state"
@@ -373,7 +373,7 @@ class ResourceFilter(
         label="In the offering-resolved grace period",
     )
     order_state = core_filters.MappedMultipleChoiceFilter(
-        choices=OrderStates.CHOICES,
+        choices=OrderStates.choices,
         field_name="order__state",
         label="Order state",
     )
@@ -958,7 +958,7 @@ RESOURCE_FACETS = (
     PROJECT_CUSTOMER_FACET,
     PROJECT_FACET,
     Facet("plan", field="plan__uuid", label="plan__name", params=("plan_uuid",)),
-    Facet("state", field="state", params=("state",), choices=ResourceStates.CHOICES),
+    Facet("state", field="state", params=("state",), choices=ResourceStates.choices),
     Facet(
         "runtime_state",
         field="backend_metadata__runtime_state",

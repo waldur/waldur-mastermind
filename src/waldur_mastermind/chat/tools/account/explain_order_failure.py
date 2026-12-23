@@ -88,7 +88,7 @@ def explain_order(access: AccessContext, order) -> dict:
     return {
         "order": {
             "uuid": str(order.uuid),
-            "type": dict(OrderTypes.CHOICES).get(order.type, str(order.type)),
+            "type": dict(OrderTypes.choices).get(order.type, str(order.type)),
             "state": order_diagnosis.ORDER_STATE_NAMES.get(
                 order.state, str(order.state)
             ),

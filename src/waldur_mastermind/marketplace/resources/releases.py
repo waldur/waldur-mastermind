@@ -18,7 +18,11 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
-from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
+    OrderStates,
+    OrderTypes,
+)
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -36,7 +40,7 @@ def unfinished_option_changes(resource: resources_models.Resource):
     return orders_models.Order.objects.filter(
         resource=resource,
         type=OrderTypes.UPDATE,
-        state__in=(*OrderStates.PENDING_STATES, OrderStates.EXECUTING),
+        state__in=(*PENDING_ORDER_STATES, OrderStates.EXECUTING),
     ).filter(
         Q(attributes__new_options__isnull=False)
         | Q(attributes__old_options__isnull=False)

@@ -67,6 +67,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
     OfferingComponentSerializer,
 )
 from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
     BillingTypes,
     LimitPeriods,
     OfferingStates,
@@ -943,7 +944,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             ),
             Prefetch(
                 "order_set",
-                queryset=orders.filter(state__in=OrderStates.PENDING_STATES),
+                queryset=orders.filter(state__in=PENDING_ORDER_STATES),
                 to_attr="prefetched_pending_orders",
             ),
         )
@@ -1457,7 +1458,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     def get_state(self, resource: resources_models.Resource) -> ResourceStatesType:
         return resource.get_state_display()
 
-    @extend_schema_field(serializers.ChoiceField(choices=OfferingStates.VALUES))
+    @extend_schema_field(serializers.ChoiceField(choices=OfferingStates.labels))
     def get_offering_state(self, resource: resources_models.Resource):
         return resource.offering.get_state_display()
 
@@ -2911,7 +2912,7 @@ class ProjectUserSerializer(serializers.ModelSerializer):
         return permission and permission.expiration_time
 
     @extend_schema_field(
-        serializers.ChoiceField(choices=OfferingUserStates.VALUES, allow_null=True)
+        serializers.ChoiceField(choices=OfferingUserStates.labels, allow_null=True)
     )
     def get_offering_user_state(self, user: User) -> OfferingUserStatesType | None:
         offering_user = self._get_offering_user(user)

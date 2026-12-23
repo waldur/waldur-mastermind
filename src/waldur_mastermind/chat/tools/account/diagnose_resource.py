@@ -32,8 +32,8 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
     OfferingStates,
-    OrderStates,
     ResourceStates,
 )
 
@@ -97,7 +97,7 @@ def _latest_visible_order(access, resource):
         )
         .order_by("-created")
     )
-    return orders.filter(state__in=OrderStates.PENDING_STATES).first() or orders.first()
+    return orders.filter(state__in=PENDING_ORDER_STATES).first() or orders.first()
 
 
 def _diagnose(resource, order_data) -> tuple[str, list[str]]:
@@ -111,7 +111,7 @@ def _diagnose(resource, order_data) -> tuple[str, list[str]]:
         "undetermined",
     )
     order_active = order_data and order_data["order"]["state"] in {
-        order_diagnosis.ORDER_STATE_NAMES[s] for s in OrderStates.PENDING_STATES
+        order_diagnosis.ORDER_STATE_NAMES[s] for s in PENDING_ORDER_STATES
     }
 
     if state == ResourceStates.ERRED or state in TRANSITIONAL_STATES:
@@ -242,7 +242,7 @@ class DiagnoseResourceTool(BaseTool):
         diagnosis, hints = _diagnose(resource, order_data)
 
         project = resource.project
-        state = dict(ResourceStates.CHOICES).get(resource.state, str(resource.state))
+        state = dict(ResourceStates.choices).get(resource.state, str(resource.state))
         seconds = (
             int((timezone.now() - resource.modified).total_seconds())
             if resource.modified

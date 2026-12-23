@@ -471,8 +471,8 @@ class NewChatMarkTest(TestCase):
 
     def _client(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
 
@@ -650,8 +650,8 @@ class RoleNoticeTest(TestCase):
         self.project.add_user(
             structure_factories.UserFactory(username="bob"), ProjectRole.MEMBER
         )
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         witness = _WelcomeWitness(self.room)
 
@@ -1031,8 +1031,8 @@ class StaffJoinRoomTaskTest(TestCase):
         # The room's first sync may still be joining the team when a staff
         # member opens it; anyone joined after the welcome sees it as history.
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
         room = self._make_room()
@@ -1115,8 +1115,8 @@ class StaffLeaveRoomTaskTest(TestCase):
 class SyncProjectMembersJoinTest(TestCase):
     def test_member_left_invited_when_join_fails(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
         mock_client.join_room_as_user.side_effect = RuntimeError("join refused")
@@ -1154,8 +1154,8 @@ class ProjectChatWelcomeTest(TestCase):
 
     def _enable(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
 
@@ -1268,8 +1268,8 @@ class SyncKeepsMembersGrantedMidSyncTest(TestCase):
         # The sync reads the roles before its loop. A role granted meanwhile
         # comes with its own invite, which can join the user while the loop runs.
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
         project = structure_factories.ProjectFactory()
@@ -1352,8 +1352,8 @@ class SyncPowerLevelTest(TestCase):
 
     def _enable(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
 
@@ -1508,8 +1508,8 @@ class SyncCustomerRoleHoldersTest(TestCase):
 
     def _enable(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
 

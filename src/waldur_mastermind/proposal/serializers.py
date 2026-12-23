@@ -3447,7 +3447,7 @@ class AllocationOrderFieldsMixin(serializers.Serializer):
 
     @extend_schema_field(
         serializers.ChoiceField(
-            choices=[name for _, name in OrderStates.CHOICES],
+            choices=[name for _, name in OrderStates.choices],
             allow_null=True,
             read_only=True,
         )

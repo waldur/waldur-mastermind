@@ -679,7 +679,7 @@ class ApprovalTest(PostAwardBase):
     def test_every_state_but_ok_has_a_plain_skip_reason(self):
         not_ok = {
             state
-            for state, _ in marketplace_models.Resource.States.CHOICES
+            for state, _ in marketplace_models.Resource.States.choices
             if state != marketplace_models.Resource.States.OK
         }
         self.assertEqual(set(runs.NOT_READY_REASONS), not_ok)

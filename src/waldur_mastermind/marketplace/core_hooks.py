@@ -53,7 +53,7 @@ def validate_offering_access_for_event_subscription(user, offering_uuid) -> None
     if user.is_identity_manager and user.managed_isds:
         if models.Offering.objects.filter(
             uuid=offering_uuid,
-            state__in=enums.OfferingStates.ISD_ALLOWED_STATES,
+            state__in=enums.ISD_ALLOWED_OFFERING_STATES,
         ).exists():
             return
 

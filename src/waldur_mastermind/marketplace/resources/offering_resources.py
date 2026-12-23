@@ -13,6 +13,7 @@ from waldur_core.structure.managers import get_connected_projects
 from waldur_mastermind.marketplace.catalog.offering_resources import ProjectVpc
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
+    PENDING_ORDER_STATES,
     OrderStates,
     ResourceStates,
 )
@@ -78,7 +79,7 @@ class ResourcesOfferingResources:
                     Q(order__attributes__release_version=version)
                     | Q(order__attributes__new_options__release_version=version),
                     order__state__in=(
-                        *OrderStates.PENDING_STATES,
+                        *PENDING_ORDER_STATES,
                         OrderStates.EXECUTING,
                     ),
                 )

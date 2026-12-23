@@ -10,7 +10,7 @@ class IntegrationStatusFilter(OfferingFilterMixin, django_filters.FilterSet):
     o = django_filters.OrderingFilter(fields=["last_request_timestamp"])
     agent_type = django_filters.CharFilter(field_name="agent_type", label="Agent type")
     status = core_filters.MappedMultipleChoiceFilter(
-        site_agent_models.IntegrationStatus.States.CHOICES,
+        site_agent_models.IntegrationStatus.States.choices,
         label="Integration status",
         distinct=False,
     )

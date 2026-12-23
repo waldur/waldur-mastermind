@@ -98,7 +98,7 @@ class BaseOrderSerializer(BaseItemSerializer):
         }
 
     type = NaturalChoiceField(
-        choices=OrderTypes.CHOICES,
+        choices=OrderTypes.choices,
         required=False,
         default=OrderTypes.CREATE,
     )
@@ -228,10 +228,10 @@ class DashboardMyOrderSerializer(serializers.Serializer):
     # case). `type` is therefore lowercased here and gets its own schema enum
     # instead of reusing RequestTypes; `state` already matches OrderState.
     state = serializers.ChoiceField(
-        choices=[(value, value) for value in OrderStates.VALUES], read_only=True
+        choices=[(value, value) for value in OrderStates.labels], read_only=True
     )
     type = serializers.ChoiceField(
-        choices=[(value.lower(), value.lower()) for value in OrderTypes.VALUES],
+        choices=[(value.lower(), value.lower()) for value in OrderTypes.labels],
         read_only=True,
     )
     created = serializers.DateTimeField(read_only=True)
@@ -607,7 +607,7 @@ class OrderCreateSerializer(
     # is always a CREATE. Accepting a caller-supplied type here would attach an
     # Update/Terminate/Restore order to a freshly built resource, a combination
     # nothing downstream expects.
-    type = NaturalChoiceField(choices=OrderTypes.CHOICES, read_only=True)
+    type = NaturalChoiceField(choices=OrderTypes.choices, read_only=True)
 
     # The slug given on create names the new resource, not the order.
     slug_create_permission = PermissionEnum.SET_RESOURCE_SLUG

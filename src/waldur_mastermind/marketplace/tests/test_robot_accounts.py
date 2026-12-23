@@ -404,8 +404,8 @@ class RobotAccountStateTransitionTest(test.APITestCase):
                 # Check that the state change log call is made
                 self.assertEqual(len(state_change_calls), 1)
 
-                from_state = RobotAccountStates.CHOICES[initial_state - 1][1]
-                to_state = RobotAccountStates.CHOICES[expected_state - 1][1]
+                from_state = RobotAccountStates(initial_state).label
+                to_state = RobotAccountStates(expected_state).label
                 expected_message = f"Robot account waldur has been updated. Robot account 'waldur' state changed from '{from_state}' to '{to_state}'."
                 self.assertEqual(state_change_calls[0][0][0], expected_message)
 

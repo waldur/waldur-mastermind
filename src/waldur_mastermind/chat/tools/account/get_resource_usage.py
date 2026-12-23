@@ -132,7 +132,7 @@ class GetResourceUsageTool(BaseTool):
             return {"type": "error", "summary": "Resource not found."}
 
         start, next_start = _current_period_bounds(date.today())
-        state_labels = dict(ResourceStates.CHOICES)
+        state_labels = dict(ResourceStates.choices)
 
         components = None
         restricted_fields = []

@@ -655,7 +655,7 @@ class OfferingUserSerializer(
             },
         )
 
-    @extend_schema_field(serializers.ChoiceField(choices=OfferingUserStates.VALUES))
+    @extend_schema_field(serializers.ChoiceField(choices=OfferingUserStates.labels))
     def get_state(
         self, offering_user: accounts_models.OfferingUser
     ) -> OfferingUserStatesType:
@@ -1121,7 +1121,7 @@ class ServiceProviderAccountSerializer(
             )
         return username
 
-    @extend_schema_field(serializers.ChoiceField(choices=OfferingUserStates.VALUES))
+    @extend_schema_field(serializers.ChoiceField(choices=OfferingUserStates.labels))
     def get_state(self, account) -> str:
         return account.get_state_display()
 
@@ -1307,7 +1307,7 @@ class BaseServiceAccountSerializer(
             "error_traceback",
         ]
 
-    @extend_schema_field(serializers.ChoiceField(choices=ServiceAccountState.VALUES))
+    @extend_schema_field(serializers.ChoiceField(choices=ServiceAccountState.labels))
     def get_state(
         self, service_account: accounts_models.BaseServiceAccount
     ) -> ServiceAccountStatesType:
@@ -1461,7 +1461,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
     )
     state = serializers.SerializerMethodField()
 
-    @extend_schema_field(serializers.ChoiceField(choices=RobotAccountStates.VALUES))
+    @extend_schema_field(serializers.ChoiceField(choices=RobotAccountStates.labels))
     def get_state(
         self, robot_account: accounts_models.RobotAccount
     ) -> Literal[

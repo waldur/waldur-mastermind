@@ -36,13 +36,13 @@ class MaintenanceAnnouncement(
     message = models.CharField(_("message"), max_length=2000, blank=True)
     internal_notes = models.CharField(_("internal notes"), max_length=2000, blank=True)
     maintenance_type = models.PositiveSmallIntegerField(
-        choices=MaintenanceType.CHOICES,
+        choices=MaintenanceType.choices,
         default=MaintenanceType.SCHEDULED,
         help_text=_("Type of maintenance being performed"),
     )
 
     state = FSMIntegerField(
-        default=MaintenanceState.DRAFT, choices=MaintenanceState.CHOICES
+        default=MaintenanceState.DRAFT, choices=MaintenanceState.choices
     )
 
     scheduled_start = models.DateTimeField(
@@ -204,7 +204,7 @@ class MaintenanceAnnouncementOffering(core_models.UuidMixin, TimeStampedModel):
         related_name="maintenance_announcements",
     )
     impact_level = models.PositiveSmallIntegerField(
-        choices=ImpactLevel.CHOICES,
+        choices=ImpactLevel.choices,
         default=ImpactLevel.DEGRADED_PERFORMANCE,
         help_text=_("Expected impact on this offering"),
     )
@@ -240,7 +240,7 @@ class MaintenanceAnnouncementTemplate(
 ):
     message = models.CharField(_("message"), max_length=2000, blank=True)
     maintenance_type = models.PositiveSmallIntegerField(
-        choices=MaintenanceType.CHOICES,
+        choices=MaintenanceType.choices,
         default=MaintenanceType.SCHEDULED,
         help_text=_("Type of maintenance being performed"),
     )
@@ -277,7 +277,7 @@ class MaintenanceAnnouncementOfferingTemplate(core_models.UuidMixin, TimeStamped
         "marketplace.Offering", on_delete=models.CASCADE, related_name="+"
     )
     impact_level = models.PositiveSmallIntegerField(
-        choices=ImpactLevel.CHOICES,
+        choices=ImpactLevel.choices,
         default=ImpactLevel.DEGRADED_PERFORMANCE,
         help_text=_("Expected impact on this offering"),
     )

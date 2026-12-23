@@ -359,7 +359,7 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
             .annotate(count=Count("id"))
             .values_list("state", "count")
         )
-        state_int_to_label = dict(MaintenanceState.CHOICES)
+        state_int_to_label = dict(MaintenanceState.choices)
         state_counts = {
             state_int_to_label.get(state, str(state)): count
             for state, count in state_counts_raw.items()
@@ -371,7 +371,7 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
             .annotate(count=Count("id"))
             .values_list("maintenance_type", "count")
         )
-        type_int_to_label = dict(MaintenanceType.CHOICES)
+        type_int_to_label = dict(MaintenanceType.choices)
         type_counts = {
             type_int_to_label.get(t, str(t)): count
             for t, count in type_counts_raw.items()
@@ -379,13 +379,15 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
 
         # Impact level counts (max impact per announcement)
         # We need to get the max impact level from affected offerings
-        impact_counts = {label: 0 for _, label in ImpactLevel.CHOICES}
+        impact_counts = {label: 0 for _, label in ImpactLevel.choices}
         for announcement in queryset.prefetch_related("affected_offerings"):
-            max_impact = 1  # Default: No impact
+            max_impact = ImpactLevel.NO_IMPACT
             for offering in announcement.affected_offerings.all():
                 if offering.impact_level and offering.impact_level > max_impact:
                     max_impact = offering.impact_level
-            impact_label = dict(ImpactLevel.CHOICES).get(max_impact, "No impact")
+            impact_label = dict(ImpactLevel.choices).get(
+                max_impact, ImpactLevel.NO_IMPACT.label
+            )
             impact_counts[impact_label] = impact_counts.get(impact_label, 0) + 1
 
         # Daily breakdown
