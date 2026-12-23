@@ -2,7 +2,8 @@ import json
 import threading
 from unittest import mock
 
-from ddt import data, ddt
+from ddt import data, ddt, unpack
+from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
@@ -10,6 +11,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.concurrency import wait_until_blocked_on_us
 from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import models as logging_models
@@ -27,7 +29,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
-from waldur_mastermind.policy import policy_actions, tasks, utils
+from waldur_mastermind.policy import policy_actions, rebill_helpers, tasks, utils
 from waldur_mastermind.policy.tests import factories
 
 
@@ -851,6 +853,202 @@ class PolicyActionsPostSaveSignalTest(test.APITestCase):
 
 
 @freeze_time("2024-09-01")
+@ddt
+class ResetAfterOptionTurnedOffTest(test.APITestCase):
+    """A policy lifts what it set even if the offering no longer supports the action."""
+
+    # Request action, its reset, the flag and the offering option it needs.
+    ACTIONS = (
+        ("request_pausing", "reset_pausing", "paused", "supports_pausing"),
+        (
+            "request_downscaling",
+            "reset_downscaling",
+            "downscaled",
+            "supports_downscaling",
+        ),
+        (
+            "restrict_members",
+            "reset_member_restriction",
+            "restrict_member_access",
+            "service_provider_can_create_offering_user",
+        ),
+    )
+
+    def setUp(self):
+        self.fixture = marketplace_fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.save()
+        self.offering = self.resource.offering
+
+    def _policy(self, action, has_fired=True):
+        return factories.ProjectEstimatedCostPolicyFactory(
+            scope=self.fixture.project,
+            created_by=self.fixture.user,
+            actions=action,
+            has_fired=has_fired,
+        )
+
+    def _set_option(self, option, value):
+        self.offering.plugin_options[option] = value
+        self.offering.save()
+
+    def _fire_and_turn_off(self, action, option):
+        self._set_option(option, True)
+        policy = self._policy(action)
+        getattr(policy_actions, action)(policy)
+        self._set_option(option, False)
+        return policy
+
+    def _stop_firing(self, policy):
+        type(policy).objects.filter(pk=policy.pk).update(has_fired=False)
+        policy.refresh_from_db()
+
+    def _assert_flag(self, field, expected):
+        self.resource.refresh_from_db()
+        self.assertEqual(getattr(self.resource, field), expected)
+
+    @data(*ACTIONS)
+    @unpack
+    def test_policy_that_stops_firing_lifts_its_flag(
+        self, action, reset, field, option
+    ):
+        policy = self._fire_and_turn_off(action, option)
+        self._assert_flag(field, True)
+
+        self._stop_firing(policy)
+        getattr(policy_actions, reset)(policy)
+
+        self._assert_flag(field, False)
+
+    def _preview_of_a_rebill(self, policy, action, option):
+        _, affected = rebill_helpers.preview_policy_action_resources(
+            policy,
+            action,
+            {
+                "field_name": {a: f for a, _, f, _ in self.ACTIONS}[action],
+                "filter_kwargs": {f"offering__plugin_options__{option}": True},
+                "exclude_states": (ResourceStates.TERMINATED,),
+            },
+            now_triggered=False,
+        )
+        return affected
+
+    @data(*ACTIONS)
+    @unpack
+    def test_preview_of_a_rebill_lists_the_flag(self, action, reset, field, option):
+        policy = self._fire_and_turn_off(action, option)
+        self._stop_firing(policy)
+
+        self.assertEqual(
+            self._preview_of_a_rebill(policy, action, option), [self.resource]
+        )
+
+        self.resource.refresh_from_db()
+        self.resource.attributes = {}
+        self.resource.save()
+        self.assertEqual(self._preview_of_a_rebill(policy, action, option), [])
+
+    def test_preview_of_a_rebill_leaves_out_what_the_usage_limit_holds(self):
+        policy = self._fire_and_turn_off("request_pausing", "supports_pausing")
+        self._stop_firing(policy)
+        self.resource.refresh_from_db()
+        self.resource.usage_limit_restriction = "paused"
+        self.resource.save()
+
+        self.assertEqual(
+            self._preview_of_a_rebill(policy, "request_pausing", "supports_pausing"),
+            [],
+        )
+
+    def test_evaluation_lifts_the_pause(self):
+        policy = self._fire_and_turn_off("request_pausing", "supports_pausing")
+        type(policy).objects.filter(pk=policy.pk).update(limit_cost=10**6)
+
+        utils.evaluate_policies(type(policy).objects.filter(pk=policy.pk))
+
+        policy.refresh_from_db()
+        self.assertFalse(policy.has_fired)
+        self._assert_flag("paused", False)
+
+    @data(*ACTIONS)
+    @unpack
+    def test_deleting_the_policy_lifts_its_flag(self, action, reset, field, option):
+        policy = self._fire_and_turn_off(action, option)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            policy.delete()
+
+        self._assert_flag(field, False)
+
+    @data(*ACTIONS)
+    @unpack
+    def test_flag_another_firing_policy_wants_stays(self, action, reset, field, option):
+        policy = self._fire_and_turn_off(action, option)
+        self._policy(action)
+
+        self._stop_firing(policy)
+        getattr(policy_actions, reset)(policy)
+
+        self._assert_flag(field, True)
+
+    @data(*ACTIONS)
+    @unpack
+    def test_flag_the_policy_did_not_set_stays(self, action, reset, field, option):
+        self._set_option(option, False)
+        setattr(self.resource, field, True)
+        self.resource.attributes = {
+            "_policy_attribution": {field: {"source": "staff", "user_uuid": "a" * 32}}
+        }
+        self.resource.save()
+
+        getattr(policy_actions, reset)(self._policy(action, has_fired=False))
+
+        self._assert_flag(field, True)
+
+    @data(
+        ("request_pausing", "reset_pausing", "paused", "supports_pausing"),
+        (
+            "request_downscaling",
+            "reset_downscaling",
+            "downscaled",
+            "supports_downscaling",
+        ),
+    )
+    @unpack
+    def test_flag_the_usage_limit_holds_stays(self, action, reset, field, option):
+        policy = self._fire_and_turn_off(action, option)
+        marketplace_models.Resource.objects.filter(pk=self.resource.pk).update(
+            usage_limit_restriction=field
+        )
+
+        self._stop_firing(policy)
+        getattr(policy_actions, reset)(policy)
+
+        self._assert_flag(field, True)
+
+    def test_grace_period_pause_stays(self):
+        policy = self._fire_and_turn_off("request_pausing", "supports_pausing")
+        marketplace_models.Resource.objects.filter(pk=self.resource.pk).update(
+            paused_by_grace_period=True
+        )
+
+        self._stop_firing(policy)
+        policy_actions.reset_pausing(policy)
+
+        self._assert_flag("paused", True)
+
+    @data(*ACTIONS)
+    @unpack
+    def test_no_flag_is_set_without_the_option(self, action, reset, field, option):
+        self._set_option(option, False)
+
+        getattr(policy_actions, action)(self._policy(action))
+
+        self._assert_flag(field, False)
+
+
+@freeze_time("2024-09-01")
 class PolicyActionReversionTest(test.APITestCase):
     """Test that resource-modifying policy actions create reversion entries."""
 
@@ -1518,3 +1716,57 @@ class ConcurrentReconciliationTest(TransactionTestCase):
 
         events = logging_models.Event.objects.filter(event_type="request_pausing")
         self.assertEqual(events.count(), 1)
+
+
+@ddt
+class ResetOverlappingRequestTest(TransactionTestCase):
+    """A reset waits for a request that has not committed its flags yet.
+
+    It runs once per policy cycle, so a flag it does not see stays set with no
+    policy left to lift it.
+    """
+
+    @data(
+        ("request_pausing", "reset_pausing", "paused", "supports_pausing"),
+        (
+            "request_downscaling",
+            "reset_downscaling",
+            "downscaled",
+            "supports_downscaling",
+        ),
+        (
+            "restrict_members",
+            "reset_member_restriction",
+            "restrict_member_access",
+            "service_provider_can_create_offering_user",
+        ),
+    )
+    @unpack
+    def test_reset_lifts_an_uncommitted_flag(self, action, reset, field, option):
+        fixture = marketplace_fixtures.MarketplaceFixture()
+        resource = fixture.resource
+        resource.state = ResourceStates.OK
+        resource.save()
+        resource.offering.plugin_options = {option: True}
+        resource.offering.save()
+        policy = factories.ProjectEstimatedCostPolicyFactory(
+            scope=fixture.project, created_by=fixture.user, actions=action
+        )
+        core_utils.get_system_robot()
+
+        def run_reset():
+            try:
+                getattr(policy_actions, reset)(policy)
+            finally:
+                connection.close()
+
+        worker = threading.Thread(target=run_reset, daemon=True)
+        with transaction.atomic():
+            getattr(policy_actions, action)(policy)
+            worker.start()
+            wait_until_blocked_on_us()
+        worker.join(timeout=15)
+
+        self.assertFalse(worker.is_alive())
+        resource.refresh_from_db()
+        self.assertFalse(getattr(resource, field))

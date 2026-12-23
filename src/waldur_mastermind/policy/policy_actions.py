@@ -5,6 +5,7 @@ from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import Q
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.utils import get_system_robot
@@ -866,6 +867,7 @@ def _apply_generic_action(
     event_type,
     queryset,
     own_flags_only=False,
+    supported_option=None,
 ):
     """Shared implementation for the 6 generic resource-modifying policy actions.
 
@@ -889,6 +891,12 @@ def _apply_generic_action(
 
     With ``own_flags_only`` (a deleted policy's reset), a flag is cleared only
     where ``_cost_policy_set_it`` says the policy set it.
+
+    A reset passes the offering option its request action needs as
+    ``supported_option`` instead of filtering on it: a flag set while the
+    option was on would otherwise stay for good once it is turned off. Where
+    the option is off, a flag is cleared as with ``own_flags_only``, and a
+    pause of the grace period is left to ``release_project_grace_pauses``.
     """
     resources = _filter_resources_by_scope(queryset, policy)
     if resources is None:
@@ -928,7 +936,19 @@ def _apply_generic_action(
                 continue
             if new_value is False and resource.pk in locked:
                 continue
-            if own_flags_only and not _cost_policy_set_it(resource, field_name, policy):
+            supported = (
+                supported_option is None
+                or resource.offering.plugin_options.get(supported_option) is True
+            )
+            if (own_flags_only or not supported) and not _cost_policy_set_it(
+                resource, field_name, policy
+            ):
+                continue
+            if (
+                not supported
+                and field_name == "paused"
+                and resource.paused_by_grace_period
+            ):
                 continue
             if slurm_policies is not None and _held_outside_cost_policies(
                 resource, field_name, slurm_policies
@@ -985,6 +1005,21 @@ def _apply_generic_action(
     )
 
 
+def _resettable_resources(field_name, supported_option):
+    """The resources a reset of ``field_name`` has to look at.
+
+    Those with the flag set, and also every one the option allows an action on,
+    flagged or not: an overlapping evaluation may have set the flag without
+    having committed it. Such a row does not match the flag yet, so filtering by
+    the flag alone would neither lock it nor wait for it, and the pause would
+    stay with no policy left to lift it.
+    """
+    return resources_models.Resource.objects.filter(
+        Q(**{field_name: True})
+        | Q(**{f"offering__plugin_options__{supported_option}": True})
+    )
+
+
 def request_downscaling(policy: models.Policy):
     _apply_generic_action(
         policy,
@@ -1005,10 +1040,11 @@ def reset_downscaling(policy: models.Policy, own_flags_only=False):
         field_name="downscaled",
         new_value=False,
         event_type=EventType.RESET_DOWNSCALING,
-        queryset=resources_models.Resource.objects.filter(
-            offering__plugin_options__supports_downscaling=True
-        ).exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)),
+        queryset=_resettable_resources("downscaled", "supports_downscaling").exclude(
+            state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)
+        ),
         own_flags_only=own_flags_only,
+        supported_option="supports_downscaling",
     )
 
 
@@ -1032,10 +1068,11 @@ def reset_member_restriction(policy: models.Policy, own_flags_only=False):
         field_name="restrict_member_access",
         new_value=False,
         event_type=EventType.RESET_MEMBER_RESTRICTION,
-        queryset=resources_models.Resource.objects.filter(
-            offering__plugin_options__service_provider_can_create_offering_user=True
+        queryset=_resettable_resources(
+            "restrict_member_access", "service_provider_can_create_offering_user"
         ).exclude(state__in=(ResourceStates.TERMINATED,)),
         own_flags_only=own_flags_only,
+        supported_option="service_provider_can_create_offering_user",
     )
 
 
@@ -1059,10 +1096,11 @@ def reset_pausing(policy: models.Policy, own_flags_only=False):
         field_name="paused",
         new_value=False,
         event_type=EventType.RESET_PAUSING,
-        queryset=resources_models.Resource.objects.filter(
-            offering__plugin_options__supports_pausing=True
-        ).exclude(state__in=(ResourceStates.TERMINATED,)),
+        queryset=_resettable_resources("paused", "supports_pausing").exclude(
+            state__in=(ResourceStates.TERMINATED,)
+        ),
         own_flags_only=own_flags_only,
+        supported_option="supports_pausing",
     )
 
 
