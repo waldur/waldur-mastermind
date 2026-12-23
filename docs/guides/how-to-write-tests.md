@@ -80,6 +80,27 @@ matches ≥2 rows and accepts any outer `ORDER BY` (including `Meta.ordering` on
 non-unique column such as `-created`), so treat it as a guardrail rather than a
 formal proof of deadlock freedom.
 
+## N+1 queries
+
+Every pytest run watches the list serializers
+(`waldur_core.core.tests.query_guardrails`). A test fails when serializing a list
+runs the same `SELECT` again for a second row, unless the query is listed in
+`src/waldur_core/core/tests/n_plus_one_baseline.txt`, which holds those that were
+there when the check was introduced.
+
+When a test fails on it:
+
+- If your change added the query, preload the relation in the view's queryset with
+  `select_related` or `prefetch_related`.
+- If the query was there before and your test is only the first to list two rows, add
+  the line the failure prints to the baseline, keeping the file sorted.
+- When you fix a known query, remove its line, so that it cannot come back.
+
+The check sees only what the test data shows: a list needs at least two rows that
+both run the query. Queries repeated outside a list serializer, such as in a loop in
+a view, are not found. To list every query found, known or not, run
+`pytest --n-plus-one=report`; `--n-plus-one=off` turns the check off.
+
 ## Running tests
 
 In order to run unit tests for specific module please execute the following command.

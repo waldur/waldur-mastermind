@@ -9,6 +9,11 @@ from waldur_core.core.tests.lock_guardrails import (
     detect_signal_lock_inversions,
     guard_unordered_multi_row_for_update,
 )
+from waldur_core.core.tests.query_guardrails import (
+    check_n_plus_one,
+    detect_n_plus_one,
+    load_baseline,
+)
 from waldur_core.logging.log import DatabaseLogHandler
 from waldur_core.permissions import global_scope
 from waldur_core.permissions.enums import (
@@ -37,6 +42,17 @@ def pytest_addoption(parser):
             "Detect synchronous pre_save/post_save/post_delete receivers acquiring "
             "row locks on unlocked foreign tables ('report' prints summary, "
             "'strict' fails immediately)."
+        ),
+    )
+    parser.addoption(
+        "--n-plus-one",
+        action="store",
+        default="strict",
+        choices=("strict", "report", "off"),
+        help=(
+            "Detect list serializers running a query per row: 'strict' fails "
+            "the test unless the query is in n_plus_one_baseline.txt, 'report' "
+            "prints every one found, known or not, as lines of that file."
         ),
     )
 
@@ -249,10 +265,12 @@ def _marketplace_plugin_registry():
 
 
 _SIGNAL_LOCK_INVERSIONS: list[SignalLockInversion] = []
+_N_PLUS_ONE_KEYS: set[str] = set()
 
 
 def pytest_sessionstart(session):
     _SIGNAL_LOCK_INVERSIONS.clear()
+    _N_PLUS_ONE_KEYS.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -280,7 +298,35 @@ def _signal_lock_inversion_detector(request):
     _SIGNAL_LOCK_INVERSIONS.extend(report.inversions)
 
 
+@pytest.fixture(scope="session")
+def _n_plus_one_baseline():
+    return load_baseline()
+
+
+@pytest.fixture(autouse=True)
+def _n_plus_one_guard(request, _n_plus_one_baseline):
+    mode = request.config.getoption("--n-plus-one", default="strict")
+    if mode == "off":
+        yield
+        return
+    with detect_n_plus_one() as findings:
+        yield
+    if mode == "report":
+        _N_PLUS_ONE_KEYS.update(findings)
+        return
+    check_n_plus_one(findings.values(), _n_plus_one_baseline)
+
+
+def _write_n_plus_one_summary(terminalreporter):
+    terminalreporter.write_sep("=", "N+1 summary")
+    for key in sorted(_N_PLUS_ONE_KEYS):
+        terminalreporter.write_line(key)
+    terminalreporter.write_line(f"# {len(_N_PLUS_ONE_KEYS)} found")
+
+
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    if config.getoption("--n-plus-one", default="strict") == "report":
+        _write_n_plus_one_summary(terminalreporter)
     if config.getoption("--check-signal-locks", default=None) is None:
         return
     seen: set[tuple[str, str, str, str]] = set()
