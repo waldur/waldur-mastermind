@@ -14,6 +14,11 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 from waldur_mastermind.support import models, views
 from waldur_mastermind.support.backend import SupportBackendError, SupportBackendType
 from waldur_mastermind.support.backend.email_backend import EmailSupportBackend
+from waldur_mastermind.support.enums import (
+    IssueLinkTypes,
+    ProviderHelpdeskBackendTypes,
+    ProviderSupportUserRoles,
+)
 from waldur_mastermind.support.tests import base, factories, fixtures
 
 
@@ -153,7 +158,7 @@ class ProviderHelpdeskCreateTest(ProviderHelpdeskBaseTest):
         self.client.force_authenticate(self.fixture.staff)
         data = {
             "service_provider": self.new_service_provider.uuid.hex,
-            "backend_type": models.ProviderHelpdesk.BackendTypes.BASIC,
+            "backend_type": ProviderHelpdeskBackendTypes.BASIC,
             "is_active": True,
         }
         response = self.client.post(
@@ -174,7 +179,7 @@ class ProviderHelpdeskCreateTest(ProviderHelpdeskBaseTest):
         self.client.force_authenticate(self.new_owner)
         data = {
             "service_provider": self.new_service_provider.uuid.hex,
-            "backend_type": models.ProviderHelpdesk.BackendTypes.EMAIL,
+            "backend_type": ProviderHelpdeskBackendTypes.EMAIL,
             "is_active": True,
         }
         response = self.client.post(
@@ -189,7 +194,7 @@ class ProviderHelpdeskCreateTest(ProviderHelpdeskBaseTest):
         self.client.force_authenticate(other_user)
         data = {
             "service_provider": self.new_service_provider.uuid.hex,
-            "backend_type": models.ProviderHelpdesk.BackendTypes.BASIC,
+            "backend_type": ProviderHelpdeskBackendTypes.BASIC,
         }
         response = self.client.post(
             factories.ProviderHelpdeskFactory.get_list_url(),
@@ -240,7 +245,7 @@ class ProviderHelpdeskUpdateTest(ProviderHelpdeskBaseTest):
 
     def _staff_writable_changes(self):
         return {
-            "backend_type": models.ProviderHelpdesk.BackendTypes.ATLASSIAN,
+            "backend_type": ProviderHelpdeskBackendTypes.ATLASSIAN,
             "settings": {"ATLASSIAN_API_URL": "https://elsewhere.example/"},
             "service_provider": marketplace_factories.ServiceProviderFactory().uuid.hex,
         }
@@ -389,7 +394,7 @@ class ProviderHelpdeskOperatorCredentialsTest(ProviderHelpdeskBaseTest):
         )
 
     def _point_at_another_host(self):
-        self.helpdesk.backend_type = models.ProviderHelpdesk.BackendTypes.ATLASSIAN
+        self.helpdesk.backend_type = ProviderHelpdeskBackendTypes.ATLASSIAN
         self.helpdesk.settings = {"ATLASSIAN_API_URL": "https://elsewhere.example/"}
         self.helpdesk.save()
 
@@ -410,16 +415,14 @@ class ProviderHelpdeskOperatorCredentialsTest(ProviderHelpdeskBaseTest):
         response = self.client.patch(
             factories.ProviderHelpdeskFactory.get_url(self.helpdesk),
             {
-                "backend_type": models.ProviderHelpdesk.BackendTypes.ATLASSIAN,
+                "backend_type": ProviderHelpdeskBackendTypes.ATLASSIAN,
                 "settings": {"ATLASSIAN_API_URL": "https://elsewhere.example/"},
             },
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.helpdesk.refresh_from_db()
-        self.assertEqual(
-            self.helpdesk.backend_type, models.ProviderHelpdesk.BackendTypes.BASIC
-        )
+        self.assertEqual(self.helpdesk.backend_type, ProviderHelpdeskBackendTypes.BASIC)
         self.assertEqual(self.helpdesk.settings, {})
         self._comment()
         self._assert_operator_credentials_not_sent()
@@ -463,7 +466,7 @@ class ProviderHelpdeskSettingsMaskingTest(ProviderHelpdeskBaseTest):
 
     def setUp(self):
         super().setUp()
-        self.helpdesk.backend_type = models.ProviderHelpdesk.BackendTypes.ATLASSIAN
+        self.helpdesk.backend_type = ProviderHelpdeskBackendTypes.ATLASSIAN
         self.helpdesk.settings = {
             "ATLASSIAN_API_URL": "https://provider-jira.example/",
             "ATLASSIAN_EMAIL": "agent@provider.example",
@@ -1002,7 +1005,7 @@ class EmailProviderCommentTest(test.APITestCase):
 
     def setUp(self):
         self.helpdesk = factories.ProviderHelpdeskFactory(
-            backend_type=models.ProviderHelpdesk.BackendTypes.EMAIL,
+            backend_type=ProviderHelpdeskBackendTypes.EMAIL,
             notification_email="desk@example.com",
         )
         self.backend = EmailSupportBackend.from_settings({}, self.helpdesk)
@@ -1440,7 +1443,7 @@ class ProviderSupportUserCreateTest(ProviderHelpdeskBaseTest):
             "provider_helpdesk": self.helpdesk.uuid.hex,
             "user": "http://testserver"
             + reverse("user-detail", kwargs={"uuid": new_user.uuid.hex}),
-            "role": models.ProviderSupportUser.Roles.AGENT,
+            "role": ProviderSupportUserRoles.AGENT,
             "is_active": True,
             "max_open_tickets": 15,
         }
@@ -1459,7 +1462,7 @@ class ProviderSupportUserCreateTest(ProviderHelpdeskBaseTest):
             "provider_helpdesk": self.helpdesk.uuid.hex,
             "user": "http://testserver"
             + reverse("user-detail", kwargs={"uuid": new_user.uuid.hex}),
-            "role": models.ProviderSupportUser.Roles.AGENT,
+            "role": ProviderSupportUserRoles.AGENT,
             "is_active": True,
         }
         response = self.client.post(
@@ -1477,7 +1480,7 @@ class ProviderSupportUserCreateTest(ProviderHelpdeskBaseTest):
             "provider_helpdesk": self.helpdesk.uuid.hex,
             "user": "http://testserver"
             + reverse("user-detail", kwargs={"uuid": new_user.uuid.hex}),
-            "role": models.ProviderSupportUser.Roles.AGENT,
+            "role": ProviderSupportUserRoles.AGENT,
         }
         response = self.client.post(
             factories.ProviderSupportUserFactory.get_list_url(),
@@ -2284,7 +2287,7 @@ class IssueLinkListTest(ProviderHelpdeskBaseTest):
         self.link = factories.IssueLinkFactory(
             source=self.source_issue,
             target=self.target_issue,
-            link_type=models.IssueLink.LinkTypes.RELATED,
+            link_type=IssueLinkTypes.RELATED,
         )
 
     def test_staff_can_list_issue_links(self):
@@ -2313,7 +2316,7 @@ class IssueLinkCRUDTest(ProviderHelpdeskBaseTest):
         data = {
             "source": source.uuid.hex,
             "target": target.uuid.hex,
-            "link_type": models.IssueLink.LinkTypes.BLOCKED_BY,
+            "link_type": IssueLinkTypes.BLOCKED_BY,
         }
         response = self.client.post(
             factories.IssueLinkFactory.get_list_url(), data, format="json"
@@ -2335,7 +2338,7 @@ class IssueLinkCRUDTest(ProviderHelpdeskBaseTest):
         data = {
             "source": source.uuid.hex,
             "target": target.uuid.hex,
-            "link_type": models.IssueLink.LinkTypes.RELATED,
+            "link_type": IssueLinkTypes.RELATED,
         }
         response = self.client.post(
             factories.IssueLinkFactory.get_list_url(), data, format="json"

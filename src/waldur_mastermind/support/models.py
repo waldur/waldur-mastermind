@@ -23,7 +23,13 @@ from waldur_core.media import models as media_models
 from waldur_core.structure import models as structure_models
 
 from . import managers
-from .enums import ISSUE_STATUS_TYPE_CHOICES, IssueStatusTypes
+from .enums import (
+    IssueLinkTypes,
+    IssueStatusTypes,
+    ProviderHelpdeskBackendTypes,
+    ProviderSupportUserRoles,
+    TemplateIssueTypes,
+)
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -645,22 +651,11 @@ class Template(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
 
     issues: models.Manager["Issue"]
 
-    class IssueTypes:
-        INFORMATIONAL = "INFORMATIONAL"
-        SERVICE_REQUEST = "SERVICE_REQUEST"
-        CHANGE_REQUEST = "CHANGE_REQUEST"
-        INCIDENT = "INCIDENT"
-
-        CHOICES = (
-            (INFORMATIONAL, "Informational"),
-            (SERVICE_REQUEST, "Service request"),
-            (CHANGE_REQUEST, "Change request"),
-            (INCIDENT, "Incident"),
-        )
-
     description = models.TextField()
     issue_type = models.CharField(
-        max_length=30, choices=IssueTypes.CHOICES, default=IssueTypes.INFORMATIONAL
+        max_length=30,
+        choices=TemplateIssueTypes.choices,
+        default=TemplateIssueTypes.INFORMATIONAL,
     )
 
     @classmethod
@@ -751,7 +746,7 @@ class IssueStatus(core_models.UuidMixin, models.Model):
         max_length=255, help_text="Status name in Jira.", unique=True
     )
     type = FSMIntegerField(
-        default=IssueStatusTypes.RESOLVED, choices=ISSUE_STATUS_TYPE_CHOICES
+        default=IssueStatusTypes.RESOLVED, choices=IssueStatusTypes.choices
     )
 
     @classmethod
@@ -889,21 +884,6 @@ class ProviderHelpdesk(
         # A reverse relation, which ty does not infer.
         support_users: RelatedManager["ProviderSupportUser"]
 
-    class BackendTypes:
-        BASIC = "basic"
-        EMAIL = "email"
-        ATLASSIAN = "atlassian"
-        ZAMMAD = "zammad"
-        SMAX = "smax"
-
-        CHOICES = (
-            (BASIC, "Basic (built-in)"),
-            (EMAIL, "Email"),
-            (ATLASSIAN, "Atlassian JIRA"),
-            (ZAMMAD, "Zammad"),
-            (SMAX, "SMAX"),
-        )
-
     service_provider = models.OneToOneField(
         "marketplace.ServiceProvider",
         on_delete=models.CASCADE,
@@ -911,8 +891,8 @@ class ProviderHelpdesk(
     )
     backend_type = models.CharField(
         max_length=50,
-        choices=BackendTypes.CHOICES,
-        default=BackendTypes.BASIC,
+        choices=ProviderHelpdeskBackendTypes.choices,
+        default=ProviderHelpdeskBackendTypes.BASIC,
     )
     settings = models.JSONField(
         default=dict,
@@ -964,15 +944,6 @@ class ProviderHelpdesk(
 
 
 class ProviderSupportUser(core_models.UuidMixin, TimeStampedModel):
-    class Roles:
-        AGENT = "agent"
-        MANAGER = "manager"
-
-        CHOICES = (
-            (AGENT, "Agent"),
-            (MANAGER, "Manager"),
-        )
-
     provider_helpdesk = models.ForeignKey(
         ProviderHelpdesk,
         on_delete=models.CASCADE,
@@ -985,8 +956,8 @@ class ProviderSupportUser(core_models.UuidMixin, TimeStampedModel):
     )
     role = models.CharField(
         max_length=50,
-        choices=Roles.CHOICES,
-        default=Roles.AGENT,
+        choices=ProviderSupportUserRoles.choices,
+        default=ProviderSupportUserRoles.AGENT,
     )
     is_active = models.BooleanField(default=True)
     skills = models.JSONField(
@@ -1075,17 +1046,6 @@ class IssueTag(core_models.UuidMixin, core_models.NameMixin, models.Model):
 
 
 class IssueLink(core_models.UuidMixin, models.Model):
-    class LinkTypes:
-        RELATED = "related"
-        BLOCKED_BY = "blocked_by"
-        DUPLICATES = "duplicates"
-
-        CHOICES = (
-            (RELATED, "Related"),
-            (BLOCKED_BY, "Blocked by"),
-            (DUPLICATES, "Duplicates"),
-        )
-
     source = models.ForeignKey(
         Issue,
         on_delete=models.CASCADE,
@@ -1098,8 +1058,8 @@ class IssueLink(core_models.UuidMixin, models.Model):
     )
     link_type = models.CharField(
         max_length=50,
-        choices=LinkTypes.CHOICES,
-        default=LinkTypes.RELATED,
+        choices=IssueLinkTypes.choices,
+        default=IssueLinkTypes.RELATED,
     )
 
     class Meta:

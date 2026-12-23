@@ -8,11 +8,16 @@ from django.utils import timezone
 from waldur_core.configuration import config
 from waldur_mastermind.support import models
 
-from . import SupportBackend, SupportBackendError, build_backend_id
+from . import (
+    SupportBackend,
+    SupportBackendError,
+    SupportBackendType,
+    build_backend_id,
+)
 
 
 class BasicBackend(SupportBackend):
-    backend_name = "basic"
+    backend_name = SupportBackendType.BASIC
 
     # Waldur holds the only copy of the ticket, so an author changing their own
     # comment leaves nothing out of step.

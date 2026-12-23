@@ -2,7 +2,8 @@ from ddt import data, ddt
 from rest_framework import test
 
 from waldur_core.media.utils import dummy_image
-from waldur_mastermind.support.models import Template, TemplateAttachment
+from waldur_mastermind.support.enums import TemplateIssueTypes
+from waldur_mastermind.support.models import TemplateAttachment
 from waldur_mastermind.support.tests import factories, fixtures
 
 
@@ -41,7 +42,7 @@ class IssueTemplateCreateTest(test.APITestCase):
         return {
             "name": "test_template",
             "description": "test_description",
-            "type": Template.IssueTypes.INCIDENT,
+            "type": TemplateIssueTypes.INCIDENT,
         }
 
 

@@ -14,6 +14,7 @@ from waldur_mastermind.support.backend import (
 )
 from waldur_mastermind.support.backend.basic import BasicBackend
 from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
+from waldur_mastermind.support.enums import ProviderHelpdeskBackendTypes
 from waldur_mastermind.support.tests import factories
 
 
@@ -508,9 +509,7 @@ class TestProviderBackendConnection(TestCase):
         return get_backend_for_provider(helpdesk)
 
     def _atlassian(self, settings):
-        backend = self._backend(
-            models.ProviderHelpdesk.BackendTypes.ATLASSIAN, settings
-        )
+        backend = self._backend(ProviderHelpdeskBackendTypes.ATLASSIAN, settings)
         return backend.settings
 
     def _atlassian_credentials(self, settings):
@@ -560,7 +559,7 @@ class TestProviderBackendConnection(TestCase):
 
     def test_atlassian_complete_set_of_its_own_does_not_use_operator_oauth2(self):
         backend = self._backend(
-            models.ProviderHelpdesk.BackendTypes.ATLASSIAN,
+            ProviderHelpdeskBackendTypes.ATLASSIAN,
             {
                 "ATLASSIAN_API_URL": "https://provider.example/",
                 "ATLASSIAN_EMAIL": "agent@provider.example",
@@ -596,7 +595,7 @@ class TestProviderBackendConnection(TestCase):
         self.assertEqual(settings.email, OPERATOR_CONNECTION["ATLASSIAN_EMAIL"])
 
     def _zammad_client_args(self, settings):
-        backend = self._backend(models.ProviderHelpdesk.BackendTypes.ZAMMAD, settings)
+        backend = self._backend(ProviderHelpdeskBackendTypes.ZAMMAD, settings)
         with patch(
             "waldur_mastermind.support.backend.zammad_utils.ZammadAPI"
         ) as zammad_api:
@@ -623,7 +622,7 @@ class TestProviderBackendConnection(TestCase):
         self.assertEqual(token, OPERATOR_CONNECTION["ZAMMAD_TOKEN"])
 
     def _smax_login_request(self, settings):
-        backend = self._backend(models.ProviderHelpdesk.BackendTypes.SMAX, settings)
+        backend = self._backend(ProviderHelpdeskBackendTypes.SMAX, settings)
         with patch(
             "waldur_mastermind.support.backend.smax_utils.requests.post"
         ) as post:

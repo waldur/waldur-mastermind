@@ -2,6 +2,7 @@ import logging
 from typing import TYPE_CHECKING, cast
 
 from waldur_core.core.utils import broadcast_mail
+from waldur_mastermind.support.enums import ProviderHelpdeskBackendTypes
 from waldur_mastermind.support.utils import get_issue_thread_headers
 
 from . import SupportBackend, build_backend_id
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 class EmailSupportBackend(SupportBackend):
     """Support backend that communicates with providers via email."""
 
-    backend_name = "email"
+    backend_name = ProviderHelpdeskBackendTypes.EMAIL
 
     def __init__(self, settings_dict=None, provider_helpdesk=None):
         self.settings_dict = settings_dict or {}

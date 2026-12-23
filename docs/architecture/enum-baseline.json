@@ -437,12 +437,6 @@
     "src/waldur_mastermind/proposal/provider_calls.py": [
       "TeamParts"
     ],
-    "src/waldur_mastermind/support/models.py": [
-      "IssueLink.LinkTypes",
-      "ProviderHelpdesk.BackendTypes",
-      "ProviderSupportUser.Roles",
-      "Template.IssueTypes"
-    ],
     "src/waldur_mastermind/waldur_arrow/models.py": [
       "ArrowBillingChangesJob.States",
       "ArrowBillingSync.States",

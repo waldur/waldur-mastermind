@@ -4,7 +4,7 @@ from django.db import transaction
 from waldur_core.configuration import config
 from waldur_mastermind.support import models
 from waldur_mastermind.support.backend import SupportBackendType
-from waldur_mastermind.support.enums import ISSUE_STATUS_TYPE_CHOICES
+from waldur_mastermind.support.enums import IssueStatusTypes
 
 #: The built-in service desk reads the statuses a ticket may move to out of
 #: `IssueStatus`, and refuses a ticket whose type is not an active
@@ -15,7 +15,7 @@ from waldur_mastermind.support.enums import ISSUE_STATUS_TYPE_CHOICES
 #:
 #: The status names come from the type labels, so the seeded rows cannot drift
 #: from the enum they are classified by.
-DEFAULT_STATUSES = tuple((label, type_) for type_, label in ISSUE_STATUS_TYPE_CHOICES)
+DEFAULT_STATUSES = tuple((str(type_.label), type_.value) for type_ in IssueStatusTypes)
 
 DEFAULT_REQUEST_TYPE = "Service Request"
 

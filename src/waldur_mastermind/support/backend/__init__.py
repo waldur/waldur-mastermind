@@ -7,7 +7,10 @@ from django.db.models import Q
 from waldur_core.configuration import config
 from waldur_core.core.permissions import has_staff_access
 from waldur_mastermind.support import models
-from waldur_mastermind.support.enums import SupportBackendType
+from waldur_mastermind.support.enums import (
+    ProviderHelpdeskBackendTypes,
+    SupportBackendType,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -304,23 +307,23 @@ def get_backend_for_provider(provider_helpdesk) -> SupportBackend:
     backend_type = provider_helpdesk.backend_type
     settings_dict = provider_helpdesk.settings or {}
 
-    if backend_type == "basic":
+    if backend_type == ProviderHelpdeskBackendTypes.BASIC:
         from .basic import BasicBackend
 
         instance = BasicBackend.from_settings(settings_dict)
-    elif backend_type == "email":
+    elif backend_type == ProviderHelpdeskBackendTypes.EMAIL:
         from .email_backend import EmailSupportBackend
 
         instance = EmailSupportBackend.from_settings(settings_dict, provider_helpdesk)
-    elif backend_type == SupportBackendType.ATLASSIAN:
+    elif backend_type == ProviderHelpdeskBackendTypes.ATLASSIAN:
         from .atlassian import ServiceDeskBackend
 
         instance = ServiceDeskBackend.from_settings(settings_dict)
-    elif backend_type == SupportBackendType.ZAMMAD:
+    elif backend_type == ProviderHelpdeskBackendTypes.ZAMMAD:
         from .zammad import ZammadServiceBackend
 
         instance = ZammadServiceBackend.from_settings(settings_dict)
-    elif backend_type == SupportBackendType.SMAX:
+    elif backend_type == ProviderHelpdeskBackendTypes.SMAX:
         from .smax import SmaxServiceBackend
 
         instance = SmaxServiceBackend.from_settings(settings_dict)
