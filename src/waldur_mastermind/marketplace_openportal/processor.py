@@ -1,8 +1,12 @@
 import logging
 from typing import cast
 
+from django.utils.translation import gettext_lazy as _
+
 from waldur_mastermind.marketplace import processors
+from waldur_openportal import executors as openportal_executors
 from waldur_openportal import models as openportal_models
+from waldur_openportal import utils as openportal_utils
 from waldur_openportal import views as openportal_views
 
 logger = logging.getLogger(__name__)
@@ -47,8 +51,22 @@ class DeleteAllocationProcessor(processors.DeleteScopedResourceProcessor):
 
 class UpdateAllocationLimitsProcessor(processors.BasicUpdateResourceProcessor):
     def update_limits_process(self, user):
-        allocation = cast(openportal_models.Allocation, self.order.resource.scope)
-        allocation.schedule_updating()
-        allocation.save(update_fields=["state"])
+        node_limit = self.order.limits.get("node")
+        if node_limit is None:
+            return True
 
+        allocation = cast(openportal_models.Allocation, self.order.resource.scope)
+        if openportal_utils.is_limit_set_from_credit(allocation.project):
+            self.fail_limit_update(
+                _(
+                    "The project's credit sets the limit of this allocation. "
+                    "Change the credit instead."
+                )
+            )
+            return False
+
+        # The order completes when the allocation is back to OK.
+        openportal_executors.AllocationChangeNodeLimitExecutor.execute(
+            allocation, node_limit=int(node_limit)
+        )
         return False

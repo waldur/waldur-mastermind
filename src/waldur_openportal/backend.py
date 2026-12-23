@@ -629,6 +629,19 @@ class OpenPortalBackend(ServiceBackend):
                 f"Unable to set limit for project {project} to {limit} - got {set_limit}"
             )
 
+    def change_node_limit(self, allocation: models.Allocation, node_limit: int):
+        """Send a new limit to OpenPortal, and store it once OpenPortal has it."""
+        allocation = self.check_added_allocation(allocation)
+        project = allocation.get_project_identifier()
+        limit = openportal.Usage.from_hours(node_limit)
+        set_limit = self.client.set_resource_limits(project, limit)
+        if set_limit.seconds != limit.seconds:
+            raise ServiceBackendError(
+                f"OpenPortal set the limit of {project} to {set_limit} instead of {limit}"
+            )
+        allocation.node_limit = node_limit
+        allocation.save(update_fields=["node_limit"])
+
     def get_resource_limits(
         self, project: openportal.ProjectIdentifier
     ) -> openportal.Usage:
