@@ -12159,6 +12159,7 @@ class ProposalViewSet(
             for answer_data in submit_serializer.validated_data:
                 question = answer_data["question"]
                 answer_value = answer_data["answer_data"]
+                completion.note_saved(question, answer_value)
 
                 if answer_value is None:
                     # Remove answer (hard delete)
@@ -12481,6 +12482,7 @@ class ProposalViewSet(
             for answer_data in submit_serializer.validated_data:
                 question = answer_data["question"]
                 answer_value = answer_data["answer_data"]
+                completion.note_saved(question, answer_value)
                 if answer_value is None:
                     checklist_models.Answer.objects.filter(
                         completion=completion, question=question, user=request.user

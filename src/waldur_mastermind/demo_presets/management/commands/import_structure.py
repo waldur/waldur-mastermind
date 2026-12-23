@@ -7688,6 +7688,17 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 )
                 self.stats["question_dependencies"]["errors"] += 1
 
+    @staticmethod
+    def _import_left_blank(completion, completion_data):
+        """The questions saved blank, where the data names them."""
+        if "left_blank" in completion_data:
+            completion.left_blank.set(
+                Question.objects.filter(
+                    checklist_id=completion.checklist_id,
+                    uuid__in=completion_data["left_blank"],
+                )
+            )
+
     def import_checklist_completions(self, completions_data):
         """Import checklist completion data."""
         self.stdout.write("Importing checklist completions...")
@@ -7829,6 +7840,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                                 ChecklistCompletion.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._import_left_blank(
+                                    existing_completion, completion_data
+                                )
                             self.stats["checklist_completions"]["updated"] += 1
                         else:
                             self.stats["checklist_completions"]["skipped"] += 1
@@ -7850,6 +7864,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                                 existing_by_scope.modified = modified
                             with transaction.atomic():
                                 existing_by_scope.save()
+                                self._import_left_blank(
+                                    existing_by_scope, completion_data
+                                )
                             self.stats["checklist_completions"]["updated"] += 1
                         else:
                             with transaction.atomic():
@@ -7863,6 +7880,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                                     completion.modified = modified
                                 if created or modified:
                                     completion.save()
+                                self._import_left_blank(completion, completion_data)
                             self.stats["checklist_completions"]["created"] += 1
                 else:
                     existing = ChecklistCompletion.objects.filter(uuid=uuid).exists()

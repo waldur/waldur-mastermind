@@ -344,6 +344,7 @@ class UserChecklistMixin(BaseChecklistMixin):
         for answer_data in validated_answers:
             question = answer_data["question"]
             answer_value = answer_data["answer_data"]
+            completion.note_saved(question, answer_value)
 
             if answer_value is None:
                 # Remove answer (hard delete)

@@ -375,6 +375,12 @@ class AliasAndAutofillTest(PerOfferingAssessmentBase):
         self.assertIsNone(question["autofill_value"])
         self.assertEqual(question["existing_answer"]["answer_data"], "Partition A fits")
 
+    def test_a_question_saved_blank_suggests_nothing(self):
+        self._answer(self.manager_a, self.slot, None)
+        question = self._question()
+        self.assertIsNone(question["autofill_value"])
+        self.assertIsNone(question["existing_answer"])
+
     def test_answers_carry_the_alias(self):
         self._answer(self.manager_a, self.slot, "Partition A fits")
         self.client.force_authenticate(self.call_manager)

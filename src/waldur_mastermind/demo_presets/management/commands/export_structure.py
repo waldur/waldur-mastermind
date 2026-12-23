@@ -1845,14 +1845,19 @@ class Command(BaseCommand):
     def export_checklist_completions(self):
         """Export checklist completion data for projects."""
         completions = []
-        for completion in ChecklistCompletion.objects.select_related(
-            "checklist"
-        ).order_by("created"):
+        for completion in (
+            ChecklistCompletion.objects.select_related("checklist")
+            .prefetch_related("left_blank")
+            .order_by("created")
+        ):
             completion_data = {
                 "uuid": completion.uuid.hex,
                 "checklist_uuid": completion.checklist.uuid.hex,
                 "scope_content_type": f"{completion.scope_content_type.app_label}.{completion.scope_content_type.model}",
                 "scope_object_id": completion.scope_object_id,
+                "left_blank": [
+                    question.uuid.hex for question in completion.left_blank.all()
+                ],
                 "created": completion.created.isoformat()
                 if completion.created
                 else None,

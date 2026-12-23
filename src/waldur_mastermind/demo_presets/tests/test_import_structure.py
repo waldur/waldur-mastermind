@@ -5113,6 +5113,8 @@ class ImportWorkflowEngineStateTest(TestCase):
         checklist_factories.AnswerFactory(
             completion=completion, question=question, user=user, answer_data="Fits"
         )
+        blank = checklist_factories.QuestionFactory(checklist=checklist)
+        completion.left_blank.add(blank)
         contribution = StepContribution.objects.get(id=completion.scope_object_id)
         exporter = ExportCommand()
         data = {
@@ -5143,6 +5145,10 @@ class ImportWorkflowEngineStateTest(TestCase):
         self.assertEqual(
             restored.get_checklist_completion(checklist).answers.get().answer_data,
             "Fits",
+        )
+        self.assertEqual(
+            list(restored.get_checklist_completion(checklist).left_blank.all()),
+            [blank],
         )
         self.assertIsNone(squatter.get_checklist_completion(checklist))
 
