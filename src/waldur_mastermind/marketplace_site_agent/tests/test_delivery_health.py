@@ -20,6 +20,8 @@ from waldur_mastermind.marketplace.site_agent import (
 )
 from waldur_mastermind.marketplace.site_agent.models import IntegrationStatus
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.marketplace_site_agent import delivery_health
+from waldur_mastermind.marketplace_site_agent.enums import ResourceSyncStatuses
 from waldur_mastermind.marketplace_site_agent.tests import factories, fixtures
 
 NOW = "2026-12-19 12:00"
@@ -572,3 +574,126 @@ class DeliveryActionsReachTest(DeliveryHealthTest):
         row = self.health()
         self.assertTrue(row["takes_resource_messages"])
         self.assertTrue(row["takes_sync_requests"])
+
+
+class SyncProgressTest(DeliveryHealthTest):
+    def serve(self):
+        factories.make_agent_with_consumer(
+            offering=self.offering,
+            user=self.staff,
+            rmq_username="agent",
+            queue_created=True,
+        )
+
+    def ages(self, *ages):
+        """One resource per (minutes since its last sync, since it was asked).
+
+        A third value is how long ago it was created, a month otherwise.
+        """
+        now = timezone.now()
+        resources = [self.resource] + [
+            marketplace_factories.ResourceFactory(
+                offering=self.offering, state=marketplace_models.Resource.States.OK
+            )
+            for _ in ages[1:]
+        ]
+        for resource, (synced, asked, *created) in zip(resources, ages):
+            marketplace_models.Resource.objects.filter(pk=resource.pk).update(
+                created=now - datetime.timedelta(minutes=(created or [43200])[0]),
+                last_sync=now - datetime.timedelta(minutes=synced),
+                last_sync_requested=None
+                if asked is None
+                else now - datetime.timedelta(minutes=asked),
+            )
+
+    def progress(self):
+        return self.health()["sync"]
+
+    def test_without_an_agent_it_is_not_served(self):
+        self.ages((5, None))
+        self.assertEqual(self.progress()["status"], "not_served")
+
+    def test_an_offering_without_resources_is_up_to_date(self):
+        self.serve()
+        self.resource.delete()
+        progress = self.progress()
+        self.assertEqual((progress["status"], progress["total"]), ("up_to_date", 0))
+
+    def test_resources_waiting_for_the_next_round_are_in_sync(self):
+        # Just asked again: the previous syncs still count.
+        self.serve()
+        self.ages((69, 1), (69, 1), (65, 130), (5, 6))
+
+        progress = self.progress()
+        self.assertEqual(progress["status"], "up_to_date")
+        self.assertEqual((progress["synced"], progress["total"]), (4, 4))
+        self.assertEqual(progress["synced_last_hour"], 1)
+        self.assertEqual((progress["unconfirmed"], progress["due"]), (2, 1))
+
+    def test_an_agent_that_loses_most_requests_is_behind(self):
+        self.serve()
+        self.ages((8, 9), (600, 9), (600, 9), (600, 70))
+
+        progress = self.progress()
+        self.assertEqual(progress["status"], "behind")
+        self.assertEqual((progress["synced"], progress["total"]), (1, 4))
+        self.assertEqual((progress["unconfirmed"], progress["due"]), (3, 1))
+
+    def test_an_agent_that_confirms_nothing_is_stalled(self):
+        self.serve()
+        self.ages((121, 5), (600, 9))
+
+        self.assertEqual(self.progress()["status"], "stalled")
+
+    def test_only_a_stalled_sync_is_a_problem(self):
+        for value in ResourceSyncStatuses.values:
+            health = delivery_health.OfferingHealth(
+                self.offering, sync=delivery_health.SyncProgress(status=value)
+            )
+            self.assertIs(health.has_problems, value == "stalled", value)
+
+    def test_a_new_resource_does_not_hide_a_stalled_sync(self):
+        self.serve()
+        for new in ((3, None, 3), (75, 5, 75)):
+            with self.subTest(new=new):
+                self.ages((600, 9), new)
+                progress = self.progress()
+                self.assertEqual(progress["status"], "stalled")
+                self.assertEqual(progress["synced_last_hour"], 0)
+
+    def test_an_agent_waldur_stopped_asking_is_not_stalled(self):
+        self.serve()
+        for requested in (200, 500):
+            with self.subTest(requested=requested):
+                self.ages((190, requested), (185, 200))
+                self.assertEqual(self.progress()["status"], "behind")
+
+    def test_the_command_names_a_stalled_sync(self):
+        self.serve()
+        self.ages((200, 5))
+        out = StringIO()
+        with self.assertRaises(SystemExit):
+            call_command("check_site_agent_delivery", stdout=out)
+
+        self.assertIn("resync stalled: 0 of 1 in sync", out.getvalue())
+
+    def test_an_offering_the_reconcile_never_asks_is_not_served(self):
+        self.serve()
+        self.ages((300, None))
+
+        self.assertEqual(self.progress()["status"], "not_served")
+
+    def test_an_offering_asked_lately_counts_as_served(self):
+        # An agent subscribed without a queue of its own for the offering.
+        self.ages((5, 6))
+
+        self.assertEqual(self.progress()["status"], "up_to_date")
+
+    def test_resources_the_reconcile_leaves_out_do_not_count(self):
+        self.serve()
+        self.ages((5, 6), (600, 9))
+        marketplace_models.Resource.objects.exclude(pk=self.resource.pk).update(
+            state=marketplace_models.Resource.States.TERMINATED
+        )
+
+        self.assertEqual(self.progress()["total"], 1)

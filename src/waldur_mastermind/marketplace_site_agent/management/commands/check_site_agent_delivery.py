@@ -4,13 +4,15 @@ import uuid
 from django.core.management.base import BaseCommand, CommandError
 
 from waldur_mastermind.marketplace_site_agent import delivery_health
+from waldur_mastermind.marketplace_site_agent.enums import ResourceSyncStatuses
 
 
 class Command(BaseCommand):
     help = (
         "List what site agents did not carry out: resources whose reported QoS "
         "disagrees with their pause or downscale, resources that never confirm "
-        "the syncs asked of them, and outdated or silent agents. Read-only. "
+        "the syncs asked of them, offerings whose resync is stalled, and "
+        "outdated or silent agents. Read-only. "
         "Exits 1 when anything is found."
     )
 
@@ -36,6 +38,12 @@ class Command(BaseCommand):
                 f"{row.never_confirmed} never confirmed, "
                 f"{row.not_verifiable} not verifiable"
             )
+            if row.sync.status == ResourceSyncStatuses.STALLED:
+                last = row.sync.last_synced_at
+                self.stdout.write(
+                    f"  resync stalled: {row.sync.synced} of {row.sync.total} in "
+                    f"sync (last sync {last.isoformat() if last else 'never'})"
+                )
             for agent in row.agents:
                 if agent["problems"]:
                     last_run = (

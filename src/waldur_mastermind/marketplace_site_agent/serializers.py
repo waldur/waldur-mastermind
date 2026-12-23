@@ -935,6 +935,25 @@ class AgentHealthSerializer(serializers.Serializer):
     )
 
 
+class ResourceSyncProgressSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=enums.ResourceSyncStatuses.choices)
+    total = serializers.IntegerField(help_text="Resources kept in sync.")
+    synced = serializers.IntegerField(
+        help_text="Resources synced, or created, within the last two hours."
+    )
+    synced_last_hour = serializers.IntegerField(
+        help_text="Resources the site agent synced within the last hour."
+    )
+    unconfirmed = serializers.IntegerField(
+        help_text="Resources the site agent was asked to sync and has not confirmed yet."
+    )
+    due = serializers.IntegerField(
+        help_text="Resources the next periodic runs will ask about."
+    )
+    last_requested_at = serializers.DateTimeField(allow_null=True)
+    last_synced_at = serializers.DateTimeField(allow_null=True)
+
+
 class OfferingDeliveryHealthSerializer(serializers.Serializer):
     offering_uuid = serializers.CharField(source="offering.uuid.hex")
     offering_name = serializers.CharField(source="offering.name")
@@ -964,6 +983,9 @@ class OfferingDeliveryHealthSerializer(serializers.Serializer):
             "Whether a site agent of the offering receives requests to "
             "synchronize all of its resources."
         )
+    )
+    sync = ResourceSyncProgressSerializer(
+        help_text="Progress of the periodic sync of the offering's resources."
     )
 
 

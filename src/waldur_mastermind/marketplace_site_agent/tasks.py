@@ -47,6 +47,20 @@ RECONCILE_BACK_OFF = datetime.timedelta(hours=1)
 RECONCILE_BATCH_PER_OFFERING = 50
 
 
+def resources_to_reconcile():
+    return resources_models.Resource.objects.filter(
+        state__in=[ResourceStates.OK, ResourceStates.ERRED]
+    )
+
+
+def due_for_sync(now) -> Q:
+    """Resources to ask about: not synced for an hour, nor asked about lately."""
+    return Q(last_sync__lte=now - datetime.timedelta(hours=1)) & (
+        Q(last_sync_requested__isnull=True)
+        | Q(last_sync_requested__lte=now - RECONCILE_BACK_OFF)
+    )
+
+
 def _offerings_with_recent_agents(offering_ids):
     """Those of ``offering_ids`` with an agent identity heard from lately."""
     since = timezone.now() - AGENT_SEEN_WITHIN
@@ -212,13 +226,7 @@ def sync_resources():
     )
 
     now = timezone.now()
-    due = resources_models.Resource.objects.filter(
-        last_sync__lte=now - datetime.timedelta(hours=1),
-        state__in=[ResourceStates.OK, ResourceStates.ERRED],
-    ).filter(
-        Q(last_sync_requested__isnull=True)
-        | Q(last_sync_requested__lte=now - RECONCILE_BACK_OFF)
-    )
+    due = resources_to_reconcile().filter(due_for_sync(now))
 
     for offering_id in sorted(offering_ids):
         resources = list(
