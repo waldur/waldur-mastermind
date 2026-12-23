@@ -16,6 +16,7 @@ from waldur_core.permissions.enums import (
     TEAM_VIEW_PERMISSIONS,
 )
 from waldur_core.permissions.models import RoleManager
+from waldur_mastermind.marketplace import plugins
 
 
 def pytest_addoption(parser):
@@ -137,6 +138,16 @@ def _global_scope_state(request):
     global_scope.sync()
     yield
     global_scope.reset()
+
+
+@pytest.fixture(autouse=True)
+def _plugin_registry_state():
+    # Tests register made-up offering types in setUp. Without this they would
+    # stay for every later test in the process, so that a test of the registry
+    # itself would depend on what ran before it.
+    backends = dict(plugins.manager.backends)
+    yield
+    plugins.manager.backends = backends
 
 
 @pytest.fixture(autouse=True)
