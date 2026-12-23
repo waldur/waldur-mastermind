@@ -27,6 +27,7 @@ import datetime
 import uuid as uuid_lib
 from collections import defaultdict
 from decimal import Decimal
+from typing import Any
 
 from django.db.models import (
     Avg,
@@ -37,6 +38,7 @@ from django.db.models import (
     Func,
     Max,
     Q,
+    QuerySet,
     Sum,
     Value,
     When,
@@ -74,7 +76,7 @@ ReviewStates = models.Review.States
 class Scope:
     """The calls a report covers, and the filters on what it counts."""
 
-    calls: "models.QuerySet[models.Call]"
+    calls: QuerySet[models.Call]
     round: models.Round | None = None
     submitted_from: datetime.date | None = None
     submitted_to: datetime.date | None = None
@@ -749,7 +751,7 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
             "id", "uuid", "first_name", "last_name", "email", "is_active"
         )
     }
-    rows = []
+    rows: list[dict[str, Any]] = []
     for user_id, row in figures.items():
         person = people.get(user_id)
         if person is None:
@@ -841,7 +843,7 @@ def rounds(scope: Scope, user=None, now=None) -> dict:
         )
         .order_by("start_time", "id")
     )
-    rows = []
+    rows: list[dict[str, Any]] = []
     today = timezone.localdate(now)
     for call_round in queryset:
         published = call_round.results_published_at

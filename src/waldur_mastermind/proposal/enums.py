@@ -1,4 +1,5 @@
 import uuid
+from typing import Final
 
 from django.db import models
 
@@ -1056,9 +1057,9 @@ class CallStates:
 
 
 class RoundStatuses:
-    SCHEDULED = "scheduled"
-    OPEN = "open"
-    ENDED = "ended"
+    SCHEDULED: Final = "scheduled"
+    OPEN: Final = "open"
+    ENDED: Final = "ended"
 
     CHOICES = (
         (SCHEDULED, "Round is scheduled"),

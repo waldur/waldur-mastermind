@@ -1,5 +1,7 @@
+from typing import TYPE_CHECKING, cast
+
 import django_filters
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, Field, Model, OuterRef, Q
 from django.utils import timezone
 from django_filters.widgets import BooleanWidget
 
@@ -41,6 +43,14 @@ from .managers import (
     reviewer_pool_invitation_status_q,
     round_not_ended_q,
 )
+
+if TYPE_CHECKING:
+    from waldur_core.core.views import UserRequest
+
+
+def _choices(model: type[Model], field_name: str):
+    """The choices of a field of ``model``."""
+    return cast("Field", model._meta.get_field(field_name)).choices
 
 
 class CallManagingOrganisationFilter(django_filters.FilterSet):
@@ -266,6 +276,9 @@ def reviewer_names(uuids) -> dict:
 
 
 class ProposalFilter(django_filters.FilterSet):
+    if TYPE_CHECKING:
+        request: "UserRequest"  # The views that use the filter require sign-in.
+
     slug = django_filters.CharFilter(
         field_name="slug", lookup_expr="exact", label="Slug"
     )
@@ -683,6 +696,9 @@ REVIEWER_NAME_MIN_LENGTH = 3
 
 
 class ReviewFilter(django_filters.FilterSet):
+    if TYPE_CHECKING:
+        request: "UserRequest"  # The views that use the filter require sign-in.
+
     proposal = core_filters.URLFilter(
         view_name="proposal-proposal-detail", field_name="proposal__uuid"
     )
@@ -825,6 +841,9 @@ class RequestedOfferingFilter(django_filters.FilterSet):
 
 
 class RequestedResourceFilter(django_filters.FilterSet):
+    if TYPE_CHECKING:
+        request: "UserRequest"  # The views that use the filter require sign-in.
+
     involved = django_filters.BooleanFilter(
         method="filter_involved",
         widget=BooleanWidget,
@@ -1102,18 +1121,18 @@ class ConflictOfInterestFilter(django_filters.FilterSet):
     )
     reviewer_name = django_filters.CharFilter(method="filter_reviewer_name")
     coi_type = django_filters.MultipleChoiceFilter(
-        choices=models.ConflictOfInterest._meta.get_field("coi_type").choices,
+        choices=_choices(models.ConflictOfInterest, "coi_type"),
         distinct=False,
     )
     severity = django_filters.ChoiceFilter(
-        choices=models.ConflictOfInterest._meta.get_field("severity").choices
+        choices=_choices(models.ConflictOfInterest, "severity")
     )
     status = django_filters.MultipleChoiceFilter(
-        choices=models.ConflictOfInterest._meta.get_field("status").choices,
+        choices=_choices(models.ConflictOfInterest, "status"),
         distinct=False,
     )
     detection_method = django_filters.MultipleChoiceFilter(
-        choices=models.ConflictOfInterest._meta.get_field("detection_method").choices,
+        choices=_choices(models.ConflictOfInterest, "detection_method"),
         distinct=False,
     )
     o = django_filters.OrderingFilter(
@@ -1147,6 +1166,9 @@ class COIDisclosureFormFilter(django_filters.FilterSet):
 
 
 class CallReviewerPoolFilter(django_filters.FilterSet):
+    if TYPE_CHECKING:
+        request: "UserRequest"  # The views that use the filter require sign-in.
+
     call_uuid = core_filters.RelatedUUIDFilter(
         view_name="proposal-public-call-detail", field_name="call__uuid"
     )
@@ -1159,7 +1181,7 @@ class CallReviewerPoolFilter(django_filters.FilterSet):
         label="The pool of this round: its own entries and those of every round.",
     )
     invitation_status = django_filters.MultipleChoiceFilter(
-        choices=models.CallReviewerPool._meta.get_field("invitation_status").choices,
+        choices=_choices(models.CallReviewerPool, "invitation_status"),
         method="filter_invitation_status",
     )
     my_invitations = django_filters.BooleanFilter(
@@ -1203,10 +1225,10 @@ class COIDetectionJobFilter(django_filters.FilterSet):
         view_name="proposal-public-call-detail", field_name="call__uuid"
     )
     job_type = django_filters.ChoiceFilter(
-        choices=models.COIDetectionJob._meta.get_field("job_type").choices
+        choices=_choices(models.COIDetectionJob, "job_type")
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=models.COIDetectionJob._meta.get_field("state").choices, distinct=False
+        choices=_choices(models.COIDetectionJob, "state"), distinct=False
     )
     o = django_filters.OrderingFilter(
         fields=("created", "started_at", "completed_at", "state")
@@ -1222,7 +1244,7 @@ class BulkStepDecisionFilter(django_filters.FilterSet):
         view_name="proposal-public-call-detail", field_name="call__uuid"
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=models.BulkStepDecision._meta.get_field("state").choices, distinct=False
+        choices=_choices(models.BulkStepDecision, "state"), distinct=False
     )
     dry_run = django_filters.BooleanFilter()
     # A dialog follows one run in the background by its summary.
@@ -1245,7 +1267,7 @@ class ReviewerBidFilter(django_filters.FilterSet):
         view_name="reviewer-profile-detail", field_name="reviewer__uuid"
     )
     bid = django_filters.MultipleChoiceFilter(
-        choices=models.ReviewerBid._meta.get_field("bid").choices, distinct=False
+        choices=_choices(models.ReviewerBid, "bid"), distinct=False
     )
     o = django_filters.OrderingFilter(fields=("submitted_at", "modified_at", "bid"))
 
@@ -1262,7 +1284,7 @@ class ReviewerSuggestionFilter(django_filters.FilterSet):
         view_name="reviewer-profile-detail", field_name="reviewer__uuid"
     )
     status = django_filters.MultipleChoiceFilter(
-        choices=models.ReviewerSuggestion._meta.get_field("status").choices,
+        choices=_choices(models.ReviewerSuggestion, "status"),
         distinct=False,
     )
     min_affinity_score = django_filters.NumberFilter(
@@ -1294,11 +1316,11 @@ class AssignmentBatchFilter(django_filters.FilterSet):
         view_name="call-reviewer-pool-detail", field_name="reviewer_pool_entry__uuid"
     )
     status = django_filters.MultipleChoiceFilter(
-        choices=models.AssignmentBatch._meta.get_field("status").choices,
+        choices=_choices(models.AssignmentBatch, "status"),
         method="filter_status",
     )
     source = django_filters.MultipleChoiceFilter(
-        choices=models.AssignmentBatch._meta.get_field("source").choices, distinct=False
+        choices=_choices(models.AssignmentBatch, "source"), distinct=False
     )
     sent_after = django_filters.DateTimeFilter(field_name="sent_at", lookup_expr="gte")
     sent_before = django_filters.DateTimeFilter(field_name="sent_at", lookup_expr="lte")
@@ -1332,7 +1354,7 @@ class AssignmentItemFilter(django_filters.FilterSet):
         field_name="batch__reviewer_pool_entry__reviewer__uuid",
     )
     status = django_filters.MultipleChoiceFilter(
-        choices=models.AssignmentItem._meta.get_field("status").choices,
+        choices=_choices(models.AssignmentItem, "status"),
         method="filter_status",
     )
     has_coi = django_filters.BooleanFilter()

@@ -98,7 +98,9 @@ class ReviewScale:
     @classmethod
     def default(cls) -> "ReviewScale":
         return cls(
-            enums.REVIEW_SCORE_MIN, enums.REVIEW_SCORE_MAX, enums.REVIEW_SCORE_STEP
+            Decimal(enums.REVIEW_SCORE_MIN),
+            Decimal(enums.REVIEW_SCORE_MAX),
+            Decimal(enums.REVIEW_SCORE_STEP),
         )
 
     @classmethod

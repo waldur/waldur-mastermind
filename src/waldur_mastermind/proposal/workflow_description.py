@@ -22,6 +22,7 @@ import dataclasses
 import datetime
 import functools
 from collections.abc import Callable
+from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Count
@@ -770,7 +771,7 @@ class _Describer:
 
     def describe_step(self, step, actors, stages):
         key = step["key"]
-        cells = {
+        cells: dict[str, dict[str, Any]] = {
             a["key"]: {
                 "actor": a["key"],
                 "sees": _cell(),

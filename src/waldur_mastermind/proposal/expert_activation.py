@@ -17,6 +17,7 @@ on the call and where their contract stands, per round.
 """
 
 import dataclasses
+from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
@@ -209,7 +210,7 @@ def experts(call, call_round=None) -> list[dict]:
     users = User.objects.in_bulk({user_id for user_id, _ in found})
     rounds = {r.pk: r for r in _rounds_of(call)}
     required = expert_contracts.required(call)
-    rows = []
+    rows: list[dict[str, Any]] = []
     for (user_id, round_id), assignments in found.items():
         user = users.get(user_id)
         if user is None:

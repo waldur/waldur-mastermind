@@ -1855,9 +1855,9 @@ def duplicate_call(
     # parent offerings were copied too.
     if opts["copy_resource_templates"] and opts["copy_offerings"]:
         for src_template in source.resource_templates.all():  # type: ignore
-            src_template.requested_offering = requested_offering_map.get(
+            src_template.requested_offering = requested_offering_map[
                 src_template.requested_offering_id
-            )
+            ]
             _prepare_clone(src_template)
             src_template.call = new_call
             src_template.save()

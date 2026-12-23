@@ -290,11 +290,8 @@ def apply_extension(proposal, run, decided_by):
     the offering's change-request options say. What was done and left
     undone is recorded on the run.
     """
-    project = cast(
-        structure_models.Project,
-        structure_models.Project.objects.select_for_update().get(
-            pk=proposal.project_id
-        ),
+    project = structure_models.Project.objects.select_for_update().get(
+        pk=proposal.project_id
     )
     granted_end = run.granted_end_date
     if granted_end is not None:

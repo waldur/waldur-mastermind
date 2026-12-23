@@ -80,8 +80,10 @@ class RenderContext:
 
     _MEMO_KEY = "_contributions_memo"
 
-    def __init__(self, serializer_context: dict):
-        self._context = serializer_context
+    def __init__(self, serializer_context: Mapping[str, Any]):
+        # DRF types the context as a Mapping, but keeps it in a dict, which the
+        # memo below is written to.
+        self._context = cast("dict[str, Any]", serializer_context)
 
     @property
     def request(self):

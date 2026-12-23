@@ -68,6 +68,7 @@ import time
 import uuid
 from datetime import timedelta
 from fractions import Fraction
+from typing import Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import InternalError, OperationalError, connection, transaction
@@ -368,7 +369,8 @@ class _Run:
     def __init__(self, call, data, deadline):
         # The real call is only read: the run works on a copy of it.
         self.real_call = call
-        self.call = None
+        # Set by setup, before anything reads it.
+        self.call = cast("models.Call", None)
         # The synthetic stand-in of each real person holding a role, and
         # how many stand-ins hold each role.
         self.stand_ins = {}
@@ -1903,7 +1905,7 @@ def _round_step(run, action, index):
         run.log_entry(
             "round_report_submitted",
             instance,
-            text=f"{report.author.full_name} submits a round report.",
+            text=f"{cast(User, report.author).full_name} submits a round report.",
         )
     run.tried.setdefault(instance.step, set()).add(outcome)
     workflow_service.complete_step(
@@ -2097,7 +2099,7 @@ def _delegate(run, action, index):
     )
     target, parameter = contributions.delegation_target(instance.call_step)
     delegate = run.person("delegate")
-    if contribution.requested_offering_id:
+    if contribution.requested_offering:
         # Anyone with a role on the slot's own offering may take it over.
         offering = contribution.requested_offering.offering
         offering.add_user(delegate, RoleEnum.OFFERING_MANAGER)
@@ -2602,11 +2604,13 @@ def _read(path, user, origin, query=None):
         "REQUEST_METHOD": "GET",
         "QUERY_STRING": "",
     }
-    request.GET = QueryDict(mutable=True)
+    # Filled in below; the stubs know only the immutable one of a real request.
+    request.GET = QueryDict(mutable=True)  # ty: ignore[invalid-assignment]
     for name, value in (query or {}).items():
         request.GET[name] = value
     request.user = user
-    request._force_auth_user = user
+    # What DRF reads instead of authenticating, as in its test client.
+    request._force_auth_user = user  # ty: ignore[missing-attribute]
     match = resolve(path)
     response = match.func(request, *match.args, **match.kwargs)
     # As the client would read it: rendered by the API's own renderer.
@@ -2732,7 +2736,7 @@ def _view_as(run, view_as, origin):
     user, as_what = _viewer(run, view_as)
     proposal = run.proposal
     uuid_hex = proposal.uuid.hex
-    reads = {
+    reads: dict[str, tuple[str, dict[str, Any] | None]] = {
         # Who the viewer is, with the roles they hold, as the portal reads it.
         "me": (reverse("user-me"), None),
         "proposal": (
@@ -2789,7 +2793,7 @@ def _view_as(run, view_as, origin):
     responses = {}
     with _acting_as(user):
         for key, (path, query) in reads.items():
-            if key == "events":
+            if key == "events" and query is not None:
                 query = {**query, "scope": _absolute(origin, query["scope"])}
             responses[key] = _read(path, user, origin, query)
     me = responses["me"].get("data")
@@ -2843,7 +2847,8 @@ def _lock(call):
         cursor.execute(f"SET LOCAL statement_timeout = {budget_ms}")
         cursor.execute(f"SET LOCAL lock_timeout = {LOCK_TIMEOUT_MS}")
         cursor.execute(f"SET LOCAL idle_in_transaction_session_timeout = {budget_ms}")
-        if connection.pg_version >= TRANSACTION_TIMEOUT_SINCE:
+        # Only the PostgreSQL connection has a pg_version.
+        if connection.pg_version >= TRANSACTION_TIMEOUT_SINCE:  # ty: ignore[missing-attribute]
             cursor.execute(f"SET LOCAL transaction_timeout = {2 * budget_ms}")
         cursor.execute(
             "SELECT pg_try_advisory_xact_lock(%s, %s)",
@@ -2867,7 +2872,7 @@ def _disarm_transaction_timer():
     if (
         connection.vendor != "postgresql"
         or not connection.in_atomic_block
-        or connection.pg_version < TRANSACTION_TIMEOUT_SINCE
+        or connection.pg_version < TRANSACTION_TIMEOUT_SINCE  # ty: ignore[missing-attribute]
     ):
         return
     with connection.cursor() as cursor:

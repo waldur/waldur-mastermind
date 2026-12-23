@@ -21,7 +21,9 @@ import functools
 import http.client
 import socket
 import threading
+from collections.abc import Callable
 from contextvars import ContextVar
+from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
@@ -51,11 +53,17 @@ class DryRunSideEffect(RuntimeError):
     everything it did is rolled back."""
 
 
+class _Installed(TypedDict):
+    count: int
+    saved: list[tuple[Any, str, Callable]]
+    addresses: frozenset | None
+
+
 _armed = ContextVar("proposal_dry_run_armed", default=False)
 _install_lock = threading.Lock()
 # The database and cache addresses are resolved once, as the tripwires are
 # first installed.
-_installed = {"count": 0, "saved": [], "addresses": None}
+_installed: _Installed = {"count": 0, "saved": [], "addresses": None}
 
 # Writes that could carry what a dry run made out of its transaction. Taking
 # an entry out cannot -- the value is computed again on the next read -- and
@@ -117,7 +125,7 @@ def _guard(original, label):
             raise DryRunSideEffect(f"A dry run reached a side effect: {label}.")
         return original(*args, **kwargs)
 
-    guarded.__dry_run_guard__ = True
+    guarded.__dry_run_guard__ = True  # ty: ignore[missing-attribute]
     return guarded
 
 
@@ -164,7 +172,7 @@ def _socket_guard(original):
             raise DryRunSideEffect("A dry run reached a side effect: network.")
         return original(sock, address, *args, **kwargs)
 
-    guarded.__dry_run_guard__ = True
+    guarded.__dry_run_guard__ = True  # ty: ignore[missing-attribute]
     return guarded
 
 
