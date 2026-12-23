@@ -107,6 +107,13 @@ def annotate(queryset, user_ref="user_id"):
         stats_score=_per_user(
             scored, _REVIEWER, user_ref, Avg("summary_score"), FloatField()
         ),
+        stats_score_max=_per_user(
+            scored,
+            _REVIEWER,
+            user_ref,
+            Avg(review_scale.max_expression()),
+            FloatField(),
+        ),
         stats_score_percent=_per_user(
             scored,
             _REVIEWER,
@@ -155,6 +162,11 @@ def _figures(row) -> dict:
         # different scales do not add up.
         "average_score_given": (
             round(score, 2) if score is not None and row.stats_scales == 1 else None
+        ),
+        "average_score_given_max": (
+            round(row.stats_score_max, 2)
+            if row.stats_score_max is not None and row.stats_scales == 1
+            else None
         ),
         "average_score_given_percent": (
             round(row.stats_score_percent, 1)

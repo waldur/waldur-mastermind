@@ -536,6 +536,7 @@ with `on_negative=cancel`, and passing the last step allocates it.
 | `completer` | Who acts on the step (call manager, offering manager, reviewer, panel member, applicant) |
 | `checklist`, `checklist_required` | Evaluation form for the step, and whether it must be answered |
 | `min_reviewers`, `min_score_threshold` | Completion gates: the step cannot be completed until enough reviews are in and their average reaches the threshold. They never decide on their own |
+| `passing_score_total`, `passing_score_per_criterion` | On an assessment step only: the passing line, below which a proposal is marked for the call team. It blocks and rejects nothing |
 | `blind_review`, `requires_coi_confirmation` | Evaluator isolation and conflict-of-interest attestation |
 | `applicant_visible` | Whether the applicant sees the step |
 | `transition_mode` | `automatic_on_completion` advances to the next step when this one is completed; `manual` waits for a separate advance |
@@ -1193,7 +1194,8 @@ profile is read.
 | `total_reviews_completed` | Reviews submitted. |
 | `total_reviews_declined` | Assignments declined, and reviews the reviewer (or staff for them) rejected. |
 | `total_reviews_timeout` | Assignments left unanswered until they expired, and reviews rejected at their deadline. |
-| `average_score_given` | Mean overall score of the submitted reviews, 1–5. |
+| `average_score_given` | Mean overall score of the submitted reviews, in points; null across different scales. |
+| `average_score_given_max` | The highest that mean could be. |
 | `average_review_time_days` | Mean days from a review's creation to its submission. |
 | `last_review_date` | When the reviewer last submitted a review. |
 
@@ -1268,8 +1270,8 @@ Reviews include comprehensive scoring and feedback:
 ```python
 class Review:
     # Overall assessment
-    summary_score: int  # 1-5 (0 until rated)
-    criteria_scores: dict  # criterion UUID -> 1-5, when the step has criteria
+    summary_score: Decimal  # on the call's scale, or a sum; null until rated
+    criteria_scores: dict  # criterion UUID -> score, when the step has criteria
     summary_public_comment: str  # Visible to submitters
     summary_private_comment: str  # Internal use only
 
@@ -1286,16 +1288,52 @@ class Review:
     comment_project_supporting_documentation: str
 ```
 
-Every review is scored on the same 1-5 scale. Score gates (`min_score_threshold`),
+Every review of a call is scored on the call's scale (`review_score_min`,
+`review_score_max`, `review_score_step`; 1-5 in whole points by default). Score gates (`min_score_threshold`),
 score-spread run conditions and the averages across a call compare reviews of
 different steps, so the scale is not configurable per step.
 
 An assessment step can name **criteria** (for example *Excellence*, *Impact*,
-*Quality of implementation*). The reviewer then rates each criterion 1-5, and
+*Quality of implementation*). The reviewer then rates each criterion on the scale, and
 `summary_score` is derived from them: their average weighted by each
 criterion's `weight` (1-100, relative to the step's other criteria), rounded
-half up. A review cannot be submitted until every criterion is rated. Without
+half up to a score of the scale. A review cannot be submitted until every criterion is rated. Without
 criteria the reviewer gives `summary_score` directly.
+
+#### Summing the criteria
+
+`Call.review_score_aggregation` says how criteria make a score: `mean` (the
+default, as above) or `sum`. On a `sum` call:
+
+- a review's `summary_score` is the weighted sum: the number of criteria times
+  the weighted average. With equal weights that is the plain sum. Its maximum is
+  the highest score of the scale times the number of criteria, whatever the
+  weights, so three criteria on 0-5 make a score out of 15. It is kept to two
+  decimals, not rounded to the scale's steps.
+- a review of a step without criteria is given directly, as its single
+  criterion: a score of the scale, up to the scale's maximum.
+- a step scored by the `rating` questions of its form has their sum, averaged
+  over the forms submitted. A sum question on the form only shows the total.
+- `step_score`, score gates, score spreads, reports, reviewer figures, exports
+  and mails read the sum. Percentages place it between the lowest and the
+  highest sum its criteria allow. Reviews summing different numbers of criteria
+  have no common mean in points, only in percent.
+
+The setting is part of the scale: it is locked once the call has a score. The
+workflow checks warn when a form adds rating questions up on a `mean` call.
+
+#### Passing line
+
+An assessment step may set `passing_score_total`, the lowest score it may give,
+and `passing_score_per_criterion`, the lowest score each criterion (or rating
+question) may have. Several reviews are averaged, per criterion too. A proposal
+below either is marked, naming what failed: as `step_score` on the proposal's
+workflow step, as `step_scores` in the round's ranking and its CSV, and in the
+proposal export and the panel sheet. The mark is read by whoever reads step
+scores (`user_can_view_step_scores`): never the applicant, nor an evaluator.
+Nothing is blocked or rejected; `min_score_threshold` remains the gate.
+
+#### Changing criteria
 
 Once a reviewer has scored a step's criteria, or submitted a review in it, the
 criteria and their weights are fixed: they can be reordered, not renamed,
@@ -1354,7 +1392,9 @@ dates, its applicant and organisation, its state and current workflow step, the
 primary science sub-domain, every science field with its share, and the
 requested duration, **one column per requested
 offering component** with the amount asked for, and the review counts, average
-score and individual scores. Rejected reviews — declined, expired or dropped
+score and individual scores. On a call that sums its criteria, or with a passing
+line, it adds the score of each assessment step with its maximum, and what is
+below the passing line. Rejected reviews — declined, expired or dropped
 for a conflict of interest — are left out of the counts, so "assigned" minus
 "submitted" is the number still outstanding. The column set is derived from the call, not from
 the proposals that matched the filters, so every row has the same shape and two

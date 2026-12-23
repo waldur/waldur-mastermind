@@ -8,7 +8,7 @@ Review summary:
 - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
 {% if criteria %}
 Scores per criterion:
-{% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
+{% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ criterion_max_score }}{% else %}not rated{% endif %}
 {% endfor %}{% endif %}
 Review Progress:
 - Submitted reviews: {{ submitted_reviews }}

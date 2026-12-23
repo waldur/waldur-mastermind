@@ -189,7 +189,7 @@ class CallInsightsTool(BaseTool):
                         "score_stddev": round(float(review_stats["score_stddev"]), 2)
                         if review_stats["score_stddev"] is not None
                         else None,
-                        "score_scale": str(call.review_scale),
+                        "score_scale": call.review_scale.describe(),
                     },
                     "continuously_open": continuously_open,
                     "nearest_deadline": nearest_deadline.isoformat()

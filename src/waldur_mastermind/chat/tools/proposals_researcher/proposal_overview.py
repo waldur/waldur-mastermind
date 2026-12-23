@@ -220,7 +220,7 @@ class ProposalOverviewTool(BaseTool):
                 "total": review_stats["total"],
                 "completed": review_stats["completed"],
                 "avg_score": avg_score,
-                "score_scale": str(call.review_scale) if call else None,
+                "score_scale": call.review_scale.describe() if call else None,
             },
             "compliance": compliance_status,
             "deadline": deadline,

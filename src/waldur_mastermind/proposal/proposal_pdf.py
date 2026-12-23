@@ -376,6 +376,27 @@ def _attachments(proposal: dict, resources: list | None) -> dict:
     return {"kind": "list", "heading": _("Attachments"), "items": names}
 
 
+def _step_score(step_score: dict | None) -> list[str]:
+    """What the step scored the proposal and what of it is below the passing
+    line, for a reader shown it."""
+    if not step_score:
+        return []
+    score, highest = _amount(step_score["score"]), step_score["max_score"]
+    if highest is not None:
+        score = _("%(score)s of %(max)s") % {"score": score, "max": _amount(highest)}
+    lines = [_("Score: %(score)s") % {"score": score}]
+    for failure in step_score["failures"]:
+        lines.append(
+            _("Below the passing line: %(name)s %(score)s, at least %(required)s")
+            % {
+                "name": _text(failure["criterion"]) or _("total"),
+                "score": _amount(failure["score"]),
+                "required": _amount(failure["required"]),
+            }
+        )
+    return lines
+
+
 def _steps(steps: list, timeline: dict | None, completer_names: dict) -> dict:
     # The timeline names who completed each step; only the call team reads
     # it. The name is the step instance's own completer: a step a post-award
@@ -388,6 +409,7 @@ def _steps(steps: list, timeline: dict | None, completer_names: dict) -> dict:
             reason = _text(step.get(key))
             if reason:
                 outcome.append(reason)
+        outcome += _step_score(step.get("step_score"))
         notes = _text(step.get("internal_notes"))
         if notes:
             outcome.append(_("Internal notes: %(notes)s") % {"notes": notes})

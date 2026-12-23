@@ -413,11 +413,16 @@ MAIL_TYPES = (
             _CALL,
             ("reviews_count", "How many reviews were submitted.", 2),
             ("average_score", "Their average score; none when unrated.", 4.5),
-            ("max_score", "The highest score of the call's scale.", "5"),
+            ("max_score", "The highest score a review can have.", "5"),
+            (
+                "criterion_max_score",
+                "The highest score a criterion can have.",
+                "5",
+            ),
             (
                 "reviews",
                 "The reviews: each with reviewer_name, score (on the call's "
-                "scale; none when unrated), "
+                "scale; none when unrated), max_score, "
                 "submitted_at and criteria -- the score on each criterion of "
                 "the review's step, as name, weight and score (empty when the "
                 "step has no criteria).",
@@ -425,6 +430,7 @@ MAIL_TYPES = (
                     {
                         "reviewer_name": "Example reviewer",
                         "score": 4,
+                        "max_score": "5",
                         "criteria": [
                             {"name": "Excellence", "weight": 2, "score": 5},
                             {"name": "Impact", "weight": 1, "score": 3},

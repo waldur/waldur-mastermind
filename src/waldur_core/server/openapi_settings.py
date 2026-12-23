@@ -109,6 +109,7 @@ from waldur_mastermind.proposal.enums import (
     ResponsibleRoles,
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
+    ReviewScoreAggregations,
     RoundStatuses,
     ScenarioStatuses,
     ScheduleSources,
@@ -344,6 +345,7 @@ SPECTACULAR_SETTINGS = {
         "WorkflowVersionReason": WorkflowVersionReasons,
         # Whom a call manager's own message reaches.
         "ManagerMessageRecipientsEnum": ManagerMessageRecipients,
+        "ReviewScoreAggregationEnum": ReviewScoreAggregations,
         "RequestedOfferingStates": RequestedOfferingStates.CHOICES,
         "RoundStatus": RoundStatuses.VALUES,
         "RequestTypes": OrderTypes.VALUES,

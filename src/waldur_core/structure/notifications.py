@@ -1197,13 +1197,19 @@ class NewReviewSubmittedContext(BaseModel):
     submission_date: Any = Field(
         description="The timestamp when the review was submitted."
     )
-    score: float = Field(description="The summary score given by the reviewer, 1-5.")
+    score: float = Field(
+        description="The summary score given by the reviewer, up to `max_score`."
+    )
     max_score: str = Field(
-        description="The maximum of the review scale: always the string '5'."
+        description="The highest summary score: that of the call's review scale, "
+        "times the number of criteria on a call that sums them."
+    )
+    criterion_max_score: str = Field(
+        description="The highest score of a criterion: that of the call's scale."
     )
     criteria: list[dict[str, Any]] = Field(
         description="The score on each criterion of the review's step, in order, "
-        "each with `name`, `weight` and `score` (1-5, or None when unrated). "
+        "each with `name`, `weight` and `score` (None when unrated). "
         "Empty when the step has no criteria."
     )
     submitted_reviews: int = Field(description="Number of reviews already submitted.")
@@ -1536,8 +1542,14 @@ class ReviewsCompleteContext(BaseModel):
     average_score: float = Field(
         description="The average summary score calculated from all completed reviews (a float or decimal number)."
     )
+    max_score: str = Field(
+        description="The highest average score: that of the call's review scale, times the number of criteria on a call that sums them."
+    )
+    criterion_max_score: str = Field(
+        description="The highest score of a criterion: that of the call's scale."
+    )
     reviews: list[dict[str, Any]] = Field(
-        description="A list of dictionaries representing completed reviews, each containing `reviewer_name`, `score` (1-5), `submitted_at` and `criteria` -- the score on each criterion of the review's step, each with `name`, `weight` and `score` (empty when the step has no criteria)."
+        description="A list of dictionaries representing completed reviews, each containing `reviewer_name`, `score`, `max_score`, `submitted_at` and `criteria` -- the score on each criterion of the review's step, each with `name`, `weight` and `score` (empty when the step has no criteria)."
     )
     proposal_url: str = Field(
         description="A direct URL for the call manager to view the proposal and its completed reviews."

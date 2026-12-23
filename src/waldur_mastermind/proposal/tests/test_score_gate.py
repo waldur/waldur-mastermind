@@ -265,6 +265,7 @@ class ScoreGateVisibilityTest(ScoreGateTestBase):
             gate,
             {
                 "score": 2.0,
+                "max_score": 5.0,
                 "threshold": 3.0,
                 "source_step_name": "Consensus report",
                 "passes": False,
@@ -386,6 +387,7 @@ class ReviewerStepScoreConcealmentTest(test.APITestCase):
             self._row(self.fixture.call_manager)["score_gate"],
             {
                 "score": 3.0,
+                "max_score": 5.0,
                 "threshold": 4.0,
                 "source_step_name": None,
                 "passes": False,

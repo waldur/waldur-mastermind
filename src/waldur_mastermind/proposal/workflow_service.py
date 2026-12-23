@@ -988,8 +988,10 @@ def score_gate(instance):
     if threshold is None:
         return None
     score, source = contributions.gate_score(instance)
+    highest = None if score is None else contributions.gate_max_score(instance, source)
     return {
         "score": None if score is None else round(float(score), 2),
+        "max_score": None if highest is None else float(highest),
         "threshold": threshold,
         "source_step_name": _step_label(source) if source is not None else None,
         "passes": score is not None and score >= threshold,

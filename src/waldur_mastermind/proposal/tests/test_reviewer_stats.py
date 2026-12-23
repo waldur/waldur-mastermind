@@ -77,6 +77,7 @@ class ReviewerStatsTest(test.APITestCase):
                 "total_reviews_timeout": 2,
                 "average_review_time_days": 3.0,
                 "average_score_given": 4.5,
+                "average_score_given_max": 5.0,
                 # 4 and 5 of 1-5: 75% and 100% of the scale.
                 "average_score_given_percent": 87.5,
                 "last_review_date": timezone.localdate(
@@ -94,6 +95,7 @@ class ReviewerStatsTest(test.APITestCase):
                 "total_reviews_timeout": 0,
                 "average_review_time_days": None,
                 "average_score_given": None,
+                "average_score_given_max": None,
                 "average_score_given_percent": None,
                 "last_review_date": None,
             },

@@ -727,6 +727,16 @@ REVIEW_SCORE_MAX = 5
 REVIEW_SCORE_STEP = 1
 # The highest score a call's scale may reach.
 REVIEW_SCORE_LIMIT = 100
+
+
+class ReviewScoreAggregations(models.TextChoices):
+    """How the scores of a review's criteria, or of the rating questions of a
+    step's form, make one score."""
+
+    MEAN = "mean", "Weighted average of the criteria"
+    SUM = "sum", "Sum of the criteria"
+
+
 # A criterion's weight in the review's overall score, relative to the other
 # criteria of its step.
 CRITERION_WEIGHT_MAX = 100
@@ -921,6 +931,8 @@ STEP_KINDS = [
             "completes_on_contributions",
             "on_deadline",
             "min_score_threshold",
+            "passing_score_total",
+            "passing_score_per_criterion",
             "criteria",
             "release_to_applicant",
             "collects_reviewer_suggestions",

@@ -37,6 +37,7 @@ from waldur_mastermind.proposal import (
     request_checklists,
     review_scale,
     science_fields,
+    step_scores,
     utils,
 )
 from waldur_mastermind.proposal.enums import (
@@ -183,6 +184,11 @@ class CallExportSchema:
             optional_to_accept=True
         ).exists()
 
+        # What the assessment steps scored, and which proposals are below a
+        # step's passing line. Likewise only where the call has either.
+        self.has_step_scores = step_scores.call_has_evaluated_steps(call)
+        self.has_passing_line = step_scores.call_has_passing_line(call)
+
         # An offering gets columns once it can carry amounts: when it is
         # accepted, or when proposals already asked for it before it was
         # cancelled. A pending offering cannot be requested against yet, so it
@@ -225,6 +231,31 @@ class CallExportSchema:
                 if component.measured_unit:
                     header = f"{header} ({component.measured_unit})"
                 self.component_columns.append((*key, header))
+
+    def step_score_headers(self) -> list[str]:
+        return [
+            *([STEP_SCORES_HEADER] if self.has_step_scores else []),
+            *([BELOW_LINE_HEADER] if self.has_passing_line else []),
+        ]
+
+    def step_score_cells(self, proposal, readable) -> list[str]:
+        """The cells under ``step_score_headers``, blank for a reader who
+        does not read the proposal's step scores."""
+        if not self.has_step_scores:
+            return []
+        evaluations = (
+            step_scores.of_proposals([proposal.pk]).get(proposal.pk, [])
+            if readable
+            else []
+        )
+        return [
+            step_scores.scores_text(evaluations),
+            *(
+                [step_scores.failures_text(evaluations)]
+                if self.has_passing_line
+                else []
+            ),
+        ]
 
     def duration_label(self, proposal: models.Proposal) -> str:
         """The project length, unit included, as the call resolves it.
@@ -282,12 +313,17 @@ PROPOSAL_HEADERS = [
 # The offerings whose award the applicant declined, on calls that let them.
 DECLINED_HEADER = "Declined by applicant"
 
+STEP_SCORES_HEADER = "Step scores"
+BELOW_LINE_HEADER = "Below the passing line"
+
 PROPOSAL_REVIEW_HEADERS = [
     "Reviews assigned",
     "Reviews submitted",
     "Average score",
     "Scores",
 ]
+
+MAX_SCORE_HEADER = "Maximum score"
 
 REVIEW_HEADERS = [
     "Proposal ID",
@@ -405,13 +441,18 @@ def review_queryset(
     )
 
 
-def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list]:
+def proposal_rows(
+    schema: CallExportSchema, queryset, reads_step_scores=lambda proposal: False
+) -> Iterator[list]:
+    """One row per proposal; ``reads_step_scores`` says of which the reader
+    reads the step scores."""
     yield [
         *PROPOSAL_HEADERS,
         *(header for _, _, header in schema.component_columns),
         *([DECLINED_HEADER] if schema.has_optional_offerings else []),
         *PROPOSAL_REVIEW_HEADERS,
         *(f"Average {header}" for _, header in schema.criterion_columns),
+        *schema.step_score_headers(),
     ]
     if schema.has_optional_offerings:
         queryset = queryset.prefetch_related(
@@ -493,6 +534,7 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list]:
                 )
                 for key, _header in schema.criterion_columns
             ),
+            *schema.step_score_cells(proposal, reads_step_scores(proposal)),
         ]
 
 
@@ -620,11 +662,25 @@ def _format_amount(amount: Decimal | None) -> Decimal | str:
     )
 
 
-def review_rows(criteria: list[tuple[str, str]], queryset) -> Iterator[list[str]]:
-    """One row per review; ``criteria`` are the call's ``criterion_columns``."""
+def review_max_score(review):
+    """The highest score ``review`` could have, for a cell."""
+    return review_scale.number(
+        review.proposal.round.call.review_scale.total_max(
+            len(review.criteria_scores or {})
+        )
+    )
+
+
+def review_rows(
+    criteria: list[tuple[str, str]], queryset, sums_scores=False
+) -> Iterator[list[str]]:
+    """One row per review; ``criteria`` are the call's ``criterion_columns``.
+    With ``sums_scores``, on a call that adds the criteria up, a column gives
+    the highest score each review could have."""
     score_at = REVIEW_HEADERS.index("Score") + 1
     yield [
         *REVIEW_HEADERS[:score_at],
+        *([MAX_SCORE_HEADER] if sums_scores else []),
         *(header for _, header in criteria),
         *REVIEW_HEADERS[score_at:],
     ]
@@ -648,8 +704,11 @@ def review_rows(criteria: list[tuple[str, str]], queryset) -> Iterator[list[str]
         # The scores of the criteria of the review's step; another step's
         # criteria stay empty on its row.
         row[score_at:score_at] = [
-            (review.criteria_scores or {}).get(key, "") if submitted else ""
-            for key, _header in criteria
+            *([review_max_score(review) if submitted else ""] if sums_scores else []),
+            *(
+                (review.criteria_scores or {}).get(key, "") if submitted else ""
+                for key, _header in criteria
+            ),
         ]
         yield row
 

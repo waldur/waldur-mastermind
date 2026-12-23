@@ -273,7 +273,7 @@ class ReviewAssistantTool(BaseTool):
             "existing_reviews": {
                 "count": existing_reviews["count"],
                 "avg_score": avg_score,
-                "score_scale": str(call.review_scale) if call else None,
+                "score_scale": call.review_scale.describe() if call else None,
             },
             "coi_flags": list(coi_for_user),
             "disclaimer": "This AI analysis is advisory only. The reviewer makes the final evaluation.",
