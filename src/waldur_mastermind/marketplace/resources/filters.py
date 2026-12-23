@@ -62,6 +62,7 @@ from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources.flag_attribution import ATTRIBUTION_KEY
 
 
 class ResourceAccessSubnetConcealmentFilterBackend(BaseFilterBackend):
@@ -537,6 +538,12 @@ class ResourceFilter(
             )
 
         for k, v in value.items():
+            if k.startswith(ATTRIBUTION_KEY):
+                # A match would confirm a policy's limit to a reader the
+                # resource itself does not tell it to.
+                raise rf_exceptions.ValidationError(
+                    _("Resources cannot be filtered by %s.") % ATTRIBUTION_KEY
+                )
             if isinstance(v, list):
                 queryset = queryset.filter(**{f"attributes__{k}__in": v})
             else:

@@ -61,6 +61,7 @@ from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import flag_attribution
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources.attributed_limits import without_limits
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 
 logger = logging.getLogger(__name__)
@@ -353,7 +354,9 @@ def move_resource(resource: resources_models.Resource, project):
     old_project = resource.project
 
     resource.project = project
-    resource.save(update_fields=["project"])
+    # Those who see the new project's costs may not see the old one's.
+    resource.attributes = without_limits(resource.attributes)
+    resource.save(update_fields=["project", "attributes"])
 
     if resource.scope:
         resource.scope.project = project

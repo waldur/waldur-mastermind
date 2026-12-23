@@ -322,15 +322,18 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         self.fixture.customer.project_billing_visibility = "none"
         self.fixture.customer.save(update_fields=["project_billing_visibility"])
         # Once the customer opts out, the member still sees the resource +
-        # cause, but the billing total no longer leaks.
+        # cause, but the billing total and the policy's limit are left out.
         result = self.tool.execute(
             AccessContext(self.fixture.admin), {"resource_uuid": str(resource.uuid)}
         )
         self.assertEqual(result["type"], "success")
         self.assertEqual(result["data"]["primary_cause"], "cost_policy")
         self.assertEqual(
-            Decimal(result["data"]["policy_details"]["current_spend"]), Decimal("0")
+            result["data"]["policy_details"],
+            {"policy_kind": "ProjectEstimatedCostPolicy"},
         )
+        self.assertNotIn("limit_cost", result["data"]["attribution"])
+        self.assertNotIn("100", result["summary"])
 
     def test_inaccessible_resource_returns_not_found(self):
         # A non-staff user from another project cannot see this resource.

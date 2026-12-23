@@ -32,6 +32,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.resources import models as _resources_models
+from waldur_mastermind.marketplace.resources.flag_attribution import without_entries
 from waldur_mastermind.marketplace.resources.models import (
     CostEstimateMixin,
     Resource,
@@ -611,6 +612,11 @@ class Order(
         if normalized_update_fields is not None:
             kwargs["update_fields"] = list(normalized_update_fields)
         super().save(*args, **kwargs)
+
+    @property
+    def safe_attributes(self) -> dict:
+        """Orders restoring a resource used to copy who held its flags, too."""
+        return without_entries(super().safe_attributes)
 
     def get_log_fields(self):
         return (

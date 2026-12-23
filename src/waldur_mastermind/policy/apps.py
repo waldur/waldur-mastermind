@@ -77,15 +77,24 @@ class PolicyConfig(AppConfig):
         from waldur_core.core import contributions
         from waldur_core.core import events as domain_events
         from waldur_core.core.utils import camel_case_to_underscore
+        from waldur_core.logging import context_rules
+        from waldur_core.logging import utils as logging_utils
         from waldur_core.structure import models as structure_models
         from waldur_mastermind.invoices import models as invoices_models
         from waldur_mastermind.invoices import serializers as invoices_serializers
         from waldur_mastermind.marketplace.resources import utils as resources_utils
         from waldur_mastermind.marketplace.usage import models as usage_models
-        from waldur_mastermind.policy import handlers, policy_actions
+        from waldur_mastermind.policy import figures, handlers, policy_actions
         from waldur_mastermind.policy import serializers as policy_serializers
 
         from . import models
+
+        context_rules.register_context_rule(figures.withhold_policy_figures)
+        # The organization's feed has no such rows, and those who read it are
+        # told the project's costs.
+        logging_utils.register_scope_event_filter(
+            structure_models.Project, figures.project_event_rows, wider_feeds=True
+        )
 
         for klass in [
             models.ProjectEstimatedCostPolicy,
