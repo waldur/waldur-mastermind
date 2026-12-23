@@ -252,6 +252,12 @@ class BackupRestorationTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
+    def test_port_without_subnet_and_existing_port_is_rejected(self):
+        response = self.client.post(self.url, self._get_valid_payload(ports=[{}]))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("subnet", response.data["ports"][0])
+
     def test_restored_volume_inherits_bootable_flag_of_its_source_volume(self):
         # Without the inherited flag the restored instance has no system volume
         # and create_instance fails its `volumes.get(bootable=True)` guard.

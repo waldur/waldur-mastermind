@@ -3611,6 +3611,16 @@ class OpenStackNestedPortSerializer(
         }
 
 
+def _get_new_port_subnet(port_data) -> models.SubNet:
+    """The subnet of a port entry that does not refer to an existing port."""
+    subnet = port_data.get("subnet")
+    if subnet is None:
+        raise serializers.ValidationError(
+            {"subnet": [_("Either a subnet or an existing port is required.")]}
+        )
+    return subnet
+
+
 class OpenStackCreatePortSerializer(serializers.HyperlinkedModelSerializer):
     fixed_ips = OpenStackFixedIpField(required=False)
     port = serializers.HyperlinkedRelatedField(
@@ -3656,7 +3666,7 @@ class OpenStackCreatePortSerializer(serializers.HyperlinkedModelSerializer):
         if port:
             return port
 
-        subnet: models.SubNet = internal_value.get("subnet")
+        subnet = _get_new_port_subnet(internal_value)
         fixed_ips = internal_value.get("fixed_ips")
 
         # For instance creation, we need to determine the correct tenant
@@ -3723,7 +3733,7 @@ class OpenStackCreateInstancePortSerializer(serializers.HyperlinkedModelSerializ
         if port:
             return port
 
-        subnet: models.SubNet = internal_value.get("subnet")
+        subnet = _get_new_port_subnet(internal_value)
         fixed_ips = internal_value.get("fixed_ips")
         port_security_enabled = internal_value.get("port_security_enabled", True)
 
@@ -5347,7 +5357,15 @@ def _validate_instance_ports(ports, tenant, instance=None, request=None):
     """
     if not ports:
         return
-    subnets = [port.subnet for port in ports]
+    subnets = []
+    for port in ports:
+        # Only an existing port can lack a subnet. The checks below and the
+        # update of the instance's ports both go by the subnet.
+        if port.subnet is None:
+            raise serializers.ValidationError(
+                {"ports": _("Port %s does not have a subnet.") % port}
+            )
+        subnets.append(port.subnet)
     # An RBAC policy shares one network, not everything its owner happens to own.
     # Collecting the owning tenants instead let a single share widen access to
     # every other network belonging to that tenant, so match on the shared
