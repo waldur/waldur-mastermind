@@ -7,8 +7,12 @@ from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy.policy_actions import (
     POLICY_ACTIONS,
+    SLURM_FLAG_ACTIONS,
+    _cost_policy_set_it,
     _filter_resources_by_scope,
+    _held_outside_cost_policies,
     _resources_locked_by_other_policies,
+    _slurm_policies_by_offering,
 )
 
 _POLICY_SCOPE_LABELS = {
@@ -53,9 +57,9 @@ def preview_policy_action_resources(
     if not now_triggered and POLICY_ACTIONS[action_name].reset_method is None:
         return False, None
 
-    candidates = Resource.objects.filter(**meta["filter_kwargs"]).exclude(
-        state__in=meta["exclude_states"]
-    )
+    candidates = Resource.objects.exclude(state__in=meta["exclude_states"])
+    if now_triggered:
+        candidates = candidates.filter(**meta["filter_kwargs"])
     affected = _filter_resources_by_scope(candidates, policy)
     if affected is None:
         return True, None
@@ -70,10 +74,34 @@ def preview_policy_action_resources(
             locked = _resources_locked_by_other_policies(policy, field_name)
             if locked:
                 affected = affected.exclude(pk__in=locked)
-        if field_name == "paused" and not now_triggered:
-            # ...and one its project's grace period keeps paused.
+            # Where the offering no longer supports the action, only a flag a
+            # cost policy set is lifted, and no pause of the grace period.
+            supported = set(
+                affected.filter(**meta["filter_kwargs"]).values_list("pk", flat=True)
+            )
             affected = [
-                r for r in affected if not resources_utils.is_held_by_project_grace(r)
+                r
+                for r in affected
+                if r.pk in supported
+                or (
+                    _cost_policy_set_it(r, field_name, policy)
+                    and not (field_name == "paused" and r.paused_by_grace_period)
+                )
             ]
+            if field_name in SLURM_FLAG_ACTIONS:
+                # ...and one the usage limit or a SLURM policy holds,
+                slurm_policies = _slurm_policies_by_offering(field_name)
+                affected = [
+                    r
+                    for r in affected
+                    if not _held_outside_cost_policies(r, field_name, slurm_policies)
+                ]
+            if field_name == "paused":
+                # ...and one its project's grace period keeps paused.
+                affected = [
+                    r
+                    for r in affected
+                    if not resources_utils.is_held_by_project_grace(r)
+                ]
 
     return True, list(affected)
