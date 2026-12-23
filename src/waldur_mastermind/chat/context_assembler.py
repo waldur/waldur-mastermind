@@ -35,9 +35,9 @@ class _SafeFormatDict(dict):
 # LOW severity messages are kept since they only indicate possible, not confirmed, injections.
 # PII-only messages (no injection categories) are kept because their content is already redacted.
 EXCLUDED_SEVERITIES = [
-    SeverityLevel.MEDIUM.value,
-    SeverityLevel.HIGH.value,
-    SeverityLevel.CRITICAL.value,
+    SeverityLevel.MEDIUM,
+    SeverityLevel.HIGH,
+    SeverityLevel.CRITICAL,
 ]
 
 

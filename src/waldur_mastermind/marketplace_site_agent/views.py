@@ -438,9 +438,7 @@ class AgentIdentityViewSet(ActionsViewSet):
 
         # None = omitted = keep the consumer's current filter; [] = all types.
         requested_object_types = input_serializer.validated_data.get("object_types")
-        all_object_types = [
-            member.value for member in logging_enums.ObservableObjectType
-        ]
+        all_object_types = logging_enums.ObservableObjectType.values
 
         # Ensure a consumer exists for this agent, bound to its offering and
         # owned by the caller. A registration failure below leaves it in an

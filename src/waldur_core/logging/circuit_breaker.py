@@ -11,13 +11,13 @@ States:
 
 import logging
 import time
-from enum import Enum
+from enum import StrEnum
 from threading import Lock
 
 logger = logging.getLogger(__name__)
 
 
-class CircuitState(Enum):
+class CircuitState(StrEnum):
     CLOSED = "closed"
     OPEN = "open"
     HALF_OPEN = "half_open"

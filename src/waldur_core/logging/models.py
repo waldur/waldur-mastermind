@@ -335,7 +335,7 @@ class EventSubscriptionQueue(UuidMixin, TimeStampedModel):
 
 
 def validate_observable_object_types(value):
-    valid_values = {member.value for member in ObservableObjectType}
+    valid_values = set(ObservableObjectType.values)
     for item in value:
         if item not in valid_values:
             raise DjangoValidationError(
@@ -488,7 +488,7 @@ class EventConsumer(UuidMixin, TimeStampedModel):
         max_length=32,
         blank=True,
         default="",
-        choices=ConsumerAuthorization.choices(),
+        choices=ConsumerAuthorization.choices,
         help_text=_(
             "Which permission branch authorized the registration "
             "(see ConsumerAuthorization)."

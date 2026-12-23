@@ -1,20 +1,42 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from enum import Enum
 
-_SEVERITY_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+from django.db import models
 
 
-class SeverityLevel(Enum):
+class _OrderedByDeclaration:
+    """Orders the members of a string enum as they are declared.
+
+    Without it they would compare alphabetically, as the strings they are. A
+    plain string is read as a member for the same reason, and one that names no
+    member is an error.
+    """
+
+    def _rank(self, value) -> int:
+        members = list(type(self))
+        return members.index(type(self)(value))
+
+    def __gt__(self, other):
+        return self._rank(self) > self._rank(other)
+
+    def __ge__(self, other):
+        return self._rank(self) >= self._rank(other)
+
+    def __lt__(self, other):
+        return self._rank(self) < self._rank(other)
+
+    def __le__(self, other):
+        return self._rank(self) <= self._rank(other)
+
+
+class SeverityLevel(_OrderedByDeclaration, models.TextChoices):
+    """From least to most severe."""
+
     NONE = "none"
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
     CRITICAL = "critical"
-
-    @classmethod
-    def choices(cls):
-        return [(s.value, s.value) for s in cls]
 
     @classmethod
     def from_score(cls, score: float) -> "SeverityLevel":
@@ -38,47 +60,15 @@ class SeverityLevel(Enum):
         }
         return mapping.get(action, cls.NONE)
 
-    def __gt__(self, other):
-        if not isinstance(other, SeverityLevel):
-            return NotImplemented
-        return _SEVERITY_ORDER[self.value] > _SEVERITY_ORDER[other.value]
 
-    def __ge__(self, other):
-        if not isinstance(other, SeverityLevel):
-            return NotImplemented
-        return _SEVERITY_ORDER[self.value] >= _SEVERITY_ORDER[other.value]
+class DetectionAction(_OrderedByDeclaration, models.TextChoices):
+    """From least to most severe."""
 
-    def __lt__(self, other):
-        if not isinstance(other, SeverityLevel):
-            return NotImplemented
-        return _SEVERITY_ORDER[self.value] < _SEVERITY_ORDER[other.value]
-
-    def __le__(self, other):
-        if not isinstance(other, SeverityLevel):
-            return NotImplemented
-        return _SEVERITY_ORDER[self.value] <= _SEVERITY_ORDER[other.value]
-
-
-# Ordered from least to most severe for comparison
-_ACTION_PRIORITY = {
-    "allow": 0,
-    "flag": 1,
-    "warn": 2,
-    "redact": 3,
-    "block": 4,
-}
-
-
-class DetectionAction(Enum):
     ALLOW = "allow"
     FLAG = "flag"
     WARN = "warn"
     REDACT = "redact"
     BLOCK = "block"
-
-    @classmethod
-    def choices(cls):
-        return [(s.value, s.value) for s in cls]
 
     @classmethod
     def from_injection_severity(cls, severity: "SeverityLevel") -> "DetectionAction":
@@ -89,26 +79,6 @@ class DetectionAction(Enum):
             SeverityLevel.LOW: cls.FLAG,
         }
         return mapping.get(severity, cls.ALLOW)
-
-    def __gt__(self, other):
-        if not isinstance(other, DetectionAction):
-            return NotImplemented
-        return _ACTION_PRIORITY[self.value] > _ACTION_PRIORITY[other.value]
-
-    def __ge__(self, other):
-        if not isinstance(other, DetectionAction):
-            return NotImplemented
-        return _ACTION_PRIORITY[self.value] >= _ACTION_PRIORITY[other.value]
-
-    def __lt__(self, other):
-        if not isinstance(other, DetectionAction):
-            return NotImplemented
-        return _ACTION_PRIORITY[self.value] < _ACTION_PRIORITY[other.value]
-
-    def __le__(self, other):
-        if not isinstance(other, DetectionAction):
-            return NotImplemented
-        return _ACTION_PRIORITY[self.value] <= _ACTION_PRIORITY[other.value]
 
 
 @dataclass

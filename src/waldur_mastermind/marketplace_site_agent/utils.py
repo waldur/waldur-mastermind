@@ -196,7 +196,7 @@ def _send_resource_update_message(resource_id: int, force: bool) -> None:
     # When force=True (user-triggered), ignore the result and send anyway.
     should_send = logging_utils.MessageStateTracker.should_send_message(
         resource.uuid.hex,
-        logging_enums.ObservableObjectType.RESOURCE.value,
+        logging_enums.ObservableObjectType.RESOURCE,
         payload,
     )
     if not force and not should_send:
@@ -207,7 +207,7 @@ def _send_resource_update_message(resource_id: int, force: bool) -> None:
 
     # Add sequence number for consumer-side ordering
     payload["sequence_number"] = logging_utils.get_next_sequence_number(
-        resource.uuid.hex, logging_enums.ObservableObjectType.RESOURCE.value
+        resource.uuid.hex, logging_enums.ObservableObjectType.RESOURCE
     )
 
     logger.info("Sending resource update message to topic for %s", resource)

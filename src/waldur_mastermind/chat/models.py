@@ -372,7 +372,7 @@ class ThreadSession(UuidMixin, TimeStampedModel):
         if severities:
             max_sev = max(SeverityLevel(s) for s in severities).value
         else:
-            max_sev = SeverityLevel.NONE.value
+            max_sev = SeverityLevel.NONE
 
         self.flags = {
             **self.flags,
@@ -444,16 +444,16 @@ class Message(UuidMixin, TimeStampedModel):
     is_flagged = models.BooleanField(default=False, db_index=True)
     severity = models.CharField(
         max_length=10,
-        choices=SeverityLevel.choices(),
-        default=SeverityLevel.NONE.value,
+        choices=SeverityLevel.choices,
+        default=SeverityLevel.NONE,
         db_index=True,
     )
     injection_categories = models.JSONField(default=list, blank=True)
     pii_categories = models.JSONField(default=list, blank=True)
     action_taken = models.CharField(
         max_length=10,
-        choices=DetectionAction.choices(),
-        default=DetectionAction.ALLOW.value,
+        choices=DetectionAction.choices,
+        default=DetectionAction.ALLOW,
         blank=True,
         db_index=True,
     )

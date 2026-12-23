@@ -173,7 +173,7 @@ CONVENTION_SETTINGS = frozenset(
 )
 USERNAME_POLICY = "username_generation_policy"
 USERNAME_POLICY_LABEL = "How usernames are generated"
-USERNAME_POLICY_CHOICES = [policy.value for policy in UsernameGenerationPolicy]
+USERNAME_POLICY_CHOICES = UsernameGenerationPolicy.values
 # Offering fields a template never takes over from an offering: it creates a
 # draft, and why an offering was paused is that offering's own.
 DROPPED_OFFERING_FIELDS = ("state", "paused_reason")

@@ -550,9 +550,9 @@ def missing_accounts(offering) -> list:
 def _offering_level_warnings(offering) -> list:
     warnings = []
     policy = offering.resolve_account_setting(
-        "username_generation_policy", UsernameGenerationPolicy.SERVICE_PROVIDER.value
+        "username_generation_policy", UsernameGenerationPolicy.SERVICE_PROVIDER
     )
-    provider_names_accounts = policy == UsernameGenerationPolicy.SERVICE_PROVIDER.value
+    provider_names_accounts = policy == UsernameGenerationPolicy.SERVICE_PROVIDER
     if provider_names_accounts:
         # A new account waits for its username until the agent's next run, so
         # only one that has waited past the threshold is worth a warning.

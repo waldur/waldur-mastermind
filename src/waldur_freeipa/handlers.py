@@ -218,7 +218,7 @@ def update_offering_user_username_after_freeipa_profile_update(
     # -- either names it -- and the loop confirms per row. A plain filter on
     # plugin_options would miss every offering that inherits the policy from
     # its provider, which is the gap provider account options introduced.
-    policy = marketplace_utils.UsernameGenerationPolicy.FREEIPA.value
+    policy = marketplace_utils.UsernameGenerationPolicy.FREEIPA
     offering_users = accounts_models.OfferingUser.objects.filter(
         Q(offering__plugin_options__username_generation_policy=policy)
         | Q(

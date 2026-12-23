@@ -238,7 +238,7 @@ class EventSubscriptionSerializer(serializers.HyperlinkedModelSerializer):
             if not isinstance(item.get("object_type"), str):
                 raise serializers.ValidationError("object_type value must be a string.")
 
-            object_types = [member.value for member in enums.ObservableObjectType]
+            object_types = enums.ObservableObjectType.values
 
             if item.get("object_type") not in object_types:
                 raise serializers.ValidationError(
@@ -352,7 +352,7 @@ class EventSubscriptionQueueCreateSerializer(serializers.Serializer):
         help_text="UUID of the offering to receive events for"
     )
     object_type = serializers.ChoiceField(
-        choices=[(t.value, t.value) for t in enums.ObservableObjectType],
+        choices=enums.ObservableObjectType.choices,
         help_text="Type of observable object (e.g., 'resource', 'order')",
     )
 
@@ -761,7 +761,7 @@ class RmqQueueStatsSerializer(serializers.Serializer):
         help_text="Parsed EventConsumer UUID from a unified consumer queue name",
     )
     queue_kind = serializers.ChoiceField(
-        choices=enums.QueueKind.choices(),
+        choices=enums.QueueKind.choices,
         read_only=True,
         help_text="How Waldur uses the queue: a unified consumer queue, a legacy "
         "subscription queue, or one whose name matches neither",
@@ -1524,7 +1524,7 @@ class EventConsumerRegistrationSerializer(serializers.Serializer):
 
     object_types = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=[(m.value, m.value) for m in enums.ObservableObjectType],
+            choices=enums.ObservableObjectType.choices,
         ),
         required=False,
         # Deliberately NO default: an OMITTED field must mean "leave the
@@ -1700,7 +1700,7 @@ class EventConsumerSerializer(serializers.ModelSerializer):
         choices=auth_utils.auth_method_choices(include_blank=True), read_only=True
     )
     authorized_via = serializers.ChoiceField(
-        choices=enums.ConsumerAuthorization.choices(include_blank=True), read_only=True
+        choices=enums.CONSUMER_AUTHORIZATION_CHOICES_WITH_BLANK, read_only=True
     )
     delivery_blocked_reason = serializers.SerializerMethodField()
     payload_filters = PayloadFiltersField(read_only=True)
@@ -1821,7 +1821,7 @@ class EventConsumerWebhookUpdateSerializer(WebhookConsumerFieldsMixin):
 
     object_types = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=[(m.value, m.value) for m in enums.ObservableObjectType],
+            choices=enums.ObservableObjectType.choices,
         ),
         required=False,
         help_text="Observable object types to receive; an empty list means all.",

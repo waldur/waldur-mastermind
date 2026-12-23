@@ -334,9 +334,7 @@ def build_messages(service_provider, payload: dict) -> list[dict]:
         message = dict(payload)
         message["service_provider_uuid"] = service_provider.uuid.hex
         message["customer_uuid"] = customer.uuid.hex
-        message["object_type"] = (
-            ObservableObjectType.SERVICE_PROVIDER_PROJECT_GROUP.value
-        )
+        message["object_type"] = ObservableObjectType.SERVICE_PROVIDER_PROJECT_GROUP
         return message
 
     return event_dispatch.build_messages(

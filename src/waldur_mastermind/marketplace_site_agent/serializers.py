@@ -329,10 +329,7 @@ class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
 
 class AgentEventSubscriptionCreateSerializer(serializers.Serializer):
     observable_object_type = serializers.ChoiceField(
-        choices=[
-            (member.value, member.value)
-            for member in logging_enums.ObservableObjectType
-        ],
+        choices=logging_enums.ObservableObjectType.choices,
         help_text="The type of object to observe for events",
     )
     description = serializers.CharField(
@@ -348,10 +345,7 @@ class AgentQueueRegistrationSerializer(serializers.Serializer):
     # the schema implied a persistence that never happened.
     object_types = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=[
-                (member.value, member.value)
-                for member in logging_enums.ObservableObjectType
-            ],
+            choices=logging_enums.ObservableObjectType.choices,
         ),
         required=False,
         # No default: an omitted field means "keep the current filter", an
@@ -581,7 +575,7 @@ class AgentQueueInfoSerializer(serializers.Serializer):
         help_text="Parsed object type from queue name",
     )
     kind = serializers.ChoiceField(
-        choices=logging_enums.QueueKind.choices(),
+        choices=logging_enums.QueueKind.choices,
         read_only=True,
         help_text="Whether this is the agent's unified consumer queue or a "
         "legacy subscription queue",
@@ -687,7 +681,7 @@ class AgentConnectionInfoSerializer(serializers.Serializer):
         help_text="Name of the Personal Access Token backing the queue",
     )
     authorized_via = serializers.ChoiceField(
-        choices=logging_enums.ConsumerAuthorization.choices(include_blank=True),
+        choices=logging_enums.CONSUMER_AUTHORIZATION_CHOICES_WITH_BLANK,
         read_only=True,
         allow_null=True,
         help_text="Permission branch that authorized the registration",

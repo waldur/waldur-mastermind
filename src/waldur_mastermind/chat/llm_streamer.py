@@ -480,8 +480,8 @@ class LLMStreamer:
             # lazy-load mechanism itself, and ``ask_user`` is universal —
             # always available so the LLM can clarify before any data tool.
             self._enabled_tool_names = {
-                ToolName.SEARCH_TOOLS.value,
-                ToolName.ASK_USER.value,
+                ToolName.SEARCH_TOOLS,
+                ToolName.ASK_USER,
             }
             self._rehydrate_enabled_tools_from_history()
 
@@ -522,7 +522,7 @@ class LLMStreamer:
                 name = func.get("name")
                 if not name:
                     continue
-                if name == ToolName.SEARCH_TOOLS.value:
+                if name == ToolName.SEARCH_TOOLS:
                     # Parse the categories search_tools loaded in a past
                     # turn and expand each to its member tool names via
                     # the registry.
@@ -1154,9 +1154,7 @@ class LLMStreamer:
                 self._turn_report.append(f"  → {tc.get('name')}({tc.get('arguments')})")
 
             if not self.tool_calls:
-                fetched = sorted(
-                    self._enabled_tool_names - {ToolName.SEARCH_TOOLS.value}
-                )
+                fetched = sorted(self._enabled_tool_names - {ToolName.SEARCH_TOOLS})
                 self._turn_report.append(
                     f"exit: plain text after {round_num + 1} round(s); "
                     f"tools_loaded_this_turn={fetched}"
@@ -1265,7 +1263,7 @@ class LLMStreamer:
         added: list[str] = []
         missing: list[str] = []
         for entry in tool_calls.values():
-            if entry.get("name") != ToolName.SEARCH_TOOLS.value:
+            if entry.get("name") != ToolName.SEARCH_TOOLS:
                 continue
             result_data = entry.get("_result_data") or {}
             fetched = result_data.get("fetched_names") or []
@@ -1606,7 +1604,7 @@ class LLMStreamer:
             result = tool_executor.execute_tool(
                 tool_name, arguments, confirmation_token=confirmation_token
             )
-            if tool_name == ToolName.SEARCH_OFFERINGS.value:
+            if tool_name == ToolName.SEARCH_OFFERINGS:
                 self.search_results.append(
                     {
                         "type": result.get("type"),

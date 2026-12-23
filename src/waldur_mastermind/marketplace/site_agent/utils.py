@@ -385,7 +385,7 @@ def prepare_provider_account_messages(
         payload = dict(message_payload)
         payload["service_provider_uuid"] = account.service_provider.uuid.hex
         payload["customer_uuid"] = customer.uuid.hex
-        payload["object_type"] = ObservableObjectType.SERVICE_PROVIDER_ACCOUNT.value
+        payload["object_type"] = ObservableObjectType.SERVICE_PROVIDER_ACCOUNT
         return payload
 
     dispatch_result = event_dispatch.build_messages(
