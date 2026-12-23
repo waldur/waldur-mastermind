@@ -2,6 +2,7 @@ import json
 import logging
 
 from django.core.validators import MinValueValidator
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
@@ -446,16 +447,6 @@ class ProjectTemplateSerializer(
     structure_serializers.PermissionFieldFilteringMixin,
     rf_serializers.ModelSerializer,
 ):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Handle permission filtering for many-to-many fields
-        if hasattr(self, "context") and "request" in self.context:
-            # Access the child field of the ManyRelatedField to set the queryset
-            if hasattr(self.fields["offerings"], "child"):
-                self.fields["offerings"].child.queryset = self._reachable(
-                    catalog_models.Offering.objects.all()
-                )
-
     def _reachable(self, queryset):
         """The objects a template may name: those the caller's roles reach,
         or all of them for a request acting as staff (#1063).
@@ -467,6 +458,13 @@ class ProjectTemplateSerializer(
         return filter_queryset_for_user(
             queryset, request.user, sees_all=has_staff_access(request)
         )
+
+    @staticmethod
+    def _relation(field) -> rf_serializers.RelatedField:
+        """The field holding the queryset: many=True keeps it on child_relation."""
+        if isinstance(field, rf_serializers.ManyRelatedField):
+            return field.child_relation
+        return field
 
     def get_fields(self):
         fields = rf_serializers.ModelSerializer.get_fields(self)
@@ -480,14 +478,18 @@ class ProjectTemplateSerializer(
         for field_name in self.get_filtered_field_names():
             if field_name not in fields:  # field could be not required by user
                 continue
-            field = fields[field_name]
+            relation = self._relation(fields[field_name])
+            relation.queryset = self._reachable(relation.queryset)
 
-            # Handle ManyRelatedField (many=True relationships)
-            if hasattr(field, "child") and hasattr(field.child, "queryset"):
-                field.child.queryset = self._reachable(field.child.queryset)
-            # Handle regular fields with queryset
-            elif hasattr(field, "queryset"):
-                field.queryset = self._reachable(field.queryset)
+        # Offerings already on the template being edited stay valid even if
+        # the editor's roles do not reach them: HomePort sends back the whole
+        # list on every edit, so refusing them would block any other change.
+        if isinstance(self.instance, models.ProjectTemplate):
+            offerings = catalog_models.Offering.objects.all()
+            self._relation(fields["offerings"]).queryset = offerings.filter(
+                Q(pk__in=self._reachable(offerings).values("pk"))
+                | Q(pk__in=self.instance.offerings.values("pk"))
+            )
 
         return fields
 
