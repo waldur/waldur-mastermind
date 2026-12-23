@@ -255,7 +255,10 @@ class UserRole(TimeStampedModel, ScopeMixin, UuidMixin):
             old_expiration_time=old_expiration_time,
         )
 
-    def revoke(self, current_user=None, reason=None):
+    def revoke(self, current_user=None, reason=None, scope_deleted=False):
+        """End the grant. ``scope_deleted`` tells the signal's receivers that
+        it ends because its scope is being deleted, so that they leave alone
+        what is deleted along with the scope."""
         if not self.is_active:
             # user role is already revoked
             return
@@ -276,6 +279,7 @@ class UserRole(TimeStampedModel, ScopeMixin, UuidMixin):
             instance=self,
             current_user=current_user,
             reason=reason,
+            scope_deleted=scope_deleted,
         )
 
     def restore(self, current_user=None, reason=None, grant_reason=None):

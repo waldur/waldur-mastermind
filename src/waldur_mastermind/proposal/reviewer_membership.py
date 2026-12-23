@@ -279,11 +279,13 @@ def close_assignments_without_contract(contract, deleted=False, created=False):
         close_pending_assignments(entry, CONTRACT_REASON, round_ids=lost)
 
 
-def leave_pool_on_role_revoke(sender, instance, **kwargs):
+def leave_pool_on_role_revoke(sender, instance, scope_deleted=False, **kwargs):
     """Whoever loses the reviewer role on the call, or on a round of it, is
     no longer an accepted member of that pool: their entry is marked
     declined, not deleted, and the assignments they have not answered
-    close."""
+    close. A pool deleted with its call or round is left alone."""
+    if scope_deleted:
+        return
     pool = _pool_of(instance.scope)
     if pool is None or not _is_call_reviewer_role(instance.role):
         return

@@ -308,6 +308,21 @@ def delete_checklist_completion(sender, instance, **kwargs):
     ).delete()
 
 
+def revoke_roles_on_scope_deletion(sender, instance, **kwargs):
+    """Revoke the roles held on a call, round or proposal before it is
+    deleted: a role refers to its scope through a generic key, which no
+    database cascade follows.
+
+    ``scope_deleted`` keeps the receivers from moving on proposals that are
+    deleted along with it: Django has already collected the rows to delete,
+    so one created meanwhile would break the deletion."""
+    for permission in UserRole.objects.filter(scope=instance, is_active=True):
+        permission.revoke(
+            reason=f"{sender._meta.verbose_name.capitalize()} deletion",
+            scope_deleted=True,
+        )
+
+
 def seed_workflow_steps(sender, instance, created, **kwargs):
     """Seed the default workflow steps on call creation, in order.
 
@@ -358,7 +373,7 @@ def call_step_values(default):
     }
 
 
-def clear_panel_chair_on_role_revoked(sender, instance, **kwargs):
+def clear_panel_chair_on_role_revoked(sender, instance, scope_deleted=False, **kwargs):
     """Drop the panel chair or vice-chair seat of the call, or of the round,
     the revoked panel member role was held on, when its holder no longer
     holds the role there; and, on a call whose team is named on the call,
@@ -370,7 +385,10 @@ def clear_panel_chair_on_role_revoked(sender, instance, **kwargs):
 
     ``UserRole.revoke`` is the single choke point for the Team tab's remove
     action, admin revocation and the expiry sweep, so one handler covers all.
+    Nothing is left to clear when the scope itself is being deleted.
     """
+    if scope_deleted:
+        return
     scope = instance.scope
     if isinstance(scope, models.Call):
         call = scope
@@ -681,12 +699,15 @@ def end_evaluator_roles_no_longer_eligible(call, user_ids, revoked_by=None):
 
 
 def end_evaluator_roles_on_call_role_revoked(
-    sender, instance, current_user=None, **kwargs
+    sender, instance, current_user=None, scope_deleted=False, **kwargs
 ):
     """Whoever loses a role on a call -- taken away, or lapsed and swept by
     the expiry task -- loses the evaluator roles they held through it, or
     through the call's panels they were taken off with it. A role on a round
-    of the call likewise."""
+    of the call likewise. Not when the call or round is being deleted: its
+    proposals go with it."""
+    if scope_deleted:
+        return
     call = instance.scope
     if isinstance(call, models.Round):
         call = call.call
@@ -772,18 +793,30 @@ def end_evaluator_roles_on_round_chair_change(
 def end_evaluator_roles_on_round_chair_removed(sender, instance, **kwargs):
     """A panel's chair for a round cleared -- by hand, on losing the round's
     panel member role, or on leaving the panel -- loses the roles held as
-    its chair there."""
+    its chair there. Not when the seat goes with its deleted round, and the
+    round's proposals with it."""
+    origin = kwargs.get("origin")
+    # The round itself, or a queryset of rounds.
+    if isinstance(origin, models.Round) or (
+        getattr(origin, "model", None) is models.Round
+    ):
+        return
     _round_chair_left(instance.panel_id, instance.chair_id)
 
 
-def settle_slots_on_call_role_revoked(sender, instance, current_user=None, **kwargs):
+def settle_slots_on_call_role_revoked(
+    sender, instance, current_user=None, scope_deleted=False, **kwargs
+):
     """Whoever loses a role on a call -- taken away, or lapsed and swept by
     the expiry task, both through ``UserRole.revoke`` -- loses the open slots
     it gave them on the call's proposals: those of the steps of the role's
     holders. They lapse as an evaluator role's do, and the step their slot
     was the last open one of is completed (see ``settle_slots_on_conflict``).
-    A role on a round of the call: on the round's proposals.
+    A role on a round of the call: on the round's proposals. Not when the
+    call or round is being deleted: its proposals go with it.
     """
+    if scope_deleted:
+        return
     scope = instance.scope
     if isinstance(scope, models.Round):
         of_scope = {"proposal_step__proposal__round": scope}

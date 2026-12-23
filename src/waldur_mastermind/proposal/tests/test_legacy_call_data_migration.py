@@ -275,7 +275,7 @@ class ReviewerSyncMigrationTest(migration_helpers.OneMigrationRun, TestCase):
         Pool = apps.get_model("proposal", "CallReviewerPool")
         call_type = ContentType.objects.get_for_model(models.Call)
 
-        def grant(user):
+        def grant(user, call_id=cls.call.pk):
             # Only proposal is migrated back: the permissions table keeps
             # today's columns, which the historical UserRole lacks (it would
             # write NULL into grant_reason). bulk_create keeps the role
@@ -284,7 +284,7 @@ class ReviewerSyncMigrationTest(migration_helpers.OneMigrationRun, TestCase):
                 [
                     UserRole(
                         content_type_id=call_type.pk,
-                        object_id=cls.call.pk,
+                        object_id=call_id,
                         user_id=user.pk,
                         role_id=cls.role.pk,
                         is_active=True,
@@ -297,6 +297,10 @@ class ReviewerSyncMigrationTest(migration_helpers.OneMigrationRun, TestCase):
                 call_id=cls.call.pk, invitation_status=status, **fields
             ).pk
 
+        # Given the role on a call deleted since.
+        cls.deleted_call_id = cls.call.pk + 1000
+        cls.of_deleted_call = structure_factories.UserFactory()
+        grant(cls.of_deleted_call, cls.deleted_call_id)
         # Invited by e-mail before they had an account, then given the role.
         grant(cls.no_profile)
         cls.no_profile_entry = entry(
@@ -359,6 +363,18 @@ class ReviewerSyncMigrationTest(migration_helpers.OneMigrationRun, TestCase):
     def check_an_unanswered_invitation_is_accepted_for_a_role_holder(self):
         self.assertEqual(
             self._entry(self.pending_entry).invitation_status, Statuses.ACCEPTED
+        )
+
+    def check_a_role_on_a_deleted_call_joins_no_pool_and_ends(self):
+        self.assertFalse(
+            models.CallReviewerPool.objects.filter(
+                call_id=self.deleted_call_id
+            ).exists()
+        )
+        self.assertFalse(
+            UserRole.objects.get(
+                user=self.of_deleted_call, object_id=self.deleted_call_id
+            ).is_active
         )
 
     def check_an_accepted_member_gets_the_role(self):
