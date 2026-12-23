@@ -58,7 +58,7 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "matrix_integration: requires a running Matrix homeserver (Tuwunel). "
-        "Opt-in via -m matrix_integration; CI skips by default.",
+        "Opt-in via -m matrix_integration; the sharded unit suite skips by default.",
     )
     config.addinivalue_line(
         "markers",
