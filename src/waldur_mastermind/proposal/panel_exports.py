@@ -769,7 +769,11 @@ def _evaluation_row(viewer, contribution, columns, visibility) -> list:
         if not question.is_repeating_group:
             return answer_value(question, answer.answer_data)
         hidden = checklist_utils.group_hidden_cells(
-            question, answers, visibility, call_step.checklist
+            question,
+            answers,
+            visibility,
+            call_step.checklist,
+            outside=completion.outside_condition_met,
         )
         return answer_value(question, answer.answer_data, hidden)
 

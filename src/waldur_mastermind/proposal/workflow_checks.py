@@ -41,6 +41,7 @@ from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     call_team,
     call_transfer,
+    earlier_answers,
     models,
     permissions,
     provider_calls,
@@ -3426,6 +3427,94 @@ def form_hidden_question_on_applicant_step(context):
                 },
                 form=form,
                 question=hidden[0],
+            )
+        )
+    return findings
+
+
+# -- answers read from earlier steps ------------------------------------------
+
+
+@rule(
+    "form_reads_unreadable_answer",
+    ERROR,
+    gettext_lazy("Question reads an answer it cannot have"),
+    live=True,
+)
+def form_reads_unreadable_answer(context):
+    findings = []
+    for read in earlier_answers.outside_reads(context.call):
+        if read.error is None:
+            continue
+        message = (
+            _(
+                "The question '%(question)s' of step '%(step)s' cannot be "
+                "pre-filled: %(reason)s"
+            )
+            if read.for_prefill
+            else _(
+                "The question '%(question)s' of step '%(step)s' is shown on a "
+                "condition that is never met: %(reason)s"
+            )
+        )
+        findings.append(
+            context.finding(
+                read.step.key,
+                "checklist",
+                message
+                % {
+                    "question": read.question.description,
+                    "step": read.step.name,
+                    "reason": read.error,
+                },
+                [_ref("step", "checklist", read.step.key)],
+            )
+        )
+    return findings
+
+
+@rule(
+    "applicant_question_shows_evaluation",
+    WARNING,
+    gettext_lazy("Applicant's form follows an evaluation answer"),
+    live=True,
+)
+def applicant_question_shows_evaluation(context):
+    """An applicant step's question shown on, or started from, what an
+    evaluator answered: the applicant learns the answer from it."""
+    findings = []
+    application_form_id = context.call.compliance_checklist_id
+    evaluated = {
+        step.checklist_id: step
+        for step in earlier_answers.enabled_steps(context.call)
+        if step.kind != StepKinds.APPLICANT_ACTION
+    }
+    for read in earlier_answers.outside_reads(context.call):
+        source_step = evaluated.get(read.source.checklist_id)
+        if (
+            read.error is not None
+            or read.step.kind != StepKinds.APPLICANT_ACTION
+            or read.source.checklist_id == application_form_id
+            or source_step is None
+        ):
+            continue
+        findings.append(
+            context.finding(
+                read.step.key,
+                "checklist",
+                _(
+                    "Applicant step '%(step)s' uses the answer to '%(source)s' "
+                    "of step '%(source_step)s' for its question "
+                    "'%(question)s', so the applicant can tell what was "
+                    "answered. Keep it only if they may know."
+                )
+                % {
+                    "step": read.step.name,
+                    "source": read.source.description,
+                    "source_step": source_step.name,
+                    "question": read.question.description,
+                },
+                [_ref("step", "checklist", read.step.key)],
             )
         )
     return findings

@@ -514,7 +514,9 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
         questions = answered_changes.with_has_answers(
             checklist.questions.all()
             .order_by("order", "id")
-            .select_related("section", "parent", "required_when_question")
+            .select_related(
+                "section", "parent", "required_when_question", "prefill_from"
+            )
         )
 
         page = self.paginate_queryset(questions)
@@ -552,7 +554,9 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
         questions = answered_changes.with_has_answers(
             checklist.questions.all()
             .order_by("order", "id")
-            .select_related("section", "parent", "required_when_question")
+            .select_related(
+                "section", "parent", "required_when_question", "prefill_from"
+            )
         )
         return Response(
             serializers.QuestionAdminSerializer(
@@ -606,7 +610,9 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     queryset = (
         models.Question.objects.all()
         .order_by("-checklist__created", "order", "id")
-        .select_related("checklist", "section", "parent", "required_when_question")
+        .select_related(
+            "checklist", "section", "parent", "required_when_question", "prefill_from"
+        )
         .prefetch_related("sum_of")
     )
     serializer_class = serializers.QuestionAdminSerializer
@@ -647,6 +653,7 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
                     Q(question=question) | Q(question__parent=question)
                 )
                 .exclude(depends_on_question__checklist_id=question.checklist_id)
+                .exclude(depends_on_question__checklist__in=self.editable_checklists())
                 .exists()
             ):
                 raise rf_exceptions.PermissionDenied(
@@ -688,6 +695,7 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
             self.editable_checklists() is not None
             and models.QuestionDependency.objects.filter(depends_on_question=instance)
             .exclude(question__checklist_id=instance.checklist_id)
+            .exclude(question__checklist__in=self.editable_checklists())
             .exists()
         ):
             raise rf_exceptions.PermissionDenied(

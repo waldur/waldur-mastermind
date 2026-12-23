@@ -225,6 +225,18 @@ def _eager_offering_api_key_models(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _marketplace_plugin_registry():
+    # Tests register made-up offering types in setUp and leave them there. The
+    # registry is one per process, so a later test that reads all of it would
+    # fail or pass depending on which tests its CI shard ran before.
+    from waldur_mastermind.marketplace import plugins
+
+    backends = dict(plugins.manager.backends)
+    yield
+    plugins.manager.backends = backends
+
+
 _SIGNAL_LOCK_INVERSIONS: list[SignalLockInversion] = []
 
 

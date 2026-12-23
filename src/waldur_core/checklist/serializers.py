@@ -394,14 +394,14 @@ class QuestionDependencySerializer(
         )
         operator = _effective(attrs, self.instance, "operator")
 
-        if (
-            self.context.get("editable_checklists") is not None
-            and question.checklist_id != depends_on_question.checklist_id
-        ):
-            # A form's editors may change its questions under another form.
-            raise serializers.ValidationError(
-                "A question can only depend on a question of its own form."
+        if question.checklist_id != depends_on_question.checklist_id:
+            outside_error = utils.outside_source_error(
+                question.checklist,
+                depends_on_question,
+                limited=self.context.get("editable_checklists") is not None,
             )
+            if outside_error:
+                raise serializers.ValidationError(outside_error)
         error = dependency_error(
             question, depends_on_question, operator, required_answer_value
         ) or hidden_answers.condition_error(question, depends_on_question)
@@ -506,6 +506,17 @@ class QuestionSerializer(
         required=False,
         help_text=SUM_OF_HELP,
     )
+    prefill_from = EditableQuestionSlugField(
+        slug_field="uuid",
+        queryset=models.Question.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Question of an earlier step's form whose answer this question "
+            "starts from while it has none. The step must be among the inputs "
+            "of the step this question is asked at."
+        ),
+    )
     parent = EditableQuestionSlugField(
         slug_field="uuid",
         queryset=models.Question.objects.all(),
@@ -536,6 +547,7 @@ class QuestionSerializer(
             "required_when_operator",
             "required_when_value",
             "sum_of",
+            "prefill_from",
             "description",
             "user_guidance",
             "question_options",
@@ -637,10 +649,25 @@ class QuestionConditionSerializer(serializers.Serializer):
         ),
     )
     question_description = serializers.CharField(
-        help_text="Description of the question this condition depends on, for display."
+        help_text=(
+            "Description of the question this condition depends on, for "
+            "display. Empty for a question of another form."
+        )
     )
-    operator = serializers.CharField()
-    required_value = serializers.JSONField()
+    operator = serializers.CharField(
+        help_text="Empty for a condition on a question of another form."
+    )
+    required_value = serializers.JSONField(
+        help_text="Null for a condition on a question of another form."
+    )
+    is_met = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether a condition on a question of another form, an earlier "
+            "step's, is met: that form's answers are not in this response. "
+            "Null for a question of this form, whose answers decide."
+        ),
+    )
 
 
 class QuestionDependencyInfoSerializer(serializers.Serializer):
@@ -663,15 +690,30 @@ class DependenciesInfoMixin:
 
         return {
             "logic": obj.dependency_logic_operator,
-            "conditions": [
-                {
-                    "question_uuid": dep.depends_on_question.uuid.hex,
-                    "question_description": dep.depends_on_question.description,
-                    "operator": dep.operator,
-                    "required_value": dep.required_answer_value,
-                }
-                for dep in dependencies
-            ],
+            "conditions": [self._condition_info(obj, dep) for dep in dependencies],
+        }
+
+    def _condition_info(self, question, dependency):
+        other = dependency.depends_on_question
+        if other.checklist_id == question.checklist_id:
+            return {
+                "question_uuid": other.uuid.hex,
+                "question_description": other.description,
+                "operator": dependency.operator,
+                "required_value": dependency.required_answer_value,
+                "is_met": None,
+            }
+        # The reader may not be one to read that form: whether the condition
+        # is met is all they learn, not what was asked or answered there.
+        completion = self.context.get("completion")
+        return {
+            "question_uuid": other.uuid.hex,
+            "question_description": "",
+            "operator": "",
+            "required_value": None,
+            "is_met": (
+                completion is not None and completion.outside_condition_met(dependency)
+            ),
         }
 
 
@@ -724,6 +766,15 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
         read_only_fields = fields
 
 
+class QuestionPrefillSerializer(serializers.Serializer):
+    answer_data = serializers.JSONField(
+        help_text="The answer to start from, as the question's own answer is stored."
+    )
+    step_name = serializers.CharField(
+        help_text="Name of the earlier step the answer was given at."
+    )
+
+
 class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSerializer):
     """Generic serializer for questions with existing answer context (basic view - no review logic)."""
 
@@ -740,6 +791,13 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "The requesting user's profile value the question's autofill "
             "source names, to suggest as the answer. Null when the question "
             "has no autofill source or an answer, or the value is empty."
+        )
+    )
+    prefill = serializers.SerializerMethodField(
+        help_text=(
+            "The answer an earlier step gave, to start this question from. "
+            "Null unless the question is set to be pre-filled, has no answer "
+            "yet and the requesting user fills in the form."
         )
     )
     question_options = serializers.SerializerMethodField()
@@ -815,6 +873,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "export_alias",
             "autofill_source",
             "autofill_value",
+            "prefill",
             "hidden_from_applicant",
             "dependencies_info",
         )
@@ -860,6 +919,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "export_alias",
             "autofill_source",
             "autofill_value",
+            "prefill",
             "hidden_from_applicant",
             "dependencies_info",
         )
@@ -923,6 +983,18 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
         if self.context.get("completion") and self._answers_by_question().get(obj.id):
             return None
         return utils.autofill_value(obj.autofill_source, user) or None
+
+    @extend_schema_field(QuestionPrefillSerializer(allow_null=True))
+    def get_prefill(self, obj):
+        """What the view's ``prefill`` callable gives for the question, while
+        it has no answer. The view sets it for whoever fills in the form, and
+        for nobody else."""
+        prefill = self.context.get("prefill")
+        if obj.prefill_from_id is None or prefill is None:
+            return None
+        if self.context.get("completion") and self._answers_by_question().get(obj.id):
+            return None
+        return prefill(obj)
 
     @extend_schema_field(serializers.ListField(allow_null=True))
     def get_question_options(self, obj):
@@ -1259,6 +1331,11 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_column_rules(attrs, self.instance)
         validate_export_alias(attrs, self.instance)
         validate_autofill_source(attrs, self.instance)
+        validate_prefill_from(
+            attrs,
+            self.instance,
+            limited=self.context.get("editable_checklists") is not None,
+        )
         validate_hidden_from_applicant(attrs, self.instance)
         # A call import runs these rules on a question it has already saved,
         # with no data bound; the model's own constraint check covers it there.
@@ -1976,6 +2053,69 @@ def validate_autofill_source(attrs, instance=None):
         )
 
 
+def prefill_type_error(question_type, source_type) -> str | None:
+    """Why a question of ``question_type`` cannot start from the answer to one
+    of ``source_type``, or None when it can."""
+    if question_type not in enums.PREFILL_QUESTION_TYPES:
+        return "A question of this type cannot be pre-filled."
+    if question_type != source_type and not (
+        {question_type, source_type} <= enums.PREFILL_NUMBER_TYPES
+    ):
+        return "A question is pre-filled only from a question of the same type."
+    return None
+
+
+# What decides whether a question can be pre-filled; an edit of anything else
+# is not held to a source that changed since.
+_PREFILL_FIELDS = frozenset(
+    {
+        "prefill_from",
+        "question_type",
+        "parent",
+        "sum_of",
+        "autofill_source",
+        "checklist",
+    }
+)
+
+
+def validate_prefill_from(attrs, instance=None, limited=False, check_steps=True):
+    """A question starts from the answer to a question of another form, an
+    earlier step's, that its own answer could equal. Without ``check_steps``
+    the workflows using the forms are not looked at: a site import sets them
+    up only later."""
+    source = _effective(attrs, instance, "prefill_from")
+    if source is None or attrs.keys().isdisjoint(_PREFILL_FIELDS):
+        return
+    checklist = _effective(attrs, instance, "checklist")
+    error = prefill_type_error(
+        _effective(attrs, instance, "question_type"), source.question_type
+    )
+    if error is None and (
+        _effective(attrs, instance, "parent") is not None
+        or source.parent_id is not None
+    ):
+        error = "A question inside a repeating group takes no part in pre-filling."
+    sum_of = (
+        attrs["sum_of"]
+        if "sum_of" in attrs
+        else (instance.sum_of.all() if instance is not None and instance.pk else [])
+    )
+    if error is None and sum_of:
+        error = "The answer of a sum is worked out, so it cannot be pre-filled."
+    if error is None and _effective(attrs, instance, "autofill_source", ""):
+        error = "A question is pre-filled from the profile or from a step, not both."
+    if error is None and checklist is not None:
+        if source.checklist_id == checklist.pk:
+            error = "A question is pre-filled only from the form of an earlier step."
+        elif check_steps and ("prefill_from" in attrs or "checklist" in attrs):
+            error = utils.outside_source_error(
+                checklist, source, limited=limited, for_prefill=True
+            )
+    if error:
+        raise serializers.ValidationError({"prefill_from": error})
+
+
 def validate_hidden_from_applicant(attrs, instance=None):
     """Answers are kept from the applicant only in the forms evaluators fill
     in; the applicant reads their own. A section keeps the answers of its
@@ -2072,6 +2212,12 @@ def reset_for_new_type(attrs, question, question_type):
         attrs.setdefault(name, default(name))
     if question_type not in enums.AutofillSources.QUESTION_TYPES:
         attrs.setdefault("autofill_source", default("autofill_source"))
+    if (
+        question.prefill_from is not None
+        and prefill_type_error(question_type, question.prefill_from.question_type)
+        is not None
+    ):
+        attrs.setdefault("prefill_from", None)
     if question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES:
         # validate_display_only refuses its triggers and conditions.
         return
@@ -2373,7 +2519,10 @@ class AnswerSubmitSerializer(serializers.Serializer):
         # question are wrong, and leaves the cells of a question its checklist's
         # answers hide unchecked.
         if answer_data is not None and question.is_repeating_group:
-            hidden = question.hidden_cells(self._answers_shown_with(completion))
+            hidden = question.hidden_cells(
+                self._answers_shown_with(completion),
+                outside_form=completion.outside_condition_met,
+            )
             errors = question.group_answer_errors(answer_data, previous, hidden=hidden)
             if errors:
                 raise serializers.ValidationError(
@@ -2514,13 +2663,19 @@ class AnswerSubmitSerializer(serializers.Serializer):
         answers = self._answers_shown_with(completion)
         questions = list(completion.checklist.get_visibility_questions())
         by_id = {question.id: question for question in questions}
-        visible_before = utils.visible_question_ids(questions, stored)
-        visible_after = utils.visible_question_ids(questions, answers)
+        visible_before = utils.visible_question_ids(
+            questions, stored, completion.outside_condition_met
+        )
+        visible_after = utils.visible_question_ids(
+            questions, answers, completion.outside_condition_met
+        )
 
         def hidden_columns(group, children, shown_answers, visible):
             if group.id not in visible:
                 return frozenset(child.id for child in children)
-            return group.hidden_cells(shown_answers, questions)
+            return group.hidden_cells(
+                shown_answers, questions, completion.outside_condition_met
+            )
 
         def deciding(question_ids):
             """The questions whose answers show ``question_ids``, through
@@ -2905,9 +3060,9 @@ class ChecklistCompletionSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_completed(self, obj):
-        if self.context.get("hidden_question_ids"):
-            return not self._get_progress(obj).unanswered_required_question_ids
-        return obj.is_completed
+        # Not the stored flag: a condition on an earlier step's answer may
+        # show a question after this form was last saved.
+        return not self._get_progress(obj).unanswered_required_question_ids
 
     @extend_schema_field(serializers.FloatField())
     def get_completion_percentage(self, obj):

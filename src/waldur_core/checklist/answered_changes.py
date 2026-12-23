@@ -300,6 +300,17 @@ def check_question_copy(question):
 
 
 def check_question_delete(question):
+    # Deleting it deletes the conditions of other forms that depend on it.
+    check_condition_change(
+        *(
+            dependency.question
+            for dependency in models.QuestionDependency.objects.filter(
+                depends_on_question=question
+            )
+            .exclude(question__checklist_id=question.checklist_id)
+            .select_related("question__checklist")
+        )
+    )
     if not is_answered(question.checklist):
         return
     answered = answered_question_ids(question.checklist)
@@ -315,7 +326,7 @@ def check_question_delete(question):
             _refuse_showing_hidden(question, holder)
     # Deleting it deletes the conditions that depend on it.
     for dependency in models.QuestionDependency.objects.filter(
-        depends_on_question=question
+        depends_on_question=question, question__checklist_id=question.checklist_id
     ).select_related("question"):
         _refuse_condition_change(dependency.question, answered)
 

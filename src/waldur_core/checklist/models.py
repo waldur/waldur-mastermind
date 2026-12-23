@@ -335,7 +335,11 @@ class Checklist(
             self.questions.filter(parent__isnull=True)
             .order_by("order", "id")
             .prefetch_related(
-                "dependencies",
+                # With the question each names, which may be another form's.
+                models.Prefetch(
+                    "dependencies",
+                    QuestionDependency.objects.select_related("depends_on_question"),
+                ),
                 # A multi-select's minimum counts only its own options.
                 "question_options",
                 "children__question_options",
@@ -358,17 +362,20 @@ class Checklist(
         if questions is None:
             questions = self.get_questions()
 
-        visible_ids = utils.visible_question_ids(questions, answers)
+        visible_ids = utils.visible_question_ids(
+            questions, answers, completion.outside_condition_met
+        )
         return [question for question in questions if question.id in visible_ids]
 
-    def get_progress(self, answers, questions=None) -> CompletionProgress:
+    def get_progress(self, answers, questions=None, outside=None) -> CompletionProgress:
         """Progress of ``answers`` (question id to answer) through the checklist.
 
         A question hidden by its dependencies cannot be answered, so it is neither
         required nor counted in the percentage; neither is a question of a
         repeating group hidden in every row. Pass ``{}`` for no answers yet,
         and ``questions`` from ``get_visibility_questions()`` when checking many
-        sets of answers to one checklist.
+        sets of answers to one checklist. ``outside(dependency)`` tells whether
+        a condition on a question of another form is met; without it, none is.
 
         A repeating group is one question, answered by its rows: a question
         of the group is never counted on its own, even when ``questions``
@@ -377,7 +384,7 @@ class Checklist(
         if questions is None:
             questions = self.get_visibility_questions()
         questions = [question for question in questions if question.parent_id is None]
-        visible_ids = utils.visible_question_ids(questions, answers)
+        visible_ids = utils.visible_question_ids(questions, answers, outside)
         visible = [
             question
             for question in questions
@@ -392,7 +399,7 @@ class Checklist(
             and (
                 question.is_group_answer_complete(
                     answers[question.id].answer_data,
-                    question.hidden_cells(answers, questions),
+                    question.hidden_cells(answers, questions, outside),
                     answers,
                     visible_ids,
                 )
@@ -789,6 +796,17 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             "as the answer while the question has none."
         ),
     )
+    prefill_from = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prefills",
+        help_text=_(
+            "Question of an earlier step's form whose answer this question "
+            "starts from while it has none."
+        ),
+    )
     hidden_from_applicant = models.BooleanField(
         default=False,
         help_text=_(
@@ -896,7 +914,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         prefetch_related_objects(children, "dependencies")
         return children
 
-    def hidden_cells(self, answers, questions=None) -> HiddenCells:
+    def hidden_cells(self, answers, questions=None, outside_form=None) -> HiddenCells:
         """Which of the group's questions each row hides, for ``answers``
         (question id to answer) to the checklist's top-level questions.
 
@@ -907,7 +925,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         (``row_hidden_ids``). A hidden question's cells are kept, but neither
         checked nor required. ``questions`` are the checklist's top-level
         questions with their dependencies prefetched; they are loaded only
-        when a question of the group depends on one. The group's
+        when a question of the group depends on one. ``outside_form`` decides
+        the conditions of those questions on another form, as ``outside`` does
+        in ``utils.visible_question_ids``. The group's
         ``children__dependencies`` should be prefetched.
         """
         children = self._children_with_dependencies()
@@ -921,7 +941,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         if any(dep.depends_on_question_id not in child_ids for dep in dependencies):
             if questions is None:
                 questions = self.checklist.get_visibility_questions()
-            shown = utils.visible_question_ids(questions, answers)
+            shown = utils.visible_question_ids(questions, answers, outside_form)
 
         def outside(dependency):
             answer = answers.get(dependency.depends_on_question_id)
@@ -2156,6 +2176,30 @@ class ChecklistCompletion(
     def __str__(self):
         return f"{self.scope} - {self.checklist.name}"
 
+    # Set to decide conditions on other forms' questions otherwise than for
+    # ``scope``, as for a form nobody has answered yet, which has none.
+    outside_conditions = None
+
+    def outside_condition_met(self, dependency) -> bool:
+        """Whether ``dependency``, a condition on a question of another form,
+        is met: as the app the completion's scope belongs to says
+        (``utils.OUTSIDE_CONDITIONS``), and never without one. The scope is
+        read only when a form has such a condition."""
+        if self.outside_conditions is None:
+            resolver = None
+            if self.scope_content_type_id:
+                content_type = ContentType.objects.get_for_id(
+                    self.scope_content_type_id
+                )
+                resolver = utils.OUTSIDE_CONDITIONS.get(
+                    f"{content_type.app_label}.{content_type.model}"
+                )
+            scope = self.scope if resolver else None
+            self.outside_conditions = (
+                resolver(scope) if scope is not None else lambda dependency: False
+            )
+        return self.outside_conditions(dependency)
+
     def lock(self):
         """Hold the completion's row until the transaction ends, so answers
         sent at the same time are judged one after another: each is checked
@@ -2203,7 +2247,9 @@ class ChecklistCompletion(
         """
         if answers is None:
             answers = self.get_latest_answers() if self.pk else {}
-        return self.checklist.get_progress(answers, questions)
+        return self.checklist.get_progress(
+            answers, questions, self.outside_condition_met
+        )
 
     def get_unanswered_required_question_ids(self, answers=None, questions=None):
         """Ids of the required questions shown to the user that have no answer."""
@@ -2335,7 +2381,9 @@ class ChecklistCompletion(
         if answers is None:
             answers = self.get_latest_answers()
         questions = list(self.checklist.get_visibility_questions())
-        shown = utils.visible_question_ids(questions, answers)
+        shown = utils.visible_question_ids(
+            questions, answers, self.outside_condition_met
+        )
         checked = (*TEXT_LENGTH_TYPES, enums.QuestionTypes.NUMBER)
         errors = []
         for question in questions:
@@ -2343,7 +2391,9 @@ class ChecklistCompletion(
                 continue
             data = answers[question.id].answer_data
             if question.is_repeating_group:
-                hidden = question.hidden_cells(answers, questions)
+                hidden = question.hidden_cells(
+                    answers, questions, self.outside_condition_met
+                )
                 for number, row in enumerate(
                     question.iter_group_rows(data, hidden), start=1
                 ):

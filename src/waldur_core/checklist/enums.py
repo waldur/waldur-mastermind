@@ -188,3 +188,27 @@ class AutofillSources:
         QuestionTypes.EMAIL,
         QuestionTypes.PHONE_NUMBER,
     )
+
+
+# Question types that may start from the answer an earlier step gave. A file
+# belongs to the form it was uploaded to, and a repeating group's rows name
+# the questions of their own form.
+PREFILL_QUESTION_TYPES = frozenset(
+    {
+        QuestionTypes.BOOLEAN,
+        QuestionTypes.SINGLE_SELECT,
+        QuestionTypes.MULTI_SELECT,
+        QuestionTypes.TEXT_INPUT,
+        QuestionTypes.TEXT_AREA,
+        QuestionTypes.RICH_TEXT,
+        QuestionTypes.NUMBER,
+        QuestionTypes.RATING,
+        QuestionTypes.LIKERT,
+        QuestionTypes.YEAR,
+        QuestionTypes.DATE,
+        QuestionTypes.URL,
+        QuestionTypes.EMAIL,
+    }
+)
+# These hold the same numbers, so one starts from the other.
+PREFILL_NUMBER_TYPES = frozenset({QuestionTypes.NUMBER, QuestionTypes.RATING})

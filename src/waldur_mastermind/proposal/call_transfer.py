@@ -286,6 +286,50 @@ def _rule_max(group, child):
     )
 
 
+def _dump_order(questions):
+    """``questions``, a form's, in the order a document lists them: those of a
+    repeating group right after it."""
+    questions = list(questions.order_by("order", "id"))
+    children = {}
+    for question in questions:
+        if question.parent_id is not None:
+            children.setdefault(question.parent_id, []).append(question)
+    return [
+        member
+        for question in questions
+        if question.parent_id is None
+        for member in [question, *children.get(question.pk, [])]
+    ]
+
+
+class _OtherForms:
+    """Names the questions of the forms ``call`` uses, for a question of
+    another of its forms that reads them: by form, and position in it."""
+
+    def __init__(self, call):
+        self.call = call
+        self.form_ids = utils.call_form_ids(call) if call is not None else set()
+        self.positions = {}
+
+    def ref(self, question):
+        """How the document names ``question``; None when it is a question of
+        no form of the call, which the document cannot name."""
+        checklist = question.checklist
+        if checklist.pk not in self.form_ids:
+            return None
+        if checklist.pk not in self.positions:
+            self.positions[checklist.pk] = {
+                other.pk: index
+                for index, other in enumerate(_dump_order(checklist.questions))
+            }
+        return {
+            "form": _checklist_ref(checklist, self.call),
+            "question": self.positions[checklist.pk][question.pk],
+            # The form is found by name, so it may be another version of it.
+            "question_text": question.description,
+        }
+
+
 def _dump_checklist(checklist, call=None):
     """The definition of an evaluation form: its questions, their options and
     the dependencies between them. A dependency names the question it depends
@@ -293,27 +337,21 @@ def _dump_checklist(checklist, call=None):
     its group the same way, as ``parent``, and follows it, a question in a
     section names the section as ``section``, and one required by another
     answer names its question as ``required_when_question``, and a sum names
-    the questions it adds up as ``sum_of``."""
-    questions = list(
-        checklist.questions.order_by("order", "id")
-        .select_related("required_when_question")
-        .prefetch_related(
+    the questions it adds up as ``sum_of``. A question of another form of the
+    call, which a condition or a pre-fill reads, is named by that form and its
+    position there, as ``earlier_conditions`` and ``prefill_from``."""
+    other_forms = _OtherForms(call)
+    questions = _dump_order(
+        checklist.questions.select_related(
+            "required_when_question", "prefill_from__checklist"
+        ).prefetch_related(
             "question_options",
             "sum_of",
+            "dependencies__depends_on_question__checklist",
             "dependencies__depends_on_question__question_options",
             "required_when_question__question_options",
         )
     )
-    children = {}
-    for question in questions:
-        if question.parent_id is not None:
-            children.setdefault(question.parent_id, []).append(question)
-    questions = [
-        member
-        for question in questions
-        if question.parent_id is None
-        for member in [question, *children.get(question.pk, [])]
-    ]
     position = {question.pk: index for index, question in enumerate(questions)}
     position_by_uuid = {
         question.uuid.hex: position[question.pk] for question in questions
@@ -364,6 +402,26 @@ def _dump_checklist(checklist, call=None):
             for dependency in question.dependencies.all()
             if dependency.depends_on_question_id in position
         ]
+        # Carried only when set, under names of their own: an older portal
+        # leaves them out instead of reading a position in another form.
+        earlier_conditions = [
+            {
+                **_dump(dependency),
+                **ref,
+                "required_answer_value": _option_labels(
+                    dependency.depends_on_question, dependency.required_answer_value
+                ),
+            }
+            for dependency in question.dependencies.all()
+            if dependency.depends_on_question_id not in position
+            and (ref := other_forms.ref(dependency.depends_on_question))
+        ]
+        if earlier_conditions:
+            entry["earlier_conditions"] = earlier_conditions
+        if question.prefill_from is not None:
+            ref = other_forms.ref(question.prefill_from)
+            if ref:
+                entry["prefill_from"] = ref
         entries.append(entry)
     return {
         **_dump(checklist),
@@ -677,6 +735,14 @@ def resolve_sections(overrides=None):
     return sections
 
 
+def _first_message(error) -> str:
+    """The first message of a validation error, as one sentence."""
+    detail = error.detail
+    while isinstance(detail, dict | list):
+        detail = next(iter(detail.values() if isinstance(detail, dict) else detail))
+    return str(detail)
+
+
 class _Importer:
     def __init__(
         self,
@@ -704,6 +770,10 @@ class _Importer:
         # copies made of them for this call.
         self.form_definitions = {}
         self.forms = {}
+        # The questions of the forms made, in the document's order, and what
+        # may read another form, to be set once every step has its form.
+        self.form_questions = {}
+        self.earlier_reads = []
         # The rounds imported, in the document's order: budgets name them by
         # their place in it.
         self.rounds = []
@@ -1640,6 +1710,8 @@ class _Importer:
         self._set_column_rules(questions)
         self._set_required_when(questions)
         self._set_sum_of(questions)
+        self.earlier_reads.extend(questions)
+        self.form_questions[checklist.pk] = [q for q, _, _ in questions]
         # A dependency names an earlier or later question by its position.
         for question, question_values, question_context in questions:
             for index, dependency_values in enumerate(
@@ -1975,6 +2047,15 @@ class _Importer:
                 f"{context}.required_answer_value",
             )
         )
+        self._save_dependency(
+            question, depends_on, operator, required_answer_value, context
+        )
+
+    def _save_dependency(
+        self, question, depends_on, operator, required_answer_value, context, warn=False
+    ):
+        """Save the condition, held to the rules of the checklist
+        administration; with ``warn``, one they refuse is left out."""
         try:
             attrs = checklist_serializers.QuestionDependencySerializer().validate(
                 {
@@ -1985,6 +2066,9 @@ class _Importer:
                 }
             )
         except serializers.ValidationError as e:
+            if warn:
+                self.warn(f"{context}: {_first_message(e)} Skipped.")
+                return
             raise serializers.ValidationError({context: e.detail})
         dependency = checklist_models.QuestionDependency(
             question=question,
@@ -1994,6 +2078,109 @@ class _Importer:
         )
         self._validate(dependency, context)
         dependency.save()
+
+    def _set_earlier_reads(self, call):
+        """Set the conditions and pre-fills by which a form's questions read
+        another form of the call. One the call cannot have is left out with a
+        warning: the question is then shown always, or starts empty."""
+        for question, values, context in self.earlier_reads:
+            for index, condition in enumerate(
+                self._list(
+                    values.get("earlier_conditions"), f"{context}.earlier_conditions"
+                )
+            ):
+                condition_context = f"{context}.earlier_conditions[{index}]"
+                source = self._earlier_question(call, condition, condition_context)
+                if source is None:
+                    continue
+                operator = (
+                    self._text(
+                        condition.get("operator"), f"{condition_context}.operator"
+                    )
+                    or "equals"
+                )
+                value = []
+                if operator != "not_empty":
+                    try:
+                        value = self._option_uuids(
+                            source,
+                            condition.get("required_answer_value"),
+                            condition_context,
+                        )
+                    except serializers.ValidationError as e:
+                        self.warn(f"{condition_context}: {_first_message(e)} Skipped.")
+                        continue
+                self._save_dependency(
+                    question, source, operator, value, condition_context, warn=True
+                )
+            if values.get("prefill_from") is None:
+                continue
+            prefill_context = f"{context}.prefill_from"
+            source = self._earlier_question(
+                call, values["prefill_from"], prefill_context
+            )
+            if source is None:
+                continue
+            try:
+                checklist_serializers.validate_prefill_from(
+                    {"prefill_from": source}, question
+                )
+            except serializers.ValidationError as e:
+                self.warn(f"{prefill_context}: {_first_message(e)} Skipped.")
+                continue
+            error = hidden_answers.prefill_error(question, source)
+            if error:
+                self.warn(f"{prefill_context}: {error} Skipped.")
+                continue
+            question.prefill_from = source
+            question.save(update_fields=["prefill_from"])
+
+    def _earlier_question(self, call, ref, context):
+        """The question of one of the call's forms ``ref`` names by form and
+        position, or None, with a warning, when the call has no such form."""
+        self._mapping(ref, context)
+        form = self._mapping(ref.get("form"), f"{context}.form")
+        name = self._text(form.get("name"), f"{context}.form.name", required=True)
+        checklist_type = self._text(
+            form.get("checklist_type"),
+            f"{context}.form.checklist_type",
+            required=True,
+        )
+        checklist = self.forms.get((name, checklist_type))
+        if checklist is None:
+            checklist = next(
+                (
+                    used
+                    for used in checklist_models.Checklist.objects.filter(
+                        pk__in=utils.call_form_ids(call)
+                    ).order_by("pk")
+                    if used.name == name and used.checklist_type == checklist_type
+                ),
+                None,
+            )
+        if checklist is None:
+            self.warn(f"{context}: the call does not use the form '{name}', skipped.")
+            return None
+        if checklist.pk not in self.form_questions:
+            self.form_questions[checklist.pk] = _dump_order(checklist.questions)
+        questions = self.form_questions[checklist.pk]
+        position = ref.get("question")
+        if (
+            not isinstance(position, int)
+            or isinstance(position, bool)
+            or not 0 <= position < len(questions)
+        ):
+            self.warn(f"{context}: the form '{name}' has no such question, skipped.")
+            return None
+        source = questions[position]
+        text = ref.get("question_text")
+        if text is not None and text != source.description:
+            self.warn(
+                f"{context}: the form '{name}' asks something else at that "
+                "place, skipped."
+            )
+            return None
+        return source
 
     def _import_workflow_steps(self, call):
         entries = []
@@ -2174,6 +2361,7 @@ class _Importer:
 
         for step, context in steps:
             self._validate(step, context)
+        self._set_earlier_reads(call)
         self.mark_imported("workflow_steps", len(steps))
         for name, _ in sorted(self.form_definitions.keys() - self.forms.keys()):
             self.warn(f"Form '{name}' is used by no workflow step, skipped.")
@@ -2270,6 +2458,8 @@ _NESTED_KEYS = frozenset(
         "parent",
         "section",
         "sum_of",
+        "earlier_conditions",
+        "prefill_from",
         _CALL_REFERENCE_CODE,
     }
 )

@@ -124,7 +124,9 @@ def recalculate(completion, question_id, user, saved=True):
         # this one.
         if answers is None:
             answers = completion.get_latest_answers()
-            visible_ids = utils.visible_question_ids(questions, answers)
+            visible_ids = utils.visible_question_ids(
+                questions, answers, completion.outside_condition_met
+            )
         token = _in_progress.set(in_progress | {sum_question.id})
         try:
             if _store(completion, sum_question, user, answers, visible_ids):

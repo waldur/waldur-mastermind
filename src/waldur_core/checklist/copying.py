@@ -62,8 +62,8 @@ def free_name(name, organization):
 
 
 def depends_on_another_checklist(checklist) -> bool:
-    """Whether a question of ``checklist`` is shown or required by the answer
-    to a question of another one, which only staff set up. A copy keeps that
+    """Whether a question of ``checklist`` is shown by, required by or
+    pre-filled from the answer to a question of another one. A copy keeps that
     reference."""
     return (
         models.QuestionDependency.objects.filter(question__checklist=checklist)
@@ -72,6 +72,7 @@ def depends_on_another_checklist(checklist) -> bool:
         or checklist.questions.filter(required_when_question__isnull=False)
         .exclude(required_when_question__checklist=checklist)
         .exists()
+        or checklist.questions.filter(prefill_from__isnull=False).exists()
     )
 
 
@@ -127,9 +128,87 @@ def _remap_column_rules(question, question_map):
     return column_totals, unique_columns
 
 
-def _copy_questions(questions, checklist, orders=None):
+class CopiedForms:
+    """The copies made of several forms' questions and options, so that a
+    question reading another of these forms can be pointed at its copy."""
+
+    def __init__(self):
+        # Source pk -> copy
+        self.questions = {}
+        # Option reference -> that of its copy
+        self.options = {}
+
+    @transaction.atomic
+    def repoint_readers(self, readers):
+        """Point the conditions and pre-fills of the ``readers`` (a Question
+        queryset) that read a copied question at its copy, which takes the
+        original's place."""
+        for dependency in models.QuestionDependency.objects.filter(
+            question__in=readers, depends_on_question__in=self.questions
+        ).select_related("depends_on_question"):
+            source = dependency.depends_on_question
+            dependency.depends_on_question = self.questions[source.pk]
+            dependency.required_answer_value = _remap_options(
+                source, dependency.required_answer_value, self.options
+            )
+            dependency.save()
+        for question in readers.filter(prefill_from__in=self.questions):
+            question.prefill_from = self.questions[question.prefill_from_id]
+            question.save(update_fields=["prefill_from"])
+
+    @transaction.atomic
+    def relink(self, usable_checklist_ids):
+        """Settle what the copied questions read of other forms, in conditions
+        and pre-fills, which ``copy_checklist`` leaves as in the source: a
+        question of a form copied along becomes its copy, one of the
+        ``usable_checklist_ids`` stays, and any other is dropped, as its
+        answers are out of the copy's reach."""
+        copies = {copy.pk: copy for copy in self.questions.values()}
+        usable = set(usable_checklist_ids)
+        for dependency in models.QuestionDependency.objects.filter(
+            question_id__in=copies
+        ).select_related("question", "depends_on_question"):
+            source = dependency.depends_on_question
+            if source.checklist_id == dependency.question.checklist_id:
+                continue
+            if source.pk in self.questions:
+                dependency.depends_on_question = self.questions[source.pk]
+                dependency.required_answer_value = _remap_options(
+                    source, dependency.required_answer_value, self.options
+                )
+                dependency.save()
+            elif source.checklist_id not in usable:
+                dependency.delete()
+        for question in models.Question.objects.filter(
+            pk__in=copies, prefill_from__isnull=False
+        ).select_related("prefill_from"):
+            source = question.prefill_from
+            if source.pk in self.questions:
+                question.prefill_from = self.questions[source.pk]
+            elif source.checklist_id not in usable:
+                question.prefill_from = None
+            else:
+                continue
+            question.save(update_fields=["prefill_from"])
+
+
+def outside_readers(checklist_id):
+    """The questions of other forms shown on, or pre-filled from, the answer
+    to a question of the form ``checklist_id``: deleting it would show them
+    always, and empty."""
+    return models.Question.objects.exclude(checklist_id=checklist_id).filter(
+        Q(
+            pk__in=models.QuestionDependency.objects.filter(
+                depends_on_question__checklist_id=checklist_id
+            ).values("question_id")
+        )
+        | Q(prefill_from__checklist_id=checklist_id)
+    )
+
+
+def _copy_questions(questions, checklist, orders=None, copied=None):
     """Copy ``questions`` into ``checklist``, with their options and their
-    own conditions. ``orders`` gives a copy's order by source pk; a copy
+    own conditions. ``copied`` (``CopiedForms``) records the copies. ``orders`` gives a copy's order by source pk; a copy
     keeps its source's order otherwise. Returns the copies by source pk."""
     orders = orders or {}
     # Source pk -> (source, copy)
@@ -215,22 +294,27 @@ def _copy_questions(questions, checklist, orders=None):
                 option_map,
             ),
         )
-    return {pk: copy for pk, (_source, copy) in question_map.items()}
+    copies = {pk: copy for pk, (_source, copy) in question_map.items()}
+    if copied is not None:
+        copied.questions.update(copies)
+        copied.options.update(option_map)
+    return copies
 
 
 @transaction.atomic
-def copy_checklist(checklist, name, **overrides):
+def copy_checklist(checklist, name, copied=None, **overrides):
     """A copy of ``checklist`` named ``name``, with its questions, their
     options and their conditions, of the same type and organisation unless
     ``overrides`` (keyed by attname, such as ``organization_id``) say
-    otherwise."""
+    otherwise. ``copied`` (``CopiedForms``) collects the copies of several
+    forms, for its ``relink``."""
     copy = _clone(checklist, name=name, **overrides)
     questions = (
         checklist.questions.order_by("order", "id")
         .select_related("required_when_question")
         .prefetch_related("question_options")
     )
-    copies = _copy_questions(list(questions), copy)
+    copies = _copy_questions(list(questions), copy, copied=copied)
     # A single question copied within its checklist is meant to become another
     # question, so it starts without the data apps keep on the original.
     for hook in utils.CHECKLIST_COPY_HOOKS:

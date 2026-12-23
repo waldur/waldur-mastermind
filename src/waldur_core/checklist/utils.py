@@ -3,7 +3,7 @@ import decimal
 import re
 import uuid
 from collections.abc import Callable
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from django.utils.translation import gettext_lazy as _
 
@@ -130,6 +130,39 @@ CHECKLIST_DELETE_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
 # here under the source: given the user, it returns the value, or "" when the
 # user has none. The fields of the user itself need none.
 AUTOFILL_RESOLVERS: dict[str, Callable[["User"], str]] = {}
+
+# Apps whose forms are filled in one after another, such as those of a
+# workflow's steps, register a callable here under the label ("app.model") of
+# the object a completion belongs to: given that object, it returns what tells
+# whether a condition on a question of another form is met. Without one, such
+# a condition never is.
+OUTSIDE_CONDITIONS: dict[str, Callable[[Any], Callable[[Any], bool]]] = {}
+
+# Such an app also says whether a question of a form may read the answer to a
+# question of another one, for a condition or, with ``for_prefill``, to start
+# from it. It returns why not, "" when it may, and None about a form it does
+# not know.
+OUTSIDE_SOURCE_CHECKS: list[Callable[["Checklist", "Question", bool], str | None]] = []
+
+
+def outside_source_error(
+    checklist, source, limited: bool, for_prefill: bool = False
+) -> str | None:
+    """Why a question of ``checklist`` cannot read the answer to ``source``, a
+    question of another form, or None when it can. ``limited`` is for someone
+    who is not staff: they need an app that knows the forms to allow it."""
+    allowed = False
+    for check in OUTSIDE_SOURCE_CHECKS:
+        error = check(checklist, source, for_prefill)
+        if error:
+            return str(error)
+        allowed = allowed or error is not None
+    if limited and not allowed:
+        return (
+            "A question can only use a question of its own form, or of the form "
+            "of an earlier step of the same call."
+        )
+    return None
 
 
 def autofill_value(source: str, user) -> str:
@@ -615,19 +648,20 @@ def latest_answers_by_question(answers) -> dict:
     return latest
 
 
-def group_hidden_cells(group, answers, visibility: dict, checklist=None):
+def group_hidden_cells(group, answers, visibility: dict, checklist=None, outside=None):
     """``group.hidden_cells`` for ``answers`` (question id to answer).
 
     ``visibility`` maps a checklist id to its ``get_visibility_questions()``
     and is shared by the calls for many answers, so that each checklist's
     top-level questions are read once, and only if a question of a group
-    depends on one. ``checklist`` is the group's, when the caller has it.
+    depends on one. ``checklist`` is the group's, when the caller has it, and
+    ``outside`` is as for ``visible_question_ids``.
     """
     if group.checklist_id not in visibility:
         visibility[group.checklist_id] = (
             checklist or group.checklist
         ).get_visibility_questions()
-    return group.hidden_cells(answers, visibility[group.checklist_id])
+    return group.hidden_cells(answers, visibility[group.checklist_id], outside)
 
 
 def serialize_completion_answers(completion, visibility=None) -> list[dict]:
@@ -659,7 +693,9 @@ def serialize_completion_answers(completion, visibility=None) -> list[dict]:
         question = answer.question
         if not question.is_repeating_group:
             return question.get_answer_display(answer.answer_data)
-        hidden = group_hidden_cells(question, latest, visibility)
+        hidden = group_hidden_cells(
+            question, latest, visibility, outside=completion.outside_condition_met
+        )
         return question.get_answer_display(answer.answer_data, hidden)
 
     return [

@@ -36,6 +36,19 @@ def required_when_error(question, required_when_question) -> str | None:
     return None
 
 
+def prefill_error(question, source) -> str | None:
+    if (
+        source.answers_hidden_from_applicant()
+        and not question.answers_hidden_from_applicant()
+    ):
+        return (
+            f'Question "{question.description}" cannot start from the answer to '
+            f'question "{source.description}", which is hidden from the '
+            "applicant. Hide it from the applicant too, or drop the pre-fill."
+        )
+    return None
+
+
 def sum_error(question, inputs) -> str | None:
     """Why ``question``, which the applicant reads, cannot add up ``inputs``:
     one of them is hidden from the applicant, and the sum, less the answers
@@ -96,6 +109,24 @@ def check_conditions(checklist):
         raise exceptions.ValidationError(
             required_when_error(question, question.required_when_question)
         )
+    question = (
+        models.Question.objects.filter(
+            # The question to start from is another form's.
+            Q(checklist=checklist) | Q(prefill_from__checklist=checklist)
+        )
+        .filter(models.hidden_from_applicant_q("prefill_from__"))
+        .exclude(models.hidden_from_applicant_q())
+        .select_related(
+            "section",
+            "parent__section",
+            "prefill_from__section",
+            "prefill_from__parent__section",
+        )
+        .order_by("order", "id")
+        .first()
+    )
+    if question is not None:
+        raise exceptions.ValidationError(prefill_error(question, question.prefill_from))
     link = (
         models.QuestionSumInput.objects.filter(sum_question__checklist=checklist)
         .filter(models.hidden_from_applicant_q("input_question__"))

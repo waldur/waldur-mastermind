@@ -14,6 +14,8 @@ class ProposalConfig(AppConfig):
             CHECKLIST_DELETE_GRANTS,
             CHECKLIST_EDIT_GRANTS,
             CHECKLIST_READ_GRANTS,
+            OUTSIDE_CONDITIONS,
+            OUTSIDE_SOURCE_CHECKS,
         )
         from waldur_core.core import contributions, filter_contributions
         from waldur_core.logging import event_dispatch
@@ -38,6 +40,7 @@ class ProposalConfig(AppConfig):
             administrative_checks,
             call_positions,
             call_team,
+            earlier_answers,
             event_publishing,
             handlers,
             managers,
@@ -65,6 +68,11 @@ class ProposalConfig(AppConfig):
         CHECKLIST_DELETE_GRANTS.append(permissions.editable_form_templates)
         CHECKLIST_READ_GRANTS.append(permissions.readable_form_templates)
         CHECKLIST_CREATE_GRANTS.append(permissions.form_template_create_grant)
+        # The forms of a call's steps may read what earlier steps answered.
+        OUTSIDE_CONDITIONS["proposal.stepcontribution"] = (
+            earlier_answers.outside_conditions
+        )
+        OUTSIDE_SOURCE_CHECKS.append(earlier_answers.check_source)
         # A form question may suggest the ORCID of the reviewer profile.
         AUTOFILL_RESOLVERS[AutofillSources.ORCID] = utils.reviewer_orcid
 

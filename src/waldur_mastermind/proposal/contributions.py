@@ -23,7 +23,7 @@ from uuid import UUID
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Exists, F, Max, OuterRef, Q
+from django.db.models import Avg, Exists, F, Max, OuterRef, Prefetch, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
@@ -1906,8 +1906,18 @@ def prefetch_answers(contributions):
             if c.proposal_step.call_step.checklist_id
         }
     )
+    # Contributions to one step, or to one offering's assessment, read the
+    # same earlier answers: looked up once for them all.
+    outside = {}
     for contribution in contributions:
+        key = (contribution.proposal_step_id, contribution.requested_offering_id)
+        if key not in outside:
+            outside[key] = _outside_conditions(contribution)
+        contribution._outside_conditions = outside[key]
         contribution._checklist_completions = by_scope.get(contribution.pk, {})
+        for completion in contribution._checklist_completions.values():
+            completion.scope = contribution
+            completion.outside_conditions = outside[key]
         contribution._checklist_questions = questions
 
 
@@ -1926,7 +1936,12 @@ def form_questions(checklist_ids):
         # As ``Checklist.get_visibility_questions``: a multi-select's minimum
         # counts only its own options.
         .prefetch_related(
-            "dependencies",
+            Prefetch(
+                "dependencies",
+                checklist_models.QuestionDependency.objects.select_related(
+                    "depends_on_question"
+                ),
+            ),
             "question_options",
             "children__question_options",
             "children__dependencies",
@@ -1968,6 +1983,33 @@ def latest_answers(completion):
     return checklist_utils.latest_answers_by_question(prefetched)
 
 
+def _outside_conditions(contribution):
+    """What decides the conditions of the contribution's form on other forms."""
+    prefetched = getattr(contribution, "_outside_conditions", None)
+    if prefetched is not None:
+        return prefetched
+    return checklist_utils.OUTSIDE_CONDITIONS["proposal.stepcontribution"](contribution)
+
+
+def blank_form(contribution, checklist):
+    """The unsaved completion of ``checklist`` for ``contribution``, which has
+    none yet and may be unsaved itself: it shows what a form with no answers
+    does, conditions on earlier steps' answers included."""
+    completion = checklist_models.ChecklistCompletion(checklist=checklist)
+    completion.outside_conditions = _outside_conditions(contribution)
+    return completion
+
+
+def form_progress(contribution, checklist, answers=None, questions=None):
+    """Progress of ``contribution`` through ``checklist``, answered or not."""
+    completion = contribution.get_checklist_completion(checklist)
+    if completion is None:
+        return blank_form(contribution, checklist).get_progress({}, questions)
+    if answers is None:
+        answers = latest_answers(completion)
+    return completion.get_progress(answers, questions)
+
+
 def unanswered_required_count(contribution, excluded=frozenset()):
     """How many required questions of the step's form the contribution leaves
     open, leaving out the questions in ``excluded``: those the reader may not
@@ -1977,10 +2019,8 @@ def unanswered_required_count(contribution, excluded=frozenset()):
         return 0
     unanswered = getattr(contribution, "_unanswered_required_ids", None)
     if unanswered is None:
-        completion = contribution.get_checklist_completion(checklist)
         questions = getattr(contribution, "_checklist_questions", {}).get(checklist.id)
-        answers = latest_answers(completion) if completion is not None else {}
-        progress = checklist.get_progress(answers, questions)
+        progress = form_progress(contribution, checklist, questions=questions)
         unanswered = progress.unanswered_required_question_ids
         contribution._unanswered_required_ids = unanswered
     return len(unanswered - set(excluded))
@@ -2118,12 +2158,14 @@ def unanswered_required_questions(instance):
     questions = list(checklist.get_visibility_questions())
     answered = set()
     shown_required = set()
-    for completion in completions or [None]:
+    for completion in completions or [
+        blank_form(models.StepContribution(proposal_step=instance), checklist)
+    ]:
         answers = checklist_utils.latest_answers_by_question(
-            answers_by_completion[completion.pk] if completion else []
+            answers_by_completion[completion.pk] if completion.pk else []
         )
         answered |= answers.keys()
-        shown_required |= checklist.get_progress(
+        shown_required |= completion.get_progress(
             answers, questions
         ).unanswered_required_question_ids
     return checklist.questions.filter(id__in=shown_required - answered)
@@ -2650,10 +2692,10 @@ def submit(
     _validate_outcome(call_step, outcome, conditions)
     recommended_limits = clean_recommended_limits(contribution, recommended_limits)
     if call_step.checklist_id and call_step.checklist_required:
-        completion = contribution.get_checklist_completion(call_step.checklist)
-        answers = completion.get_latest_answers() if completion is not None else {}
         count = len(
-            call_step.checklist.get_progress(answers).unanswered_required_question_ids
+            form_progress(
+                contribution, call_step.checklist
+            ).unanswered_required_question_ids
         )
         if count:
             raise ContributionError(
