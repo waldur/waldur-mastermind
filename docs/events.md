@@ -556,6 +556,7 @@
 - marketplace_resource_update_limits_succeeded
 - marketplace_resource_update_requested
 - marketplace_resource_update_succeeded
+- policy_action_unsupported
 - request_downscaling
 - request_pausing
 - request_slurm_resource_downscaling

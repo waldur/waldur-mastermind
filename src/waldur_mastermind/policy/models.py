@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core import exceptions
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Abs, Ceil, Sign
 from django.utils.translation import gettext_lazy as _
@@ -111,6 +111,23 @@ class Policy(
                 actions.append(policy_actions.POLICY_ACTIONS[action_name])
 
         return actions
+
+    def report_unsupported_actions(self):
+        """Record an event if the policy, having just acted, restricted nothing.
+
+        A failure is only logged: the policy has already acted, and the
+        policies evaluated after it must still get their turn.
+        """
+        from . import policy_actions
+
+        try:
+            # A failed query must not break a transaction the caller has open.
+            with transaction.atomic():
+                policy_actions.report_unsupported_actions(self)
+        except Exception:
+            logger.exception(
+                "Failed to report unsupported actions of policy %s", self.uuid.hex
+            )
 
     def get_threshold_actions(self) -> list[structures.PolicyAction]:
         actions = self.get_all_actions()

@@ -30,6 +30,7 @@ from waldur_mastermind.policy.policy_actions import (
     POLICY_ACTIONS,
     SLURM_FLAG_ACTIONS,
     _filter_resources_by_scope,
+    get_unsupported_resources,
     lift_slurm_actions,
 )
 
@@ -65,11 +66,7 @@ class PolicySerializer(serializers.HyperlinkedModelSerializer):
         if qs is None:
             return 0
 
-        # Filter by user visibility to prevent information disclosure.
-        # Non-staff users should only see counts of resources they have access to.
-        request = self.context.get("request")
-        if request and request.user and not request.user.is_staff:
-            qs = filter_queryset_for_user(qs, request.user)
+        qs = self._visible_to_user(qs)
 
         q = Q()
         if "request_pausing" in actions:
@@ -87,6 +84,14 @@ class PolicySerializer(serializers.HyperlinkedModelSerializer):
         if not q:
             return 0
         return qs.filter(q).count()
+
+    def _visible_to_user(self, resources):
+        # Filter by user visibility to prevent information disclosure.
+        # Non-staff users should only see counts of resources they have access to.
+        request = self.context.get("request")
+        if request and request.user and not request.user.is_staff:
+            return filter_queryset_for_user(resources, request.user)
+        return resources
 
     def validate_actions(self, value):
         if not value:
@@ -161,6 +166,7 @@ class PolicySerializer(serializers.HyperlinkedModelSerializer):
                                 action.method.__name__,
                                 policy.uuid.hex,
                             )
+                        policy.report_unsupported_actions()
 
                 transaction.on_commit(execute_actions)
         else:
@@ -351,6 +357,7 @@ class EstimatedCostPolicySerializer(
     eta_days = serializers.SerializerMethodField()
     eta_date = serializers.SerializerMethodField()
     trigger_status = serializers.SerializerMethodField()
+    unsupported_resources_count = serializers.SerializerMethodField()
 
     class Meta(PolicySerializer.Meta):
         fields = PolicySerializer.Meta.fields + (
@@ -362,7 +369,21 @@ class EstimatedCostPolicySerializer(
             "eta_days",
             "eta_date",
             "trigger_status",
+            "unsupported_resources_count",
         )
+
+    @extend_schema_field(
+        serializers.IntegerField(
+            help_text=(
+                "How many resources the policy covers but cannot pause, downscale or restrict, because their offering supports none of the policy's actions. Counted whether or not the policy has fired, among the resources the user may see. 0 for a policy whose actions do not depend on the offering, such as notifications, and for one that also terminates resources."
+            ),
+        )
+    )
+    def get_unsupported_resources_count(self, instance) -> int:
+        resources = get_unsupported_resources(instance)
+        if resources is None:
+            return 0
+        return self._visible_to_user(resources).count()
 
     @extend_schema_field(PolicyTriggerStatusSerializer)
     def get_trigger_status(self, instance) -> dict:

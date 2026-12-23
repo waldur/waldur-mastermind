@@ -745,6 +745,93 @@ _FIELD_TO_REQUEST_ACTION = {
 }
 
 
+# The offering option each of these actions needs: it skips a resource whose
+# offering does not have the option on.
+ACTION_OFFERING_OPTIONS = {
+    "request_pausing": "supports_pausing",
+    "request_downscaling": "supports_downscaling",
+    "restrict_members": "service_provider_can_create_offering_user",
+}
+
+_ACTION_LABELS = {
+    "request_pausing": "pausing",
+    "request_downscaling": "downscaling",
+    "restrict_members": "restricting member access",
+}
+
+
+def _supported_resources(policy):
+    """The resources in the policy's scope that its actions can restrict.
+
+    Only pausing, downscaling and restricting member access depend on the
+    offering; None for a policy with none of them, and for one that also
+    terminates resources, which it can do on any offering. A resource whose
+    offering supports one of the policy's actions but not another is included:
+    the policy does act on it. So is one being terminated, which can still be
+    paused or restricted, though not downscaled.
+    """
+    actions = (policy.actions or "").split(",")
+    if "terminate_resources" in actions:
+        return None
+    supported = Q()
+    for action, option in ACTION_OFFERING_OPTIONS.items():
+        if action in actions:
+            condition = Q(**{f"offering__plugin_options__{option}": True})
+            if action == "request_downscaling":
+                condition &= ~Q(state=ResourceStates.TERMINATING)
+            supported |= condition
+    if not supported:
+        return None
+    resources = _filter_resources_by_scope(
+        resources_models.Resource.objects.exclude(state=ResourceStates.TERMINATED),
+        policy,
+    )
+    return None if resources is None else resources.filter(supported)
+
+
+def get_unsupported_resources(policy):
+    """The live resources the policy covers but cannot restrict, or None.
+
+    See ``_supported_resources``. They are what is left without the supported
+    ones: excluding by the option itself would also drop every offering that
+    never set it.
+    """
+    supported = _supported_resources(policy)
+    if supported is None:
+        return None
+    live = resources_models.Resource.objects.exclude(
+        state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)
+    )
+    return _filter_resources_by_scope(live, policy).exclude(
+        pk__in=supported.values("pk")
+    )
+
+
+def report_unsupported_actions(policy):
+    """Record that a policy has fired but could not restrict any resource.
+
+    Without it the policy only reads as fired, and whoever manages it takes
+    the spending for stopped. Nothing is recorded when the policy could act on
+    at least one resource.
+    """
+    supported = _supported_resources(policy)
+    if supported is None or supported.exists():
+        return
+
+    actions = policy.actions.split(",")
+    labels = [label for action, label in _ACTION_LABELS.items() if action in actions]
+    event_logger.emit(
+        "Policy has been triggered but did not restrict any resource: "
+        f"{event_logger.literal(' or '.join(labels))} is not possible for any "
+        "resource it covers.",
+        event_type=EventType.POLICY_ACTION_UNSUPPORTED,
+        # No cost figures: the event is on the project's feed, whose readers may
+        # not be allowed to see its costs.
+        event_context={"policy_uuid": policy.uuid.hex},
+        scopes=_get_base_policy_scopes(policy),
+    )
+
+
 def _cost_policy_classes():
     # The estimated-cost policy classes that set these flags via
     # _apply_generic_action. SLURM periodic policies drive pausing through a
