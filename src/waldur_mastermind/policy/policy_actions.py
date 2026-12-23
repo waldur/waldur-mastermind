@@ -1023,6 +1023,13 @@ def _apply_generic_action(
                 continue
             if new_value is False and resource.pk in locked:
                 continue
+            # Staff alone lift what staff set. An organization owner, who may
+            # not, could otherwise do it with a policy: let one fire, then
+            # raise its limit.
+            if new_value is False and resources_services.flag_set_by_staff(
+                resource, field_name
+            ):
+                continue
             supported = (
                 supported_option is None
                 or resource.offering.plugin_options.get(supported_option) is True

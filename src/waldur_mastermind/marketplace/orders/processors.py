@@ -98,7 +98,16 @@ class AbstractCreateResourceProcessor(BaseOrderProcessor):
                 resource.backend_id = scope
             elif isinstance(scope, django_models.Model):
                 resource.scope = scope
-            resource.save()
+            # Only these: the resource was read before the provider's call, and
+            # staff may have paused it, say, since.
+            resource.save(
+                update_fields=[
+                    "backend_metadata",
+                    "backend_id",
+                    "content_type",
+                    "object_id",
+                ]
+            )
             for endpoint in endpoints:
                 name = endpoint.get("name")
                 url = endpoint.get("url")

@@ -96,6 +96,15 @@ def get_entry(resource, field: str) -> dict | None:
     return get_entries(resource.attributes).get(field)
 
 
+def set_by_staff(resource, field: str) -> bool:
+    """Whether staff set ``field``, which then only staff lift.
+
+    Consumers may change what the automatic writers go by -- a cost policy, a
+    spending limit, an end date -- and so could undo what staff set.
+    """
+    return (get_entry(resource, field) or {}).get("source") == STAFF_SOURCE
+
+
 def record_source(resource, field: str, source: str, **details) -> None:
     """Record ``source`` as having set ``field``, replacing any earlier entry."""
     attributes = copy_attributes(resource.attributes)

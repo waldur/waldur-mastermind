@@ -998,6 +998,7 @@ GRACE_PERIOD_ATTRIBUTION_SOURCE = flag_attribution.GRACE_PERIOD_SOURCE
 
 attribution_records_lift = flag_attribution.records_lift
 get_flag_attribution = flag_attribution.get_entry
+flag_set_by_staff = flag_attribution.set_by_staff
 get_flag_attributions = flag_attribution.get_entries
 
 # Who may read the cost limit in the record, for the event log and the assistant.
@@ -1007,7 +1008,7 @@ PROJECT_COST_POLICY = attributed_limits.PROJECT_POLICY
 CUSTOMER_COST_POLICY = attributed_limits.CUSTOMER_POLICY
 
 
-def _record_staff_flag(
+def record_staff_flag(
     resource: resources_models.Resource, field: str, value: bool, actor: User
 ) -> None:
     """Record in ``resource.attributes`` that staff set or lifted ``field``.
@@ -1040,7 +1041,7 @@ def _set_flag(
             return False
         setattr(resource, field, value)
         update_fields = [field, "attributes"]
-        _record_staff_flag(resource, field, value, actor)
+        record_staff_flag(resource, field, value, actor)
         with reversion.create_revision():
             resource.save(update_fields=update_fields)
             reversion.set_user(actor)
@@ -1061,7 +1062,7 @@ def set_downscaled(
 ) -> bool:
     """Set ``resource``'s downscaled flag; whether it changed.
 
-    Staff are recorded as having set it (see ``_record_staff_flag``).
+    Staff are recorded as having set it (see ``record_staff_flag``).
     """
     return _set_flag(resource, "downscaled", downscaled, actor, "Downscaled")
 
@@ -1071,7 +1072,7 @@ def set_restrict_member_access(
 ) -> bool:
     """Set ``resource``'s restrict_member_access flag; whether it changed.
 
-    Staff are recorded as having set it (see ``_record_staff_flag``).
+    Staff are recorded as having set it (see ``record_staff_flag``).
     """
     return _set_flag(
         resource,
@@ -1090,7 +1091,7 @@ def set_paused(
     The pause is taken over from the project grace period either way: a pause
     set here is not lifted when the end date is extended, and unpausing during
     the grace period lasts until the next grace-period run. Staff are recorded
-    as having set it (see ``_record_staff_flag``), a taken-over pause included.
+    as having set it (see ``record_staff_flag``), a taken-over pause included.
     """
     with transaction.atomic():
         resource = _lock_resource(resource, _any_state)
@@ -1100,7 +1101,7 @@ def set_paused(
             return False
         resource.paused = paused
         resource.paused_by_grace_period = False
-        _record_staff_flag(resource, "paused", paused, actor)
+        record_staff_flag(resource, "paused", paused, actor)
         with reversion.create_revision():
             resource.save(
                 update_fields=["paused", "paused_by_grace_period", "attributes"]

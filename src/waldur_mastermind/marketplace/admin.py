@@ -24,6 +24,7 @@ from waldur_core.structure.models import (
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 from . import billing_mode, executors, models
@@ -634,6 +635,17 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
     date_hierarchy = "created"
     search_fields = ("name", "uuid")
     inlines = (RobotAccountInline, ResourceEndpointsOrganizationGroupsInline)
+
+    def save_model(self, request, obj, form, change):
+        """Record staff as having set or lifted a flag, as the API does."""
+        for field in ("paused", "downscaled", "restrict_member_access"):
+            if field in form.changed_data:
+                resources_services.record_staff_flag(
+                    obj, field, getattr(obj, field), request.user
+                )
+        if "paused" in form.changed_data:
+            obj.paused_by_grace_period = False
+        super().save_model(request, obj, form, change)
 
     def category(self, obj):
         return obj.offering.category

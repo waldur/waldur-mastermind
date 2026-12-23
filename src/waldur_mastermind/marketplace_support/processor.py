@@ -21,7 +21,8 @@ class CreateRequestProcessor(processors.BaseCreateResourceProcessor):
                 resource = self.order.resource
                 resource.scope = issue
                 resource.backend_id = issue.backend_id or ""
-                resource.save()
+                # Only these, as in ``create_issue_for_pending_order``.
+                resource.save(update_fields=["backend_id", "content_type", "object_id"])
 
     @classmethod
     def get_resource_model(cls):

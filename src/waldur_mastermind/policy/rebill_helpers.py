@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.policy import models as policy_models
@@ -74,18 +75,22 @@ def preview_policy_action_resources(
             locked = _resources_locked_by_other_policies(policy, field_name)
             if locked:
                 affected = affected.exclude(pk__in=locked)
-            # Where the offering no longer supports the action, only a flag a
-            # cost policy set is lifted, and no pause of the grace period.
+            # ...as is one staff set. Where the offering no longer supports the
+            # action, only a flag a cost policy set is lifted, and no pause of
+            # the grace period.
             supported = set(
                 affected.filter(**meta["filter_kwargs"]).values_list("pk", flat=True)
             )
             affected = [
                 r
                 for r in affected
-                if r.pk in supported
-                or (
-                    _cost_policy_set_it(r, field_name, policy)
-                    and not (field_name == "paused" and r.paused_by_grace_period)
+                if not resources_services.flag_set_by_staff(r, field_name)
+                and (
+                    r.pk in supported
+                    or (
+                        _cost_policy_set_it(r, field_name, policy)
+                        and not (field_name == "paused" and r.paused_by_grace_period)
+                    )
                 )
             ]
             if field_name in SLURM_FLAG_ACTIONS:
