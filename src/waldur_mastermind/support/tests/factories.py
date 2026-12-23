@@ -4,6 +4,11 @@ from django.urls import reverse
 from waldur_core.core.tests.types import BaseMetaFactory
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.support.enums import (
+    IssueLinkTypes,
+    ProviderHelpdeskBackendTypes,
+    ProviderSupportUserRoles,
+)
 
 from .. import models
 
@@ -270,7 +275,7 @@ class ProviderHelpdeskFactory(
         model = models.ProviderHelpdesk
 
     service_provider = factory.SubFactory(marketplace_factories.ServiceProviderFactory)
-    backend_type = models.ProviderHelpdesk.BackendTypes.BASIC
+    backend_type = ProviderHelpdeskBackendTypes.BASIC
     is_active = True
 
     @classmethod
@@ -296,7 +301,7 @@ class ProviderSupportUserFactory(
 
     provider_helpdesk = factory.SubFactory(ProviderHelpdeskFactory)
     user = factory.SubFactory(structure_factories.UserFactory)
-    role = models.ProviderSupportUser.Roles.AGENT
+    role = ProviderSupportUserRoles.AGENT
     is_active = True
     max_open_tickets = 20
 
@@ -376,7 +381,7 @@ class IssueLinkFactory(
 
     source = factory.SubFactory(IssueFactory)
     target = factory.SubFactory(IssueFactory)
-    link_type = models.IssueLink.LinkTypes.RELATED
+    link_type = IssueLinkTypes.RELATED
 
     @classmethod
     def get_url(cls, link=None, action=None):

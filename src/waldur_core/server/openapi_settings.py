@@ -123,7 +123,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepOutcomes,
     WorkflowVersionReasons,
 )
-from waldur_mastermind.support.enums import ISSUE_STATUS_TYPE_CHOICES
+from waldur_mastermind.support.enums import IssueStatusTypes
 from waldur_openstack.enums import Ipv6Modes, RbacPolicyDirections
 from waldur_rancher.enums import (
     RANCHER_TEMPLATE_QUESTION_TYPE,
@@ -410,7 +410,7 @@ SPECTACULAR_SETTINGS = {
         "OutcomeEnum": WorkflowStepOutcomes.CHOICES,
         "ContributionOutcomeEnum": ContributionOutcomes.CHOICES,
         "AssignmentSource": AssignmentSources.CHOICES,
-        "IssueStatusType": ISSUE_STATUS_TYPE_CHOICES,
+        "IssueStatusType": IssueStatusTypes.choices,
         "ObservableObjectTypeEnum": ObservableObjectType,
         # RmqQueueStats.queue_kind and AgentQueueInfo.kind classify a queue the
         # same way; name the set once so drf-spectacular does not emit a

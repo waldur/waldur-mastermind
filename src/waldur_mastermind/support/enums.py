@@ -8,15 +8,35 @@ class SupportBackendType(models.TextChoices):
     SMAX = "smax", "SMAX"
 
 
-class IssueStatusTypes:
-    RESOLVED = 0
-    CANCELED = 1
+class ProviderHelpdeskBackendTypes(models.TextChoices):
+    BASIC = "basic", "Basic (built-in)"
+    EMAIL = "email", "Email"
+    ATLASSIAN = "atlassian", "Atlassian JIRA"
+    ZAMMAD = "zammad", "Zammad"
+    SMAX = "smax", "SMAX"
 
 
-ISSUE_STATUS_TYPE_CHOICES = (
-    (IssueStatusTypes.RESOLVED, "Resolved"),
-    (IssueStatusTypes.CANCELED, "Canceled"),
-)
+class ProviderSupportUserRoles(models.TextChoices):
+    AGENT = "agent", "Agent"
+    MANAGER = "manager", "Manager"
+
+
+class IssueLinkTypes(models.TextChoices):
+    RELATED = "related", "Related"
+    BLOCKED_BY = "blocked_by", "Blocked by"
+    DUPLICATES = "duplicates", "Duplicates"
+
+
+class TemplateIssueTypes(models.TextChoices):
+    INFORMATIONAL = "INFORMATIONAL", "Informational"
+    SERVICE_REQUEST = "SERVICE_REQUEST", "Service request"
+    CHANGE_REQUEST = "CHANGE_REQUEST", "Change request"
+    INCIDENT = "INCIDENT", "Incident"
+
+
+class IssueStatusTypes(models.IntegerChoices):
+    RESOLVED = 0, "Resolved"
+    CANCELED = 1, "Canceled"
 
 
 class SupportWebhookEvent(models.IntegerChoices):

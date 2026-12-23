@@ -37,6 +37,7 @@ from waldur_mastermind.support.backend.atlassian import (
 from waldur_mastermind.support.backend.basic import BasicBackend
 from waldur_mastermind.support.backend.smax import SmaxServiceBackend
 from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
+from waldur_mastermind.support.enums import ProviderHelpdeskBackendTypes
 from waldur_mastermind.support.extension import SupportExtension
 from waldur_mastermind.support.tests import factories
 from waldur_mastermind.support.tests.test_provider_api import ProviderHelpdeskBaseTest
@@ -623,7 +624,7 @@ class ProviderDeskTest(TestCase):
 
     def setUp(self):
         self.helpdesk = factories.ProviderHelpdeskFactory(
-            backend_type=models.ProviderHelpdesk.BackendTypes.ZAMMAD
+            backend_type=ProviderHelpdeskBackendTypes.ZAMMAD
         )
         self.child = factories.IssueFactory(
             parent_issue=factories.IssueFactory(),
@@ -649,7 +650,7 @@ class ProviderDeskTest(TestCase):
 
     def test_smax_desk_of_a_provider_files_attachments_under_its_own_name(self):
         helpdesk = factories.ProviderHelpdeskFactory(
-            backend_type=models.ProviderHelpdesk.BackendTypes.SMAX
+            backend_type=ProviderHelpdeskBackendTypes.SMAX
         )
         child = factories.IssueFactory(
             parent_issue=factories.IssueFactory(),
@@ -676,7 +677,7 @@ class ProviderDeskTest(TestCase):
 
     def test_smax_uploads_a_file_without_an_author_as_the_tickets_reporter(self):
         helpdesk = factories.ProviderHelpdeskFactory(
-            backend_type=models.ProviderHelpdesk.BackendTypes.SMAX
+            backend_type=ProviderHelpdeskBackendTypes.SMAX
         )
         reporter = factories.SupportUserFactory()
         child = factories.IssueFactory(
@@ -702,7 +703,7 @@ class ProviderDeskTest(TestCase):
 
     def test_smax_refuses_a_file_it_has_nobody_to_upload_as(self):
         helpdesk = factories.ProviderHelpdeskFactory(
-            backend_type=models.ProviderHelpdesk.BackendTypes.SMAX
+            backend_type=ProviderHelpdeskBackendTypes.SMAX
         )
         child = factories.IssueFactory(
             parent_issue=factories.IssueFactory(),

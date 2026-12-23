@@ -8,6 +8,7 @@ from waldur_core.core.utils import text2html
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.support import backend, models, tasks
 from waldur_mastermind.support.backend import SupportBackendType, SupportedFormat
+from waldur_mastermind.support.enums import ProviderHelpdeskBackendTypes
 from waldur_mastermind.support.serializers import render_issue_template
 from waldur_mastermind.support.tests import factories, fixtures
 from waldur_mastermind.support.utils import convert_message_format
@@ -139,7 +140,7 @@ class RoutedDescriptionFormatTest(TestCase):
             description="<p>Name: prod<br>\nnode_count: 1</p>"
         )
 
-        child = self.route(issue, models.ProviderHelpdesk.BackendTypes.BASIC)
+        child = self.route(issue, ProviderHelpdeskBackendTypes.BASIC)
 
         self.assertNotIn("<p>", child.description)
         self.assertIn(f"Routed from operator ticket {issue.key}", child.description)
@@ -160,7 +161,7 @@ class RoutedDescriptionFormatTest(TestCase):
     def test_same_format_keeps_description(self, _):
         issue = factories.IssueFactory(description="Name: prod")
 
-        child = self.route(issue, models.ProviderHelpdesk.BackendTypes.BASIC)
+        child = self.route(issue, ProviderHelpdeskBackendTypes.BASIC)
 
         self.assertTrue(child.description.endswith("\n\nName: prod"))
 
