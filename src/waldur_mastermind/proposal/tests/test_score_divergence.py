@@ -163,12 +163,12 @@ class ScoreDivergenceDryRunTest(DryRunMixin, test.APITestCase):
                 "actions": [
                     {"step": "administrative_check", "outcome": "eligible"},
                     {"step": "technical_assessment", "outcome": "feasible"},
-                    {"advance": True},
                     {
                         "step": "expert_evaluation",
                         "outcome": "reviewed",
                         "scores": scores,
                     },
+                    {"advance": True},
                 ],
             },
             "assertions": [],

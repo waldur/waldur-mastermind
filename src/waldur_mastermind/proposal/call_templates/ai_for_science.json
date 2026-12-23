@@ -15,7 +15,7 @@
   },
   "call": {
     "name": "AI for Science and Collaborative EU Projects Access",
-    "description": "Access for scientific research that relies on AI models, continuously open with cut-offs. Proposals are evaluated together after each cut-off: administrative check, technical assessment per partition, two expert evaluations, an optional consensus report, and the allocation decision on a first-come-first-served basis before the applicant accepts the award.",
+    "description": "Access for scientific research that relies on AI models, continuously open with cut-offs. Proposals are evaluated together after each cut-off: administrative check, technical assessment per partition and two expert evaluations at the same time, an optional consensus report, and the allocation decision on a first-come-first-served basis before the applicant accepts the award.",
     "reference_code": "",
     "external_url": null,
     "reviewer_identity_visible_to_submitters": false,
@@ -245,6 +245,7 @@
         }
       ],
       "checklist": null,
+      "parallel_with_previous": true,
       "min_contributions": 2,
       "max_contributions": 2,
       "blind_review": true,
@@ -1135,11 +1136,11 @@
             "outcome": "feasible"
           },
           {
-            "advance": true
-          },
-          {
             "step": "expert_evaluation",
             "outcome": "reviewed"
+          },
+          {
+            "advance": true
           },
           {
             "step": "allocation_decision",
@@ -1409,11 +1410,11 @@
             "outcome": "feasible"
           },
           {
-            "advance": true
-          },
-          {
             "step": "expert_evaluation",
             "outcome": "reviewed"
+          },
+          {
+            "advance": true
           },
           {
             "step": "allocation_decision",
@@ -1612,15 +1613,15 @@
             "outcome": "feasible"
           },
           {
-            "advance": true
-          },
-          {
             "step": "expert_evaluation",
             "outcome": "reviewed",
             "scores": [
               2,
               5
             ]
+          },
+          {
+            "advance": true
           },
           {
             "step": "consensus_report",
@@ -1678,15 +1679,15 @@
             "outcome": "feasible"
           },
           {
-            "advance": true
-          },
-          {
             "step": "expert_evaluation",
             "outcome": "reviewed",
             "scores": [
               4,
               5
             ]
+          },
+          {
+            "advance": true
           }
         ]
       },
@@ -1713,6 +1714,148 @@
         {
           "not_notified": {
             "step": "consensus_report"
+          }
+        }
+      ]
+    },
+    {
+      "key": "evaluated_side_by_side",
+      "name": "Assessed and evaluated side by side",
+      "description": "Once the administrative check clears the proposal, the technical assessment and the expert evaluation run at the same time.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "step_status": {
+            "step": "technical_assessment",
+            "status": "active"
+          }
+        },
+        {
+          "step_status": {
+            "step": "expert_evaluation",
+            "status": "active"
+          }
+        },
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "pending"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "pending"
+          }
+        }
+      ]
+    },
+    {
+      "key": "technical_assessment_first",
+      "name": "Technical assessment ends first",
+      "description": "The partitions accept the proposal while the experts still evaluate it: it waits for their evaluations.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "step_status": {
+            "step": "technical_assessment",
+            "status": "completed",
+            "outcome": "feasible"
+          }
+        },
+        {
+          "step_status": {
+            "step": "expert_evaluation",
+            "status": "active"
+          }
+        },
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "pending"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "pending"
+          }
+        }
+      ]
+    },
+    {
+      "key": "expert_evaluation_first",
+      "name": "Expert evaluation ends first",
+      "description": "The experts evaluate the proposal, more than a point apart, before the partitions have assessed it: the consensus report starts only once the technical assessment has ended too and the call managers move the proposal on.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "expert_evaluation",
+            "outcome": "reviewed",
+            "scores": [
+              2,
+              5
+            ]
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "advance": true
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "step_status": {
+            "step": "technical_assessment",
+            "status": "completed",
+            "outcome": "feasible"
+          }
+        },
+        {
+          "step_status": {
+            "step": "expert_evaluation",
+            "status": "completed",
+            "outcome": "reviewed"
+          }
+        },
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "active"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "pending"
           }
         }
       ]
