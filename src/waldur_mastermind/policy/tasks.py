@@ -18,6 +18,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType, ObservableObjectType
 from waldur_core.permissions.enums import RoleEnum
+from waldur_core.structure import managers as structure_managers
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -515,24 +516,48 @@ def notify_about_resource_usage(
         logger.error(f"Error sending usage notification: {e}")
 
 
-def send_emails(recipients, policy: "models.ProjectEstimatedCostPolicy"):
-    """Mail the cost alert to ``recipients``: users, or the configured
-    external addresses."""
-    scope_class = policy.scope.__class__.__name__
-    emails = [getattr(recipient, "email", recipient) for recipient in recipients]
+def _split_by_cost_visibility(project, users):
+    """``users`` who are shown the project's costs, and the others."""
+    shown, concealed = [], []
+    for user in users:
+        hidden = structure_managers.get_billing_concealed_project_ids(
+            user, [project.pk]
+        )
+        (concealed if hidden else shown).append(user)
+    return shown, concealed
 
-    if recipients:
+
+def send_emails(
+    recipients,
+    policy: "models.ProjectEstimatedCostPolicy",
+    recipients_without_limit=(),
+):
+    """Mail the cost alert to ``recipients``: users, or the configured
+    external addresses. ``recipients_without_limit`` get it without the
+    limit."""
+    scope_class = policy.scope.__class__.__name__
+    emails = [
+        getattr(recipient, "email", recipient)
+        for recipient in (*recipients, *recipients_without_limit)
+    ]
+
+    for group, limit in (
+        (recipients, policy.limit_cost),
+        (recipients_without_limit, None),
+    ):
+        if not group:
+            continue
         context = {
             "scope_class": scope_class,
             "scope_name": policy.scope.name,
             "scope_url": policy.get_scope_homeport_url(),
-            "limit": policy.limit_cost,
+            "limit": limit,
         }
         core_utils.broadcast_mail(
             "marketplace_policy",
             "notification_about_project_cost_exceeded_limit",
             context,
-            recipients,
+            group,
             scope=policy.scope,
         )
 
@@ -553,7 +578,10 @@ def notify_project_team(serialized_policy):
     policy = core_utils.deserialize_instance(serialized_policy)
     if not isinstance(policy.scope, structure_models.Project):
         return
-    send_emails(list(policy.scope.get_mailable_users()), policy)
+    shown, concealed = _split_by_cost_visibility(
+        policy.scope, policy.scope.get_mailable_users()
+    )
+    send_emails(shown, policy, recipients_without_limit=concealed)
 
 
 @shared_task(name="waldur_mastermind.policy.notify_customer_team")

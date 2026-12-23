@@ -8,7 +8,7 @@
     Hello!
 </p>
 <p>
-    {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> cost has exceeded the limit of {{ limit }}.
+    {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> cost has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.
 </p>
 </body>
 </html>

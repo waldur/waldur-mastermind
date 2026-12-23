@@ -587,9 +587,6 @@ class EstimatedCostPolicyMixin(invoices_models.PeriodMixin):
             total += subtotal * (1 + tax_percent / decimal.Decimal(100))
         return total
 
-    def __str__(self):
-        return super().__str__() + f" Limit cost: {self.limit_cost}"
-
     class Meta:
         abstract = True
 

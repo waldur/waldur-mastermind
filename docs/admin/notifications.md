@@ -2970,7 +2970,7 @@ Notification about project cost exceeded limit. The recipients are all customer 
 ```txt
 
     Hello!
-    {{ scope_class }} {{ scope_name }} ({{ scope_url }}) cost has exceeded the limit of {{ limit }}.
+    {{ scope_class }} {{ scope_name }} ({{ scope_url }}) cost has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.
 
 ```
 
@@ -2988,7 +2988,7 @@ Notification about project cost exceeded limit. The recipients are all customer 
         Hello!
     </p>
     <p>
-        {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> cost has exceeded the limit of {{ limit }}.
+        {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> cost has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.
     </p>
     </body>
     </html>
