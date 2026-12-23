@@ -1290,6 +1290,23 @@ class BackendSyncTest(test.APITestCase):
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.backend_metadata, expected)
 
+    def test_a_merge_leaves_the_record_of_who_holds_the_flags(self):
+        recorded = {"paused": {"source": "staff"}}
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            attributes={"size": 1, "_policy_attribution": recorded}
+        )
+        copy = self.stale()
+
+        services.sync_resource_from_backend(
+            resource=copy,
+            merge={"attributes": {"size": 2, "_policy_attribution": {}}},
+        )
+
+        expected = {"size": 2, "_policy_attribution": recorded}
+        self.assertEqual(copy.attributes, expected)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.attributes, expected)
+
     def test_merge_rejects_unknown_or_overlapping_fields(self):
         with self.assertRaises(TypeError):
             services.sync_resource_from_backend(

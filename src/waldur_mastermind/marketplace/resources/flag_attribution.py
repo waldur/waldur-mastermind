@@ -20,9 +20,11 @@ The helpers only change ``resource.attributes`` in memory: the caller saves
 ``attributes`` with the flag.
 
 ``attributes`` also holds the order form values, which come from whoever placed
-the order. ``without_entries`` keeps the key out of those, and ``get_entries``
-reads a stored value that is not what the writers above record as no entry: one
-resource's value must not stop a policy or the grace period for the others.
+the order, and what a backend reports, a remote Waldur's own entries included.
+``without_entries`` and ``with_entries_of`` keep the key out of those, and
+``get_entries`` reads a stored value that is not what the writers above record
+as no entry: one resource's value must not stop a policy or the grace period for
+the others.
 """
 
 from django.utils import timezone
@@ -52,6 +54,15 @@ def _is_entry(value) -> bool:
     return "policy_uuid" not in value or is_uuid_like(value["policy_uuid"])
 
 
+def copy_attributes(attributes) -> dict:
+    """A copy of a resource's ``attributes`` to record an entry in.
+
+    The column takes any JSON. Nothing is known to store anything but an object,
+    but one such row must not stop a policy for the whole offering.
+    """
+    return dict(attributes) if isinstance(attributes, dict) else {}
+
+
 def get_entries(attributes) -> dict:
     """The well-formed entries in a resource's ``attributes``, by flag."""
     entries = attributes.get(ATTRIBUTION_KEY) if isinstance(attributes, dict) else None
@@ -67,6 +78,19 @@ def without_entries(attributes):
     return {key: value for key, value in attributes.items() if key != ATTRIBUTION_KEY}
 
 
+def with_entries_of(attributes, stored) -> dict:
+    """``attributes`` from outside, with the entries of the ``stored`` ones.
+
+    For replacing a resource's attributes with order form values or with what a
+    backend reports: neither says who holds the flags here.
+    """
+    result = without_entries(dict(attributes or {}))
+    entries = get_entries(stored)
+    if entries:
+        result[ATTRIBUTION_KEY] = entries
+    return result
+
+
 def get_entry(resource, field: str) -> dict | None:
     """The entry recorded for ``field``, or None."""
     return get_entries(resource.attributes).get(field)
@@ -74,7 +98,7 @@ def get_entry(resource, field: str) -> dict | None:
 
 def record_source(resource, field: str, source: str, **details) -> None:
     """Record ``source`` as having set ``field``, replacing any earlier entry."""
-    attributes = dict(resource.attributes or {})
+    attributes = copy_attributes(resource.attributes)
     attribution = get_entries(attributes)
     attribution[field] = {
         "source": source,
@@ -93,7 +117,7 @@ def drop_entry(resource, field: str, source: str | None = None) -> bool:
     entry = get_entry(resource, field)
     if entry is None or (source is not None and entry.get("source") != source):
         return False
-    attributes = dict(resource.attributes or {})
+    attributes = copy_attributes(resource.attributes)
     attribution = get_entries(attributes)
     attribution.pop(field, None)
     attributes[ATTRIBUTION_KEY] = attribution

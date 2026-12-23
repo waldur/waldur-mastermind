@@ -196,15 +196,12 @@ def resource_attributes_from_order(order):
     recorded it. Call it with the resource's row locked, or an entry recorded
     before the caller saves the result is lost.
     """
-    attributes = flag_attribution.without_entries(dict(order.attributes or {}))
-    entries = flag_attribution.get_entries(
+    stored = (
         resources_models.Resource.objects.filter(pk=order.resource.pk)
         .values_list("attributes", flat=True)
         .first()
     )
-    if entries:
-        attributes[flag_attribution.ATTRIBUTION_KEY] = entries
-    return attributes
+    return flag_attribution.with_entries_of(order.attributes, stored)
 
 
 def copy_order_attributes_to_resource(order):

@@ -11,6 +11,7 @@ from unittest import mock
 
 from django.apps import apps as django_apps
 from django.core.cache import cache
+from django.test import SimpleTestCase
 from freezegun import freeze_time
 from rest_framework import status, test
 
@@ -169,6 +170,13 @@ class OrderIntakeTest(IntakeBase):
         self.assert_attribution(order.resource, GENUINE)
 
 
+class WithEntriesOfTest(SimpleTestCase):
+    def test_takes_no_entry_from_pairs(self):
+        """``dict`` accepts a list of pairs, so the key is dropped after it."""
+        pairs = [["size", 1], [flag_attribution.ATTRIBUTION_KEY, FAKE]]
+        self.assertEqual(flag_attribution.with_entries_of(pairs, {}), {"size": 1})
+
+
 class StoredMalformedValueTest(IntakeBase):
     """A malformed value stored before orders were cleaned stops nobody's pause."""
 
@@ -251,6 +259,28 @@ class StoredMalformedValueTest(IntakeBase):
         # The last value has the shape of an entry that holds the pause.
         for resource in self.stored[:-1]:
             self.assert_attribution(resource, {"paused": {"source": "grace_period"}})
+
+    def test_attributes_that_are_not_an_object_stop_nobodys_pause(self):
+        """No order stores one, but a pause must not depend on that."""
+        broken = self.stored[0]
+        models.Resource.objects.filter(pk=broken.pk).update(attributes=["x"])
+        self.stored.remove(broken)
+        policy = self.slurm_policy()
+        self.evaluate(policy, 150)
+        self.assert_paused(True)
+        self.evaluate(policy, 10)
+        self.assert_paused(False)
+
+        models.Resource.objects.filter(pk=broken.pk).update(attributes=["x"])
+        type(broken.project).objects.filter(pk=broken.project.pk).update(
+            end_date=datetime.date(2020, 1, 1), grace_period_days=30
+        )
+        with freeze_time("2020-01-15"):
+            tasks.terminate_resources_if_project_end_date_has_been_reached()
+        broken.refresh_from_db()
+        self.assertTrue(broken.paused)
+        entry = flag_attribution.get_entry(broken, "paused") or {}
+        self.assertEqual(entry.get("source"), "grace_period")
 
     def test_slurm_policy_pauses_and_lifts_every_resource(self):
         policy = self.slurm_policy()
