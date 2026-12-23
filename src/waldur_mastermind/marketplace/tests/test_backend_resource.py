@@ -365,6 +365,20 @@ class BackendResourceRequestTest(test.APITestCase):
             self.resource_request.state, models.BackendResourceRequest.States.DONE
         )
 
+    def test_a_request_not_being_processed_cannot_be_set_done(self):
+        self.resource_request.state = models.BackendResourceRequest.States.SENT
+        self.resource_request.save()
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.post(
+            factories.BackendResourceRequestFactory.get_url(
+                self.resource_request, "set_done"
+            )
+        )
+
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code)
+        self.assertIn("Processing", str(response.data))
+
     @data("owner", "customer_support", "admin", "manager")
     def test_user_cannot_set_done_backend_resource_request(self, role):
         user = getattr(self.fixture, role)

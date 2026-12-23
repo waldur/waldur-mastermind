@@ -78,12 +78,11 @@ class StateValidator:
 
     def __call__(self, resource):
         if resource.state not in self.valid_states:
-            if self.state_enum:
-                states_names = dict(self.state_enum.CHOICES)
-            elif hasattr(resource, "States"):
-                states_names = dict(resource.States.CHOICES)
-            else:
-                states_names = dict(CoreStates.choices)
+            states = self.state_enum or getattr(resource, "States", CoreStates)
+            # Classes not converted to Django enums yet list their CHOICES.
+            states_names = dict(
+                states.CHOICES if hasattr(states, "CHOICES") else states.choices
+            )
             valid_states_names = [
                 str(states_names[state]) for state in self.valid_states
             ]
