@@ -351,6 +351,7 @@ def _evaluate_policies(policies, reconcile_already_fired=False):
                     action.method.__name__,
                     policy.uuid.hex,
                 )
+            policy.report_unsupported_actions()
         else:
             # Atomic CAS: only reset if has_fired is still True in DB.
             updated = (

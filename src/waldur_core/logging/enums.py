@@ -302,6 +302,7 @@ class EventType(StrEnum):
     PAYMENT_ADDED = "payment_added"
     PAYMENT_CREATED = "payment_created"
     PAYMENT_REMOVED = "payment_removed"
+    POLICY_ACTION_UNSUPPORTED = "policy_action_unsupported"
     POLICY_CREATED = "policy_created"
     POLICY_DELETED = "policy_deleted"
     POLICY_NOTIFICATION = "policy_notification"
@@ -1063,6 +1064,7 @@ EVENT_GROUP_MAPPING = {
         EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED,
         EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED,
         EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED,
+        EventType.POLICY_ACTION_UNSUPPORTED,
         EventType.REQUEST_DOWNSCALING,
         EventType.REQUEST_PAUSING,
         EventType.REQUEST_SLURM_RESOURCE_DOWNSCALING,
