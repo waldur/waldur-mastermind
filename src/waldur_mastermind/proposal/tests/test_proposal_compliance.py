@@ -431,6 +431,57 @@ class ProposalComplianceAPITest(ProposalComplianceTestMixin, test.APITestCase):
 
 
 @ddt
+class ProposalAutofillTest(ProposalComplianceTestMixin, test.APITestCase):
+    """The applicant's profile value is suggested until they save the question
+    without an answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.optional_question.question_type = checklist_enums.QuestionTypes.TEXT_INPUT
+        self.optional_question.autofill_source = (
+            checklist_enums.AutofillSources.JOB_TITLE
+        )
+        self.optional_question.save()
+        self.applicant = self.fixture.proposal_creator
+        self.applicant.job_title = "Researcher"
+        self.applicant.save()
+        self.client.force_authenticate(self.applicant)
+        self.url = proposal_factories.ProposalFactory.get_url(self.fixture.proposal)
+
+    def _suggestion(self):
+        response = self.client.get(f"{self.url}checklist/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [question] = [
+            question
+            for question in response.data["questions"]
+            if question["uuid"] == self.optional_question.uuid.hex
+        ]
+        return question["autofill_value"]
+
+    def _save(self, answer):
+        response = self.client.post(
+            f"{self.url}submit_answers/",
+            [
+                {
+                    "question_uuid": self.optional_question.uuid.hex,
+                    "answer_data": answer,
+                }
+            ],
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_a_question_saved_blank_stays_blank(self):
+        self.assertEqual(self._suggestion(), "Researcher")
+        self._save(None)
+        self.assertIsNone(self._suggestion())
+
+    def test_a_stored_answer_removed_stays_blank(self):
+        self._save("Researcher")
+        self._save(None)
+        self.assertIsNone(self._suggestion())
+
+
 class CallManagerComplianceTest(ProposalComplianceTestMixin, test.APITestCase):
     """Test call manager compliance oversight features."""
 

@@ -955,6 +955,19 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             )
         return cache[key]
 
+    def _left_blank(self):
+        """Ids of the questions saved blank, loaded once per response."""
+        completion = self.context["completion"]
+        key = ("_left_blank", completion.pk)
+        cache = cast("dict[Any, Any]", self.context)
+        if key not in cache:
+            cache[key] = (
+                set(completion.left_blank.values_list("pk", flat=True))
+                if completion.pk
+                else set()
+            )
+        return cache[key]
+
     @extend_schema_field(AnswerSerializer(allow_null=True))
     def get_existing_answer(self, obj):
         """Get existing answer for this question in the current completion context."""
@@ -981,7 +994,8 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_autofill_value(self, obj):
         """The answering user's value for the question's autofill source,
-        while the question has no answer in the current completion.
+        while the question has no answer in the current completion and was not
+        saved blank.
 
         Only for the user the view names in ``autofill_user``: the one who
         answers the form for themselves. Anyone else reading it, such as a
@@ -993,19 +1007,23 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             return None
         if not getattr(user, "is_authenticated", False):
             return None
-        if self.context.get("completion") and self._answers_by_question().get(obj.id):
+        if self.context.get("completion") and (
+            self._answers_by_question().get(obj.id) or obj.id in self._left_blank()
+        ):
             return None
         return utils.autofill_value(obj.autofill_source, user) or None
 
     @extend_schema_field(QuestionPrefillSerializer(allow_null=True))
     def get_prefill(self, obj):
         """What the view's ``prefill`` callable gives for the question, while
-        it has no answer. The view sets it for whoever fills in the form, and
-        for nobody else."""
+        it has no answer and was not saved blank. The view sets it for whoever
+        fills in the form, and for nobody else."""
         prefill = self.context.get("prefill")
         if obj.prefill_from_id is None or prefill is None:
             return None
-        if self.context.get("completion") and self._answers_by_question().get(obj.id):
+        if self.context.get("completion") and (
+            self._answers_by_question().get(obj.id) or obj.id in self._left_blank()
+        ):
             return None
         return prefill(obj)
 

@@ -480,6 +480,49 @@ class PrefillTest(EarlierAnswersBase):
             [self.score.question_options.get(label="5").uuid.hex],
         )
 
+    def _save(self, answer_data, user=None):
+        self.client.force_authenticate(user or self.call_manager)
+        response = self.client.post(
+            self._url("submit-step-checklist-answers")
+            + f"?step_uuid={self.decision.uuid.hex}",
+            [{"question_uuid": self.decided.uuid.hex, "answer_data": answer_data}],
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_not_offered_again_once_saved_blank(self):
+        self._report("5")
+        self._at(self.decision)
+        self.assertIsNotNone(self._prefill())
+        self._save(None)
+        self.assertIsNone(self._prefill())
+        self.assertFalse(
+            checklist_models.Answer.objects.filter(question=self.decided).exists()
+        )
+
+    def test_an_answer_taken_over_then_deleted_stays_blank(self):
+        self._report("5")
+        self._at(self.decision)
+        option = self.decided.question_options.get(label="5")
+        self._save([option.uuid.hex])
+        self._save(None)
+        self.assertIsNone(self._prefill())
+
+    def test_an_answer_given_after_a_blank_one_is_kept(self):
+        self._report("5")
+        self._at(self.decision)
+        self._save(None)
+        option = self.decided.question_options.get(label="4")
+        self._save([option.uuid.hex])
+        self.assertEqual(
+            checklist_models.Answer.objects.get(question=self.decided).answer_data,
+            [option.uuid.hex],
+        )
+        completion = checklist_models.ChecklistCompletion.objects.get(
+            answers__question=self.decided
+        )
+        self.assertFalse(completion.left_blank.exists())
+
     def test_nothing_before_the_step_starts(self):
         self._report("5")
         self.assertIsNone(self._prefill())

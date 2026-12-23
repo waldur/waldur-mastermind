@@ -2206,6 +2206,17 @@ class ChecklistCompletion(
 
     review_notes = models.TextField(blank=True, help_text=_("Notes from the reviewer"))
 
+    left_blank = models.ManyToManyField(
+        Question,
+        through="QuestionLeftBlank",
+        blank=True,
+        related_name="+",
+        help_text=_(
+            "Questions that start from an earlier step's answer or the user's "
+            "profile, saved without an answer: they are not filled in again."
+        ),
+    )
+
     class Meta:
         unique_together = ["scope_content_type", "scope_object_id", "checklist"]
         verbose_name = "Checklist completion"
@@ -2251,6 +2262,17 @@ class ChecklistCompletion(
             .filter(pk=self.pk)
             .values_list("pk", flat=True)
         )
+
+    def note_saved(self, question, answer_data):
+        """Remember whether ``question``, which may start from an earlier
+        step's answer or the user's profile, was saved blank: with no answer
+        kept, it would be filled in again each time the form is read."""
+        if question.prefill_from_id is None and not question.autofill_source:
+            return
+        if answer_data is None:
+            self.left_blank.add(question.pk)
+        else:
+            self.left_blank.remove(question.pk)
 
     def get_latest_answers(self, user=None) -> dict[int, "Answer"]:
         """Map question id to the answer that stands for it: its latest row.
@@ -2463,6 +2485,26 @@ class ChecklistCompletion(
                         % {"question": question.description, "reason": error}
                     )
         return errors
+
+
+class QuestionLeftBlank(models.Model):
+    """A question saved without an answer (``ChecklistCompletion.left_blank``)."""
+
+    # Explicit, so that a database migrated to it and one built from the
+    # models agree on the key's type.
+    id = models.BigAutoField(primary_key=True)
+    completion = models.ForeignKey(
+        ChecklistCompletion, on_delete=models.CASCADE, related_name="+"
+    )
+    question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["completion", "question"],
+                name="checklist_question_left_blank_unique",
+            )
+        ]
 
 
 class Answer(core_models.UuidMixin, TimeStampedModel):
