@@ -231,6 +231,15 @@ class ProposalConfig(AppConfig):
             sender=models.Proposal,
             dispatch_uid="waldur_mastermind.proposal.delete_checklist_completion",
         )
+        for model in (models.Call, models.Round, models.Proposal):
+            signals.pre_delete.connect(
+                handlers.revoke_roles_on_scope_deletion,
+                sender=model,
+                dispatch_uid=(
+                    "waldur_mastermind.proposal.revoke_roles_on_scope_deletion"
+                    f"_{model.__name__}"
+                ),
+            )
         signals.post_save.connect(
             handlers.attach_review_contribution,
             sender=models.Review,

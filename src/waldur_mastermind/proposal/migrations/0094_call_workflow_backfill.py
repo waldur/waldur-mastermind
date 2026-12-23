@@ -819,10 +819,14 @@ def sync_call_reviewers(apps, schema_editor):
     A holder's entry may be an invitation sent to their address; it is bound
     to them, not duplicated. An entry the reviewer declined, or that expired,
     keeps that answer: it is logged for the call's managers to settle.
+
+    A call deleted before roles were revoked with it left its grants active;
+    they name no call, so they are passed over (0171 deactivates them).
     """
     ContentType = apps.get_model("contenttypes", "ContentType")
     Role = apps.get_model("permissions", "Role")
     UserRole = apps.get_model("permissions", "UserRole")
+    Call = apps.get_model("proposal", "Call")
     CallReviewerPool = apps.get_model("proposal", "CallReviewerPool")
     ReviewerProfile = apps.get_model("proposal", "ReviewerProfile")
     call_type = ContentType.objects.filter(app_label="proposal", model="call").first()
@@ -834,7 +838,10 @@ def sync_call_reviewers(apps, schema_editor):
     )
     now = timezone.now()
     for grant in UserRole.objects.filter(
-        content_type=call_type, role__in=roles, is_active=True
+        content_type=call_type,
+        object_id__in=Call.objects.values("pk"),
+        role__in=roles,
+        is_active=True,
     ).select_related("user"):
         user = grant.user
         pool = CallReviewerPool.objects.filter(call_id=grant.object_id).order_by("pk")

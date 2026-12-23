@@ -367,8 +367,19 @@ def log_role_updated(
     )
 
 
-def deactivate_user_if_no_roles(sender, instance, current_user=None, **kwargs):
-    """Deactivate a user if they no longer have any active roles."""
+def deactivate_user_if_no_roles(
+    sender, instance, current_user=None, scope_deleted=False, **kwargs
+):
+    """Deactivate a user if they no longer have any active roles.
+
+    Not at once when the role ended with its deleted scope: an applicant who
+    deletes their only draft proposal to start over would be locked out by
+    the same request. ``sync_user_deactivation_status`` applies the policy
+    later to whoever still holds no role.
+    """
+    if scope_deleted:
+        return
+
     # Skip during import operations to avoid interfering with bulk data imports
     if get_skip_side_effects():
         return
