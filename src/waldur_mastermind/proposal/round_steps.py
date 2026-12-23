@@ -47,6 +47,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    PUBLISHED_ROUND_STATES,
     CallStates,
     DeadlineRules,
     NotificationRuleTriggers,
@@ -152,7 +153,7 @@ def _ensure_round_running(call_round):
         raise exceptions.ValidationError(
             _("The round has not reached its cut-off yet.")
         )
-    if call_round.lifecycle_state in RoundLifecycleStates.PUBLISHED:
+    if call_round.lifecycle_state in PUBLISHED_ROUND_STATES:
         raise exceptions.ValidationError(
             _("The round's results are published; its steps are over.")
         )

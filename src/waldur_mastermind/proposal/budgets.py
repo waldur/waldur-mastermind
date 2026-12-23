@@ -62,6 +62,7 @@ from waldur_mastermind.marketplace.enums import LimitPeriods
 from waldur_mastermind.proposal import activity, models
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    PROPOSAL_STATES_UNDER_EVALUATION,
     AwardedItemResponses,
     BudgetEnforcement,
     ProposalStates,
@@ -315,7 +316,7 @@ def undecided_items(held_from=None):
         waiting |= Q(proposal__in=held_from.filter(decision_held=True))
     return (
         models.RequestedResource.objects.filter(
-            proposal__state__in=ProposalStates.UNDER_EVALUATION
+            proposal__state__in=PROPOSAL_STATES_UNDER_EVALUATION
         )
         .annotate(decided=decided)
         .filter(waiting)

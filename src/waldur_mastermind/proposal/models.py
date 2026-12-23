@@ -6,7 +6,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericRelation
@@ -64,6 +64,8 @@ from waldur_mastermind.marketplace.resources.models import SafeAttributesMixin
 from waldur_mastermind.proposal import enums
 from waldur_mastermind.proposal.enums import (
     PROPOSAL_CONFIGURABLE_FIELDS,
+    PROPOSAL_STATES_UNDER_EVALUATION,
+    PUBLISHED_ROUND_STATES,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     AssignmentSources,
@@ -523,11 +525,9 @@ class Call(
     class Meta:
         ordering = ["-created", "id"]
 
-    class States(CallStates):
-        pass
+    States = CallStates
 
-    class OrderAuthor(OrderAuthors):
-        pass
+    OrderAuthor = OrderAuthors
 
     manager = models.ForeignKey(CallManagingOrganisation, on_delete=models.PROTECT)
     created_by = models.ForeignKey(
@@ -538,7 +538,7 @@ class Call(
     )
     state = models.CharField(
         default=States.DRAFT,
-        choices=States.CHOICES,
+        choices=States.choices,
         db_index=True,
         max_length=10,
     )
@@ -661,7 +661,7 @@ class Call(
 
     order_author = models.CharField(
         max_length=20,
-        choices=OrderAuthor.CHOICES,
+        choices=OrderAuthor.choices,
         default=OrderAuthor.APPLICANT,
         help_text=(
             "Whose name the orders placed when this call grants resources "
@@ -688,7 +688,7 @@ class Call(
 
     evaluation_start = models.CharField(
         max_length=20,
-        choices=EvaluationStart.CHOICES,
+        choices=EvaluationStart.choices,
         default=EvaluationStart.ON_SUBMISSION,
         help_text=(
             "When a submitted proposal's evaluation starts: at once on "
@@ -729,7 +729,7 @@ class Call(
 
     publish_results = models.CharField(
         max_length=20,
-        choices=ResultsPublication.CHOICES,
+        choices=ResultsPublication.choices,
         default=ResultsPublication.IMMEDIATELY,
         help_text=(
             "When applicants learn the allocation decision: as soon as it is "
@@ -741,7 +741,7 @@ class Call(
 
     team_scope = models.CharField(
         max_length=10,
-        choices=TeamScopes.CHOICES,
+        choices=TeamScopes.choices,
         default=TeamScopes.CALL,
         help_text=(
             "Where the call's panel members and reviewers are named: on the "
@@ -759,7 +759,7 @@ class Call(
     )
     panel_reads = models.CharField(
         max_length=10,
-        choices=PanelReads.CHOICES,
+        choices=PanelReads.choices,
         default=PanelReads.ALL,
         help_text=(
             "Which proposals a panel member reads as the panel: every "
@@ -801,7 +801,7 @@ class Call(
 
     undecided_at_round_completion = models.CharField(
         max_length=20,
-        choices=UndecidedAtRoundCompletion.CHOICES,
+        choices=UndecidedAtRoundCompletion.choices,
         default=UndecidedAtRoundCompletion.REFUSE,
         help_text=(
             "What completing a round does with its proposals that still have "
@@ -844,7 +844,7 @@ class Call(
 
     budget_enforcement = models.CharField(
         max_length=10,
-        choices=BudgetEnforcement.CHOICES,
+        choices=BudgetEnforcement.choices,
         default=BudgetEnforcement.SOFT,
         help_text=(
             "How the allocation decision is held to the call's resource "
@@ -856,7 +856,7 @@ class Call(
     )
     resource_template_selection_mode = models.CharField(
         max_length=20,
-        choices=ResourceTemplateSelectionModes.CHOICES,
+        choices=ResourceTemplateSelectionModes.choices,
         default=ResourceTemplateSelectionModes.MULTIPLE,
         help_text=(
             "Whether a proposal may request several of the call's resource "
@@ -1299,22 +1299,22 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
 
     field_project_summary = models.CharField(
         max_length=10,
-        choices=ProposalFieldStates.CHOICES,
+        choices=ProposalFieldStates.choices,
         default=ProposalFieldStates.REQUIRED,
     )
     field_description = models.CharField(
         max_length=10,
-        choices=ProposalFieldStates.CHOICES,
+        choices=ProposalFieldStates.choices,
         default=ProposalFieldStates.OPTIONAL,
     )
     field_science_fields = models.CharField(
         max_length=10,
-        choices=ProposalFieldStates.CHOICES,
+        choices=ProposalFieldStates.choices,
         default=ProposalFieldStates.OPTIONAL,
     )
     field_supporting_documentation = models.CharField(
         max_length=10,
-        choices=ProposalFieldStates.CHOICES,
+        choices=ProposalFieldStates.choices,
         default=ProposalFieldStates.OPTIONAL,
     )
     minimum_supporting_documents = models.PositiveSmallIntegerField(
@@ -1350,7 +1350,7 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
     # for them should not start doing.
     field_contact_emails = models.CharField(
         max_length=10,
-        choices=ProposalFieldStates.CHOICES,
+        choices=ProposalFieldStates.choices,
         default=ProposalFieldStates.HIDDEN,
     )
 
@@ -2282,7 +2282,7 @@ class CallWorkflowStep(
     )
     applicant_visibility_timing = models.CharField(
         max_length=32,
-        choices=enums.ApplicantVisibilityTimings.CHOICES,
+        choices=enums.ApplicantVisibilityTimings.choices,
         default=enums.ApplicantVisibilityTimings.ON_COMPLETION,
         help_text=(
             "When the applicant learns how the step ended: on_completion, as "
@@ -4288,8 +4288,7 @@ class RequestedOffering(
                 )
             )
 
-    class States(RequestedOfferingStates):
-        pass
+    States = RequestedOfferingStates
 
     approved_by = models.ForeignKey(
         core_models.User,
@@ -4306,7 +4305,7 @@ class RequestedOffering(
     )
     state = models.CharField(
         default=States.REQUESTED,
-        choices=States.CHOICES,
+        choices=States.choices,
         db_index=True,
         max_length=10,
     )
@@ -4824,8 +4823,7 @@ class Round(
     class Meta:
         ordering = ["-created", "id"]
 
-    class Statuses(RoundStatuses):
-        pass
+    Statuses = RoundStatuses
 
     review_duration_in_days = models.PositiveIntegerField(null=True, blank=True)
     allocation_date = models.DateTimeField(null=True, blank=True)
@@ -4871,7 +4869,7 @@ class Round(
     # scheduled/open/ended stay derived from the times (``status``).
     lifecycle_state = models.CharField(
         max_length=20,
-        choices=RoundLifecycleStates.CHOICES,
+        choices=RoundLifecycleStates.choices,
         null=True,
         blank=True,
         editable=False,
@@ -4902,7 +4900,7 @@ class Round(
     closed_at = models.DateTimeField(null=True, blank=True, editable=False)
     undecided_at_round_completion = models.CharField(
         max_length=20,
-        choices=UndecidedAtRoundCompletion.CHOICES,
+        choices=UndecidedAtRoundCompletion.choices,
         null=True,
         blank=True,
         help_text=(
@@ -4935,7 +4933,7 @@ class Round(
         return f"Round {start}-{self.cutoff_time.strftime('%d.%m.%Y')}"
 
     @property
-    def status(self) -> Literal["scheduled", "open", "ended"]:
+    def status(self) -> RoundStatuses:
         now = timezone.now()
 
         if self.start_time > now:
@@ -4978,7 +4976,7 @@ class Round(
         """Whether an allocation decision made now is held for publication."""
         return (
             self.call.publish_results == ResultsPublication.WITH_ROUND
-            and self.lifecycle_state not in RoundLifecycleStates.PUBLISHED
+            and self.lifecycle_state not in PUBLISHED_ROUND_STATES
         )
 
     def save(self, *args, **kwargs):
@@ -5174,7 +5172,7 @@ def reads_whole_proposal_q(user):
         # reads the submitted proposals of a round once its results are out.
         | (
             Q(round__call__in=managers.get_results_readable_calls(user))
-            & Q(round__lifecycle_state__in=RoundLifecycleStates.PUBLISHED)
+            & Q(round__lifecycle_state__in=PUBLISHED_ROUND_STATES)
             & ~Q(state=ProposalStates.DRAFT)
         )
     )
@@ -5314,13 +5312,12 @@ class Proposal(
         runs: RelatedManager["ProposalRun"]
         science_fields: RelatedManager["ProposalScienceField"]
 
-    class States(ProposalStates):
-        pass
+    States = ProposalStates
 
     round = models.ForeignKey(Round, on_delete=models.CASCADE)
     state = models.CharField(
         default=States.DRAFT,
-        choices=States.CHOICES,
+        choices=States.choices,
         db_index=True,
         max_length=10,
     )
@@ -6238,7 +6235,7 @@ class ProposalAdministrativeCheckResult(TimeStampedModel, core_models.UuidMixin)
         default=0, help_text="Position of the check in the call's list."
     )
     status = models.CharField(
-        max_length=16, choices=enums.AdministrativeCheckStatuses.CHOICES
+        max_length=16, choices=enums.AdministrativeCheckStatuses.choices
     )
     detail = models.TextField(blank=True)
     data = models.JSONField(
@@ -6544,7 +6541,7 @@ class AwardedResource(
         max_length=16,
         blank=True,
         default="",
-        choices=enums.AwardedItemResponses.CHOICES,
+        choices=enums.AwardedItemResponses.choices,
         help_text=(
             "The applicant's answer to the item in the award response, when it "
             "is on an offering they may decline. Empty when nobody was asked. "
@@ -6787,7 +6784,7 @@ class ProposalWorkflowStepInstance(
     # the working calendar would now set differently from one set by hand.
     deadline_rule = models.CharField(
         max_length=16,
-        choices=enums.DeadlineRules.CHOICES,
+        choices=enums.DeadlineRules.choices,
         blank=True,
         default=enums.DeadlineRules.MANUAL,
         editable=False,
@@ -9351,7 +9348,7 @@ class AssignmentItem(
                 )
             )
 
-        if self.proposal.state not in ProposalStates.UNDER_EVALUATION:
+        if self.proposal.state not in PROPOSAL_STATES_UNDER_EVALUATION:
             raise ValidationError(
                 _("This proposal is no longer under evaluation and cannot be reviewed.")
             )
@@ -10046,7 +10043,7 @@ class ProposalRanking(TimeStampedModel, core_models.UuidMixin):
     cut-off it was made for, and a proposal moved to another round does not
     carry it there. Not a workflow step: it has no state, deadline or
     notification of its own. Fixed once the round goes to its decision body
-    (``RoundLifecycleStates.RANKING_LOCKED``).
+    (``RANKING_LOCKED_ROUND_STATES``).
     """
 
     round = models.ForeignKey(Round, on_delete=models.CASCADE, related_name="rankings")

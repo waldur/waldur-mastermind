@@ -95,7 +95,7 @@ class CallFilter(django_filters.FilterSet):
         label="Calls the offering can be requested through right now",
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=CallStates.CHOICES, distinct=False
+        choices=CallStates.choices, distinct=False
     )
     o = django_filters.OrderingFilter(
         fields=("manager__customer__name", "created", "name")
@@ -180,7 +180,7 @@ class PublicCallFilter(CallFilter):
     state = django_filters.MultipleChoiceFilter(
         choices=[
             (value, label)
-            for value, label in CallStates.CHOICES
+            for value, label in CallStates.choices
             if value in (CallStates.ACTIVE, CallStates.ARCHIVED)
         ],
         distinct=False,
@@ -294,7 +294,7 @@ class ProposalFilter(django_filters.FilterSet):
     # and took the proposal list from 0.3 s to 12 s. test_filter_distinct
     # guards it.
     state = django_filters.MultipleChoiceFilter(
-        choices=ProposalStates.CHOICES, distinct=False
+        choices=ProposalStates.choices, distinct=False
     )
     # The key of a step of the proposal's call: each call names its own.
     workflow_step = core_filters.CharInFilter(
@@ -824,7 +824,7 @@ class RequestedOfferingFilter(django_filters.FilterSet):
     )
     call_state = django_filters.MultipleChoiceFilter(
         field_name="call__state",
-        choices=CallStates.CHOICES,
+        choices=CallStates.choices,
         label="Call state",
         distinct=False,
     )
@@ -832,7 +832,7 @@ class RequestedOfferingFilter(django_filters.FilterSet):
         fields=("created", "state", "offering__name", "call__name")
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=RequestedOfferingStates.CHOICES, distinct=False
+        choices=RequestedOfferingStates.choices, distinct=False
     )
 
     class Meta:
@@ -888,7 +888,7 @@ class RequestedResourceFilter(django_filters.FilterSet):
     )
     proposal_state = django_filters.MultipleChoiceFilter(
         field_name="proposal__state",
-        choices=ProposalStates.CHOICES,
+        choices=ProposalStates.choices,
         label="Proposal state",
         distinct=False,
     )
@@ -1536,7 +1536,7 @@ class CallTemplateFilter(django_filters.FilterSet):
 
 # Facets of the proposal lists; see waldur_core.core.facets.
 PROPOSAL_FACETS = (
-    Facet("state", field="state", params=("state",), labels=ProposalStates.CHOICES),
+    Facet("state", field="state", params=("state",), labels=ProposalStates.choices),
     Facet(
         "call",
         field="round__call__uuid",
@@ -1626,7 +1626,7 @@ REQUESTED_OFFERING_FACETS = (
         "state",
         field="state",
         params=("state",),
-        labels=RequestedOfferingStates.CHOICES,
+        labels=RequestedOfferingStates.choices,
     ),
     Facet(
         "offering",
@@ -1651,7 +1651,7 @@ REQUESTED_OFFERING_FACETS = (
         "call_state",
         field="call__state",
         params=("call_state",),
-        labels=CallStates.CHOICES,
+        labels=CallStates.choices,
     ),
 )
 

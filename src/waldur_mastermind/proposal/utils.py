@@ -55,6 +55,7 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal import enums as proposal_enums
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal.enums import (
+    BULK_ROUND_INTERVAL_MONTHS,
     AllocationTimes,
     AssignmentItemStatuses,
     BulkRoundCadence,
@@ -1994,7 +1995,7 @@ def _bulk_round_interval_months(validated_data: dict) -> int:
     cadence = validated_data["cadence"]
     if cadence == BulkRoundCadence.CUSTOM:
         return int(validated_data["custom_interval_months"])
-    return BulkRoundCadence.INTERVAL_MONTHS[cadence]
+    return BULK_ROUND_INTERVAL_MONTHS[cadence]
 
 
 @transaction.atomic

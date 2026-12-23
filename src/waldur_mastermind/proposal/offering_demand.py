@@ -27,7 +27,7 @@ read nothing here through the call; they have the call's own pools view.
 from collections import defaultdict
 from decimal import Decimal
 
-from django.db.models import Q
+from django.db.models import Q, TextChoices
 
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.structure.managers import get_connected_customers
@@ -38,30 +38,23 @@ from waldur_mastermind.proposal import budgets, contributions, models
 from waldur_mastermind.proposal.enums import AwardedItemResponses, ProposalStates
 
 
-class DemandGroups:
+class DemandGroups(TextChoices):
     """The proposal states a row of demand groups together."""
 
-    PENDING = "pending"
-    ACCEPTED = "accepted"
-    CLOSED = "closed"
-
-    CHOICES = (
-        (PENDING, "Pending: submitted or in review"),
-        (ACCEPTED, "Accepted"),
-        (CLOSED, "Closed: rejected or cancelled"),
-    )
-
-    STATES = {
-        PENDING: (ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW),
-        ACCEPTED: (ProposalStates.ACCEPTED,),
-        CLOSED: (ProposalStates.REJECTED, ProposalStates.CANCELED),
-    }
-
-    ORDER = (PENDING, ACCEPTED, CLOSED)
+    PENDING = "pending", "Pending: submitted or in review"
+    ACCEPTED = "accepted", "Accepted"
+    CLOSED = "closed", "Closed: rejected or cancelled"
 
 
-GROUP_OF_STATE = {
-    state: group for group, states in DemandGroups.STATES.items() for state in states
+PROPOSAL_STATES_BY_GROUP: dict[str, tuple[ProposalStates, ...]] = {
+    DemandGroups.PENDING: (ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW),
+    DemandGroups.ACCEPTED: (ProposalStates.ACCEPTED,),
+    DemandGroups.CLOSED: (ProposalStates.REJECTED, ProposalStates.CANCELED),
+}
+GROUP_OF_STATE: dict[str, str] = {
+    state: group
+    for group, states in PROPOSAL_STATES_BY_GROUP.items()
+    for state in states
 }
 
 
@@ -189,8 +182,8 @@ def demand(
     if not by_id:
         return []
 
-    groups = [group for group in DemandGroups.ORDER if not groups or group in groups]
-    states = [state for group in groups for state in DemandGroups.STATES[group]]
+    groups = [group for group in DemandGroups.values if not groups or group in groups]
+    states = [state for group in groups for state in PROPOSAL_STATES_BY_GROUP[group]]
 
     requested = models.RequestedResource.objects.filter(
         requested_offering_id__in=list(by_id), proposal__state__in=states
@@ -255,7 +248,7 @@ def demand(
             requested_offering.call_id,
             call_round.start_time,
             round_id,
-            DemandGroups.ORDER.index(group),
+            DemandGroups.values.index(group),
         )
 
     rows = []

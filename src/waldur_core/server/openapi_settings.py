@@ -259,9 +259,9 @@ SPECTACULAR_SETTINGS = {
         # A round's step schedule: where a step's due date comes from, what
         # to look at, and why a day is not worked. "warnings" and "source"
         # alone would rename other serializers' enums of those names.
-        "RoundScheduleSourceEnum": ScheduleSources.CHOICES,
-        "RoundScheduleWarningEnum": ScheduleWarnings.CHOICES,
-        "NonWorkingDayKindEnum": NonWorkingDayKinds.CHOICES,
+        "RoundScheduleSourceEnum": ScheduleSources.choices,
+        "RoundScheduleWarningEnum": ScheduleWarnings.choices,
+        "NonWorkingDayKindEnum": NonWorkingDayKinds.choices,
         # An offering user's warnings keep their name beside the round
         # schedule's. A dotted path: the module imports models, which the
         # settings may not.
@@ -270,7 +270,7 @@ SPECTACULAR_SETTINGS = {
         ),
         # When the applicant learns how a step ended, on the call step, the
         # proposal's step and the workflow description alike.
-        "ApplicantVisibilityTimingEnum": ApplicantVisibilityTimings.CHOICES,
+        "ApplicantVisibilityTimingEnum": ApplicantVisibilityTimings.choices,
         # A step's discussion, on a proposal's step and on a round step.
         "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
         # An expert's availability for a round, as answered and as decided.
@@ -279,7 +279,7 @@ SPECTACULAR_SETTINGS = {
         "PickApprovalStateEnum": PickApprovalStates.CHOICES,
         # Why a caller may not apply to a call; would otherwise be a generic
         # CodeEnum.
-        "EligibilityReasonCodeEnum": EligibilityReasonCodes.CHOICES,
+        "EligibilityReasonCodeEnum": EligibilityReasonCodes.choices,
         # Template checks and a call's scenarios run in the background alike.
         "CheckRunStatusEnum": CheckRunStatuses.CHOICES,
         # trigger_status.gate would otherwise be a bare GateEnum in the SDK.
@@ -333,8 +333,8 @@ SPECTACULAR_SETTINGS = {
         "OfferingState": OfferingStates.labels,
         "OrderState": OrderStates.labels,
         "ResourceState": ResourceStates.labels,
-        "CallStates": CallStates.CHOICES,
-        "ProposalStates": ProposalStates.CHOICES,
+        "CallStates": CallStates.choices,
+        "ProposalStates": ProposalStates.choices,
         "WorkflowChangeKind": WorkflowChangeKinds,
         "WorkflowChangeType": WorkflowChangeTypes,
         # A call template's saved scenario results.
@@ -346,8 +346,8 @@ SPECTACULAR_SETTINGS = {
         # Whom a call manager's own message reaches.
         "ManagerMessageRecipientsEnum": ManagerMessageRecipients,
         "ReviewScoreAggregationEnum": ReviewScoreAggregations,
-        "RequestedOfferingStates": RequestedOfferingStates.CHOICES,
-        "RoundStatus": RoundStatuses.VALUES,
+        "RequestedOfferingStates": RequestedOfferingStates.choices,
+        "RoundStatus": RoundStatuses.values,
         "RequestTypes": OrderTypes.labels,
         "RancherTemplateQuestionType": RANCHER_TEMPLATE_QUESTION_TYPE,
         "RancherRoleScopeType": RoleScopeType.CHOICES,
@@ -395,7 +395,7 @@ SPECTACULAR_SETTINGS = {
         # All four CallProposalFieldConfig columns and the per-field metadata
         # carry the same three states; name the set once so drf-spectacular
         # does not emit one enum per column.
-        "ProposalFieldStateEnum": ProposalFieldStates.CHOICES,
+        "ProposalFieldStateEnum": ProposalFieldStates.choices,
         # A call step's completer and its deprecated alias responsible_role
         # share this choice set.
         "ResponsibleRoleEnum": ResponsibleRoles.CHOICES,

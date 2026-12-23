@@ -25,7 +25,7 @@ import hashlib
 import secrets
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, TextChoices
 from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
@@ -48,18 +48,11 @@ from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 MAX_RANGE_DAYS = 400
 
 
-class EventKinds:
-    ROUND_START = "round_start"
-    CUTOFF = "cutoff"
-    DECISION = "decision"
-    STEP = "step"
-
-    CHOICES = (
-        (ROUND_START, "Round opens"),
-        (CUTOFF, "Round cut-off"),
-        (DECISION, "Decision due"),
-        (STEP, "Step"),
-    )
+class EventKinds(TextChoices):
+    ROUND_START = "round_start", "Round opens"
+    CUTOFF = "cutoff", "Round cut-off"
+    DECISION = "decision", "Decision due"
+    STEP = "step", "Step"
 
 
 def call_link(call):

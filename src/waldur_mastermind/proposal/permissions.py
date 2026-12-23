@@ -50,6 +50,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal.enums import (
+    PUBLISHED_ROUND_STATES,
     CallStates,
     ChangeRequestParts,
     ContributorSources,
@@ -59,7 +60,6 @@ from waldur_mastermind.proposal.enums import (
     RequestedOfferingStates,
     ResponsibleRoles,
     ResultsPublication,
-    RoundLifecycleStates,
     StepKinds,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
@@ -1503,7 +1503,7 @@ def proposals_with_held_decisions_hidden_from(user):
         return None
     withheld = proposal_models.Proposal.objects.filter(
         round__call__publish_results=ResultsPublication.WITH_ROUND
-    ).exclude(round__lifecycle_state__in=RoundLifecycleStates.PUBLISHED)
+    ).exclude(round__lifecycle_state__in=PUBLISHED_ROUND_STATES)
     if not user.is_active:
         return withheld
     managed_calls = get_scope_ids(
@@ -2730,7 +2730,7 @@ def _user_reads_published_results(user, proposal) -> bool:
     ``Proposal.Permissions`` in the first place."""
     return (
         proposal.state != ProposalStates.DRAFT
-        and proposal.round.lifecycle_state in RoundLifecycleStates.PUBLISHED
+        and proposal.round.lifecycle_state in PUBLISHED_ROUND_STATES
         and managers.get_results_readable_calls(user)
         .filter(id=proposal.round.call_id)
         .exists()

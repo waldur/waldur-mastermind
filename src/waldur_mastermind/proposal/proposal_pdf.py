@@ -41,7 +41,7 @@ TEMPLATE = Path(__file__).parent / "pdf" / "proposal.typ"
 PREPAID_DURATION_MONTHS = "prepaid_duration_months"
 
 _LABELS = {
-    "state": dict(ProposalStates.CHOICES),
+    "state": dict(ProposalStates.choices),
     "status": dict(WorkflowStepInstanceStatuses.CHOICES),
     "outcome": {
         **dict(WorkflowStepOutcomes.CHOICES),
@@ -89,7 +89,7 @@ def _label(kind, value) -> str:
     if value in (None, ""):
         return ""
     label = _LABELS[kind].get(value)
-    return _(label) if label else str(value).replace("_", " ").capitalize()
+    return _(str(label)) if label else str(value).replace("_", " ").capitalize()
 
 
 def _text(value) -> str:

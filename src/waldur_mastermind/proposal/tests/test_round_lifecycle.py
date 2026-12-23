@@ -32,6 +32,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS,
+    PUBLISHED_ROUND_STATES,
     CallStates,
     EvaluationStart,
     NotificationRuleRecipients,
@@ -1541,7 +1542,7 @@ class AdoptionRecordVisibilityTest(LifecycleTestBase):
                 self.assert_hidden(self.reviewer)
 
     def test_reviewer_reads_it_once_results_are_published(self):
-        for state in RoundLifecycleStates.PUBLISHED:
+        for state in PUBLISHED_ROUND_STATES:
             with self.subTest(state=state):
                 self.round.lifecycle_state = state
                 self.round.save(update_fields=["lifecycle_state"])

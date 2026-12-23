@@ -47,7 +47,11 @@ from waldur_mastermind.proposal import (
     step_scores,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
-from waldur_mastermind.proposal.enums import ProposalStates, RoundLifecycleStates
+from waldur_mastermind.proposal.enums import (
+    PUBLISHED_ROUND_STATES,
+    RANKING_LOCKED_ROUND_STATES,
+    ProposalStates,
+)
 from waldur_mastermind.proposal.permissions import CALL_PERMISSION_SOURCES
 
 # Proposals a round's ranking places: those still being evaluated.
@@ -188,7 +192,7 @@ def readable_rounds(user):
             # A results reader, once the round's results are out.
             | Q(
                 call_id__in=managers.get_results_readable_calls(user),
-                lifecycle_state__in=RoundLifecycleStates.PUBLISHED,
+                lifecycle_state__in=PUBLISHED_ROUND_STATES,
             )
         )
     return rounds.exclude(id__in=_conflicted_proposals(user).values("round_id"))
@@ -372,7 +376,7 @@ def ensure_not_on_team(user, proposal):
 
 
 def is_ranking_locked(call_round) -> bool:
-    return call_round.lifecycle_state in RoundLifecycleStates.RANKING_LOCKED
+    return call_round.lifecycle_state in RANKING_LOCKED_ROUND_STATES
 
 
 def ensure_ranking_open(call_round):

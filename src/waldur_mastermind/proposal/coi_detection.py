@@ -21,6 +21,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_mastermind.proposal import call_team, models
 from waldur_mastermind.proposal.enums import (
+    ALLOCATED_PROPOSAL_STATES,
     COIDetectionJobStates,
     COIDetectionMethods,
     COISeverityLevels,
@@ -659,7 +660,7 @@ def record_conflicts_for_pair(
 
 # Proposals no evaluator is assigned to: not submitted yet, or settled
 # (``proposal_roles.CLOSED_PROPOSAL_STATES``).
-_UNASSIGNABLE_STATES = (ProposalStates.DRAFT, *ProposalStates.ALLOCATED_STATES)
+_UNASSIGNABLE_STATES = (ProposalStates.DRAFT, *ALLOCATED_PROPOSAL_STATES)
 
 
 def evaluator_pairs(

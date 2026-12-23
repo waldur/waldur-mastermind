@@ -15,7 +15,10 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
 
 from waldur_mastermind.proposal import models
-from waldur_mastermind.proposal.enums import ProposalStates
+from waldur_mastermind.proposal.enums import (
+    PROPOSAL_STATES_UNDER_EVALUATION,
+    ProposalStates,
+)
 
 
 def held_places(applicant, manager):
@@ -28,7 +31,7 @@ def held_places(applicant, manager):
     return models.Proposal.objects.filter(
         created_by=applicant, round__call__manager=manager
     ).filter(
-        Q(state__in=ProposalStates.UNDER_EVALUATION)
+        Q(state__in=PROPOSAL_STATES_UNDER_EVALUATION)
         | (
             Q(state=ProposalStates.ACCEPTED, completed_at__isnull=True)
             & running_project
