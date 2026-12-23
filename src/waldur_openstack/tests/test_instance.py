@@ -267,6 +267,31 @@ class InstanceCreateTest(test.APITestCase):
             status=status_value,
         )
 
+    @data({}, {"subnet": None}, {"fixed_ips": []})
+    def test_port_without_subnet_and_existing_port_is_rejected(self, port):
+        response = self.create_instance(self.get_valid_data(ports=[port]))
+
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("subnet", response.data["ports"][0])
+
+    def test_cannot_create_instance_with_existing_port_that_has_no_subnet(self):
+        existing_port = self._create_unattached_port()
+        existing_port.subnet = None
+        existing_port.save()
+
+        response = self.create_instance(
+            self.get_valid_data(
+                ports=[{"port": factories.PortFactory.get_url(existing_port)}]
+            )
+        )
+
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("ports", response.data)
+
     def test_can_create_instance_with_existing_port_in_down_state(self):
         existing_port = self._create_unattached_port(status_value="DOWN")
         post_data = self.get_valid_data()
@@ -1722,6 +1747,31 @@ class InstanceUpdatePortsTest(test.APITestCase):
         port = self.instance.ports.filter(subnet=subnet).first()
         self.assertIsNotNone(port)
         self.assertEqual(port.fixed_ips, fixed_ips)
+
+    def test_port_without_subnet_and_existing_port_is_rejected(self):
+        response = self.client.post(self.url, data={"ports": [{}]})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("subnet", response.data["ports"][0])
+
+    def test_existing_port_without_subnet_is_rejected(self):
+        existing_port = factories.PortFactory(
+            tenant=self.fixture.tenant,
+            network=self.fixture.network,
+            subnet=None,
+            service_settings=self.fixture.tenant.service_settings,
+            project=self.fixture.tenant.project,
+        )
+
+        response = self.client.post(
+            self.url,
+            data={"ports": [{"port": factories.PortFactory.get_url(existing_port)}]},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("ports", response.data)
+        existing_port.refresh_from_db()
+        self.assertIsNone(existing_port.instance)
 
     def test_existing_port_is_reused_when_updating_ports(self):
         existing_port = factories.PortFactory(

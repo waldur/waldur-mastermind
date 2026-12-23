@@ -24937,12 +24937,6 @@
         "startColumn": 12,
         "endColumn": 39,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 19,
-        "endColumn": 42,
-        "lineCount": 1
       }
     ],
     "src/waldur_mastermind/promotions/models.py": [
@@ -31012,18 +31006,6 @@
       }
     ],
     "src/waldur_openstack/serializers.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 32,
-        "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 32,
-        "endColumn": 60,
-        "lineCount": 1
-      },
       {
         "rule": "missing-attribute",
         "startColumn": 19,
