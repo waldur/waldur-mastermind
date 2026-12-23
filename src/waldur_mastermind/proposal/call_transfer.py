@@ -19,6 +19,7 @@ translated explicitly, and anything not listed here is left out.
 import base64
 import datetime
 import decimal
+import enum
 import itertools
 import os
 import re
@@ -161,6 +162,9 @@ def _plain_fields(model, exclude=frozenset()):
 
 
 def _to_portable(value):
+    if isinstance(value, enum.Enum):
+        # A default not yet read back from the database.
+        return value.value
     if isinstance(value, (datetime.datetime, datetime.date)):
         return value.isoformat()
     if isinstance(value, decimal.Decimal):

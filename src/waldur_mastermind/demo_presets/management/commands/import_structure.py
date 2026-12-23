@@ -280,6 +280,8 @@ CALL_WORKFLOW_STEP_FIELDS = (
     "completes_on_contributions",
     "on_deadline",
     "min_score_threshold",
+    "passing_score_total",
+    "passing_score_per_criterion",
     "applicant_visible",
     "applicant_visibility_timing",
     "completer",

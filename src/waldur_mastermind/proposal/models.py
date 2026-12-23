@@ -254,8 +254,9 @@ PUBLISH_RESULTS_LOCKED_MESSAGE = _(
     "that have not been published yet."
 )
 REVIEW_SCALE_LOCKED_MESSAGE = _(
-    "Cannot change the review score scale once the call has a score on it: a "
-    "scored review, or a rating on a step's form that takes the call's scale."
+    "Cannot change the review score scale, or how scores are added up, once "
+    "the call has a score on it: a scored review, or a rating on a step's form "
+    "that takes the call's scale."
 )
 PANEL_SEAT_MESSAGES = {
     "panel_chair": _("Panel chair must hold the panel member role on this call."),
@@ -892,6 +893,20 @@ class Call(
             "lowest to the highest score. Cannot be changed once the call has "
             "a score on it: a scored review, or a rating on a step's form that "
             "takes the call's scale."
+        ),
+    )
+
+    review_score_aggregation = models.CharField(
+        max_length=10,
+        choices=enums.ReviewScoreAggregations.choices,
+        default=enums.ReviewScoreAggregations.MEAN,
+        help_text=(
+            "How the scores of the criteria make a review's score, and those "
+            "of the rating questions of a step's form the score of the form: "
+            "mean for their weighted average, sum for their weighted sum, "
+            "whose maximum is the highest score times the number of criteria. "
+            "Locked with the scale: cannot be changed once the call has a "
+            "score on it."
         ),
     )
 
@@ -2209,7 +2224,8 @@ class CallWorkflowStep(
         ),
     )
     min_score_threshold = models.DecimalField(
-        max_digits=5,
+        # Room for the sum of many criteria.
+        max_digits=7,
         decimal_places=2,
         null=True,
         blank=True,
@@ -2222,6 +2238,31 @@ class CallWorkflowStep(
             "that has one: the average of its reviews, else of the rating "
             "answers in its checklists. Otherwise all the proposal's submitted "
             "reviews count."
+        ),
+    )
+    passing_score_total = models.DecimalField(
+        max_digits=7,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+        help_text=(
+            "Passing line: the lowest score the step may give a proposal. A "
+            "proposal below it is marked for the call team; nothing is "
+            "blocked or rejected."
+        ),
+    )
+    passing_score_per_criterion = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+        help_text=(
+            "Passing line: the lowest score each criterion of the step, or "
+            "each rating question of its form, may have, averaged over the "
+            "step's submitted work. A proposal below it is marked for the "
+            "call team; nothing is blocked or rejected."
         ),
     )
 
@@ -3296,6 +3337,17 @@ class CallWorkflowStep(
                     )
                 }
             )
+        if self.has_passing_line and kind.id != enums.StepKinds.ASSESSMENT:
+            raise DjangoValidationError(
+                {
+                    "passing_score_total"
+                    if self.passing_score_total is not None
+                    else "passing_score_per_criterion": (
+                        "Only an assessment step, which scores the proposal, "
+                        "has a passing line."
+                    )
+                }
+            )
         self._clean_applicant_visibility_timing(kind)
         self._clean_discussion(kind)
         self._clean_contributions(kind)
@@ -3364,6 +3416,8 @@ class CallWorkflowStep(
             )
         if self.min_score_threshold is not None:
             return "A round step has no score threshold."
+        if self.has_passing_line:
+            return "A round step has no passing line."
         if self.delegable_to:
             return "A round report is written by its author; it is not handed on."
         if self.collects_reviewer_suggestions or self.allows_change_requests:
@@ -3523,6 +3577,14 @@ class CallWorkflowStep(
                     )
                 }
             )
+
+    @property
+    def has_passing_line(self) -> bool:
+        """Whether proposals scoring too low in the step are marked."""
+        return (
+            self.passing_score_total is not None
+            or self.passing_score_per_criterion is not None
+        )
 
     @property
     def is_post_award(self) -> bool:
@@ -7009,14 +7071,16 @@ class Review(
         max_length=10,
     )
     summary_score = models.DecimalField(
-        max_digits=5,
+        # Room for the sum of many criteria.
+        max_digits=7,
         decimal_places=2,
         null=True,
         blank=True,
         help_text=(
             "The review's overall score on its call's review scale; null "
             "until rated. When the step has criteria, it is their weighted "
-            "average, rounded half up to the nearest score of the scale."
+            "average, rounded half up to the nearest score of the scale, or "
+            "their weighted sum on a call that sums them."
         ),
     )
     criteria_scores = models.JSONField(

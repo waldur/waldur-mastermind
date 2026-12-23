@@ -4326,7 +4326,7 @@ A notification to the call manager about a new review submission.
     - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
     {% if criteria %}
     Scores per criterion:
-    {% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
+    {% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ criterion_max_score }}{% else %}not rated{% endif %}
     {% endfor %}{% endif %}
     Review Progress:
     - Submitted reviews: {{ submitted_reviews }}
@@ -4363,7 +4363,7 @@ A notification to the call manager about a new review submission.
         {% if criteria %}
         <p>
             <strong>Scores per criterion:</strong><br>
-            {% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}<br>
+            {% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ criterion_max_score }}{% else %}not rated{% endif %}<br>
             {% endfor %}
         </p>
         {% endif %}
@@ -6069,8 +6069,8 @@ Notifies call managers when all required reviews for a proposal have been submit
     - Average score: {% if average_score is not None %}{{ average_score }}/{{ max_score }}{% else %}not rated{% endif %}
 
     Review details:
-    {% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|datetime_tz }}
-    {% for c in r.criteria %}   - {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
+    {% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ r.max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|datetime_tz }}
+    {% for c in r.criteria %}   - {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ criterion_max_score }}{% else %}not rated{% endif %}
     {% endfor %}{% empty %}No individual reviews available.
     {% endfor %}
     ACTION REQUIRED: Please review the evaluation and make a decision on this proposal.
@@ -6112,12 +6112,12 @@ Notifies call managers when all required reviews for a proposal have been submit
           {% for r in reviews %}
           <li>
             <strong>{{ r.reviewer_name }}</strong>
-            &nbsp;-&nbsp;{% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %}
+            &nbsp;-&nbsp;{% if r.score is not None %}{{ r.score }}/{{ r.max_score }}{% else %}not rated{% endif %}
             &nbsp;-&nbsp;{{ r.submitted_at|datetime_tz }}
             {% if r.criteria %}
             <ul>
               {% for c in r.criteria %}
-              <li>{{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}</li>
+              <li>{{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ criterion_max_score }}{% else %}not rated{% endif %}</li>
               {% endfor %}
             </ul>
             {% endif %}

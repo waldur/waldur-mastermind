@@ -275,6 +275,9 @@ def _portfolio_block(counts, active_rounds, one_scale=True):
         "mean_score": (
             _rounded(counts["score_sum"] / scored, 2) if scored and one_scale else None
         ),
+        "mean_score_max": (
+            _rounded(counts["max_sum"] / scored, 2) if scored and one_scale else None
+        ),
         "mean_score_percent": (
             _rounded(counts["percent_sum"] / scored) if scored else None
         ),
@@ -316,6 +319,7 @@ def portfolio(scope: Scope, user=None) -> dict:
         .annotate(
             n=Count("id"),
             total=Sum("summary_score"),
+            max_total=Sum(review_scale.max_expression()),
             percent_total=Sum(review_scale.percent_expression()),
         )
         .order_by()
@@ -323,12 +327,22 @@ def portfolio(scope: Scope, user=None) -> dict:
         c = counts[row["proposal__round_id"]]
         c["scored_reviews"] += row["n"]
         c["score_sum"] += row["total"] or 0
+        c["max_sum"] += row["max_total"] or 0
         c["percent_sum"] += row["percent_total"] or 0
     # Points of different scales do not add up; a call without scored reviews
-    # adds no scale.
-    scored_scales = reviews.aggregate(
-        n=Count(review_scale.key_expression(), distinct=True)
-    )["n"]
+    # adds no scale. One call has several when it sums different numbers of
+    # criteria in different steps.
+    scales = defaultdict(set)
+    for round_id, scale in (
+        reviews.annotate(scale=review_scale.key_expression())
+        .values_list("proposal__round_id", "scale")
+        .order_by()
+        .distinct()
+    ):
+        scales[round_id].add(scale)
+
+    def one_scale(round_list):
+        return len(set().union(*(scales[r.pk] for r in round_list))) <= 1
 
     by_call = defaultdict(list)
     for call_round in rounds:
@@ -360,7 +374,9 @@ def portfolio(scope: Scope, user=None) -> dict:
                 **_call_row(call),
                 "call_state": call.state,
                 **_portfolio_block(
-                    summed(call_rounds), sum(map(is_active, call_rounds))
+                    summed(call_rounds),
+                    sum(map(is_active, call_rounds)),
+                    one_scale=one_scale(call_rounds),
                 ),
                 "rounds": [
                     {
@@ -370,7 +386,9 @@ def portfolio(scope: Scope, user=None) -> dict:
                         "start_time": call_round.start_time,
                         "cutoff_time": call_round.cutoff_time,
                         **_portfolio_block(
-                            counts[call_round.pk], int(is_active(call_round))
+                            counts[call_round.pk],
+                            int(is_active(call_round)),
+                            one_scale=one_scale([call_round]),
                         ),
                     }
                     for call_round in call_rounds
@@ -397,7 +415,7 @@ def portfolio(scope: Scope, user=None) -> dict:
         "totals": _portfolio_block(
             summed(rounds),
             sum(map(is_active, rounds)),
-            one_scale=scored_scales <= 1,
+            one_scale=one_scale(rounds),
         ),
         "calls": call_rows,
         "months": months,
@@ -659,6 +677,7 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
             score_scales=Count(
                 review_scale.key_expression(), distinct=True, filter=scored
             ),
+            mean_score_max=Avg(review_scale.max_expression(), filter=scored),
             mean_score_percent=Avg(review_scale.percent_expression(), filter=scored),
             # Reviews submitted before the time was recorded have none, and
             # are left out.
@@ -750,6 +769,11 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
                     if row.get("score_scales", 0) <= 1
                     else None
                 ),
+                "mean_score_max": (
+                    _rounded(row.get("mean_score_max"), 2)
+                    if row.get("score_scales", 0) <= 1
+                    else None
+                ),
                 "mean_score_percent": _rounded(row.get("mean_score_percent")),
                 "last_submitted_at": row.get("last_submitted_at"),
             }
@@ -766,6 +790,7 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
                 "median_response_days": None,
                 "median_turnaround_days": None,
                 "mean_score": None,
+                "mean_score_max": None,
                 "mean_score_percent": None,
                 "last_submitted_at": None,
             }

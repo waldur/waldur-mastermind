@@ -2158,6 +2158,40 @@ def _review_scale(context):
     return review_scale.ReviewScale.from_values(context.description["call"]["settings"])
 
 
+def _step_form_questions(context, step):
+    """The questions of the form ``step``'s contributors answer, as the
+    document gives them; None when it does not carry the form. Without
+    contributors or a form, none."""
+    if step["contributors"]["source"] == ContributorSources.NONE:
+        return []
+    if step["checklist"] is None:
+        return []
+    for form in context.document.get("checklists") or []:
+        if isinstance(form, dict) and form.get("name") == step["checklist"]["name"]:
+            return [q for q in form.get("questions") or [] if isinstance(q, dict)]
+    return None
+
+
+def _is_scoring_rating(question):
+    """Whether a rating ``question`` of a form scores the proposal: one of a
+    repeating group does not."""
+    return (
+        question.get("question_type") == QuestionTypes.RATING
+        and question.get("parent") is None
+    )
+
+
+def _form_takes_call_scale(context, step):
+    """Whether the rating questions of ``step``'s form that set no range of
+    their own take the call's scale (``review_scale.takes_call_scale``)."""
+    # The document names the form's type on the step as it was written.
+    ref = context.raw[step["key"]].get("checklist")
+    return (
+        isinstance(ref, dict)
+        and ref.get("checklist_type") == ChecklistTypes.WORKFLOW_STEP
+    )
+
+
 def _own_scale_ratings(context, step):
     """The rating questions of ``step``'s form that score the proposal on a
     range other than the call's scale (``contributions.step_score``), by
@@ -2165,31 +2199,51 @@ def _own_scale_ratings(context, step):
     have some.
 
     A rating question of a workflow step's form that sets no range of its
-    own takes the call's scale (``review_scale.takes_call_scale``); one that
-    sets the call's scale is on it too. A question of a repeating group
-    scores nothing."""
-    if step["contributors"]["source"] == ContributorSources.NONE:
-        return []
-    if step["checklist"] is None:
-        return []
-    # The document names the form's type on the step as it was written.
-    ref = context.raw[step["key"]].get("checklist")
-    takes_call_scale = (
-        isinstance(ref, dict)
-        and ref.get("checklist_type") == ChecklistTypes.WORKFLOW_STEP
-    )
+    own takes the call's scale; one that sets the call's scale is on it too."""
+    questions = _step_form_questions(context, step)
+    if questions is None:
+        return None
     scale = _review_scale(context)
-    for form in context.document.get("checklists") or []:
-        if isinstance(form, dict) and form.get("name") == step["checklist"]["name"]:
-            return [
-                question.get("description") or ""
-                for question in form.get("questions") or []
-                if isinstance(question, dict)
-                and question.get("question_type") == QuestionTypes.RATING
-                and question.get("parent") is None
-                and not _on_scale(question, scale, takes_call_scale)
-            ]
-    return None
+    takes_call_scale = _form_takes_call_scale(context, step)
+    return [
+        question.get("description") or ""
+        for question in questions
+        if _is_scoring_rating(question)
+        and not _on_scale(question, scale, takes_call_scale)
+    ]
+
+
+def _takes_reviews(step):
+    return step["contributors"]["source"] == ContributorSources.ASSIGNED_REVIEWERS
+
+
+def _highest_step_score(context, step):
+    """The highest score ``step``'s own work can give, a ``Decimal``: of its
+    reviews, else of the rating questions of its form
+    (``contributions.step_max_score``). None when the document does not say,
+    zero when nothing scores."""
+    scale = _review_scale(context)
+    if _takes_reviews(step):
+        return scale.total_max(step["criteria"])
+    questions = _step_form_questions(context, step)
+    if questions is None:
+        return None
+    takes_call_scale = _form_takes_call_scale(context, step)
+    highest = []
+    for question in filter(_is_scoring_rating, questions):
+        own = [question.get(field) for field in review_scale.QUESTION_FIELDS]
+        value = scale.max if takes_call_scale and own == [None] * 3 else own[1]
+        if value is None:
+            return None
+        highest.append(Decimal(str(value)))
+    if not highest:
+        return Decimal(0)
+    return sum(highest) if scale.sums else max(highest)
+
+
+def _summed_criteria(context, steps):
+    """The most criteria a review given in one of ``steps`` has."""
+    return max((step["criteria"] for step in steps), default=0)
 
 
 def _on_scale(question, scale, takes_call_scale):
@@ -2203,14 +2257,20 @@ def _on_scale(question, scale, takes_call_scale):
         return False
     try:
         # A rating without a step takes whole points.
-        return review_scale.ReviewScale(low, high, step or Decimal(1)) == scale
+        return review_scale.ReviewScale(low, high, step or Decimal(1)).same_points(
+            scale
+        )
     except ArithmeticError:
         return False
 
 
 def _may_score_by_ratings(context, step):
     """Whether ``step``'s contributions may score the proposal with rating
-    questions of its form on a range other than the call's scale."""
+    questions of its form beyond what a review scores: on a range other than
+    the call's scale or, where the call adds them up, any."""
+    if _review_scale(context).sums:
+        questions = _step_form_questions(context, step)
+        return questions is None or any(map(_is_scoring_rating, questions))
     return _own_scale_ratings(context, step) != []
 
 
@@ -2233,8 +2293,18 @@ def _gate_may_read_ratings(context, step):
 )
 def score_threshold_above_scale(context):
     """A score threshold above the highest score of the call's scale is
-    never reached: every proposal stops at the step."""
+    never reached: every proposal stops at the step. On a call that sums its
+    criteria, the highest score is that of the review with the most."""
     scale = _review_scale(context)
+
+    def highest(step):
+        reviews = (
+            _review_steps_before(context, step)
+            if _reads_proposal_reviews(step)
+            else [step]
+        )
+        return scale.total_max(_summed_criteria(context, reviews))
+
     return [
         context.finding(
             step["key"],
@@ -2245,7 +2315,7 @@ def score_threshold_above_scale(context):
             )
             % {
                 "threshold": review_scale.display(step["min_score_threshold"]),
-                "max": review_scale.display(scale.max),
+                "max": review_scale.display(highest(step)),
             },
             [
                 _ref("step", "min_score_threshold", step["key"]),
@@ -2254,7 +2324,7 @@ def score_threshold_above_scale(context):
         )
         for step in context.enabled
         if step["min_score_threshold"] is not None
-        and Decimal(str(step["min_score_threshold"])) > scale.max
+        and Decimal(str(step["min_score_threshold"])) > highest(step)
         and not _gate_may_read_ratings(context, step)
     ]
 
@@ -2272,9 +2342,10 @@ def score_spread_beyond_scale(context):
     for step in context.enabled:
         condition = step["run_condition"] or {}
         spread = condition.get("score_spread_above")
-        if spread is None or Decimal(str(spread)) < scale.range:
-            continue
         source = context.by_key.get(condition.get("step"))
+        widest = scale.total_range(source["criteria"] if source else 0)
+        if spread is None or Decimal(str(spread)) < widest:
+            continue
         # A contribution without a review is scored by its form's ratings
         # (``contributions.contribution_scores``), whose range may be wider.
         if source is not None and _may_score_by_ratings(context, source):
@@ -2291,12 +2362,127 @@ def score_spread_beyond_scale(context):
                 % {
                     "step": step["name"],
                     "points": review_scale.display(spread),
-                    "range": review_scale.display(scale.range),
+                    "range": review_scale.display(widest),
                 },
                 [
                     _ref("step", "run_condition", step["key"]),
                     _ref("call", "review_score_min"),
                     _ref("call", "review_score_max"),
+                ],
+            )
+        )
+    return findings
+
+
+@rule(
+    "passing_line_out_of_reach",
+    WARNING,
+    gettext_lazy("Passing line out of reach"),
+)
+def passing_line_out_of_reach(context):
+    """A passing line above the highest score the step can give marks every
+    proposal; one on a step that scores nothing marks none."""
+    scale = _review_scale(context)
+    findings = []
+    for step in context.enabled:
+        lines = {
+            field: Decimal(str(step[field]))
+            for field in ("passing_score_total", "passing_score_per_criterion")
+            if step[field] is not None
+        }
+        if not lines:
+            continue
+        highest = _highest_step_score(context, step)
+        if highest == 0:
+            field = next(iter(lines))
+            findings.append(
+                context.finding(
+                    step["key"],
+                    field,
+                    _(
+                        "The step has a passing line, and nothing in it scores "
+                        "the proposal: it takes no reviews, and its form has no "
+                        "rating question. No proposal would be marked."
+                    ),
+                    [_ref("step", field, step["key"])],
+                )
+            )
+            continue
+        limits = {
+            "passing_score_total": highest,
+            "passing_score_per_criterion": (
+                scale.max if _takes_reviews(step) else highest
+            ),
+        }
+        for field, line in lines.items():
+            if limits[field] is None or line <= limits[field]:
+                continue
+            findings.append(
+                context.finding(
+                    step["key"],
+                    field,
+                    _(
+                        "The step's passing line is %(line)s, and its scores go "
+                        "up to %(max)s. Every proposal would be marked as below "
+                        "it."
+                    )
+                    % {
+                        "line": review_scale.display(line),
+                        "max": review_scale.display(limits[field]),
+                    },
+                    [
+                        _ref("step", field, step["key"]),
+                        _ref("call", "review_score_max"),
+                    ],
+                )
+            )
+    return findings
+
+
+@rule(
+    "sum_question_on_mean_call",
+    WARNING,
+    gettext_lazy("Sum question beside averaged scores"),
+)
+def sum_question_on_mean_call(context):
+    """A sum question adding up rating questions shows a total no score of a
+    call that averages its criteria agrees with: the step's score, its
+    threshold and the reports read the mean of the ratings."""
+    if _review_scale(context).sums:
+        return []
+    findings = []
+    for step in context.enabled:
+        questions = _step_form_questions(context, step) or []
+        sums = [
+            question.get("description") or ""
+            for question in questions
+            if any(
+                isinstance(position, int)
+                and 0 <= position < len(questions)
+                and _is_scoring_rating(questions[position])
+                for position in question.get("sum_of") or []
+            )
+        ]
+        if not sums:
+            continue
+        findings.append(
+            context.finding(
+                step["key"],
+                "checklist",
+                _(
+                    "The form of step '%(step)s' adds rating questions up in "
+                    "%(questions)s, and the call averages them: the total on "
+                    "the form is not the score the ranking, thresholds and "
+                    "reports use. Set the call to sum its criteria, or remove "
+                    "the sum."
+                )
+                % {
+                    "step": step["name"],
+                    "questions": ", ".join(f"'{q}'" for q in sums),
+                },
+                [
+                    _ref("step", "checklist", step["key"]),
+                    _ref("call", "review_score_aggregation"),
                 ],
             )
         )
@@ -2453,6 +2639,8 @@ ROUND_STEP_FORBIDDEN = (
     ("min_contributions", "a minimum of contributions"),
     ("max_contributions", "a maximum of contributions"),
     ("min_score_threshold", "a score threshold"),
+    ("passing_score_total", "a passing line"),
+    ("passing_score_per_criterion", "a passing line"),
     ("delegable_to", "delegation"),
     ("collects_reviewer_suggestions", "reviewer suggestions"),
     ("allows_change_requests", "requests for changes"),

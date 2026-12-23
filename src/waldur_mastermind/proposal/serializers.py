@@ -6,6 +6,7 @@ import types
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -36,6 +37,7 @@ from waldur_core.core.enums import FindingSeverities
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import DESCRIPTION_LENGTH
+from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.validators import get_project_name_regex_error
 from waldur_core.core.yaml_utils import load_document
 from waldur_core.logging import models as logging_models
@@ -182,6 +184,7 @@ from . import (
     sent_mails,
     step_discussions,
     step_inputs,
+    step_scores,
     submission_checks,
     utils,
     workflow_service,
@@ -939,7 +942,13 @@ class ScoreField(serializers.DecimalField):
 
 def score_field(**kwargs):
     kwargs.setdefault("min_value", 0)
-    return ScoreField(max_digits=5, decimal_places=2, coerce_to_string=False, **kwargs)
+    kwargs.setdefault("max_digits", 5)
+    return ScoreField(decimal_places=2, coerce_to_string=False, **kwargs)
+
+
+def summary_score_field(**kwargs):
+    """A review's score, with room for the sum of many criteria."""
+    return score_field(max_digits=7, **kwargs)
 
 
 class ReviewCriterionSerializer(serializers.Serializer):
@@ -964,22 +973,32 @@ def _criteria_of(review, context) -> list:
 
 def _summary_from_criteria(review, scores: dict, context):
     """The criterion scores' weighted average, rounded half up to the
-    nearest score of the call's scale."""
+    nearest score of the call's scale, or their weighted sum on a call that
+    sums them."""
     # The scale as validate_criteria_scores, which runs first, reloaded it.
     return contributions.weighted_review_score(
         _criteria_of(review, context), scores, review.proposal.round.call.review_scale
     )
 
 
-def validate_summary_score(proposal, value):
-    """``value`` as a score of ``proposal``'s call's scale."""
+def validate_summary_score(proposal, value, criteria=0):
+    """``value`` as the score of a review of ``proposal`` in a step of
+    ``criteria`` criteria: a score of its call's scale, or a sum of as many."""
     if value is None:
         return None
     scale = proposal.round.call.lock_review_scale()
-    score = scale.score(value)
+    score = scale.total(value, criteria)
     if score is None:
-        raise serializers.ValidationError({"summary_score": scale.message()})
+        raise serializers.ValidationError(
+            {"summary_score": scale.total_message(criteria)}
+        )
     return score
+
+
+def _count_new_review_criteria(proposal) -> int:
+    """How many criteria a review of ``proposal`` not yet made will have."""
+    step = models.CallWorkflowStep.review_step_for(proposal.round.call)
+    return step.criteria.count() if step else 0
 
 
 def validate_criteria_scores(review, scores, context) -> dict:
@@ -1107,12 +1126,28 @@ class ProposalReviewSerializer(
             "a number from min to max in steps of step."
         )
     )
-    summary_score = score_field(
+    score_aggregation = serializers.ChoiceField(
+        source="proposal.round.call.review_score_aggregation",
+        choices=enums.ReviewScoreAggregations.choices,
+        read_only=True,
+        help_text=(
+            "How criteria_scores make summary_score: their weighted average, "
+            "or their weighted sum."
+        ),
+    )
+    summary_score_max = serializers.SerializerMethodField(
+        help_text=(
+            "The highest summary_score the review can have: the scale's "
+            "highest score, times the number of criteria where they are summed."
+        )
+    )
+    summary_score = summary_score_field(
         allow_null=True,
         required=False,
         help_text=(
             "The review's overall score, on score_scale; null until rated. "
-            "When the step has criteria, it is their weighted average."
+            "When the step has criteria, it is their weighted average, or on "
+            "a call that sums them their weighted sum, up to summary_score_max."
         ),
     )
     criteria_scores = serializers.DictField(
@@ -1122,7 +1157,7 @@ class ProposalReviewSerializer(
             "Score per criterion, on score_scale, keyed by criterion UUID. "
             "Writing it replaces the scores, and summary_score becomes their "
             "weighted average, rounded half up to the nearest score of the "
-            "scale."
+            "scale, or their weighted sum on a call that sums them."
         ),
     )
 
@@ -1146,7 +1181,9 @@ class ProposalReviewSerializer(
             "rejection_cause",
             "review_end_date",
             "summary_score",
+            "summary_score_max",
             "score_scale",
+            "score_aggregation",
             "criteria",
             "criteria_scores",
             "summary_public_comment",
@@ -1215,10 +1252,24 @@ class ProposalReviewSerializer(
             )
             # Scored once the review exists and its step is known.
             attrs.pop("criteria_scores", None)
+        if (
+            self.instance
+            and self.instance.proposal.round.call.review_scale.sums
+            and any(
+                score is not None
+                for score in (attrs.get("criteria_scores") or {}).values()
+            )
+        ):
+            # Worked out below; a client may send it as it last read it.
+            attrs.pop("summary_score", None)
         if "summary_score" in attrs:
+            proposal = self.instance.proposal if self.instance else attrs["proposal"]
             attrs["summary_score"] = validate_summary_score(
-                self.instance.proposal if self.instance else attrs["proposal"],
+                proposal,
                 attrs["summary_score"],
+                len(_criteria_of(self.instance, self.context))
+                if self.instance
+                else _count_new_review_criteria(proposal),
             )
         if self.instance and "criteria_scores" in attrs:
             scores = validate_criteria_scores(
@@ -1235,6 +1286,13 @@ class ProposalReviewSerializer(
     @extend_schema_field(ReviewScaleSerializer())
     def get_score_scale(self, obj):
         return obj.proposal.round.call.review_scale.as_dict()
+
+    @extend_schema_field(serializers.FloatField())
+    def get_summary_score_max(self, obj):
+        scale = obj.proposal.round.call.review_scale
+        # Read only where it matters: an average has the scale's maximum.
+        criteria = len(_criteria_of(obj, self.context)) if scale.sums else 0
+        return review_scale.number(scale.total_max(criteria))
 
     @extend_schema_field(ReviewCriterionSerializer(many=True))
     def get_criteria(self, obj):
@@ -1398,10 +1456,13 @@ class ReviewRejectSerializer(serializers.Serializer):
 
 
 class ReviewSubmitSerializer(serializers.ModelSerializer):
-    summary_score = score_field(
+    summary_score = summary_score_field(
         allow_null=True,
         required=False,
-        help_text="The review's overall score, on the review's score_scale.",
+        help_text=(
+            "The review's overall score, on the review's score_scale. Worked "
+            "out from criteria_scores when the step has criteria."
+        ),
     )
     criteria_scores = serializers.DictField(
         child=score_field(allow_null=True),
@@ -1425,11 +1486,14 @@ class ReviewSubmitSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         review = self.instance
+        criteria = _criteria_of(review, self.context)
+        if review and criteria and review.proposal.round.call.review_scale.sums:
+            # Worked out below; a client may send it as it last read it.
+            attrs.pop("summary_score", None)
         if "summary_score" in attrs:
             attrs["summary_score"] = validate_summary_score(
-                review.proposal, attrs["summary_score"]
+                review.proposal, attrs["summary_score"], len(criteria)
             )
-        criteria = _criteria_of(review, self.context)
         if criteria:
             scores = validate_criteria_scores(
                 review,
@@ -4910,6 +4974,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "review_score_min",
             "review_score_max",
             "review_score_step",
+            "review_score_aggregation",
             "has_scored_reviews",
             "team_scope_locked",
             "template_uuid",
@@ -7930,6 +7995,10 @@ class PortfolioReportBlockSerializer(serializers.Serializer):
         help_text="Mean overall score of the submitted reviews, in points. "
         "Null when they were scored on calls with different scales.",
     )
+    mean_score_max = serializers.FloatField(
+        allow_null=True,
+        help_text="The highest mean_score could be; null when it is null.",
+    )
     mean_score_percent = serializers.FloatField(
         allow_null=True,
         help_text="Mean overall score of the submitted reviews, as a "
@@ -8108,6 +8177,10 @@ class ReviewerReportRowSerializer(ReviewerReportCountsSerializer):
         allow_null=True,
         help_text="Mean overall score of the submitted reviews, in points. "
         "Null when the report covers calls with different scales.",
+    )
+    mean_score_max = serializers.FloatField(
+        allow_null=True,
+        help_text="The highest mean_score could be; null when it is null.",
     )
     mean_score_percent = serializers.FloatField(
         allow_null=True,
@@ -9180,6 +9253,11 @@ class ReviewerStatsSerializer(serializers.Serializer):
             "Mean overall score of the submitted reviews, in points. Null "
             "when they were scored on calls with different scales."
         ),
+    )
+    average_score_given_max = serializers.FloatField(
+        read_only=True,
+        allow_null=True,
+        help_text=_("The highest average_score_given could be; null when it is null."),
     )
     average_score_given_percent = serializers.FloatField(
         read_only=True,
@@ -13987,6 +14065,8 @@ class CallWorkflowStepSerializer(
             "on_deadline",
             "min_reviewers",
             "min_score_threshold",
+            "passing_score_total",
+            "passing_score_per_criterion",
             "applicant_visible",
             "applicant_visibility_timing",
             "completer",
@@ -14405,6 +14485,10 @@ class CallWorkflowStepSerializer(
                 }
             )
         candidate.min_score_threshold = self._current(attrs, "min_score_threshold")
+        candidate.passing_score_total = self._current(attrs, "passing_score_total")
+        candidate.passing_score_per_criterion = self._current(
+            attrs, "passing_score_per_criterion"
+        )
         candidate.phase = self._current(attrs, "phase", WorkflowPhases.EVALUATION)
         candidate.project_end_offset_days = self._current(
             attrs, "project_end_offset_days"
@@ -14950,6 +15034,13 @@ class StepScoreGateSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The score the threshold is checked against; null while there is none.",
     )
+    max_score = serializers.FloatField(
+        allow_null=True,
+        help_text=(
+            "The highest the score could be; null while there is no score, or "
+            "when it averages scores with different maximums."
+        ),
+    )
     threshold = serializers.FloatField(help_text="The step's minimum score.")
     source_step_name = serializers.CharField(
         allow_null=True,
@@ -14960,6 +15051,48 @@ class StepScoreGateSerializer(serializers.Serializer):
     )
     passes = serializers.BooleanField(
         help_text="Whether the step may be completed with an outcome other than declined."
+    )
+
+
+class PassingLineFailureSerializer(serializers.Serializer):
+    criterion = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "The criterion, or rating question, scored too low; null when it "
+            "is the step's score."
+        ),
+    )
+    score = serializers.FloatField()
+    # A field of the serializer, not its own ``required`` option.
+    required = serializers.FloatField(  # ty: ignore[invalid-assignment]
+        help_text="The passing line."
+    )
+
+
+class StepScoreSerializer(serializers.Serializer):
+    step_uuid = serializers.CharField(help_text="UUID of the call's step.")
+    step_name = serializers.CharField()
+    score = serializers.FloatField(
+        help_text="The score the step's submitted work gave the proposal."
+    )
+    max_score = serializers.FloatField(
+        allow_null=True,
+        help_text=(
+            "The highest the score could be; null when a rating question sets "
+            "none, or a mean is taken over different ones."
+        ),
+    )
+    passing_score_total = serializers.FloatField(allow_null=True)
+    passing_score_per_criterion = serializers.FloatField(allow_null=True)
+    below_passing_line = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether the proposal is below the step's passing line; null on a "
+            "step without one. It blocks and rejects nothing."
+        ),
+    )
+    failures = PassingLineFailureSerializer(
+        many=True, help_text="What is below the passing line."
     )
 
 
@@ -15154,6 +15287,15 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "evaluators included."
         )
     )
+    step_score = serializers.SerializerMethodField(
+        help_text=(
+            "What the assessment step's submitted work scored the proposal, "
+            "out of what, and whether it is below the step's passing line. On "
+            "a call that sums its criteria, and on a step with a passing line; "
+            "null otherwise, while nothing is scored, and for readers outside "
+            "the call team, the step's own evaluators included."
+        )
+    )
     stage = serializers.SerializerMethodField(
         help_text=(
             "The stage the step runs in on this proposal: steps of one stage "
@@ -15316,6 +15458,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "can_suggest_reviewers",
             "ready_to_complete",
             "score_gate",
+            "step_score",
             "decided_automatically",
             "discussion",
             "administrative_checks",
@@ -15842,6 +15985,12 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         return StepScoreGateSerializer(
             {**gate, "threshold": float(gate["threshold"])}
         ).data
+
+    @extend_schema_field(StepScoreSerializer(allow_null=True))
+    def get_step_score(self, obj):
+        if not self._context_flag("can_view_step_scores", obj):
+            return None
+        return step_scores.evaluate(obj)
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_completion_warning(self, obj):
@@ -16682,6 +16831,14 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
     )
     created_by_name = serializers.SerializerMethodField()
     is_locked = serializers.SerializerMethodField()
+    step_scores = serializers.SerializerMethodField(
+        help_text=(
+            "What the call's assessment steps scored the proposal, and "
+            "whether it is below a step's passing line. Listed on a call that "
+            "sums its criteria, and for steps with a passing line; empty "
+            "otherwise, and for readers outside the call team."
+        )
+    )
     recommended_resources_detail = serializers.SerializerMethodField(
         help_text=(
             "The recommendation named for reading: per requested offering, "
@@ -16725,6 +16882,7 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
             "recommended_resources",
             "recommended_resources_detail",
             "notes",
+            "step_scores",
             "created_by_name",
             "is_locked",
             "created",
@@ -16744,6 +16902,24 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
         return rankings.is_ranking_locked(obj.round) or bool(
             obj.meeting_note_id and obj.meeting_note.submitted_at
         )
+
+    @extend_schema_field(StepScoreSerializer(many=True))
+    def get_step_scores(self, obj):
+        # A ranking's readers include the call's panel members and results
+        # readers, who do not read the evaluators' grading.
+        ctx = field_contributions.RenderContext(cast(dict, self.context))
+        call = obj.round.call
+        if not ctx.memo(
+            ("proposal.evaluated_steps", call.pk),
+            lambda: step_scores.call_has_evaluated_steps(call),
+        ):
+            return []
+        request = self.context["request"]
+        if not proposal_permissions.user_can_view_step_scores(
+            request.user, obj.proposal, staff=has_staff_access(request)
+        ):
+            return []
+        return step_scores.of_proposals([obj.proposal_id]).get(obj.proposal_id, [])
 
     @extend_schema_field(RecommendedOfferingSerializer(many=True))
     def get_recommended_resources_detail(self, obj):
@@ -18224,6 +18400,8 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
     release_to_applicant = serializers.BooleanField()
     collects_reviewer_suggestions = serializers.BooleanField()
     min_score_threshold = serializers.CharField(allow_null=True)
+    passing_score_total = serializers.CharField(allow_null=True)
+    passing_score_per_criterion = serializers.CharField(allow_null=True)
     checklist = WorkflowDescriptionChecklistSerializer(allow_null=True)
     criteria = serializers.IntegerField(help_text="How many criteria the step scores.")
     status_labels = StepStatusLabelsSerializer(

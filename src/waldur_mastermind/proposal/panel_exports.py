@@ -232,12 +232,7 @@ class Viewer:
         applicant team, so it is asked once per call."""
         if self.manages:
             return True
-        if self._cached(
-            "step_scores",
-            lambda: proposal_permissions.user_can_view_step_scores(
-                self.user, proposal, staff=self.access.staff
-            ),
-        ):
+        if self.reads_step_scores(proposal):
             return True
         if self.user.is_staff:
             # Not acting as staff: filter_reviews_for_user reads the flag.
@@ -247,6 +242,16 @@ class Viewer:
             review.pk in readable
             for review in proposal.review_set.all()
             if review.state == models.Review.States.SUBMITTED
+        )
+
+    def reads_step_scores(self, proposal) -> bool:
+        """Whether the reader sees what the steps scored ``proposal``: the
+        call team's, as ``permissions.user_can_view_step_scores`` says."""
+        return self._cached(
+            "step_scores",
+            lambda: proposal_permissions.user_can_view_step_scores(
+                self.user, proposal, staff=self.access.staff
+            ),
         )
 
     def review_score(self, review):
@@ -416,6 +421,26 @@ EVALUATION_COLUMNS = [
         ),
     ),
 ]
+
+
+def _max_review_score(row: Row):
+    """The highest score the row's review could have, where the reader is
+    shown its score."""
+    review = row.contribution.review if row.contribution else None
+    if review is None or row.viewer is None or row.viewer.review_score(review) == "":
+        return ""
+    return exports.review_max_score(review)
+
+
+# After "Review score", on a call that adds the criteria up.
+MAX_REVIEW_SCORE_COLUMN = Column("Maximum review score", _max_review_score)
+
+
+def evaluation_columns(call) -> list[Column]:
+    if call.review_scale.sums:
+        return [*EVALUATION_COLUMNS, MAX_REVIEW_SCORE_COLUMN]
+    return EVALUATION_COLUMNS
+
 
 # The panel sheet: one row per proposal routed to the panel. The requested
 # amounts, review scores, step outcomes and technical assessments follow.
@@ -739,7 +764,7 @@ def evaluation_rows(viewer: Viewer, call, proposals, call_step=None) -> Iterator
         columns = question_columns(call, call_step, step_ids=read_step_ids)
     yield unique_headers(
         [
-            *(column.header for column in EVALUATION_COLUMNS),
+            *(column.header for column in evaluation_columns(call)),
             *(column.header for column in columns),
         ]
     )
@@ -778,7 +803,7 @@ def _evaluation_row(viewer, contribution, columns, visibility) -> list:
         return answer_value(question, answer.answer_data, hidden)
 
     return [
-        *(column.value(row) for column in EVALUATION_COLUMNS),
+        *(column.value(row) for column in evaluation_columns(viewer.call)),
         *(
             cell(column.question)
             if column.call_step_id == call_step.pk and column.question.pk in answers
@@ -817,6 +842,7 @@ class PanelSheetSchema:
             *(header for _, _, header in self.proposals.component_columns),
             *exports.PROPOSAL_REVIEW_HEADERS,
             *(f"Average {header}" for _, header in self.proposals.criterion_columns),
+            *self.proposals.step_score_headers(),
             *(step.name for step in self.steps),
             *(
                 header
@@ -1001,6 +1027,9 @@ def _panel_sheet_row(schema: PanelSheetSchema, viewer, proposal) -> list:
             )
         ),
         *_review_cells(schema.proposals, viewer, proposal),
+        *schema.proposals.step_score_cells(
+            proposal, viewer.reads_step_scores(proposal)
+        ),
         *_step_cells(schema, viewer, instances),
         *_offering_cells(schema, viewer, instances),
     ]

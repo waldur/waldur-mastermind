@@ -42,6 +42,7 @@ from waldur_mastermind.proposal import (
     expert_contracts,
     models,
     proposal_roles,
+    review_scale,
     round_reports,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
@@ -1148,6 +1149,12 @@ def review_criteria(review) -> list:
     return list(step.criteria.all()) if step else []
 
 
+def review_max_score(review) -> Decimal:
+    """The highest score ``review``, a draft included, can have."""
+    scale = review.proposal.round.call.review_scale
+    return scale.total_max(len(review_criteria(review)) if scale.sums else 0)
+
+
 def criterion_key(criterion) -> str:
     """The key of ``criterion`` in a review's ``criteria_scores``."""
     return UUID(str(criterion.uuid)).hex
@@ -1156,9 +1163,11 @@ def criterion_key(criterion) -> str:
 def weighted_review_score(criteria, scores: dict, scale) -> Decimal | None:
     """The overall score ``scores`` give a review on ``criteria``: their
     average weighted by each criterion's weight, rounded half up to the
-    nearest score of ``scale``.
+    nearest score of ``scale``; or, on a scale that sums, that average times
+    the number of criteria, to two decimals.
 
-    Criteria without a score are left out. None when none is scored.
+    Criteria without a score are left out: of an average, they do not count;
+    to a sum, they add nothing yet. None when none is scored.
     """
     weighted = [
         (criterion.weight, Fraction(str(scores[criterion_key(criterion)])))
@@ -1167,9 +1176,12 @@ def weighted_review_score(criteria, scores: dict, scale) -> Decimal | None:
     ]
     if not weighted:
         return None
-    total_weight = sum(weight for weight, _ in weighted)
+    if scale.sums:
+        total_weight = sum(criterion.weight for criterion in criteria)
+    else:
+        total_weight = sum(weight for weight, _ in weighted)
     total = sum(weight * score for weight, score in weighted)
-    return scale.nearest(total / total_weight)
+    return scale.aggregate(total / total_weight, len(criteria))
 
 
 def reviews_in_step(step):
@@ -2052,76 +2064,161 @@ def _rating_value(answer):
         return None
 
 
+def _rating_answers(instance, contribution_ids) -> dict[int, dict]:
+    """The ``rating`` answers in the completions of the step's form the
+    contributions hold: contribution id to question to number."""
+    checklist_id = instance.call_step.checklist_id
+    if not checklist_id:
+        return {}
+    completions = checklist_models.ChecklistCompletion.objects.filter(
+        scope_content_type=ContentType.objects.get_for_model(models.StepContribution),
+        scope_object_id__in=contribution_ids,
+        checklist_id=checklist_id,
+    )
+    found = {}
+    for completion in completions:
+        ratings = {
+            answer.question: value
+            for answer in latest_answers(completion).values()
+            if answer.question.question_type == QuestionTypes.RATING
+            and (value := _rating_value(answer)) is not None
+        }
+        if ratings:
+            found[completion.scope_object_id] = ratings
+    return found
+
+
+def _submitted_reviews(counted):
+    return models.Review.objects.filter(
+        contribution__in=counted, state=models.Review.States.SUBMITTED
+    )
+
+
+def _form_score(instance, ratings) -> float:
+    """What one form's ``ratings`` score the proposal: their sum on a call
+    that sums its criteria, else their mean."""
+    if instance.proposal.round.call.review_scale.sums:
+        # Exact enough that tenths add up to what they read as.
+        return round(math.fsum(ratings), 6)
+    return sum(ratings) / len(ratings)
+
+
 def step_score(instance):
     """The score ``instance``'s counted contributions gave the proposal.
 
-    The mean summary score of their submitted reviews; failing those, the
-    mean of the ``rating`` answers in their completions of the step's form
-    (a consensus report grades the proposal that way); else None. The
-    individual answers stay the step's: only the mean leaves here.
+    The mean summary score of their submitted reviews; failing those, that
+    of the ``rating`` answers in their completions of the step's form (a
+    consensus report grades the proposal that way): the mean of them all, or
+    on a call that sums its criteria the mean of each form's sum; else None.
+    The individual answers stay the step's: only the score leaves here.
     """
     counted = counted_contributions(instance)
-    score = models.Review.objects.filter(
-        contribution__in=counted, state=models.Review.States.SUBMITTED
-    ).aggregate(avg=Avg("summary_score"))["avg"]
+    score = _submitted_reviews(counted).aggregate(avg=Avg("summary_score"))["avg"]
     if score is not None:
         return score
-    checklist_id = instance.call_step.checklist_id
-    if not checklist_id:
-        return None
-    completions = checklist_models.ChecklistCompletion.objects.filter(
-        scope_content_type=ContentType.objects.get_for_model(models.StepContribution),
-        scope_object_id__in=counted.values("id"),
-        checklist_id=checklist_id,
-    )
-    ratings = [
-        value
-        for completion in completions
-        for answer in latest_answers(completion).values()
-        if answer.question.question_type == QuestionTypes.RATING
-        and (value := _rating_value(answer)) is not None
+    forms = [
+        list(ratings.values())
+        for ratings in _rating_answers(instance, counted.values("id")).values()
     ]
-    if not ratings:
+    if not forms:
         return None
+    if instance.proposal.round.call.review_scale.sums:
+        return sum(_form_score(instance, ratings) for ratings in forms) / len(forms)
+    ratings = [value for form in forms for value in form]
     return sum(ratings) / len(ratings)
+
+
+def criterion_averages(instance) -> list[tuple]:
+    """``(name, score)`` of each criterion ``step_score`` is made of, in
+    order, averaged over the step's counted work: the step's criteria where
+    its reviews scored them, the rating questions of its form otherwise. A
+    review without criterion scores has its summary score as its only
+    criterion, of no name of its own."""
+    counted = counted_contributions(instance)
+    reviews = list(_submitted_reviews(counted).filter(summary_score__isnull=False))
+    if reviews:
+        averages = []
+        for criterion in instance.call_step.criteria.all():
+            key = criterion_key(criterion)
+            scores = [
+                score
+                for review in reviews
+                if (score := (review.criteria_scores or {}).get(key)) is not None
+            ]
+            if scores:
+                averages.append((criterion.name, math.fsum(scores) / len(scores)))
+        return averages or [
+            (
+                "Overall score",
+                math.fsum(float(r.summary_score) for r in reviews) / len(reviews),
+            )
+        ]
+    by_question = defaultdict(list)
+    for ratings in _rating_answers(instance, counted.values("id")).values():
+        for question, value in ratings.items():
+            by_question[question].append(value)
+    return [
+        (question.description, math.fsum(values) / len(values))
+        for question, values in sorted(
+            by_question.items(), key=lambda item: (item[0].order, item[0].pk)
+        )
+    ]
+
+
+def reviews_max_score(call, reviews):
+    """The highest score ``reviews``, of ``call``, could have; None when
+    they sum different numbers of criteria, and so have different ones."""
+    highest = {
+        call.review_scale.total_max(len(criteria_scores or {}))
+        for criteria_scores in reviews.values_list("criteria_scores", flat=True)
+    }
+    return highest.pop() if len(highest) == 1 else None
+
+
+def step_max_score(instance):
+    """The highest score ``step_score`` could give: of the step's reviews,
+    else of the rating questions of its form -- their sum on a call that sums
+    its criteria, else what they have in common. None when a question sets no
+    highest value, or a mean is taken over different ones."""
+    call_step = instance.call_step
+    call = instance.proposal.round.call
+    reviews = _submitted_reviews(counted_contributions(instance))
+    if reviews.filter(summary_score__isnull=False).exists():
+        return call.review_scale.total_max(len(call_step.criteria.all()))
+    checklist = call_step.checklist
+    if checklist is None:
+        return None
+    highest = [
+        review_scale.effective_scale(question, call, checklist)[1]
+        for question in checklist.questions.filter(
+            question_type=QuestionTypes.RATING, parent__isnull=True
+        )
+    ]
+    if not highest or None in highest:
+        return None
+    if call.review_scale.sums:
+        return sum(highest)
+    return highest[0] if len(set(highest)) == 1 else None
 
 
 def contribution_scores(instance) -> list[float]:
     """The score each of ``instance``'s counted contributions gave the
     proposal, as ``step_score`` reads them: a submitted review's summary
-    score, else the mean of the ``rating`` answers in the contribution's
+    score, else that of the ``rating`` answers in the contribution's
     completion of the step's form. Contributions without one are left out."""
     counted = list(counted_contributions(instance))
     if not counted:
         return []
     scores = {}
     for review in (
-        models.Review.objects.filter(
-            contribution__in=counted, state=models.Review.States.SUBMITTED
-        )
+        _submitted_reviews(counted)
         .filter(summary_score__isnull=False)
         .select_related("contribution")
     ):
         scores[review.contribution.pk] = float(review.summary_score)
-    checklist_id = instance.call_step.checklist_id
-    if checklist_id:
-        unscored = [c.pk for c in counted if c.pk not in scores]
-        completions = checklist_models.ChecklistCompletion.objects.filter(
-            scope_content_type=ContentType.objects.get_for_model(
-                models.StepContribution
-            ),
-            scope_object_id__in=unscored,
-            checklist_id=checklist_id,
-        )
-        for completion in completions:
-            ratings = [
-                value
-                for answer in latest_answers(completion).values()
-                if answer.question.question_type == QuestionTypes.RATING
-                and (value := _rating_value(answer)) is not None
-            ]
-            if ratings:
-                scores[completion.scope_object_id] = sum(ratings) / len(ratings)
+    unscored = [c.pk for c in counted if c.pk not in scores]
+    for pk, ratings in _rating_answers(instance, unscored).items():
+        scores[pk] = _form_score(instance, list(ratings.values()))
     return [scores[c.pk] for c in counted if c.pk in scores]
 
 
@@ -2288,6 +2385,18 @@ def gate_score(instance, call_step=None, work=None):
                 return score, source
     submitted, _, _ = work or gate_work(instance, call_step)
     return submitted.aggregate(avg=Avg("summary_score"))["avg"], None
+
+
+def gate_max_score(instance, source, work=None):
+    """The highest value the score ``gate_score`` gave ``instance``, from
+    the input step ``source`` if any, could have; None when it has no one
+    highest value."""
+    if source is not None:
+        return step_max_score(source)
+    submitted, _, _ = work or gate_work(instance)
+    return reviews_max_score(
+        instance.proposal.round.call, submitted.filter(summary_score__isnull=False)
+    )
 
 
 def score_shortfall(instance, call_step=None, work=None):

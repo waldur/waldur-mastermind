@@ -2199,6 +2199,7 @@ class Command(BaseCommand):
                     "review_score_min": str(call.review_score_min),
                     "review_score_max": str(call.review_score_max),
                     "review_score_step": str(call.review_score_step),
+                    "review_score_aggregation": call.review_score_aggregation,
                     "created": call.created.isoformat() if call.created else None,
                     "modified": call.modified.isoformat() if call.modified else None,
                 }
@@ -2396,8 +2397,13 @@ class Command(BaseCommand):
             }
             for field in CALL_WORKFLOW_STEP_FIELDS:
                 row[field] = getattr(step, field)
-            if step.min_score_threshold is not None:
-                row["min_score_threshold"] = str(step.min_score_threshold)
+            for field in (
+                "min_score_threshold",
+                "passing_score_total",
+                "passing_score_per_criterion",
+            ):
+                if row[field] is not None:
+                    row[field] = str(row[field])
             role = proposal_roles.resolve_role(step.call, step.contributor_source)
             if role is not None:
                 row["contributor_source"] = (

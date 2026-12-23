@@ -1000,6 +1000,12 @@ class _Describer:
             "min_score_threshold": str(step["min_score_threshold"])
             if step.get("min_score_threshold") is not None
             else None,
+            "passing_score_total": str(step["passing_score_total"])
+            if step.get("passing_score_total") is not None
+            else None,
+            "passing_score_per_criterion": str(step["passing_score_per_criterion"])
+            if step.get("passing_score_per_criterion") is not None
+            else None,
             "checklist": {
                 "name": checklist.get("name"),
                 "required": bool(step.get("checklist_required", True)),
@@ -1545,9 +1551,10 @@ class _Describer:
         settings["coi_declaration_text"] = settings["coi_declaration_text"] or ""
         # An export writes the scale as decimal strings and a template may
         # leave it out, so it is described as the numbers of the scale itself.
-        scale = review_scale.ReviewScale.from_values(call).as_dict()
+        scale = review_scale.ReviewScale.from_values(call)
+        points = {**scale.as_dict(), "aggregation": str(scale.aggregation)}
         for field in review_scale.FIELDS:
-            settings[field] = scale[review_scale.ATTRIBUTES[field]]
+            settings[field] = points[review_scale.ATTRIBUTES[field]]
         for extension in CALL_EXTENSIONS:
             description["call"]["extra"].update(extension(self.document, self) or {})
         return description

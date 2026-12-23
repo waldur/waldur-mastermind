@@ -2653,12 +2653,21 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             call_step=_export_call_step(request, call),
         )
         schema = exports.CallExportSchema(call)
+        proposal_rows = exports.proposal_rows(
+            schema,
+            queryset,
+            reads_step_scores=lambda proposal: (
+                proposal_permissions.user_can_view_step_scores(
+                    request.user, proposal, staff=has_staff_access(request)
+                )
+            ),
+        )
         if file_format == "xlsx" and exports.call_asks_request_questions(call):
             # The answers to the questions asked of each request, a row per
             # request: a sheet of their own beside the proposals.
             return exports.xlsx_workbook_response(
                 [
-                    ("Proposals", exports.proposal_rows(schema, queryset)),
+                    ("Proposals", proposal_rows),
                     (
                         exports.REQUEST_SHEET_TITLE,
                         exports.request_rows(call, queryset),
@@ -2668,7 +2677,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             )
         return _export_response(
             file_format,
-            exports.proposal_rows(schema, queryset),
+            proposal_rows,
             f"{call.slug}-proposals",
             "Proposals",
         )
@@ -2723,7 +2732,11 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
         return _export_response(
             file_format,
-            exports.review_rows(exports.criterion_columns(call), queryset),
+            exports.review_rows(
+                exports.criterion_columns(call),
+                queryset,
+                sums_scores=call.review_scale.sums,
+            ),
             f"{call.slug}-reviews",
             "Reviews",
         )
@@ -5253,6 +5266,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "run_condition": dict,
         "run_condition_step_name": lambda: None,
         "min_score_threshold": lambda: None,
+        "passing_score_total": lambda: None,
+        "passing_score_per_criterion": lambda: None,
         "contributors_warning": lambda: None,
     }
 
@@ -5264,7 +5279,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         description=(
             "List workflow steps for a call. Who holds each step's completer "
             "role, its notification rules, status labels, run condition and "
-            "score threshold are the call team's: anyone else with a role on "
+            "score thresholds are the call team's: anyone else with a role on "
             "the call reads them empty."
         ),
         filters=False,
@@ -18371,7 +18386,16 @@ class ProposalRankingViewSet(ActionsViewSet):
                 .exclude(rankings__round=call_round, rankings__meeting_note=note)
                 .order_by("name", "id")
             )
-        content = rankings.export_csv(call_round, ranked, unranked)
+        content = rankings.export_csv(
+            call_round,
+            ranked,
+            unranked,
+            reads_scores=lambda proposal: (
+                proposal_permissions.user_can_view_step_scores(
+                    request.user, proposal, staff=has_staff_access(request)
+                )
+            ),
+        )
         result = HttpResponse(content, content_type="text/csv")
         result["Content-Disposition"] = (
             f'attachment; filename="ranking-{call_round.slug}.csv"'

@@ -876,6 +876,12 @@ def _rounded_score(value):
     return None if value is None else round(value, 2)
 
 
+def _review_max_score(review):
+    """The highest score ``review`` could have."""
+    scale = review.proposal.round.call.review_scale
+    return scale.total_max(len(review.criteria_scores or {}))
+
+
 def criterion_scores(review) -> list[dict]:
     """The review's score on each criterion of its step, for a mail:
     ``{name, weight, score}`` in the criteria's order, score None when unrated.
@@ -895,6 +901,8 @@ def criterion_scores(review) -> list[dict]:
 def notify_call_managers_about_new_review(review_uuid):
     review = proposal_models.Review.objects.get(uuid=review_uuid)
     review_counts = utils.get_proposal_review_counts(review.proposal)
+    criteria = criterion_scores(review)
+    scale = review.proposal.round.call.review_scale
 
     context = {
         "site_name": config.SITE_NAME,
@@ -907,8 +915,9 @@ def notify_call_managers_about_new_review(review_uuid):
         "reviewer_name": review.reviewer.full_name,
         "submission_date": review.modified,
         "score": review_scale.number(review.summary_score),
-        "max_score": review_scale.display(review.proposal.round.call.review_score_max),
-        "criteria": criterion_scores(review),
+        "max_score": review_scale.display(scale.total_max(len(criteria))),
+        "criterion_max_score": review_scale.display(scale.max),
+        "criteria": criteria,
         **review_counts,
     }
 
@@ -1715,6 +1724,7 @@ def reviews_completed_mails(proposal):
         return []
 
     call = proposal.round.call
+    scale = call.review_scale
     managers = _call_managers_off_team(proposal)
 
     if not managers:
@@ -1740,13 +1750,18 @@ def reviews_completed_mails(proposal):
                 completed_reviews.aggregate(avg_score=Avg("summary_score"))["avg_score"]
             )
         ),
-        "max_score": review_scale.display(call.review_score_max),
+        # The steps of a call that sums may have different numbers of criteria.
+        "max_score": review_scale.display(
+            max((_review_max_score(r) for r in completed_reviews), default=scale.max)
+        ),
+        "criterion_max_score": review_scale.display(scale.max),
         "reviews": [
             {
                 "reviewer_name": review.reviewer.full_name
                 if review.reviewer
                 else "N/A",
                 "score": review_scale.number(review.summary_score),
+                "max_score": review_scale.display(_review_max_score(review)),
                 "criteria": criterion_scores(review),
                 "submitted_at": review.modified,
             }

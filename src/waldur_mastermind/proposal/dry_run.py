@@ -161,6 +161,31 @@ EXAMPLE_DOMAIN = "dry-run.invalid"
 PLACEHOLDER_TEXT = "Placeholder text of the dry run."
 
 
+def _criteria_scores(scale, criteria, score) -> dict:
+    """Criterion scores that give a review the score ``score``: that score on
+    each where the call averages them; where it sums them, as even a share as
+    the scale's steps allow. None where no such scores exist."""
+    if not criteria:
+        return {}
+    if not scale.sums:
+        shares = [score] * len(criteria)
+    else:
+        if scale.total(score, len(criteria)) is None:
+            return {}
+        above = decimal.Decimal(str(score)) - scale.total_min(len(criteria))
+        each, extra = divmod(int(above / scale.step), len(criteria))
+        shares = [
+            scale.min + scale.step * (each + (position < extra))
+            for position in range(len(criteria))
+        ]
+    if any(scale.score(share) is None for share in shares):
+        return {}
+    return {
+        contributions.criterion_key(criterion): review_scale.number(share)
+        for criterion, share in zip(criteria, shares)
+    }
+
+
 class DryRunError(ValueError):
     """An action the proposal's state does not allow, or a request the call
     cannot run. Answered 400, naming the action and its step."""
@@ -1189,8 +1214,9 @@ class _Run:
         )
         have = instance.contributions.filter(review__isnull=False).count()
         scale = self.call.review_scale
-        score = max(scale.max, call_step.min_score_threshold or scale.max)
         criteria = list(call_step.criteria.all())
+        highest = scale.total_max(len(criteria))
+        score = max(highest, call_step.min_score_threshold or highest)
         for _ in range(have, needed):
             reviewer = self.person("reviewer")
             review = models.Review.objects.create(
@@ -1210,15 +1236,9 @@ class _Run:
             review.state = models.Review.States.SUBMITTED
             review.submitted_at = timezone.now()
             review.summary_score = scores[position] if position < len(scores) else score
-            # Every criterion of the step gets the review's score, which is
-            # then also what the criteria give it.
-            if scale.score(review.summary_score) is not None:
-                review.criteria_scores = {
-                    contributions.criterion_key(criterion): review_scale.number(
-                        review.summary_score
-                    )
-                    for criterion in criteria
-                }
+            review.criteria_scores = _criteria_scores(
+                scale, criteria, review.summary_score
+            )
             review.summary_public_comment = PLACEHOLDER_TEXT
             review.save()
             contributions.attach_review(review)

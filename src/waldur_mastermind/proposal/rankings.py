@@ -44,6 +44,7 @@ from waldur_mastermind.proposal import (
     models,
     proposal_roles,
     round_reports,
+    step_scores,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import ProposalStates, RoundLifecycleStates
@@ -61,6 +62,9 @@ BASE_COLUMNS = (
     "final_score",
     "notes",
 )
+# What the call's assessment steps scored, for whoever reads step scores.
+STEP_SCORES_COLUMN = "step_scores"
+BELOW_LINE_COLUMN = "below_passing_line"
 # The largest rank the database stores.
 MAX_RANK = 2147483647
 # A cell a spreadsheet would read as a formula.
@@ -615,8 +619,43 @@ def _format_amount(value):
     return str(value)
 
 
-def export_csv(call_round, rankings, unranked_proposals=()):
-    columns = [*BASE_COLUMNS, *_component_columns(call_round)]
+def _score_cells(call_round, proposals, reads_scores) -> tuple[list, dict]:
+    """The columns of what the assessment steps scored, on a call that sums
+    its criteria or has a passing line, and their cells by proposal id, for
+    the proposals whose step scores the reader reads (``reads_scores``)."""
+    call = call_round.call
+    if not step_scores.call_has_evaluated_steps(call):
+        return [], {}
+    readable = [p.pk for p in proposals if reads_scores(p)]
+    if not readable:
+        return [], {}
+    columns = [STEP_SCORES_COLUMN]
+    if step_scores.call_has_passing_line(call):
+        columns.append(BELOW_LINE_COLUMN)
+    texts = {
+        STEP_SCORES_COLUMN: step_scores.scores_text,
+        BELOW_LINE_COLUMN: step_scores.failures_text,
+    }
+    return columns, {
+        proposal_id: {
+            column: _csv_safe(texts[column](evaluations)) for column in columns
+        }
+        for proposal_id, evaluations in step_scores.of_proposals(readable).items()
+    }
+
+
+def export_csv(
+    call_round, rankings, unranked_proposals=(), reads_scores=lambda proposal: False
+):
+    """The ranking as CSV. The step scores are for reading: an import leaves
+    their columns alone."""
+    unranked_proposals = list(unranked_proposals)
+    score_columns, score_cells = _score_cells(
+        call_round,
+        [*(ranking.proposal for ranking in rankings), *unranked_proposals],
+        reads_scores,
+    )
+    columns = [*BASE_COLUMNS, *_component_columns(call_round), *score_columns]
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=columns)
     writer.writeheader()
@@ -628,6 +667,7 @@ def export_csv(call_round, rankings, unranked_proposals=()):
             "rank": ranking.rank,
             "final_score": "" if ranking.final_score is None else ranking.final_score,
             "notes": _csv_safe(ranking.notes),
+            **score_cells.get(ranking.proposal_id, {}),
         }
         for offering_uuid, amounts in (ranking.recommended_resources or {}).items():
             for component, amount in amounts.items():
@@ -641,6 +681,7 @@ def export_csv(call_round, rankings, unranked_proposals=()):
                 "proposal_uuid": proposal.uuid.hex,
                 "proposal_slug": _csv_safe(proposal.slug),
                 "proposal_name": _csv_safe(proposal.name),
+                **score_cells.get(proposal.pk, {}),
             }
         )
     return buffer.getvalue()
