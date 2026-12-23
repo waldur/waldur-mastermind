@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import check_unused_code as check  # noqa: E402
+from ty_references import Location, find_references  # noqa: E402
 
 
 def find(files, overrides=()):
@@ -240,3 +241,108 @@ def test_allowed_needs_a_reason(tmp_path):
     record.write_text(json.dumps({"allowed": {"src/app/a.py::plugin": " "}}))
     with pytest.raises(SystemExit, match="without a reason"):
         check.load_record(record)
+
+
+def hidden(files, uses):
+    """What is found when ty knows ``uses``: ``{(path, name): [(path, line)]}``."""
+    files = {path: textwrap.dedent(text) for path, text in files.items()}
+
+    def references(asked):
+        return {
+            at: [
+                Location(*use)
+                for (path, name), found in uses.items()
+                for use in found
+                if path == at.path
+                and files[path].splitlines()[at.line - 1][at.column :].startswith(name)
+            ]
+            for at in asked
+        }
+
+    found = check.find_unused(
+        list(files.items()), is_override=lambda d: False, references=references
+    )
+    return [(d.path, d.qualname, d.tests_only) for d in found]
+
+
+A, B, USER, TEST = "src/app/a.py", "src/app/b.py", "src/app/c.py", "src/app/tests/t.py"
+SHARED = {
+    A: "def run():\n    return run()",
+    B: "def run(): pass",
+    USER: "from app import b\nb.run()",
+}
+
+
+def test_a_name_shared_with_a_used_definition():
+    # The one use in a.py is the function calling itself.
+    uses = {(A, "run"): [(A, 2)], (B, "run"): [(USER, 2)]}
+    assert hidden(SHARED, uses) == [(A, "run", False)]
+    assert unused(SHARED) == []
+
+
+def test_a_shared_name_only_tests_use():
+    uses = {(A, "run"): [(TEST, 1)], (B, "run"): [(USER, 2)]}
+    assert hidden(SHARED, uses) == [(A, "run", True)]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # A package that looks its attributes up in its modules.
+        {
+            "src/app/__init__.py": "def __getattr__(name):\n    return getattr(a, name)",
+        },
+        # Named by its import path.
+        {"src/app/settings.py": "HANDLER = 'app.a.run'\nHANDLER"},
+        # Found by a decorator, or by a task name that is computed.
+        {A: "@register\ndef run(): pass"},
+        {A: "@shared_task(name=task_name('run'))\ndef run(): pass"},
+    ],
+)
+def test_a_use_ty_does_not_see(extra):
+    assert hidden({**SHARED, **extra}, {(B, "run"): [(USER, 2)]}) == []
+
+
+def test_a_class_is_collected_by_its_own_bases():
+    files = {
+        "src/app/base.py": "class Base:\n    def __init_subclass__(cls): pass",
+        A: "from app.base import Base\nclass Rule(Base): pass",
+        B: "class Rule: pass",
+        USER: "from app.a import Rule\nRule",
+    }
+    assert hidden(files, {}) == [(B, "Rule", False)]
+
+
+def test_a_command_built_on_another_command():
+    commands = "src/app/management/commands"
+    files = {
+        f"{commands}/dump.py": "class Command(BaseCommand): pass",
+        f"{commands}/alias.py": "from .dump import Command as Dump\nclass Command(Dump): pass",
+    }
+    assert hidden(files, {}) == []
+
+
+def test_ty_that_sees_no_uses_is_an_error():
+    files = {f"src/app/m{i}.py": "def run(): pass" for i in range(20)}
+    with pytest.raises(SystemExit, match="does not see this checkout"):
+        hidden({**files, USER: "run()"}, {})
+
+
+def test_ty_tells_definitions_with_one_name_apart(tmp_path):
+    """Against the real language server, laid out as this repository is."""
+    files = {
+        "src/__init__.py": "",
+        "src/app/__init__.py": "",
+        A: "def run(): pass",
+        B: "import os\n\n\nasync def run(): pass",
+        USER: "from app import b as module\n\nmodule.run()",
+    }
+    for path, text in files.items():
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text + "\n")
+    in_a, in_b = Location(A, 1, 4), Location(B, 4, 10)
+    assert find_references(tmp_path, [in_a, in_b]) == {
+        in_a: [],
+        in_b: [Location(USER, 3, 7)],
+    }

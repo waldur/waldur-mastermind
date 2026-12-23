@@ -29,8 +29,11 @@ A definition that only tests refer to is reported too, apart from the rest: a
 test does not make code needed. ``tests/`` directories, ``conftest.py``,
 ``testing.py`` and test settings count as tests.
 
-The match is by name alone, so a definition that shares its name with a used
-one is missed. A report is a candidate for a person to look at, never something
+The match is by name alone, which misses a definition that shares its name with
+a used one. So for the functions and classes of a module whose name is defined
+more than once, ty's language server is asked which of them the uses are of.
+Methods are left out: frameworks call too many of them. So are the modules of a
+package whose ``__getattr__`` forwards to them, which ty does not follow. A report is a candidate for a person to look at, never something
 to delete unseen.
 
 ``docs/architecture/unused-code.json`` holds three sections. ``allowed`` maps a
@@ -49,6 +52,7 @@ import argparse
 import ast
 import collections
 import dataclasses
+import functools
 import gc
 import importlib
 import json
@@ -59,6 +63,8 @@ import sys
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from ty_references import Location, find_references
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RECORD = ROOT / "docs" / "architecture" / "unused-code.json"
@@ -142,6 +148,9 @@ SETTINGS = re.compile(r"^src/waldur_core/server/")
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 DEFINITIONS = (*FUNCTIONS, ast.ClassDef)
 
+# The uses of each definition, given by the position of its name.
+References = Callable[[Iterable[Location]], dict[Location, list[Location]]]
+
 
 @dataclass(frozen=True)
 class Definition:
@@ -151,6 +160,8 @@ class Definition:
     qualname: str
     # Whether tests refer to it. Nothing else does.
     tests_only: bool = False
+    end_line: int = 0
+    column: int = 0  # of the name, from 0
 
     @property
     def key(self) -> str:
@@ -172,6 +183,12 @@ class Module:
     strings: set[str]
     # Names assigned anywhere in the file, class attributes included.
     assigned: set[str]
+
+    @property
+    def dotted(self) -> str:
+        """The name the module is imported by."""
+        path = self.path.removeprefix("src/").removesuffix(".py")
+        return path.replace("/", ".").removesuffix(".__init__")
 
     def names_field(self, name: str) -> bool:
         """Whether the file names a serializer field, as an attribute or a string."""
@@ -205,8 +222,12 @@ class Corpus:
 
     def is_collected(self, name: str) -> bool:
         """Whether a class descends from one that collects its subclasses."""
+        return self.is_collecting(self.bases.get(name, ()))
+
+    def is_collecting(self, bases: Iterable[str]) -> bool:
+        """Whether one of the classes, or one they descend from, collects."""
         seen: set[str] = set()
-        stack = list(self.bases.get(name, ()))
+        stack = list(bases)
         while stack:
             base = stack.pop()
             if base in seen:
@@ -399,6 +420,32 @@ def registered_task_name(node: ast.AST) -> str | None:
     return None
 
 
+def has_computed_task_name(node: ast.AST) -> bool:
+    """Whether a Celery task's name is not written out where it is defined."""
+    return any(
+        isinstance(decorator, ast.Call)
+        and last_name(decorator) == "shared_task"
+        and any(
+            keyword.arg == "name" and not isinstance(keyword.value, ast.Constant)
+            for keyword in decorator.keywords
+        )
+        for decorator in getattr(node, "decorator_list", ())
+    )
+
+
+def forwards_attributes(module: Module) -> bool:
+    """Whether a package looks its attributes up in its modules when asked."""
+    return module.path.endswith("/__init__.py") and any(
+        isinstance(node, ast.FunctionDef)
+        and node.name == "__getattr__"
+        and any(
+            isinstance(item, ast.Call) and last_name(item.func) == "getattr"
+            for item in ast.walk(node)
+        )
+        for node in module.tree.body
+    )
+
+
 def is_registered(node: ast.AST) -> bool:
     return any(
         last_name(d) not in PASSIVE_DECORATORS
@@ -408,8 +455,7 @@ def is_registered(node: ast.AST) -> bool:
 
 def is_used_module_name(name: str, module: Module, corpus: Corpus) -> bool:
     """Whether a name every module may define, such as ``logger``, is used here."""
-    dotted = module.path.removeprefix("src/").removesuffix(".py").replace("/", ".")
-    return module.uses[name] > 0 or f"{dotted}.{name}" in corpus.dotted
+    return module.uses[name] > 0 or f"{module.dotted}.{name}" in corpus.dotted
 
 
 def unused_in(
@@ -478,6 +524,106 @@ def unused_in(
     yield from visit(module.tree.body, "")
 
 
+def shares_name_in(
+    module: Module, corpus: Corpus, built: re.Pattern, shared: set[str]
+) -> Iterator[Definition]:
+    """Module-level functions and classes whose name another definition has too."""
+    lines: list[str] | None = None
+
+    def visit(body: list[ast.stmt]) -> Iterator[Definition]:
+        nonlocal lines
+        for node in body:
+            if isinstance(node, ast.If | ast.Try):
+                yield from visit(node.body)
+            elif isinstance(node, DEFINITIONS) and node.name in shared:
+                task = registered_task_name(node)
+                if (
+                    (node.name.startswith("__") and node.name.endswith("__"))
+                    or is_registered(node)
+                    or has_computed_task_name(node)
+                    or built.fullmatch(node.name)
+                    or (task and corpus.strings[task] > 1)
+                    or f"{module.dotted}.{node.name}" in corpus.dotted
+                ):
+                    continue
+                if isinstance(node, ast.ClassDef):
+                    # By its own bases: is_collected() goes by the name, which
+                    # another class has too.
+                    if corpus.is_collecting(last_name(b) for b in node.bases):
+                        continue
+                    # Django finds a command by the path of its file.
+                    if node.name == "Command" and "/management/" in module.path:
+                        continue
+                    kind, keyword = "class", "class "
+                else:
+                    kind, keyword = "function", "def "
+                    if isinstance(node, ast.AsyncFunctionDef):
+                        keyword = "async def "
+                yield Definition(
+                    module.path,
+                    node.lineno,
+                    kind,
+                    node.name,
+                    end_line=node.end_lineno or node.lineno,
+                    column=node.col_offset + len(keyword),
+                )
+
+    yield from visit(module.tree.body)
+
+
+def find_hidden_by_name(
+    corpus: Corpus, built: re.Pattern, reported: set[str], references: References
+) -> Iterator[Definition]:
+    """Unused definitions that a match by name takes for used.
+
+    ``references`` tells which of the definitions that share a name a use is of.
+    """
+    names = collections.Counter(
+        node.name
+        for module in corpus.modules
+        for node in ast.walk(module.tree)
+        if isinstance(node, DEFINITIONS)
+    )
+    shared = {name for name, count in names.items() if count > 1}
+    # ty does not see the uses that go through such a package.
+    forwarding = {
+        str(Path(module.path).parent)
+        for module in corpus.modules
+        if forwards_attributes(module)
+    }
+    asked = {
+        Location(d.path, d.line, d.column): d
+        for module in corpus.modules
+        if str(Path(module.path).parent) not in forwarding
+        for d in shares_name_in(module, corpus, built, shared)
+        if d.key not in reported
+    }
+    if not asked:
+        return
+    found = references(asked)
+    unused = []
+    for location, definition in asked.items():
+        # A recursive function does not keep itself alive.
+        uses = [
+            use
+            for use in found[location]
+            if use.path != definition.path
+            or not definition.line <= use.line <= definition.end_line
+        ]
+        if not uses:
+            unused.append(definition)
+        elif all(TEST_CODE.search(use.path) for use in uses):
+            unused.append(dataclasses.replace(definition, tests_only=True))
+    if len(unused) > max(10, len(asked) / 4):
+        # Not that much code is unused. ty answers "no references" also when it
+        # reads the modules from somewhere else.
+        raise SystemExit(
+            f"ty found no use of {len(unused)} definitions out of {len(asked)}:"
+            " it does not see this checkout's modules."
+        )
+    yield from unused
+
+
 def overrides_library(definition: Definition) -> bool:
     """Whether a method overrides one of a class from outside this repository."""
     dotted = definition.path.removeprefix("src/").removesuffix(".py")
@@ -501,6 +647,7 @@ def overrides_library(definition: Definition) -> bool:
 def find_unused(
     files: Iterable[tuple[str, str]],
     is_override: Callable[[Definition], bool] = overrides_library,
+    references: References | None = None,
 ) -> list[Definition]:
     code, tests = [], []
     for path, text in files:
@@ -515,7 +662,8 @@ def find_unused(
             for definition in unused_in(module, corpus, built)
         }
 
-    unused = scan(corpus.add_uses(build_corpus(tests)))
+    everything = corpus.add_uses(build_corpus(tests))
+    unused = scan(everything)
     without_tests = scan(corpus)
     found = [
         *unused.values(),
@@ -525,6 +673,9 @@ def find_unused(
             if key not in unused
         ),
     ]
+    if references:
+        reported = {d.key for d in found}
+        found.extend(find_hidden_by_name(corpus, built, reported, references))
     return sorted(
         (d for d in found if d.kind != "method" or not is_override(d)),
         key=lambda d: (d.path, d.line),
@@ -611,7 +762,9 @@ def main(argv: list[str] | None = None) -> int:
     import django
 
     django.setup()
-    found = find_unused(repository_files())
+    found = find_unused(
+        repository_files(), references=functools.partial(find_references, ROOT)
+    )
     result = compare(found, record)
 
     if args.write:
