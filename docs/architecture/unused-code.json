@@ -33,10 +33,7 @@
     "src/waldur_mastermind/proposal/workflow_description.py::RULE_DRIVEN_TASKS": "Compared with the code by a test, so that every mail is described.",
     "src/waldur_vmware/backend.py::VMwareBackend.release_sessions": "Ends the cached sessions at a known point in tests."
   },
-  "baseline": [
-    "src/waldur_mastermind/proposal/submission_checks.py::registered_administrative_checks",
-    "src/waldur_mastermind/proposal/submission_checks.py::unregister_administrative_check"
-  ],
+  "baseline": [],
   "tests_only": [
     "src/waldur_openportal/tasks.py::sync_board"
   ]

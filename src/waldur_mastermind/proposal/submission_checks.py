@@ -288,15 +288,6 @@ def register_administrative_check(check: AdministrativeCheck) -> None:
     _administrative_checks[check.key] = check
 
 
-def unregister_administrative_check(key: str) -> None:
-    _administrative_checks.pop(key, None)
-
-
-def registered_administrative_checks() -> list[AdministrativeCheck]:
-    """The registered administrative checks, in registration order."""
-    return list(_administrative_checks.values())
-
-
 def get_administrative_check(key: str) -> AdministrativeCheck | None:
     return _administrative_checks.get(key)
 
