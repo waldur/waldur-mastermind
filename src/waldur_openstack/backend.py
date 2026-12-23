@@ -5842,17 +5842,19 @@ class OpenStackBackend(ServiceBackend):
         snapshot.save()
         return snapshot
 
-    def import_snapshot(self, snapshot: models.Snapshot, project=None, save=True):
+    def import_snapshot(
+        self, tenant: models.Tenant, backend_id, project=None, save=True
+    ):
         """Restore Waldur Snapshot instance based on backend data."""
-        session = get_tenant_session(snapshot.tenant)
+        session = get_tenant_session(tenant)
         cinder = get_cinder_client(session)
         try:
-            backend_snapshot = cinder.volume_snapshots.get(snapshot.backend_id)
+            backend_snapshot = cinder.volume_snapshots.get(backend_id)
         except cinder_exceptions.ClientException as e:
             raise OpenStackBackendError(e)
-        snapshot = self._backend_snapshot_to_snapshot(snapshot.tenant, backend_snapshot)
-        snapshot.service_settings = snapshot.service_settings
-        snapshot.tenant = snapshot.tenant
+        snapshot = self._backend_snapshot_to_snapshot(tenant, backend_snapshot)
+        snapshot.service_settings = tenant.service_settings
+        snapshot.tenant = tenant
         snapshot.project = project
         if save:
             snapshot.save()
@@ -5890,7 +5892,9 @@ class OpenStackBackend(ServiceBackend):
     @log_backend_action()
     def pull_snapshot(self, snapshot: models.Snapshot, update_fields=None):
         import_time = timezone.now()
-        imported_snapshot = self.import_snapshot(snapshot.backend_id, save=False)
+        imported_snapshot = self.import_snapshot(
+            snapshot.tenant, snapshot.backend_id, save=False
+        )
 
         snapshot.refresh_from_db()
         if snapshot.modified < import_time:
