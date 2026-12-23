@@ -806,6 +806,37 @@ class CallTransferFormsTest(test.APITestCase):
         name = form.questions.get(description="Your name")
         self.assertEqual(name.autofill_source, "full_name")
 
+    def test_confirmation_round_trips(self):
+        agreed = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=5,
+            description="I agree",
+            question_type=QuestionTypes.CONFIRMATION,
+            required=True,
+            operator="equals",
+            review_answer_value=True,
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=checklist_factories.QuestionFactory(
+                checklist=self.form, order=6, description="Signed by", operator=""
+            ),
+            depends_on_question=agreed,
+            operator="equals",
+            required_answer_value=True,
+        )
+
+        new_call = self.imported_call(yaml.safe_dump(self.export()))
+
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        self.assertNotEqual(form.pk, self.form.pk)
+        agreed = form.questions.get(description="I agree")
+        self.assertEqual(agreed.question_type, QuestionTypes.CONFIRMATION)
+        self.assertTrue(agreed.required)
+        self.assertIs(agreed.review_answer_value, True)
+        dependency = form.questions.get(description="Signed by").dependencies.get()
+        self.assertEqual(dependency.depends_on_question, agreed)
+        self.assertIs(dependency.required_answer_value, True)
+
     def test_hidden_from_applicant_round_trips(self):
         # A question depending on a hidden one is hidden with it.
         self.form.questions.update(hidden_from_applicant=True)

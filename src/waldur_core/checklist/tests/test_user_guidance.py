@@ -280,8 +280,8 @@ class UserGuidanceAPITest(test.APITestCase):
         payload = {
             "user_guidance": "Updated guidance for enterprise projects",
             "always_show_guidance": False,
-            "guidance_answer_value": "enterprise",
-            "guidance_operator": "equals",
+            "guidance_answer_value": ["enterprise"],
+            "guidance_operator": "contains",
         }
 
         response = self.client.patch(url, payload)
@@ -292,8 +292,8 @@ class UserGuidanceAPITest(test.APITestCase):
             question.user_guidance, "Updated guidance for enterprise projects"
         )
         self.assertFalse(question.always_show_guidance)
-        self.assertEqual(question.guidance_answer_value, "enterprise")
-        self.assertEqual(question.guidance_operator, "equals")
+        self.assertEqual(question.guidance_answer_value, ["enterprise"])
+        self.assertEqual(question.guidance_operator, "contains")
 
     @data("staff")
     def test_remove_guidance_conditions(self, user):

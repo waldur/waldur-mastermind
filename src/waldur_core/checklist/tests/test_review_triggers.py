@@ -159,7 +159,7 @@ class ReviewTriggerAPITest(test.APITestCase):
         # Update with review trigger
         payload = {
             "review_answer_value": ["enterprise", "large_scale"],
-            "operator": "in",
+            "operator": "contains",
             "always_requires_review": False,
         }
 
@@ -168,7 +168,7 @@ class ReviewTriggerAPITest(test.APITestCase):
 
         question.refresh_from_db()
         self.assertEqual(question.review_answer_value, ["enterprise", "large_scale"])
-        self.assertEqual(question.operator, "in")
+        self.assertEqual(question.operator, "contains")
         self.assertFalse(question.always_requires_review)
 
 

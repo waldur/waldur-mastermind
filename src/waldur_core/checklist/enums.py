@@ -51,6 +51,8 @@ class QuestionTypes:
     TITLE = "title"
     INSTRUCTIONS = "instructions"
     SECTION = "section"
+    # A statement to tick: only a ticked box answers it.
+    CONFIRMATION = "confirmation"
 
     CHOICES = [
         (BOOLEAN, _("Yes/No/N/A")),
@@ -75,6 +77,7 @@ class QuestionTypes:
         (TITLE, _("Title")),
         (INSTRUCTIONS, _("Instructions")),
         (SECTION, _("Section")),
+        (CONFIRMATION, _("Confirmation")),
     ]
 
     # Shown in the form but never answered: their text is the description.
@@ -99,6 +102,7 @@ class QuestionTypes:
         COUNTRY,
         DATETIME,
         RICH_TEXT,
+        CONFIRMATION,
     )
 
 

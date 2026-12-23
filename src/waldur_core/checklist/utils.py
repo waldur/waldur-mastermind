@@ -240,6 +240,7 @@ def is_valid_operator_for_question_type(question_type, operator):
             enums.QuestionTypes.RATING,
             enums.QuestionTypes.DATETIME,
             enums.QuestionTypes.LIKERT,
+            enums.QuestionTypes.CONFIRMATION,
         ],
         "not_equals": [
             enums.QuestionTypes.NUMBER,
@@ -276,7 +277,13 @@ def is_valid_operator_for_question_type(question_type, operator):
             enums.QuestionTypes.MULTIPLE_FILES,
             enums.QuestionTypes.COUNTRY,
         ],
-        "not_empty": [choice[0] for choice in enums.QuestionTypes.CHOICES],
+        # An unticked confirmation may be stored as False, which is no answer:
+        # conditions on one ask whether it is ticked, with "equals".
+        "not_empty": [
+            choice[0]
+            for choice in enums.QuestionTypes.CHOICES
+            if choice[0] != enums.QuestionTypes.CONFIRMATION
+        ],
     }
     if question_type in valid_operators.get(operator, ()):
         return True
@@ -350,6 +357,9 @@ def _is_valid_trigger_value(
     ]:
         return True
 
+    if question_type == enums.QuestionTypes.CONFIRMATION:
+        return isinstance(answer_data, bool)
+
     # File types validation
     if isinstance(answer_data, dict) and question_type in [
         enums.QuestionTypes.FILE,
@@ -394,6 +404,11 @@ def is_valid_condition_value(
     ``in`` / ``not_in`` condition on it is the set of options to match, so it
     may name several.
     """
+    # A box never touched has no answer to compare, so a condition for an
+    # unticked one would hold only after it was ticked and unticked.
+    if question_type == enums.QuestionTypes.CONFIRMATION:
+        return answer_data is True
+
     if (
         operator in ("in", "not_in")
         and question_type == enums.QuestionTypes.SINGLE_SELECT

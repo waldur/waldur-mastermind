@@ -126,6 +126,7 @@ class QuestionDependencyAdminCreateTest(test.APITestCase):
             choice[0]
             for choice in enums.QuestionTypes.CHOICES
             if choice[0] not in enums.QuestionTypes.DISPLAY_ONLY_TYPES
+            and choice[0] != enums.QuestionTypes.CONFIRMATION
         ]
     )
     def test_not_empty_is_valid_for_every_answerable_question_type(self, question_type):
@@ -138,6 +139,25 @@ class QuestionDependencyAdminCreateTest(test.APITestCase):
         payload["operator"] = "not_empty"
         response = self.client.post(self.url, payload)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    @data(("equals", True, True), ("equals", False, False), ("not_empty", [], False))
+    def test_a_condition_on_a_confirmation_asks_whether_it_is_ticked(self, case):
+        operator, value, accepted = case
+        self.client.force_authenticate(self.fixture.staff)
+        parent = factories.QuestionFactory(
+            checklist=self.fixture.checklist,
+            question_type=enums.QuestionTypes.CONFIRMATION,
+        )
+        payload = self._get_payload()
+        payload["depends_on_question"] = factories.QuestionFactory.get_admin_url(parent)
+        payload["operator"] = operator
+        payload["required_answer_value"] = value
+        response = self.client.post(self.url, payload)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED if accepted else status.HTTP_400_BAD_REQUEST,
+            response.data,
+        )
 
     def test_date_question_dependency_with_string_date(self):
         """Test that date question dependencies work with string date values"""

@@ -784,7 +784,7 @@
       "uuid": "cb200000000000000000000000000113",
       "checklist_uuid": "cb100000000000000000000000000002",
       "description": "I confirm that the applicant organization and all key personnel meet the eligibility criteria specified in the call documentation",
-      "question_type": "boolean",
+      "question_type": "confirmation",
       "required": true,
       "order": 13,
       "user_guidance": "By checking this box, you certify that you have reviewed the eligibility requirements and confirm compliance.",

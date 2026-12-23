@@ -148,6 +148,9 @@ def _sort_key(value: str):
 
 def summarize_question(question, answer_values):
     """Per-question result: mean for ratings, a distribution for scales and selects."""
+    if question.question_type == checklist_enums.QuestionTypes.CONFIRMATION:
+        # An unticked box may be stored, but only a tick is an answer.
+        answer_values = [value for value in answer_values if value is True]
     result = {
         "question_uuid": question.uuid.hex,
         "question": question.description,

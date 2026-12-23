@@ -1,3 +1,5 @@
+import uuid
+
 from ddt import data, ddt
 from rest_framework import status, test
 from rest_framework.test import APIRequestFactory
@@ -111,6 +113,144 @@ class QuestionAdminCreateTest(test.APITestCase):
         response = self.client.post(self.url, payload)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("Review answer value", response.json()["non_field_errors"][0])
+
+
+@ddt
+class QuestionTriggerWithoutTypeTest(test.APITestCase):
+    """A PATCH that leaves the type out is held to the saved question's."""
+
+    def setUp(self):
+        self.client.force_authenticate(fixtures.CheckListFixture().staff)
+
+    def _patch(self, question_type, payload, **saved):
+        self.question = factories.QuestionFactory(question_type=question_type, **saved)
+        response = self.client.patch(
+            factories.QuestionFactory.get_admin_url(self.question),
+            payload,
+            format="json",
+        )
+        self.question.refresh_from_db()
+        return response
+
+    @data(
+        (
+            enums.QuestionTypes.BOOLEAN,
+            {"operator": "contains", "review_answer_value": "banana"},
+            "Operator 'contains'",
+        ),
+        (
+            enums.QuestionTypes.BOOLEAN,
+            {"operator": "equals", "review_answer_value": "banana"},
+            "Review answer value 'banana'",
+        ),
+        (
+            enums.QuestionTypes.CONFIRMATION,
+            {"operator": "equals", "review_answer_value": "banana"},
+            "Review answer value 'banana'",
+        ),
+        (
+            enums.QuestionTypes.BOOLEAN,
+            {
+                "always_show_guidance": False,
+                "guidance_operator": "contains",
+                "guidance_answer_value": True,
+            },
+            "Guidance operator 'contains'",
+        ),
+        (
+            enums.QuestionTypes.BOOLEAN,
+            {
+                "always_show_guidance": False,
+                "guidance_operator": "equals",
+                "guidance_answer_value": "banana",
+            },
+            "Guidance answer value 'banana'",
+        ),
+    )
+    def test_trigger_the_type_cannot_match_is_refused(self, case):
+        question_type, payload, message = case
+        response = self._patch(question_type, payload)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(message, str(response.data))
+        self.assertNotIn(
+            "banana",
+            (self.question.review_answer_value, self.question.guidance_answer_value),
+        )
+
+    @data(
+        (
+            enums.QuestionTypes.BOOLEAN,
+            {"operator": "equals", "review_answer_value": True},
+        ),
+        (
+            enums.QuestionTypes.CONFIRMATION,
+            {"operator": "equals", "review_answer_value": True},
+        ),
+        (
+            enums.QuestionTypes.NUMBER,
+            {
+                "always_show_guidance": False,
+                "guidance_operator": "equals",
+                "guidance_answer_value": 5,
+            },
+        ),
+        (
+            enums.QuestionTypes.TEXT_INPUT,
+            {"operator": "contains", "review_answer_value": ["personal data"]},
+        ),
+    )
+    def test_trigger_the_type_can_match_is_saved(self, case):
+        question_type, payload = case
+        response = self._patch(question_type, payload)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        for name, value in payload.items():
+            self.assertEqual(getattr(self.question, name), value)
+
+    def test_guidance_value_sent_alone_is_checked_with_the_saved_operator(self):
+        options = [uuid.uuid4().hex, uuid.uuid4().hex]
+        response = self._patch(
+            enums.QuestionTypes.SINGLE_SELECT,
+            {"guidance_answer_value": options},
+            always_show_guidance=False,
+            guidance_operator="in",
+            guidance_answer_value=options[:1],
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.question.guidance_answer_value, options)
+
+    def test_unfit_guidance_value_sent_alone_is_refused(self):
+        response = self._patch(
+            enums.QuestionTypes.BOOLEAN,
+            {"guidance_answer_value": "banana"},
+            always_show_guidance=False,
+            guidance_operator="equals",
+            guidance_answer_value=True,
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIs(self.question.guidance_answer_value, True)
+
+    def test_guidance_turned_to_always_shown_is_not_checked(self):
+        response = self._patch(
+            enums.QuestionTypes.TEXT_INPUT,
+            {
+                "always_show_guidance": True,
+                "guidance_operator": "equals",
+                "guidance_answer_value": [],
+            },
+            always_show_guidance=False,
+            guidance_operator="contains",
+            guidance_answer_value=["x"],
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_other_edits_leave_an_unfit_trigger_saved_before_alone(self):
+        response = self._patch(
+            enums.QuestionTypes.BOOLEAN,
+            {"description": "Reworded"},
+            operator="contains",
+            review_answer_value="banana",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
 
 @ddt
