@@ -5,29 +5,21 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 
-class BillingTypes:
-    FIXED = "fixed"
-    USAGE = "usage"
-    ONE_TIME = "one"
-    ON_PLAN_SWITCH = "few"
-    LIMIT = "limit"
-
-    CHOICES = (
-        # if billing type is fixed, service provider specifies exact values of amount field of plan component model
-        (FIXED, "Fixed-price"),
-        # if billing type is usage-based billing is applied when usage report is submitted
-        (USAGE, "Usage-based"),
-        # if billing type is limit, user specifies limit when resource is provisioned or updated
-        (LIMIT, "Limit-based"),
-        # if billing type is one-time, billing is applied once on resource activation
-        (ONE_TIME, "One-time"),
-        # applies fee every time the plan of an existing resource is changed, using pricing of the new plan;
-        # nothing is charged when the resource is first activated
-        (ON_PLAN_SWITCH, "One-time on plan switch"),
-    )
+class BillingTypes(models.TextChoices):
+    # if billing type is fixed, service provider specifies exact values of amount field of plan component model
+    FIXED = "fixed", "Fixed-price"
+    # if billing type is usage-based billing is applied when usage report is submitted
+    USAGE = "usage", "Usage-based"
+    # if billing type is limit, user specifies limit when resource is provisioned or updated
+    LIMIT = "limit", "Limit-based"
+    # if billing type is one-time, billing is applied once on resource activation
+    ONE_TIME = "one", "One-time"
+    # applies fee every time the plan of an existing resource is changed, using pricing of the new plan;
+    # nothing is charged when the resource is first activated
+    ON_PLAN_SWITCH = "few", "One-time on plan switch"
 
 
-class BillingModes:
+class BillingModes(models.TextChoices):
     """How a plan bills the offering's builtin components.
 
     Custom components always keep their own ``OfferingComponent.billing_type``;
@@ -35,18 +27,12 @@ class BillingModes:
     (for OpenStack: cores, ram, storage and the per-volume-type quotas).
     """
 
-    INHERIT = "inherit"
-    LIMIT = "limit"
-    USAGE = "usage"
-
-    CHOICES = (
-        # builtin components keep the billing type stored on the offering component
-        (INHERIT, "Inherit from components"),
-        # builtin components are billed monthly on the requested limits
-        (LIMIT, "Limit-based"),
-        # builtin components are billed on accumulated usage (component-hours)
-        (USAGE, "Usage-based"),
-    )
+    # builtin components keep the billing type stored on the offering component
+    INHERIT = "inherit", "Inherit from components"
+    # builtin components are billed monthly on the requested limits
+    LIMIT = "limit", "Limit-based"
+    # builtin components are billed on accumulated usage (component-hours)
+    USAGE = "usage", "Usage-based"
     # Prepaid is deliberately absent. It is not a third way of counting a
     # component -- it is limit-based billing paid upfront for a fixed term --
     # and it stays where it already lives, on OfferingComponent.is_prepaid,
@@ -54,114 +40,92 @@ class BillingModes:
     # offering-level switch.
 
 
-class SwitchBillingModes:
+class SwitchBillingModes(models.TextChoices):
     """Offering-level switch of the builtin components' billing type."""
 
-    MONTHLY = "monthly"
-    PREPAID = "prepaid"
-    USAGE = "usage"
-
-    CHOICES = (
-        (MONTHLY, "Monthly (Limit-based)"),
-        (PREPAID, "Prepaid (One-time)"),
-        (USAGE, "Usage-based"),
-    )
+    MONTHLY = "monthly", "Monthly (Limit-based)"
+    PREPAID = "prepaid", "Prepaid (One-time)"
+    USAGE = "usage", "Usage-based"
 
 
 # The offering-level switch says the same thing as a plan mode, in the older
 # vocabulary, and applies it to the offering's plans. Prepaid has no plan mode,
 # so the plans are set to inherit and the components govern, which is what
 # prepaid has always meant.
-PLAN_MODE_BY_SWITCH_MODE = {
+PLAN_MODE_BY_SWITCH_MODE: dict[str, BillingModes] = {
     SwitchBillingModes.MONTHLY: BillingModes.LIMIT,
     SwitchBillingModes.PREPAID: BillingModes.INHERIT,
     SwitchBillingModes.USAGE: BillingModes.USAGE,
 }
 
 
-class RenewalTerms:
+class RenewalTerms(models.TextChoices):
     """The term a priced line of a prepaid renewal covers."""
 
     # What is left of the term already paid for: a raised limit applies at once.
-    CURRENT = "current_term"
+    CURRENT = "current_term", "Rest of the current term"
     # From the current end date to the new one.
-    EXTENSION = "extension"
-
-    CHOICES = (
-        (CURRENT, "Rest of the current term"),
-        (EXTENSION, "Extension"),
-    )
+    EXTENSION = "extension", "Extension"
 
 
-class LimitDecreasePolicies:
+class LimitDecreasePolicies(models.TextChoices):
     """What lowering a prepaid limit outside a renewal does with the value
     already paid for the rest of the term. Staff set it on an offering in
     ``plugin_options["limit_decrease_policy"]``."""
 
     # The difference is credited for the calendar months left of the term, a
     # partial month as the fraction of its own days.
-    CREDIT = "credit"
+    CREDIT = "credit", "Credit the months left"
     # Nothing is credited; the value left is spread over the lower limits, so
     # the end date moves out.
-    STRETCH_PAID_TERM = "stretch_paid_term"
-
-    DEFAULT = CREDIT
-    CHOICES = (
-        (CREDIT, "Credit the months left"),
-        (STRETCH_PAID_TERM, "Move the end date"),
-    )
+    STRETCH_PAID_TERM = "stretch_paid_term", "Move the end date"
 
 
-class RenewalLimitDecreasePolicies:
+class RenewalLimitDecreasePolicies(models.TextChoices):
     """What a renewal that only lowers prepaid limits does with the value
     already paid for the rest of the current term. An offering sets it in
     ``plugin_options["renewal_limit_decrease_policy"]``."""
 
     # The lower limits apply at once and the extension starts at the current
     # end date; the rest of the term is neither credited nor carried over.
-    NO_CREDIT = "no_credit"
+    NO_CREDIT = "no_credit", "No credit"
     # The value left is spread over the lower limits, so the paid-up period
     # lasts longer, and the extension starts when it runs out.
-    STRETCH_PAID_TERM = "stretch_paid_term"
-
-    DEFAULT = NO_CREDIT
-    CHOICES = (
-        (NO_CREDIT, "No credit"),
-        (STRETCH_PAID_TERM, "Stretch the paid-up term"),
-    )
+    STRETCH_PAID_TERM = "stretch_paid_term", "Stretch the paid-up term"
 
 
-class LimitPeriods:
-    MONTH = "month"
-    QUARTERLY = "quarterly"
-    ANNUAL = "annual"
-    TOTAL = "total"
-
-    CHOICES = (
+class LimitPeriods(models.TextChoices):
+    MONTH = (
+        "month",
         (
-            MONTH,
             "Maximum monthly - every month service provider "
-            "can report up to the amount requested by user.",
+            "can report up to the amount requested by user."
         ),
+    )
+    QUARTERLY = (
+        "quarterly",
         (
-            QUARTERLY,
             "Maximum quarterly - every quarter service provider "
-            "can report up to the amount requested by user.",
+            "can report up to the amount requested by user."
         ),
+    )
+    ANNUAL = (
+        "annual",
         (
-            ANNUAL,
             "Maximum annually - every year service provider "
-            "can report up to the amount requested by user.",
+            "can report up to the amount requested by user."
         ),
+    )
+    TOTAL = (
+        "total",
         (
-            TOTAL,
             "Maximum total - SP can report up to the requested "
-            "amount over the whole active state of resource.",
+            "amount over the whole active state of resource."
         ),
     )
 
 
-class SpendingLimitPeriods:
+class SpendingLimitPeriods(models.TextChoices):
     """Calendar periods, in UTC, that a spending limit on a usage-based component covers.
 
     A week starts on Monday. Day and week are measured from per-day usage
@@ -169,28 +133,25 @@ class SpendingLimitPeriods:
     Total is all the usage since the resource started, and never resets.
     """
 
-    DAY = "day"
-    WEEK = "week"
-    MONTH = "month"
-    QUARTER = "quarter"
-    YEAR = "year"
-    TOTAL = "total"
-
-    # Shortest first: a shorter period's limit may not exceed a longer one's.
-    ORDER = (DAY, WEEK, MONTH, QUARTER, YEAR, TOTAL)
-    DAILY = (DAY, WEEK)
-
-    CHOICES = (
-        (DAY, "Day, resets at 00:00 UTC"),
-        (WEEK, "Week, resets on Monday at 00:00 UTC"),
-        (MONTH, "Month, resets on the 1st at 00:00 UTC"),
-        (QUARTER, "Quarter, resets on the 1st of January, April, July and October"),
-        (YEAR, "Year, resets on the 1st of January"),
-        (TOTAL, "Total, all usage since the resource started; never resets"),
+    DAY = "day", "Day, resets at 00:00 UTC"
+    WEEK = "week", "Week, resets on Monday at 00:00 UTC"
+    MONTH = "month", "Month, resets on the 1st at 00:00 UTC"
+    QUARTER = (
+        "quarter",
+        "Quarter, resets on the 1st of January, April, July and October",
     )
+    YEAR = "year", "Year, resets on the 1st of January"
+    TOTAL = "total", "Total, all usage since the resource started; never resets"
 
 
-class MissingUsagePolicies:
+# Shortest first: a shorter period's limit may not exceed a longer one's.
+SPENDING_LIMIT_PERIOD_ORDER = tuple(SpendingLimitPeriods)
+DAILY_SPENDING_LIMIT_PERIODS = frozenset(
+    {SpendingLimitPeriods.DAY, SpendingLimitPeriods.WEEK}
+)
+
+
+class MissingUsagePolicies(models.TextChoices):
     """What to record for a component when a period passes with no usage report.
 
     Stored on ``ComponentUsage`` and carried onto the row created for the next
@@ -198,65 +159,55 @@ class MissingUsagePolicies:
     ``invoices.handlers.create_carried_over_usage_if_invoice_has_been_created``.
     """
 
-    NONE = "none"
-    REUSE = "reuse"
-    ZERO = "zero"
-
-    CHOICES = (
-        # nothing is recorded — the period stays unreported
-        (NONE, "Leave the period unreported."),
-        # the last reported value is repeated until the provider reports a new one
-        (REUSE, "Reuse the reported value every month until changed."),
-        # silence is treated as an explicit zero
-        (ZERO, "Record zero when no usage is reported."),
-    )
-
-    # Policies that materialize a row for the following billing period.
-    CARRIED_OVER = (REUSE, ZERO)
+    # nothing is recorded — the period stays unreported
+    NONE = "none", "Leave the period unreported."
+    # the last reported value is repeated until the provider reports a new one
+    REUSE = "reuse", "Reuse the reported value every month until changed."
+    # silence is treated as an explicit zero
+    ZERO = "zero", "Record zero when no usage is reported."
 
 
-class UsageLimitAction:
+# Policies that materialize a row for the following billing period.
+CARRIED_OVER_USAGE_POLICIES = frozenset(
+    {MissingUsagePolicies.REUSE, MissingUsagePolicies.ZERO}
+)
+
+
+class UsageLimitAction(models.TextChoices):
     """Restriction applied to a resource when reported usage reaches a component limit.
 
     Configured per offering via ``plugin_options["action_on_usage_limit"]``.
     A single value keeps the two restrictions mutually exclusive.
     """
 
-    PAUSE = "pause"
-    DOWNSCALE = "downscale"
-
-    CHOICES = (
-        (PAUSE, "Pause resources when reported usage reaches the component limit."),
-        (
-            DOWNSCALE,
-            "Downscale resources when reported usage reaches the component limit.",
-        ),
-    )
-
-    # Maps a configured action to the Resource boolean flag it drives.
-    FLAG = {
-        PAUSE: "paused",
-        DOWNSCALE: "downscaled",
-    }
-
-    # Reverse: the flag stored in Resource.usage_limit_restriction.
-    FLAG_CHOICES = (
-        ("paused", "Paused"),
-        ("downscaled", "Downscaled"),
+    PAUSE = "pause", "Pause resources when reported usage reaches the component limit."
+    DOWNSCALE = (
+        "downscale",
+        "Downscale resources when reported usage reaches the component limit.",
     )
 
 
-class DiscountAggregations:
+class UsageLimitRestrictions(models.TextChoices):
+    """The restriction in force, stored in Resource.usage_limit_restriction and
+    named after the Resource boolean flag it sets."""
+
+    PAUSED = "paused", "Paused"
+    DOWNSCALED = "downscaled", "Downscaled"
+
+
+# The restriction, and Resource flag, each configured action drives.
+USAGE_LIMIT_RESTRICTIONS: dict[str, UsageLimitRestrictions] = {
+    UsageLimitAction.PAUSE: UsageLimitRestrictions.PAUSED,
+    UsageLimitAction.DOWNSCALE: UsageLimitRestrictions.DOWNSCALED,
+}
+
+
+class DiscountAggregations(models.TextChoices):
     # each resource of the offering is discounted on its own component usage
-    PER_RESOURCE = "resource"
+    PER_RESOURCE = "resource", "Per resource"
     # the component usage is summed across all of the customer's resources of
     # the offering and a single discount percentage is applied to the total
-    PER_CUSTOMER = "customer"
-
-    CHOICES = (
-        (PER_RESOURCE, "Per resource"),
-        (PER_CUSTOMER, "Aggregated per customer"),
-    )
+    PER_CUSTOMER = "customer", "Aggregated per customer"
 
 
 class OfferingStates:
@@ -318,18 +269,12 @@ class PosixIdSources(models.TextChoices):
     USER_ATTRIBUTE = "user_attribute", "User attribute"
 
 
-class AccountSettingSources:
+class AccountSettingSources(models.TextChoices):
     """Where an offering's effective account setting comes from."""
 
-    OFFERING = "offering"
-    PROVIDER = "provider"
-    DEFAULT = "default"
-
-    CHOICES = (
-        (OFFERING, "Set on the offering"),
-        (PROVIDER, "Inherited from the service provider"),
-        (DEFAULT, "Built-in default"),
-    )
+    OFFERING = "offering", "Set on the offering"
+    PROVIDER = "provider", "Inherited from the service provider"
+    DEFAULT = "default", "Built-in default"
 
 
 class OfferingUserStates:
@@ -390,7 +335,7 @@ OfferingUserStatesType = Literal[
 ]
 
 
-class OfferingUserRuntimeStates:
+class OfferingUserRuntimeStates(models.TextChoices):
     """Runtime/operational state of an offering user account.
 
     Separate from the lifecycle state, this tracks whether the user can
@@ -402,17 +347,12 @@ class OfferingUserRuntimeStates:
     matching the RuntimeStateMixin pattern used by VMs.
     """
 
-    ACTIVE = "Active"
-    PENDING_ACCOUNT_LINKING = "Pending account linking"
-    PENDING_ADDITIONAL_VALIDATION = "Pending additional validation"
-
-    CHOICES = (
-        (ACTIVE, ACTIVE),
-        (PENDING_ACCOUNT_LINKING, PENDING_ACCOUNT_LINKING),
-        (PENDING_ADDITIONAL_VALIDATION, PENDING_ADDITIONAL_VALIDATION),
+    ACTIVE = "Active", "Active"
+    PENDING_ACCOUNT_LINKING = "Pending account linking", "Pending account linking"
+    PENDING_ADDITIONAL_VALIDATION = (
+        "Pending additional validation",
+        "Pending additional validation",
     )
-
-    VALUES = [val for (val, _) in CHOICES]
 
 
 class OrderTypes:
@@ -431,12 +371,10 @@ class OrderTypes:
     VALUES = [val for (_, val) in CHOICES]
 
 
-class CategoryColumnWidget:
-    CHOICES = (
-        ("csv", "csv"),
-        ("filesize", "filesize"),
-        ("attached_instance", "attached_instance"),
-    )
+class CategoryColumnWidget(models.TextChoices):
+    CSV = "csv", "csv"
+    FILESIZE = "filesize", "filesize"
+    ATTACHED_INSTANCE = "attached_instance", "attached_instance"
 
 
 class OrderStates:
@@ -565,35 +503,21 @@ class ImpactLevel:
     )
 
 
-class MaintenanceTimingBucket:
+class MaintenanceTimingBucket(models.TextChoices):
     """Classification of a maintenance's start/end timing (see
     MaintenanceAnnouncement.timing_bucket)."""
 
-    PENDING = "pending"
-    OVERRUN = "overrun"
-    LATE_START = "late_start"
-    EARLY = "early"
-    ON_TIME = "on_time"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (OVERRUN, "Overrun"),
-        (LATE_START, "Late start"),
-        (EARLY, "Early"),
-        (ON_TIME, "On time"),
-    )
+    PENDING = "pending", "Pending"
+    OVERRUN = "overrun", "Overrun"
+    LATE_START = "late_start", "Late start"
+    EARLY = "early", "Early"
+    ON_TIME = "on_time", "On time"
 
 
-class RemoteResourceSyncStatus:
-    IN_SYNC = "in_sync"
-    OUT_OF_SYNC = "out_of_sync"
-    SYNC_FAILED = "sync_failed"
-
-    CHOICES = (
-        (IN_SYNC, "In sync"),
-        (OUT_OF_SYNC, "Out of sync"),
-        (SYNC_FAILED, "Sync failed"),
-    )
+class RemoteResourceSyncStatus(models.TextChoices):
+    IN_SYNC = "in_sync", "In sync"
+    OUT_OF_SYNC = "out_of_sync", "Out of sync"
+    SYNC_FAILED = "sync_failed", "Sync failed"
 
 
 class ServiceAccountState:
@@ -609,34 +533,22 @@ class ServiceAccountState:
     VALUES = [val for (_, val) in CHOICES]
 
 
-class ResourceApiKeyStates:
+class ResourceApiKeyStates(models.TextChoices):
     # Reuses the resource state vocabulary so the portal renders keys with the
     # standard StateIndicator: Creating/Updating/Deleting show a spinner, OK is
     # green, Erred is red. Paused is a settled state: the key keeps its value but
     # the backend refuses it. Deleted is terminal and soft — the row survives so
     # the usage it reported stays part of the resource's history.
-    CREATING = "Creating"
-    OK = "OK"
-    UPDATING = "Updating"
-    PAUSED = "Paused"
-    DELETING = "Deleting"
-    DELETED = "Deleted"
-    ERRED = "Erred"
-
-    CHOICES = (
-        (CREATING, CREATING),
-        (OK, OK),
-        (UPDATING, UPDATING),
-        (PAUSED, PAUSED),
-        (DELETING, DELETING),
-        (DELETED, DELETED),
-        (ERRED, ERRED),
-    )
-
-    VALUES = [val for (_, val) in CHOICES]
+    CREATING = "Creating", "Creating"
+    OK = "OK", "OK"
+    UPDATING = "Updating", "Updating"
+    PAUSED = "Paused", "Paused"
+    DELETING = "Deleting", "Deleting"
+    DELETED = "Deleted", "Deleted"
+    ERRED = "Erred", "Erred"
 
 
-class ResourceApiKeyActions:
+class ResourceApiKeyActions(models.TextChoices):
     """A command Waldur sends the site agent about one resource API key.
 
     Carried as ``action`` in the command payload and stored as the key's
@@ -644,29 +556,26 @@ class ResourceApiKeyActions:
     rotation from a pause although both show the key as Updating.
     """
 
-    CREATE = "create"
-    ROTATE = "rotate"
-    PAUSE = "pause"
-    RESUME = "resume"
-    DELETE = "delete"
-    UPDATE = "update"
+    CREATE = "create", "Create"
+    ROTATE = "rotate", "Rotate"
+    PAUSE = "pause", "Pause"
+    RESUME = "resume", "Resume"
+    DELETE = "delete", "Delete"
+    UPDATE = "update", "Update"
 
-    CHOICES = (
-        (CREATE, "Create"),
-        (ROTATE, "Rotate"),
-        (PAUSE, "Pause"),
-        (RESUME, "Resume"),
-        (DELETE, "Delete"),
-        (UPDATE, "Update"),
-    )
 
-    VALUES = [val for (val, _) in CHOICES]
-
-    # Commands that tell the agent the key's limits and model allowlist. A resume
-    # carries them too: settings edited while the key was paused are applied
-    # when it comes back. So does a rotation, so the replacement value keeps the
-    # settings Waldur has for the key.
-    CARRY_SETTINGS = (CREATE, ROTATE, UPDATE, RESUME)
+# Commands that tell the agent the key's limits and model allowlist. A resume
+# carries them too: settings edited while the key was paused are applied
+# when it comes back. So does a rotation, so the replacement value keeps the
+# settings Waldur has for the key.
+API_KEY_ACTIONS_WITH_SETTINGS = frozenset(
+    {
+        ResourceApiKeyActions.CREATE,
+        ResourceApiKeyActions.ROTATE,
+        ResourceApiKeyActions.UPDATE,
+        ResourceApiKeyActions.RESUME,
+    }
+)
 
 
 ServiceAccountStatesType = Literal[
@@ -723,16 +632,11 @@ class OfferingVisibilityModes(models.TextChoices):
     )
 
 
-class SiteAgentDeliveryProblems:
+class SiteAgentDeliveryProblems(models.TextChoices):
     """What a site agent did not carry out for a resource."""
 
-    FLAGS_NOT_APPLIED = "flags_not_applied"
-    NEVER_CONFIRMED = "never_confirmed"
-
-    CHOICES = (
-        (FLAGS_NOT_APPLIED, "Flags not applied"),
-        (NEVER_CONFIRMED, "Never confirmed"),
-    )
+    FLAGS_NOT_APPLIED = "flags_not_applied", "Flags not applied"
+    NEVER_CONFIRMED = "never_confirmed", "Never confirmed"
 
 
 # Mode the site agent registers for usage reporting, both the long-running
@@ -796,56 +700,31 @@ SITE_AGENT_COMPATIBLE_OFFERING_TYPES = frozenset(
 )
 
 
-class ResourceAction:
-    TERMINATE = "terminate"
-    SWITCH_PLAN = "switch_plan"
-    UPDATE_LIMITS = "update_limits"
-    EDIT_TERMINATION_DATE = "edit_termination_date"
-    UPDATE_BACKEND_ID = "update_backend_id"
-    UNLINK = "unlink"
-    MOVE_RESOURCE = "move_resource"
-    SET_SLUG = "set_slug"
-    SHOW_USAGE = "show_usage"
-    SET_AS_ERRED = "set_as_erred"
-    CREATE_ROBOT_ACCOUNT = "create_robot_account"
-    SUBMIT_REPORT = "submit_report"
-    REPORT_USAGE = "report_usage"
-    VIEW_DETAILS = "view_details"
-    SYNCHRONIZE = "synchronize"
-    VERSION_HISTORY = "version_history"
-
-    CHOICES = (
-        (TERMINATE, _("Terminate")),
-        (SWITCH_PLAN, _("Switch plan")),
-        (UPDATE_LIMITS, _("Update limits")),
-        (EDIT_TERMINATION_DATE, _("Edit termination date")),
-        (UPDATE_BACKEND_ID, _("Update backend ID")),
-        (UNLINK, _("Unlink")),
-        (MOVE_RESOURCE, _("Move resource")),
-        (SET_SLUG, _("Set slug")),
-        (SHOW_USAGE, _("Show usage")),
-        (SET_AS_ERRED, _("Set as erred")),
-        (CREATE_ROBOT_ACCOUNT, _("Create robot account")),
-        (SUBMIT_REPORT, _("Submit report")),
-        (REPORT_USAGE, _("Report usage")),
-        (VIEW_DETAILS, _("View details")),
-        (SYNCHRONIZE, _("Synchronize")),
-        (VERSION_HISTORY, _("Version history")),
-    )
+class ResourceAction(models.TextChoices):
+    TERMINATE = "terminate", _("Terminate")
+    SWITCH_PLAN = "switch_plan", _("Switch plan")
+    UPDATE_LIMITS = "update_limits", _("Update limits")
+    EDIT_TERMINATION_DATE = "edit_termination_date", _("Edit termination date")
+    UPDATE_BACKEND_ID = "update_backend_id", _("Update backend ID")
+    UNLINK = "unlink", _("Unlink")
+    MOVE_RESOURCE = "move_resource", _("Move resource")
+    SET_SLUG = "set_slug", _("Set slug")
+    SHOW_USAGE = "show_usage", _("Show usage")
+    SET_AS_ERRED = "set_as_erred", _("Set as erred")
+    CREATE_ROBOT_ACCOUNT = "create_robot_account", _("Create robot account")
+    SUBMIT_REPORT = "submit_report", _("Submit report")
+    REPORT_USAGE = "report_usage", _("Report usage")
+    VIEW_DETAILS = "view_details", _("View details")
+    SYNCHRONIZE = "synchronize", _("Synchronize")
+    VERSION_HISTORY = "version_history", _("Version history")
 
 
-class S3VersioningStatuses:
+class S3VersioningStatuses(models.TextChoices):
     """A bucket's versioning as S3 reports it; Disabled when never enabled."""
 
-    DISABLED = "Disabled"
-    ENABLED = "Enabled"
-    SUSPENDED = "Suspended"
-
-    CHOICES = (
-        (DISABLED, "Disabled"),
-        (ENABLED, "Enabled"),
-        (SUSPENDED, "Suspended"),
-    )
+    DISABLED = "Disabled", "Disabled"
+    ENABLED = "Enabled", "Enabled"
+    SUSPENDED = "Suspended", "Suspended"
 
 
 class S3BrowserFlavors(models.TextChoices):
@@ -900,16 +779,11 @@ VOLUME_METRIC_KEYS: tuple[VolumeMetricKey, ...] = get_args(VolumeMetricKey)
 RESOURCE_SLUG_MAX_LENGTH = 40
 
 
-class OfferingReleaseStatuses:
+class OfferingReleaseStatuses(models.TextChoices):
     """Whether a release of an offering may still be ordered or moved to."""
 
-    AVAILABLE = "available"
-    DEPRECATED = "deprecated"
-
-    CHOICES = (
-        (AVAILABLE, "Available"),
-        (DEPRECATED, "Deprecated"),
-    )
+    AVAILABLE = "available", "Available"
+    DEPRECATED = "deprecated", "Deprecated"
 
 
 class ReleaseUpgradePolicies(models.TextChoices):

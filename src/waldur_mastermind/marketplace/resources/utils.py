@@ -45,6 +45,7 @@ from waldur_mastermind.marketplace.catalog.limits import (
 )
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
+    USAGE_LIMIT_RESTRICTIONS,
     OrderStates,
     OrderTypes,
     ResourceStates,
@@ -1286,7 +1287,9 @@ def adopt_grace_period_pauses() -> int:
             offering__plugin_options__supports_pausing=True,
         )
         .exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING))
-        .exclude(usage_limit_restriction=UsageLimitAction.FLAG[UsageLimitAction.PAUSE])
+        .exclude(
+            usage_limit_restriction=USAGE_LIMIT_RESTRICTIONS[UsageLimitAction.PAUSE]
+        )
         .annotate(last_grace_pause=Subquery(last_grace_pause))
         .filter(last_grace_pause__isnull=False)
     )
@@ -1339,7 +1342,7 @@ def another_reason_keeps_paused(resource) -> bool:
     Checked before an automatic mechanism lifts a pause it does not own alone:
     the grace-period release, and SLURM policies lifting pauses under their limit.
     """
-    return resource.usage_limit_restriction == UsageLimitAction.FLAG[
+    return resource.usage_limit_restriction == USAGE_LIMIT_RESTRICTIONS[
         UsageLimitAction.PAUSE
     ] or any(keeper(resource) for keeper in PAUSE_KEEPERS)
 
@@ -1358,7 +1361,7 @@ def another_reason_keeps_downscaled(resource, exclude_policy=None) -> bool:
     action removed from its policy. ``exclude_policy`` is the policy asking,
     passed on so keepers need not weigh it again; keepers take it as a keyword.
     """
-    return resource.usage_limit_restriction == UsageLimitAction.FLAG[
+    return resource.usage_limit_restriction == USAGE_LIMIT_RESTRICTIONS[
         UsageLimitAction.DOWNSCALE
     ] or any(
         keeper(resource, exclude_policy=exclude_policy) for keeper in DOWNSCALE_KEEPERS

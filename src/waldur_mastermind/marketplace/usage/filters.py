@@ -187,7 +187,7 @@ class ComponentUsageFilter(django_filters.FilterSet):
         field_name="component__type", label="Component type"
     )
     missing_usage_policy = django_filters.MultipleChoiceFilter(
-        choices=MissingUsagePolicies.CHOICES,
+        choices=MissingUsagePolicies.choices,
         label="Missing usage policy",
         distinct=False,
     )

@@ -96,7 +96,7 @@ class ResourceApiKeyStatusSerializer(serializers.ModelSerializer):
     user_uuid = serializers.ReadOnlyField(source="user.uuid", allow_null=True)
     user_full_name = serializers.ReadOnlyField(source="user.full_name", allow_null=True)
     pending_action = serializers.ChoiceField(
-        choices=ResourceApiKeyActions.CHOICES,
+        choices=ResourceApiKeyActions.choices,
         allow_blank=True,
         read_only=True,
     )

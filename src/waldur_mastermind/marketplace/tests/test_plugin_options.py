@@ -47,6 +47,7 @@ from waldur_mastermind.marketplace.enums import (
     INSTANCE_METRIC_KEYS,
     VOLUME_METRIC_KEYS,
     AccountScopes,
+    LimitDecreasePolicies,
     ReleaseStabilities,
     ReleaseUpgradePolicies,
     S3BrowserFlavors,
@@ -292,6 +293,14 @@ class InstalledPluginOptionsValueObjectsTest(SimpleTestCase):
             list(metrics_field.child.choices),
             list(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS),
         )
+
+    def test_a_literal_option_accepts_an_enum_member(self):
+        # An offering changed in Python holds members until it is read back.
+        options = LifecyclePluginOptions.from_dict(
+            {"limit_decrease_policy": LimitDecreasePolicies.STRETCH_PAID_TERM}
+        )
+        self.assertIs(type(options.limit_decrease_policy), str)
+        self.assertEqual(options.limit_decrease_policy, "stretch_paid_term")
 
     def test_text_choices_plugins_preserve_enum_values(self):
         s3_opts = S3BrowserPluginOptions.from_dict({"s3_browser_flavor": "ceph"})

@@ -52,6 +52,9 @@ from rest_framework.response import Response
 from waldur_core.core.views import no_count_action
 from waldur_core.permissions.pat_filtering import PATScopeListFilter
 
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
 FACET_PARAM = "facet"
 FACET_LIMIT_PARAM = "facet_limit"
 FACET_SEARCH_PARAM = "facet_q"
@@ -110,7 +113,7 @@ class Facet:
     field: str
     params: tuple[str, ...]
     label: str | None = None
-    choices: Iterable[tuple[Any, str]] | None = None
+    choices: Iterable[tuple[Any, "StrOrPromise"]] | None = None
     normalize: Callable[[Any], Any] | None = None
     labels: Iterable[tuple[Any, str]] | None = None
     array: bool = False
@@ -132,7 +135,7 @@ class Facet:
         if self.normalize:
             raw = self.normalize(raw)
         if self.choices is not None:
-            return dict(self.choices).get(raw, str(raw))
+            return str(dict(self.choices).get(raw, raw))
         if isinstance(raw, bool):
             return "true" if raw else "false"
         if isinstance(raw, uuid.UUID):

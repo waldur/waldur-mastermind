@@ -138,23 +138,17 @@ class DemoPresetLoad(TimeStampedModel, core_models.UuidMixin):
     the caller's username instead.
     """
 
-    class States:
-        PENDING = "pending"
-        RUNNING = "running"
-        DONE = "done"
-        ERRED = "erred"
+    class States(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        ERRED = "erred", "Erred"
 
-        ACTIVE = (PENDING, RUNNING)
-        CHOICES = (
-            (PENDING, "Pending"),
-            (RUNNING, "Running"),
-            (DONE, "Done"),
-            (ERRED, "Erred"),
-        )
+    ACTIVE_STATES = frozenset({States.PENDING, States.RUNNING})
 
     preset = models.CharField(max_length=255)
     state = models.CharField(
-        max_length=20, choices=States.CHOICES, default=States.PENDING
+        max_length=20, choices=States.choices, default=States.PENDING
     )
     options = models.JSONField(
         default=dict,

@@ -29,6 +29,7 @@ key whose effective list it changes. See docs/resource-api-keys.md.
 
 import datetime
 import logging
+from collections.abc import Callable
 from decimal import Decimal
 from typing import TYPE_CHECKING, cast
 
@@ -45,6 +46,7 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
+    API_KEY_ACTIONS_WITH_SETTINGS,
     ResourceApiKeyActions,
     ResourceApiKeyStates,
     ResourceStates,
@@ -69,7 +71,7 @@ States = ResourceApiKeyStates
 
 # The transition that starts each command on an existing key; it also records
 # the command as pending_action.
-_START = {
+_START: dict[str, Callable] = {
     Actions.CREATE: lambda key: key.set_creating(),
     Actions.ROTATE: lambda key: key.set_updating(Actions.ROTATE),
     Actions.UPDATE: lambda key: key.set_updating(Actions.UPDATE),
@@ -377,7 +379,7 @@ def issue_command(
                 api_key.limit_resumes_at = None
             for field, value in updates.items():
                 setattr(api_key, field, value)
-            if action in Actions.CARRY_SETTINGS and action != Actions.ROTATE:
+            if action in API_KEY_ACTIONS_WITH_SETTINGS and action != Actions.ROTATE:
                 # The command carries the effective list as it is now. A rotation
                 # carries it too, but an agent older than that ignores it, so a
                 # key marked is still sent an update once the rotation settles.

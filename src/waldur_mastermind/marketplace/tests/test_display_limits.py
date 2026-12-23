@@ -564,7 +564,11 @@ class OfferingImportDisplayLimitTest(test.APITestCase):
         import_data = {
             "offering": {"name": self.offering.name, "type": SUPPORT_OFFERING},
             "components": [
-                {"type": "inodes", "name": "Inodes", "billing_type": BillingTypes.LIMIT}
+                {
+                    "type": "inodes",
+                    "name": "Inodes",
+                    "billing_type": BillingTypes.LIMIT.value,
+                }
             ],
         }
         response = self.client.post(

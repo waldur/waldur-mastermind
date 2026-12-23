@@ -47,7 +47,7 @@ from waldur_mastermind.marketplace.enums import (
     RenewalLimitDecreasePolicies,
     RenewalTerms,
     ResourceStates,
-    UsageLimitAction,
+    UsageLimitRestrictions,
 )
 from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.resources import lifecycle
@@ -391,7 +391,7 @@ class Resource(
         max_length=10,
         blank=True,
         default="",
-        choices=UsageLimitAction.FLAG_CHOICES,
+        choices=UsageLimitRestrictions.choices,
         help_text=(
             "Which restriction (paused or downscaled) was automatically applied "
             "because reported usage reached a component limit. Empty when no such "
@@ -1488,7 +1488,7 @@ class Resource(
                     {
                         "component_type": component.type,
                         "component_name": component.name,
-                        "billing_type": "limit",
+                        "billing_type": BillingTypes.LIMIT,
                         "billing_period": limit_period,
                         "term": None,
                         "current_limit": current_limit,
@@ -1700,14 +1700,9 @@ class ResourceOptionSecret(TimeStampedModel):
     actions.
     """
 
-    class Sources:
-        CUSTOMER = "customer"
-        PROVIDER = "provider"
-
-        CHOICES = (
-            (CUSTOMER, "Customer"),
-            (PROVIDER, "Provider"),
-        )
+    class Sources(models.TextChoices):
+        CUSTOMER = "customer", "Customer"
+        PROVIDER = "provider", "Provider"
 
     resource = models.ForeignKey(
         to="marketplace.Resource",
@@ -1724,7 +1719,7 @@ class ResourceOptionSecret(TimeStampedModel):
     )
     source = models.CharField(
         max_length=16,
-        choices=Sources.CHOICES,
+        choices=Sources.choices,
         help_text=_("Who set the value: the customer or the provider."),
     )
     set_by = models.ForeignKey(

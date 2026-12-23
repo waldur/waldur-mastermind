@@ -54,7 +54,11 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.catalog import spending_periods
-from waldur_mastermind.marketplace.enums import SpendingLimitPeriods
+from waldur_mastermind.marketplace.enums import (
+    DAILY_SPENDING_LIMIT_PERIODS,
+    SPENDING_LIMIT_PERIOD_ORDER,
+    SpendingLimitPeriods,
+)
 from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import models
@@ -64,7 +68,7 @@ if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
 
 
-PERIODS = SpendingLimitPeriods.ORDER
+PERIODS = SPENDING_LIMIT_PERIOD_ORDER
 MONTH = SpendingLimitPeriods.MONTH
 YEAR = SpendingLimitPeriods.YEAR
 TOTAL = SpendingLimitPeriods.TOTAL
@@ -660,7 +664,7 @@ def period_usage(api_key, component_type, period, day, rows) -> Decimal:
 
     if period == MONTH:
         return _month_usage(api_key, component_type, month)
-    if period in SpendingLimitPeriods.DAILY:
+    if period in DAILY_SPENDING_LIMIT_PERIODS:
         return days(end)
     return days(month) + _month_usage(api_key, component_type, month)
 

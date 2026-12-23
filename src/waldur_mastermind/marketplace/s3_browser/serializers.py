@@ -68,7 +68,7 @@ class S3BucketSerializer(serializers.Serializer):
         allow_null=True, help_text="Null when the gateway reports no statistics."
     )
     versioning = serializers.ChoiceField(
-        choices=S3VersioningStatuses.CHOICES, allow_null=True
+        choices=S3VersioningStatuses.choices, allow_null=True
     )
     is_public = serializers.BooleanField(
         allow_null=True,
@@ -82,7 +82,7 @@ class S3BucketDetailsQuerySerializer(serializers.Serializer):
 
 
 class S3VersioningSerializer(serializers.Serializer):
-    status = serializers.ChoiceField(choices=S3VersioningStatuses.CHOICES)
+    status = serializers.ChoiceField(choices=S3VersioningStatuses.choices)
     mfa_delete = serializers.BooleanField()
 
 

@@ -147,18 +147,11 @@ class BackendResourceRequest(
     backend operations and resource processing.
     """
 
-    class States:
-        SENT = "Sent"
-        PROCESSING = "Processing"
-        DONE = "Done"
-        ERRED = "Erred"
-
-        CHOICES = (
-            (SENT, SENT),
-            (PROCESSING, PROCESSING),
-            (DONE, DONE),
-            (ERRED, ERRED),
-        )
+    class States(models.TextChoices):
+        SENT = "Sent", "Sent"
+        PROCESSING = "Processing", "Processing"
+        DONE = "Done", "Done"
+        ERRED = "Erred", "Erred"
 
     started = models.DateTimeField(
         blank=True, null=True, help_text=_("Time when request processing started")
@@ -167,7 +160,7 @@ class BackendResourceRequest(
         blank=True, null=True, help_text=_("Time when request processing finished")
     )
 
-    state = FSMField(choices=States.CHOICES, default=States.SENT)
+    state = FSMField(choices=States.choices, default=States.SENT)
     offering = models.ForeignKey(to="marketplace.Offering", on_delete=models.CASCADE)
 
     @transition(field=state, source=States.SENT, target=States.PROCESSING)

@@ -152,7 +152,7 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
         OfferingUserStates.CHOICES, label="Offering user state", distinct=False
     )
     runtime_state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserRuntimeStates.CHOICES,
+        OfferingUserRuntimeStates.choices,
         label="Offering user runtime state",
         distinct=False,
     )
@@ -172,7 +172,7 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
         widget=BooleanWidget,
     )
     warning = django_filters.MultipleChoiceFilter(
-        choices=account_warnings.AccountWarnings.CHOICES,
+        choices=account_warnings.AccountWarnings.choices,
         method="filter_warning",
         label="Has any of these warnings",
     )
@@ -286,7 +286,7 @@ class ServiceProviderAccountFilter(core_filters.CreatedModifiedFilter):
         OfferingUserStates.CHOICES, label="Account state", distinct=False
     )
     runtime_state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserRuntimeStates.CHOICES, label="Account runtime state", distinct=False
+        OfferingUserRuntimeStates.choices, label="Account runtime state", distinct=False
     )
 
     o = django_filters.OrderingFilter(

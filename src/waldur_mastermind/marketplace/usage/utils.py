@@ -27,10 +27,10 @@ from waldur_mastermind.marketplace.catalog.plugin_options import (
 )
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
+    USAGE_LIMIT_RESTRICTIONS,
     BillingTypes,
     LimitPeriods,
     ResourceStates,
-    UsageLimitAction,
 )
 from waldur_mastermind.marketplace.resources import flag_attribution
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -726,7 +726,7 @@ def evaluate_usage_limit_restriction(resource):
 def usage_limit_flag(plugin_options) -> str | None:
     """The resource flag an offering's action on usage limit sets, or None."""
     action = LifecyclePluginOptions.from_dict(plugin_options).action_on_usage_limit
-    return UsageLimitAction.FLAG.get(action) if action is not None else None
+    return USAGE_LIMIT_RESTRICTIONS.get(action) if action is not None else None
 
 
 def _flag_held_elsewhere(resource, flag) -> bool:

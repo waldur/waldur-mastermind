@@ -27,40 +27,24 @@ class OfferingMerge(core_models.UuidMixin, TimeStampedModel):
         # Reverse relations, which ty does not infer.
         changes: RelatedManager["OfferingMergeChange"]
 
-    class States:
-        DRAFT = "draft"
-        PREVIEWED = "previewed"
-        QUEUED = "queued"
-        RUNNING = "running"
-        DONE = "done"
-        FAILED = "failed"
-        UNDOING = "undoing"
-        UNDONE = "undone"
+    class States(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        PREVIEWED = "previewed", "Previewed"
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+        UNDOING = "undoing", "Undoing"
+        UNDONE = "undone", "Undone"
 
-        CHOICES = (
-            (DRAFT, "Draft"),
-            (PREVIEWED, "Previewed"),
-            (QUEUED, "Queued"),
-            (RUNNING, "Running"),
-            (DONE, "Done"),
-            (FAILED, "Failed"),
-            (UNDOING, "Undoing"),
-            (UNDONE, "Undone"),
-        )
+    # The record, and its mappings, may still be edited or deleted.
+    EDITABLE_STATES = frozenset({States.DRAFT, States.PREVIEWED})
+    # A preview may be computed and stored.
+    PREVIEWABLE_STATES = frozenset({States.DRAFT, States.PREVIEWED, States.FAILED})
 
-        # The record, and its mappings, may still be edited or deleted.
-        EDITABLE = (DRAFT, PREVIEWED)
-        # A preview may be computed and stored.
-        PREVIEWABLE = (DRAFT, PREVIEWED, FAILED)
-
-    class InvoicePolicies:
-        OPEN_MONTH = "open_month"
-        ALL_MONTHS = "all_months"
-
-        CHOICES = (
-            (OPEN_MONTH, "Current open month only"),
-            (ALL_MONTHS, "All months"),
-        )
+    class InvoicePolicies(models.TextChoices):
+        OPEN_MONTH = "open_month", "Current open month only"
+        ALL_MONTHS = "all_months", "All months"
 
     sources = models.ManyToManyField("marketplace.Offering", related_name="+")
     target = models.ForeignKey(
@@ -93,10 +77,10 @@ class OfferingMerge(core_models.UuidMixin, TimeStampedModel):
     )
     invoice_policy = models.CharField(
         max_length=20,
-        choices=InvoicePolicies.CHOICES,
+        choices=InvoicePolicies.choices,
         default=InvoicePolicies.OPEN_MONTH,
     )
-    state = FSMField(max_length=20, default=States.DRAFT, choices=States.CHOICES)
+    state = FSMField(max_length=20, default=States.DRAFT, choices=States.choices)
     preview = models.JSONField(default=dict, blank=True)
     verification = models.JSONField(default=dict, blank=True)
     progress = models.JSONField(

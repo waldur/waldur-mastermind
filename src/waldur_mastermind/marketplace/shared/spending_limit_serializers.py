@@ -20,7 +20,7 @@ class SpendingLimitsField(serializers.DictField):
 
 class SpendingLimitUsageSerializer(serializers.Serializer):
     component_type = serializers.CharField()
-    period = serializers.ChoiceField(choices=SpendingLimitPeriods.CHOICES)
+    period = serializers.ChoiceField(choices=SpendingLimitPeriods.choices)
     limit = serializers.FloatField()
     used = serializers.FloatField(help_text="Usage reported in the current period.")
     resets_at = serializers.DateTimeField(

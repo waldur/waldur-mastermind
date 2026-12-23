@@ -123,7 +123,7 @@ class MaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerializer):
         return obj.start_delta_minutes
 
     @extend_schema_field(
-        serializers.ChoiceField(choices=MaintenanceTimingBucket.CHOICES)
+        serializers.ChoiceField(choices=MaintenanceTimingBucket.choices)
     )
     def get_timing_bucket(self, obj: models.MaintenanceAnnouncement):
         return obj.timing_bucket

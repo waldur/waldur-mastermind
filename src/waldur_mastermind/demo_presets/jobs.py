@@ -52,7 +52,7 @@ def _stale():
 def active_load():
     """The load that is pending or running, ignoring abandoned ones."""
     return (
-        DemoPresetLoad.objects.filter(state__in=States.ACTIVE)
+        DemoPresetLoad.objects.filter(state__in=DemoPresetLoad.ACTIVE_STATES)
         .exclude(_stale())
         .only("uuid", "preset", "state")
         .first()
@@ -62,7 +62,7 @@ def active_load():
 def expire_stale_loads():
     """Mark abandoned loads erred, so they stop blocking new ones."""
     return (
-        DemoPresetLoad.objects.filter(state__in=States.ACTIVE)
+        DemoPresetLoad.objects.filter(state__in=DemoPresetLoad.ACTIVE_STATES)
         .filter(_stale())
         .update(
             state=States.ERRED,

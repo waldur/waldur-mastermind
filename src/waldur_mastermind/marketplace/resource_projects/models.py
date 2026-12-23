@@ -250,27 +250,15 @@ class ResourceMemberSyncStatus(core_models.UuidMixin, TimeStampedModel):
     ``ResourceMemberSyncReport.reported_at``.
     """
 
-    class States:
-        SYNCED = "synced"
-        PENDING = "pending"
-        MISSING_IN_IDP = "missing_in_idp"
-        ERROR = "error"
+    class States(models.TextChoices):
+        SYNCED = "synced", "Synced"
+        PENDING = "pending", "Pending"
+        MISSING_IN_IDP = "missing_in_idp", "Missing in identity provider"
+        ERROR = "error", "Error"
 
-        CHOICES = (
-            (SYNCED, "Synced"),
-            (PENDING, "Pending"),
-            (MISSING_IN_IDP, "Missing in identity provider"),
-            (ERROR, "Error"),
-        )
-
-    class ScopeTypes:
-        RESOURCE = "resource"
-        RESOURCE_PROJECT = "resource_project"
-
-        CHOICES = (
-            (RESOURCE, "Resource"),
-            (RESOURCE_PROJECT, "Resource project"),
-        )
+    class ScopeTypes(models.TextChoices):
+        RESOURCE = "resource", "Resource"
+        RESOURCE_PROJECT = "resource_project", "Resource project"
 
     resource = models.ForeignKey(
         "marketplace.Resource",
@@ -282,7 +270,7 @@ class ResourceMemberSyncStatus(core_models.UuidMixin, TimeStampedModel):
         on_delete=models.CASCADE,
         related_name="+",
     )
-    scope_type = models.CharField(max_length=32, choices=ScopeTypes.CHOICES)
+    scope_type = models.CharField(max_length=32, choices=ScopeTypes.choices)
     resource_project = models.ForeignKey(
         ResourceProject,
         null=True,
@@ -291,7 +279,7 @@ class ResourceMemberSyncStatus(core_models.UuidMixin, TimeStampedModel):
         related_name="member_sync_statuses",
     )
     role_name = models.CharField(max_length=150)
-    state = models.CharField(max_length=32, choices=States.CHOICES)
+    state = models.CharField(max_length=32, choices=States.choices)
     message = models.TextField(blank=True, default="")
 
     class Meta:

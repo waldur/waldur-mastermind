@@ -117,6 +117,9 @@ from waldur_mastermind.marketplace.catalog.models import (
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
+    BillingModes,
+    BillingTypes,
+    DiscountAggregations,
     LimitPeriods,
     MissingUsagePolicies,
     RobotAccountStates,
@@ -5429,7 +5432,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "max_amount": plan_data.get("max_amount"),
                     "article_code": plan_data.get("article_code", ""),
                     "backend_id": plan_data.get("backend_id", ""),
-                    "billing_mode": plan_data.get("billing_mode", "inherit"),
+                    "billing_mode": plan_data.get("billing_mode", BillingModes.INHERIT),
                 }
 
                 if not self.dry_run:
@@ -5512,7 +5515,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "type": component_type,
                     "name": component_data.get("name", ""),
                     "description": component_data.get("description", ""),
-                    "billing_type": component_data.get("billing_type", "fixed"),
+                    "billing_type": component_data.get(
+                        "billing_type", BillingTypes.FIXED
+                    ),
                     "measured_unit": component_data.get("measured_unit", ""),
                     "limit_period": component_data.get("limit_period")
                     or LimitPeriods.MONTH,
@@ -5633,7 +5638,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "future_price": pc_data.get("future_price"),
                     "discount_formula": pc_data.get("discount_formula", ""),
                     "discount_aggregation": pc_data.get(
-                        "discount_aggregation", "customer"
+                        "discount_aggregation", DiscountAggregations.PER_CUSTOMER
                     ),
                 }
 

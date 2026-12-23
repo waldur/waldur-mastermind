@@ -36,6 +36,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.api_keys import agent as api_keys_agent
 from waldur_mastermind.marketplace.enums import (
+    API_KEY_ACTIONS_WITH_SETTINGS,
     SITE_AGENT_OFFERING,
     OfferingStates,
     ResourceApiKeyActions,
@@ -378,7 +379,7 @@ class ConformanceErrorsTest(SimpleTestCase):
             for f in CONTRACTS_BY_NAME["ApiKeyCommandMessage"].fields
             if f.name == "action"
         ]
-        self.assertEqual(sorted(action.enum), sorted(ResourceApiKeyActions.VALUES))
+        self.assertEqual(sorted(action.enum), sorted(ResourceApiKeyActions.values))
 
 
 class ConformanceMixin:
@@ -630,9 +631,9 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
             resource=self.resource, client_id="cid-1"
         )
         with self.capture() as received:
-            for action in ResourceApiKeyActions.VALUES:
+            for action in ResourceApiKeyActions.values:
                 api_keys_agent.publish(api_key, action)
-        for action in ResourceApiKeyActions.VALUES:
+        for action in ResourceApiKeyActions.values:
             self.assert_conforms("ApiKeyCommandMessage", received, action=action)
 
     def test_api_key_commands_on_managed_key_with_limits(self):
@@ -645,9 +646,9 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
             spending_limits={"tokens": {SpendingLimitPeriods.MONTH: 100}},
         )
         with self.capture() as received:
-            for action in ResourceApiKeyActions.CARRY_SETTINGS:
+            for action in API_KEY_ACTIONS_WITH_SETTINGS:
                 api_keys_agent.publish(api_key, action)
-        for action in ResourceApiKeyActions.CARRY_SETTINGS:
+        for action in API_KEY_ACTIONS_WITH_SETTINGS:
             self.assert_conforms(
                 "ApiKeyCommandMessage",
                 received,

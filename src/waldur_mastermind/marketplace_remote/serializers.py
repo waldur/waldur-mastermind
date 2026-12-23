@@ -268,7 +268,7 @@ class RemoteResourceSyncStatusSerializer(serializers.Serializer):
     )
     sync_status = serializers.ChoiceField(
         read_only=True,
-        choices=RemoteResourceSyncStatus.CHOICES,
+        choices=RemoteResourceSyncStatus.choices,
         help_text="Sync status: in_sync, out_of_sync, sync_failed",
     )
     last_sync = serializers.DateTimeField(
@@ -291,7 +291,7 @@ class RemoteResourceOrderSerializer(serializers.Serializer):
     )
     sync_status = serializers.ChoiceField(
         read_only=True,
-        choices=RemoteResourceSyncStatus.CHOICES,
+        choices=RemoteResourceSyncStatus.choices,
         help_text="Sync status: in_sync, out_of_sync, sync_failed",
     )
 
@@ -307,7 +307,7 @@ class RemoteResourceTeamMemberSerializer(serializers.Serializer):
     remote_role = serializers.CharField(read_only=True, help_text="Remote role")
     sync_status = serializers.ChoiceField(
         read_only=True,
-        choices=RemoteResourceSyncStatus.CHOICES,
+        choices=RemoteResourceSyncStatus.choices,
         help_text="Sync status: in_sync, out_of_sync, sync_failed",
     )
 

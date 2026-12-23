@@ -1272,7 +1272,7 @@ class OfferingImportNullAndInvalidValuesTest(test.APITestCase):
                 "components": [
                     {
                         "type": "cores",
-                        "billing_type": BillingTypes.LIMIT,
+                        "billing_type": BillingTypes.LIMIT.value,
                         "spending_limit_periods": {"month": {}},
                     }
                 ],
@@ -1688,7 +1688,7 @@ class PrepaidComponentImportTest(test.APITestCase):
 
     def test_api_import_cannot_move_a_prepaid_component_off_one_time(self):
         response = self._api_import(
-            [{"type": "gpu", "name": "GPU", "billing_type": BillingTypes.LIMIT}]
+            [{"type": "gpu", "name": "GPU", "billing_type": BillingTypes.LIMIT.value}]
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("billing_type", str(response.data))
@@ -1697,7 +1697,7 @@ class PrepaidComponentImportTest(test.APITestCase):
 
     def test_api_import_keeps_existing_prepaid_component_of_another_type(self):
         response = self._api_import(
-            [{"type": "cpu", "name": "CPU", "billing_type": BillingTypes.LIMIT}]
+            [{"type": "cpu", "name": "CPU", "billing_type": BillingTypes.LIMIT.value}]
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 

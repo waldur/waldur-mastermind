@@ -12,6 +12,7 @@ from waldur_mastermind.marketplace.catalog.models import (
     CategoryComponent,
     Section,
 )
+from waldur_mastermind.marketplace.enums import CategoryColumnWidget
 
 
 def merge_two_dicts(x, y):
@@ -48,12 +49,12 @@ category_columns = {
     "storage": [
         {
             "title": "Size",
-            "widget": "filesize",
+            "widget": CategoryColumnWidget.FILESIZE,
             "attribute": "size",
         },
         {
             "title": "Attached to",
-            "widget": "attached_instance",
+            "widget": CategoryColumnWidget.ATTACHED_INSTANCE,
         },
         {
             "title": "Type",
@@ -64,12 +65,12 @@ category_columns = {
         {
             "title": "Internal IP",
             "attribute": "internal_ips",
-            "widget": "csv",
+            "widget": CategoryColumnWidget.CSV,
         },
         {
             "title": "External IP",
             "attribute": "external_ips",
-            "widget": "csv",
+            "widget": CategoryColumnWidget.CSV,
         },
     ],
 }

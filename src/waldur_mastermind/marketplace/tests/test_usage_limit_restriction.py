@@ -8,10 +8,10 @@ from rest_framework import test
 
 from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.enums import (
+    USAGE_LIMIT_RESTRICTIONS,
     BillingTypes,
     LimitPeriods,
     ResourceStates,
-    UsageLimitAction,
 )
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
@@ -210,7 +210,7 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         self.set_action(offering, action)
 
         resource.refresh_from_db()
-        flag = UsageLimitAction.FLAG[action]
+        flag = USAGE_LIMIT_RESTRICTIONS[action]
         self.assertTrue(getattr(resource, flag))
         self.assertEqual(resource.usage_limit_restriction, flag)
 
@@ -223,7 +223,7 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         self.set_action(offering, None)
 
         resource.refresh_from_db()
-        self.assertFalse(getattr(resource, UsageLimitAction.FLAG[action]))
+        self.assertFalse(getattr(resource, USAGE_LIMIT_RESTRICTIONS[action]))
         self.assertEqual(resource.usage_limit_restriction, "")
 
     @data(("pause", "downscale"), ("downscale", "pause"))
@@ -236,9 +236,11 @@ class UsageLimitRestrictionActionChangeTest(test.APITestCase):
         self.set_action(offering, new)
 
         resource.refresh_from_db()
-        self.assertFalse(getattr(resource, UsageLimitAction.FLAG[old]))
-        self.assertTrue(getattr(resource, UsageLimitAction.FLAG[new]))
-        self.assertEqual(resource.usage_limit_restriction, UsageLimitAction.FLAG[new])
+        self.assertFalse(getattr(resource, USAGE_LIMIT_RESTRICTIONS[old]))
+        self.assertTrue(getattr(resource, USAGE_LIMIT_RESTRICTIONS[new]))
+        self.assertEqual(
+            resource.usage_limit_restriction, USAGE_LIMIT_RESTRICTIONS[new]
+        )
 
     def test_switching_action_under_the_limit_lifts_old_restriction(self):
         offering, component, resource = build_setup(action="pause")

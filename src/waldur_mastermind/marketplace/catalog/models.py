@@ -428,7 +428,7 @@ class CategoryColumn(
         null=True,
         max_length=255,
         help_text=_("Widget field allows to customize table cell rendering."),
-        choices=CategoryColumnWidget.CHOICES,
+        choices=CategoryColumnWidget.choices,
     )
 
     def __str__(self):
@@ -1472,7 +1472,7 @@ class OfferingComponent(
         on_delete=models.CASCADE, to=CategoryComponent, null=True, blank=True
     )
     billing_type = models.CharField(
-        choices=BillingTypes.CHOICES, default=BillingTypes.FIXED, max_length=5
+        choices=BillingTypes.choices, default=BillingTypes.FIXED, max_length=5
     )
     billed_per_plan = models.BooleanField(
         default=False,
@@ -1485,7 +1485,7 @@ class OfferingComponent(
     )
     # limit_period and limit_amount fields are used if billing_type is USAGE or LIMIT
     limit_period = models.CharField(
-        choices=LimitPeriods.CHOICES, default=LimitPeriods.MONTH, max_length=10
+        choices=LimitPeriods.choices, default=LimitPeriods.MONTH, max_length=10
     )
     # The bounds are Decimal rather than integer so a component that accepts a
     # fractional limit can also describe one: a minimum of 0.5, a default of
@@ -1648,7 +1648,7 @@ class Plan(
     )
     billing_mode = models.CharField(
         max_length=10,
-        choices=BillingModes.CHOICES,
+        choices=BillingModes.choices,
         default=BillingModes.INHERIT,
         help_text=_(
             "Overrides how the offering's builtin components are billed under "
@@ -1882,7 +1882,7 @@ class PlanComponent(LoggableMixin, models.Model):
     )
     discount_aggregation = models.CharField(
         max_length=10,
-        choices=DiscountAggregations.CHOICES,
+        choices=DiscountAggregations.choices,
         default=DiscountAggregations.PER_CUSTOMER,
         help_text=_(
             "Whether the volume discount is computed on a single resource's "
@@ -2085,7 +2085,7 @@ class OfferingRelease(core_models.UuidMixin, TimeStampedModel):
         help_text=_("SemVer 2.0.0 version, such as 1.2.0 or v1.2.0-rc.1."),
     )
     status = models.CharField(
-        max_length=20, choices=Statuses.CHOICES, default=Statuses.AVAILABLE
+        max_length=20, choices=Statuses.choices, default=Statuses.AVAILABLE
     )
     released_at = models.DateTimeField(null=True, blank=True)
     changelog = models.TextField(

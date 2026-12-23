@@ -54,7 +54,7 @@ def make_entry(uuid=UUID_1, name="Compute", **extra):
                 {
                     "type": "cpu",
                     "name": "CPU",
-                    "billing_type": BillingTypes.USAGE,
+                    "billing_type": BillingTypes.USAGE.value,
                     "measured_unit": "hours",
                     "max_value": 1000,
                 }
@@ -1131,7 +1131,7 @@ def node_hours_entry(uuid=UUID_1, policy=None, **extra):
         {
             "type": "node",
             "name": "Node hours",
-            "billing_type": BillingTypes.LIMIT,
+            "billing_type": BillingTypes.LIMIT.value,
             "limit_period": "month",
             "measured_unit": "node-hours",
             "unit_factor": 60,

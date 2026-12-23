@@ -37,7 +37,7 @@ def _validate_login_shell(value: str) -> None:
 
 
 def _validate_disabled_resource_actions(value: list[str]) -> None:
-    valid_actions = [choice[0] for choice in ResourceAction.CHOICES]
+    valid_actions = ResourceAction.values
     for action in value:
         if action not in valid_actions:
             raise ValidationError(
@@ -270,7 +270,7 @@ class LifecyclePluginOptions(PluginOptions):
         "setting so the offering inherits again. Only staff can change it.",
     )
     action_on_usage_limit: Literal["pause", "downscale"] | None = option(
-        choices=UsageLimitAction.CHOICES,
+        choices=UsageLimitAction.choices,
         allow_blank=True,
         allow_null=True,
         help_text="If set to 'pause' or 'downscale', resources are automatically "
@@ -413,7 +413,7 @@ class LifecyclePluginOptions(PluginOptions):
         "any subnet stay visible.",
     )
     limit_decrease_policy: Literal["credit", "stretch_paid_term"] | None = option(
-        choices=LimitDecreasePolicies.CHOICES,
+        choices=LimitDecreasePolicies.choices,
         allow_null=True,
         help_text="What lowering a prepaid limit outside a renewal does with the "
         "value already paid for the rest of the term: 'credit' (the difference is "
@@ -425,7 +425,7 @@ class LifecyclePluginOptions(PluginOptions):
     )
     renewal_limit_decrease_policy: Literal["no_credit", "stretch_paid_term"] | None = (
         option(
-            choices=RenewalLimitDecreasePolicies.CHOICES,
+            choices=RenewalLimitDecreasePolicies.choices,
             allow_null=True,
             help_text="What a renewal that only lowers prepaid limits does with the "
             "value already paid for the rest of the current term: 'no_credit' (the "

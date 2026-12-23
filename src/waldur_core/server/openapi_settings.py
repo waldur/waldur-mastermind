@@ -170,7 +170,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         # Site agent delivery health: what an agent did not carry out for a
         # resource, and why an agent cannot be relied on to recover it.
-        "DeliveryProblemEnum": SiteAgentDeliveryProblems.CHOICES,
+        "DeliveryProblemEnum": SiteAgentDeliveryProblems.choices,
         "AgentHealthProblemEnum": AgentHealthProblems.CHOICES,
         # Infosystems: the kind of an environment, a template's state, and
         # the role of a component, shared by components and template ones.
@@ -240,11 +240,11 @@ SPECTACULAR_SETTINGS = {
         "OrderFlowTerminalKeyEnum": list(OrderFlowChoices.TERMINALS),
         # Offering releases: on the release, the offering's plugin options
         # and a resource's release targets.
-        "OfferingReleaseStatusEnum": OfferingReleaseStatuses.CHOICES,
+        "OfferingReleaseStatusEnum": OfferingReleaseStatuses.choices,
         "ReleaseUpgradePolicyEnum": ReleaseUpgradePolicies.choices,
         "ReleaseStabilityEnum": ReleaseStabilities.choices,
         # A bucket's versioning, on the bucket row and in its details.
-        "S3VersioningStatusEnum": S3VersioningStatuses.CHOICES,
+        "S3VersioningStatusEnum": S3VersioningStatuses.choices,
         # On the offering's plugin options and in the browser's capabilities.
         "S3BrowserFlavorEnum": S3BrowserFlavors.choices,
         "MetricKindEnum": metrics_enums.MetricKinds.CHOICES,
@@ -266,7 +266,7 @@ SPECTACULAR_SETTINGS = {
         # schedule's. A dotted path: the module imports models, which the
         # settings may not.
         "WarningsEnum": (
-            "waldur_mastermind.marketplace.accounts.warnings.AccountWarnings.VALUES"
+            "waldur_mastermind.marketplace.accounts.warnings.AccountWarnings.values"
         ),
         # When the applicant learns how a step ended, on the call step, the
         # proposal's step and the workflow description alike.
@@ -324,8 +324,8 @@ SPECTACULAR_SETTINGS = {
         "InvitationState": InvitationState.values,
         "BillingUnit": Units.CHOICES,
         # Plan-level billing mode; "BillingModeEnum" is taken by switch_billing_mode
-        "PlanBillingMode": BillingModes.CHOICES,
-        "BillingModeEnum": SwitchBillingModes.CHOICES,
+        "PlanBillingMode": BillingModes.choices,
+        "BillingModeEnum": SwitchBillingModes.choices,
         "CoreStates": CoreStates.labels,
         # Would otherwise be the generic ActionEnum and MethodsEnum.
         "ReauthenticationActionEnum": ReauthenticationAction.choices,
@@ -353,8 +353,8 @@ SPECTACULAR_SETTINGS = {
         "RancherRoleScopeType": RoleScopeType.CHOICES,
         "KeycloakUserGroupMembershipState": KeycloakUserGroupMembershipState.CHOICES,
         "RancherCatalogScopeType": CatalogScopeTypeChoices,
-        "ResourceApiKeyState": ResourceApiKeyStates.VALUES,
-        "ResourceApiKeyAction": ResourceApiKeyActions.CHOICES,
+        "ResourceApiKeyState": ResourceApiKeyStates.values,
+        "ResourceApiKeyAction": ResourceApiKeyActions.choices,
         "RobotAccountStates": RobotAccountStates.VALUES,
         "ChecklistOperators": checklist_enums.ConditionOperators.choices,
         # A survey question takes every type but the file ones; naming both
@@ -380,7 +380,7 @@ SPECTACULAR_SETTINGS = {
         "Ipv6Mode": Ipv6Modes.CHOICES,
         # A field named "source" appears on several serializers; give the
         # account-setting one a stable name of its own.
-        "AccountSettingSource": AccountSettingSources.CHOICES,
+        "AccountSettingSource": AccountSettingSources.choices,
         "OnboardingVerificationStatus": VerificationStatus.VALUES,
         "AgentServiceState": AgentServiceState.VALUES,
         # Rename Rancher role enum to avoid conflict with permissions RoleEnum
@@ -435,11 +435,11 @@ SPECTACULAR_SETTINGS = {
         "FeedbackCategoryEnum": FeedbackCategory.choices,
         "GrowthPeriodEnum": TableGrowthPeriods,
         # The term a prepaid line of a renewal estimate covers.
-        "RenewalTermEnum": RenewalTerms.CHOICES,
+        "RenewalTermEnum": RenewalTerms.choices,
         # An offering's choice for renewals that only lower prepaid limits.
-        "RenewalLimitDecreasePolicyEnum": RenewalLimitDecreasePolicies.CHOICES,
+        "RenewalLimitDecreasePolicyEnum": RenewalLimitDecreasePolicies.choices,
         # Shared by the spending limit status of resources and of API keys.
-        "SpendingLimitPeriodEnum": SpendingLimitPeriods.CHOICES,
+        "SpendingLimitPeriodEnum": SpendingLimitPeriods.choices,
         "PolicyPeriodEnum": PolicyPeriods,
         "UserAttributeEnum": USER_ATTRIBUTE_CHOICES,
         # Shared by the two DEFAULT_PROPOSAL_*_FIELDS Constance settings.

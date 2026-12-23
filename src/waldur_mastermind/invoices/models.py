@@ -504,7 +504,7 @@ class InvoiceItem(
         resource_limit_periods = self.details.get("resource_limit_periods")
         if resource_limit_periods:
             # TOTAL limit period is a one-time charge — no day-based proration
-            if self.details.get("limit_period") == "total":
+            if self.details.get("limit_period") == LimitPeriods.TOTAL:
                 return
 
             last_period = resource_limit_periods[-1]
