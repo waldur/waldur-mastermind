@@ -85,6 +85,7 @@ LOGIN_PAGE_LAYOUT_CHOICES = [
     ("time-based", "Time-based"),
     ("seasonal", "Seasonal"),
     ("weather", "Weather"),
+    ("christmas", "Christmas"),
 ]
 
 SUPPORT_BACKEND_CHOICES = SupportBackendType.choices
