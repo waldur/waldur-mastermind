@@ -697,6 +697,9 @@ def _block_if_policies_would_fire(policies, resource, cost, scope_label):
     gates here: the copy compared the stored credit balance after the policy
     moved to the live one, and let resources through while it was fired. One
     MonthlyCompensation simulation is shared by every policy of the customer.
+
+    The refusal does not give the limit: whoever may order is not always shown
+    the project's costs. Those who are can read it from the policy.
     """
     offering = getattr(resource, "offering", None)
     compensation = None
@@ -706,8 +709,8 @@ def _block_if_policies_would_fire(policies, resource, cost, scope_label):
         if policy.would_trigger(cost, offering, compensation):
             raise PolicyException(
                 f"Creation of new resources in this {scope_label} is prohibited "
-                f"by {policy}. With the resource's cost ({cost or 0:.2f}) added, the "
-                f"policy's cost would be over its limit ({policy.limit_cost})."
+                f"by {policy} With the resource's cost ({cost or 0:.2f}) added, the "
+                "policy's cost would be over its limit."
             )
 
 
@@ -739,6 +742,9 @@ def _check_offering_policies(resource, cost):
     policy's own `current_cost` as is. A copy of its item query kept here
     counted credit compensation after the policy stopped (#906), and let
     resources through while it was fired.
+
+    The refusal gives neither the limit nor the projected cost, which is what
+    all the policy's customers have spent on the offering.
     """
     offering = resource.offering
     customer = resource.project.customer
@@ -757,9 +763,9 @@ def _check_offering_policies(resource, cost):
         projected = policy.get_current_cost() + decimal.Decimal(cost or 0)
         if projected > policy.limit_cost:
             raise PolicyException(
-                f"Creation of new resources is prohibited by {policy}. "
-                f"Projected cost ({projected:.2f}) would exceed "
-                f"limit ({policy.limit_cost})."
+                f"Creation of new resources is prohibited by {policy} "
+                f"With the resource's cost ({cost or 0:.2f}) added, the "
+                "policy's cost would be over its limit."
             )
 
 

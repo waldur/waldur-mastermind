@@ -687,7 +687,7 @@ def block_creation_of_new_resources(policy, created):
             scopes=_get_base_policy_scopes(policy),
         )
         raise PolicyException(
-            f"Creation of new resources in this project is prohibited by {policy}."
+            f"Creation of new resources in this project is prohibited by {policy}"
         )
 
 
@@ -707,7 +707,7 @@ def block_modification_of_existing_resources(policy, created):
             scopes=_get_base_policy_scopes(policy),
         )
         raise PolicyException(
-            f"Modification of new resources in this project is not available due to a {policy}."
+            f"Modification of new resources in this project is not available due to a {policy}"
         )
 
 

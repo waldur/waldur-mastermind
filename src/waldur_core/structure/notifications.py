@@ -832,7 +832,9 @@ class ProjectCostLimitContext(BaseModel):
         description="The name of the scope instance (e.g., the project's name)."
     )
     scope_url: str = Field(description="A URL to the scope's page in the portal.")
-    limit: float = Field(description="The cost limit that was exceeded.")
+    limit: float | None = Field(
+        description="The cost limit that was exceeded. None for recipients who are not shown the project's costs."
+    )
 
 
 class ResourceEndDatePulledContext(BaseModel):
