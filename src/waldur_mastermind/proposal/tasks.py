@@ -331,7 +331,8 @@ def run_call_workflow_scenarios(call_uuid):
 def expired_reviews_should_be_cancelled():
     """Cancel reviews past their deadline (``Review.review_end_date``): the
     deadline of the step they contribute to, else the round's review
-    duration."""
+    duration. One reopened for its reviewer stays open past its date: it was
+    submitted, and cancelling it would lose that."""
     for review in (
         proposal_models.Review.objects.filter(
             state=proposal_models.Review.States.IN_REVIEW
@@ -343,7 +344,10 @@ def expired_reviews_should_be_cancelled():
         .select_related(
             "proposal__round", "assignment_item__batch", "contribution__proposal_step"
         )
+        .prefetch_related("contribution__change_requests")
     ):
+        if review.open_reopening is not None:
+            continue
         review_end_date = review.review_end_date
         if review_end_date and review_end_date <= timezone.now():
             review.state = proposal_models.Review.States.REJECTED
@@ -3543,6 +3547,12 @@ def change_request_mails(change_request, event):
                 context["message"] = change_request.message
             if event == NotificationRuleTriggers.CONTRIBUTION_REOPENED:
                 context["due_at"] = change_request.due_at
+                if reopened is not None and reopened.review_id:
+                    # Revised on the form of the review.
+                    context["proposal_url"] = core_utils.format_homeport_link(
+                        "proposal-review/{review_uuid}/",
+                        review_uuid=reopened.review.uuid,
+                    )
             if event == NotificationRuleTriggers.CHANGES_REQUESTED:
                 context["unlocked_parts"] = [
                     part_label(part) for part in change_request.unlocked_parts

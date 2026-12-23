@@ -9956,7 +9956,9 @@ class ProposalViewSet(
                     context={"request": request, "as_inputs": True},
                 ).data,
                 "reviews": serializers.ProposalReviewSerializer(
-                    output.reviews, many=True, context={"request": request}
+                    output.reviews,
+                    many=True,
+                    context={"request": request, "as_inputs": True},
                 ).data,
             }
             for output in step_inputs.step_outputs(request.user, instance, access)
@@ -11933,8 +11935,11 @@ class ProposalViewSet(
             "step's outcome is recorded once the contribution is resubmitted. "
             "Its answers are kept; its outcome counts again once resubmitted. "
             "Still open when the decision is made, it stands as it was "
-            "submitted. Not for reviews. For the call's managers and "
-            "organizers, and staff. The applicant is not told."
+            "submitted. A review is named by review_uuid, or by its "
+            "contribution: it returns to in_review with its scores and "
+            "comments kept, and its reviewer submits it as before. For the "
+            "call's managers and organizers, and staff. The applicant is not "
+            "told."
         ),
         request=serializers.ReopenContributionSerializer,
         responses={status.HTTP_200_OK: serializers.ProposalChangeRequestSerializer},
@@ -11954,25 +11959,51 @@ class ProposalViewSet(
             proposal = models.Proposal.objects.select_for_update(of=("self",)).get(
                 pk=proposal.pk
             )
-            instance_id = (
+            review_uuid = data.get("review_uuid")
+            named = (
                 models.StepContribution.objects.filter(
-                    proposal_step__proposal=proposal, uuid=data["contribution_uuid"]
+                    proposal_step__proposal=proposal,
+                    **(
+                        {"review__uuid": review_uuid}
+                        if review_uuid
+                        else {"uuid": data["contribution_uuid"]}
+                    ),
                 )
-                .values_list("proposal_step_id", flat=True)
+                .values("pk", "proposal_step_id", "review_id")
                 .first()
             )
-            if instance_id is None:
+            if named is None:
+                if (
+                    review_uuid
+                    and proposal.review_set.filter(uuid=review_uuid).exists()
+                ):
+                    raise exceptions.ValidationError(
+                        {
+                            "detail": (
+                                "The review was not given in a step of the "
+                                "proposal's workflow: it cannot be reopened."
+                            )
+                        }
+                    )
                 raise exceptions.NotFound()
             instance = (
                 models.ProposalWorkflowStepInstance.objects.select_for_update(
                     of=("self",)
                 )
                 .select_related("call_step")
-                .get(pk=instance_id)
+                .get(pk=named["proposal_step_id"])
+            )
+            # A review's row before its contribution's, as submitting it
+            # takes them.
+            review = (
+                models.Review.objects.select_for_update().get(pk=named["review_id"])
+                if named["review_id"]
+                else None
             )
             contribution = models.StepContribution.objects.select_for_update().get(
-                proposal_step=instance, uuid=data["contribution_uuid"]
+                pk=named["pk"]
             )
+            contribution.review = review
             archive.refuse_step(proposal, instance)
             try:
                 change_request = workflow_service.reopen_contribution(
@@ -13180,6 +13211,7 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
         return (
             filter_reviews_for_user(self.request.user)
             .select_related("proposal__round__call__manager", "reviewer")
+            .prefetch_related("contribution__change_requests__requested_by")
             .order_by("created")
         )
 
@@ -13335,6 +13367,19 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
             # The call before the review, as saving a score takes them: a
             # draft saved during the submission does not deadlock with it.
             review.proposal.round.call.lock_review_scale()
+            # The proposal and the step before the review, as reopening it
+            # takes them: a review revised after its step updates that step.
+            proposal = models.Proposal.objects.select_for_update(of=("self",)).get(
+                pk=review.proposal_id
+            )
+            instance = (
+                models.ProposalWorkflowStepInstance.objects.select_for_update(
+                    of=("self",)
+                )
+                .select_related("call_step")
+                .filter(contributions__review=review)
+                .first()
+            )
             # Locked and checked again: the review may have been closed since
             # the validator read it -- its proposal decided, say
             # (``handlers.close_open_reviews_on_decision``) -- and a submission
@@ -13345,9 +13390,19 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
                 instance=review, data=request.data, partial=True
             )
             serializer.is_valid(raise_exception=True)
+            reopening = review.open_reopening
             serializer.save(
                 state=models.Review.States.SUBMITTED, submitted_at=timezone.now()
             )
+            if (
+                reopening is not None
+                and instance is not None
+                and instance.status == WorkflowStepInstanceStatuses.COMPLETED
+            ):
+                instance.proposal = proposal
+                contribution_versions.settle(
+                    instance, contribution_versions.of_reopening(reopening)
+                )
             activity.log_review_event(review, EventType.REVIEW_SUBMITTED)
         tasks.notify_call_managers_about_new_review.delay(review.uuid)
         tasks.notify_manager_when_reviews_are_completed.delay(review.proposal.uuid)
