@@ -139,7 +139,12 @@ class CheckCustomerVpcsTest(CustomerVpcMixin, test.APITestCase):
 
         self.assertEqual(
             datacenter["vpc"],
-            {"uuid": vpc.uuid.hex, "name": vpc.name, "backend_id": vpc.backend_id},
+            {
+                "uuid": vpc.uuid.hex,
+                "name": vpc.name,
+                "backend_id": vpc.backend_id,
+                "tenant_uuid": vpc.scope.uuid.hex,
+            },
         )
         self.assertEqual(
             datacenter["openstack_infrastructure"],
@@ -175,12 +180,14 @@ class CheckCustomerVpcsTest(CustomerVpcMixin, test.APITestCase):
         vpc, network, *_ = self.make_vpc()
         picked = self.picked(vpc, network)
         picked["vpc"]["name"] = "spoofed"
+        picked["vpc"]["tenant_uuid"] = "0" * 32
         picked["openstack_infrastructure"] = {"uuid": "x", "name": "spoofed"}
         picked["instance_offering"] = {"uuid": "x", "name": "spoofed"}
 
         [datacenter] = self.check(self.cluster(picked))["cluster"]["datacenters"]
 
         self.assertEqual(datacenter["vpc"]["name"], vpc.name)
+        self.assertEqual(datacenter["vpc"]["tenant_uuid"], vpc.scope.uuid.hex)
         self.assertEqual(datacenter["openstack_infrastructure"]["name"], "Site A")
         self.assertNotEqual(datacenter["instance_offering"]["name"], "spoofed")
 

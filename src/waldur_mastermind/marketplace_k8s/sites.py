@@ -544,6 +544,9 @@ def _resolve_datacenter_vpc(
         "uuid": vpc.uuid.hex,
         "name": vpc.name,
         "backend_id": vpc.backend_id,
+        # The OpenStack tenant's own UUID: the cluster resource the order becomes
+        # names the tenant by it (openstackInfrastructureUuid).
+        "tenant_uuid": vpc.scope.uuid.hex if vpc.scope else None,
     }
 
     network_uuid = _picked(datacenter.get("network"))
