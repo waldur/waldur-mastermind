@@ -35,8 +35,9 @@ from waldur_mastermind.invoices.models import InvoiceItem
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources.services import (
     STAFF_ATTRIBUTION_SOURCE,
+    AttributedLimitReader,
     attribution_records_lift,
-    get_flag_attribution,
+    get_flag_attributions,
 )
 
 
@@ -177,7 +178,9 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 "summary": f"Invalid UUID for resource_uuid: {resource_uuid}",
             }
 
-        qs = consumer_resources(access).select_related("project", "project__customer")
+        qs = consumer_resources(access).select_related(
+            "project", "project__customer", "offering"
+        )
         if resource_uuid:
             resource = qs.filter(uuid=resource_uuid).first()
         else:
@@ -239,7 +242,10 @@ class ExplainResourcePausedReasonTool(BaseTool):
             }
 
         # Resource IS paused — read attribution blob.
-        attribution = get_flag_attribution(resource, "paused")
+        attributes = AttributedLimitReader(access.user).redact(
+            resource, resource.attributes
+        )
+        attribution = get_flag_attributions(attributes).get("paused")
         if attribution_records_lift(attribution):
             # The policy lifted its pause; somebody else set this one.
             attribution = None
@@ -261,22 +267,25 @@ class ExplainResourcePausedReasonTool(BaseTool):
             if klass == "ProjectEstimatedCostPolicy":
                 primary_cause = "cost_policy"
                 policy_details["policy_kind"] = klass
-                policy_details["limit_cost"] = attribution.get("limit_cost")
-                # Compare current spend vs limit so the LLM has fresh
-                # numbers, not the snapshot at pause time.
-                # Customer-role scoped: project membership alone must not
-                # surface customer billing totals (staff/support see all).
-                spent_to_date = sum_invoice_item_totals(
-                    access.scope(InvoiceItem.objects.all()).filter(project=project)
-                )
-                policy_details["current_spend"] = str(spent_to_date)
-                try:
-                    limit = Decimal(attribution.get("limit_cost") or "0")
-                    policy_details["exceeded_by"] = str(
-                        max(Decimal("0"), spent_to_date - limit)
+                # Kept from those who may not see the project's costs, who
+                # then get the cause alone.
+                if "limit_cost" in attribution:
+                    policy_details["limit_cost"] = attribution.get("limit_cost")
+                    # Compare current spend vs limit so the LLM has fresh
+                    # numbers, not the snapshot at pause time.
+                    # Customer-role scoped: project membership alone must not
+                    # surface customer billing totals (staff/support see all).
+                    spent_to_date = sum_invoice_item_totals(
+                        access.scope(InvoiceItem.objects.all()).filter(project=project)
                     )
-                except (ValueError, TypeError, InvalidOperation):
-                    policy_details["exceeded_by"] = None
+                    policy_details["current_spend"] = str(spent_to_date)
+                    try:
+                        limit = Decimal(attribution.get("limit_cost") or "0")
+                        policy_details["exceeded_by"] = str(
+                            max(Decimal("0"), spent_to_date - limit)
+                        )
+                    except (ValueError, TypeError, InvalidOperation):
+                        policy_details["exceeded_by"] = None
             elif klass == "SlurmPeriodicUsagePolicy":
                 primary_cause = "slurm_grace"
                 policy_details["policy_kind"] = klass
@@ -293,12 +302,15 @@ class ExplainResourcePausedReasonTool(BaseTool):
         if attribution and attribution.get("timestamp"):
             timestamp_part = f" on {attribution['timestamp'][:10]}"
         if primary_cause == "cost_policy":
-            summary = (
-                f"{resource.name} is paused{timestamp_part} by cost policy "
-                f"(limit {policy_details.get('limit_cost')}, current spend "
-                f"{policy_details.get('current_spend')}, exceeded by "
-                f"{policy_details.get('exceeded_by')})."
-            )
+            summary = f"{resource.name} is paused{timestamp_part} by cost policy"
+            if "limit_cost" in policy_details:
+                summary += (
+                    f" (limit {policy_details['limit_cost']}, current spend "
+                    f"{policy_details.get('current_spend')}, exceeded by "
+                    f"{policy_details.get('exceeded_by')})."
+                )
+            else:
+                summary += "; the caller may not see the project's cost figures."
         elif primary_cause == "slurm_grace":
             summary = (
                 f"{resource.name} is paused{timestamp_part} by SLURM grace-ratio "

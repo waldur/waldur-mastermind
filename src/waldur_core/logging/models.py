@@ -29,8 +29,9 @@ from waldur_core.core.utils import (
     send_mail,
     validate_outbound_url,
 )
+from waldur_core.logging.context_rules import contexts_for
 from waldur_core.logging.enums import ConsumerAuthorization, ObservableObjectType
-from waldur_core.logging.log import event_context_for, scrub_sensitive
+from waldur_core.logging.log import scrub_sensitive
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -155,7 +156,7 @@ class WebHook(BaseHook):
         payload = dict(
             created=event.created.isoformat(),
             message=event.message,
-            context=scrub_sensitive(event_context_for(owner, event.context)),
+            context=scrub_sensitive(contexts_for(owner, [event])[event.pk]),
             event_type=event.event_type,
         )
 

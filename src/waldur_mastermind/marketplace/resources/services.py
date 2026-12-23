@@ -109,6 +109,7 @@ from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import (
+    attributed_limits,
     flag_attribution,
     option_secrets,
     resource_checks,
@@ -649,7 +650,8 @@ def request_restore(
             actor=actor,
             accepting_terms_of_service=accepting_terms_of_service,
             type=OrderTypes.RESTORE,
-            attributes=resource.attributes,
+            # Who holds the resource's flags stays with the resource.
+            attributes=flag_attribution.without_entries(resource.attributes),
             plan=resource.plan,
             limits=resource.limits,
         )
@@ -996,6 +998,13 @@ GRACE_PERIOD_ATTRIBUTION_SOURCE = flag_attribution.GRACE_PERIOD_SOURCE
 
 attribution_records_lift = flag_attribution.records_lift
 get_flag_attribution = flag_attribution.get_entry
+get_flag_attributions = flag_attribution.get_entries
+
+# Who may read the cost limit in the record, for the event log and the assistant.
+AttributedLimitReader = attributed_limits.AttributedLimitReader
+without_attributed_limits = attributed_limits.without_limits
+PROJECT_COST_POLICY = attributed_limits.PROJECT_POLICY
+CUSTOMER_COST_POLICY = attributed_limits.CUSTOMER_POLICY
 
 
 def _record_staff_flag(

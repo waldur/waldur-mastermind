@@ -29,8 +29,9 @@ class ScopeEventGuardWiderFeedsTest(TestCase):
     its guard or filter says those it narrows the feed for cannot read them."""
 
     def setUp(self):
+        # Without what the installed apps register for these models.
         for registry in (utils._scope_event_guards, utils._scope_event_filters):
-            patcher = mock.patch.dict(registry, clear=False)
+            patcher = mock.patch.dict(registry, clear=True)
             patcher.start()
             self.addCleanup(patcher.stop)
         for name in ("_guards_on_wider_feeds", "_filters_on_wider_feeds"):
@@ -132,7 +133,10 @@ class ParentFeedRowFilterTest(TestCase):
     leaves the user."""
 
     def setUp(self):
-        patcher = mock.patch.dict(utils._scope_event_filters, clear=False)
+        patcher = mock.patch.dict(utils._scope_event_filters, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(utils, "_filters_on_wider_feeds", set())
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = mock.patch.object(

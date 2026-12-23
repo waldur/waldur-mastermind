@@ -97,6 +97,9 @@ from waldur_mastermind.marketplace.resources import (
 )
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.attributed_limits import (
+    AttributedLimitReader,
+)
 from waldur_mastermind.marketplace.resources.item_serializers import (
     BaseItemSerializer,
     validate_plan,
@@ -1309,7 +1312,17 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         }
 
     def get_attributes(self, resource: resources_models.Resource) -> dict:
-        return resource.safe_attributes
+        return self._attributed_limit_reader().redact(
+            resource, resource.safe_attributes
+        )
+
+    def _attributed_limit_reader(self) -> AttributedLimitReader:
+        """Computed once per serializer tree."""
+        cache_key = "attributed_limit_reader"
+        if cache_key not in self.context:
+            user = getattr(self.context.get("request"), "user", None)
+            self.context[cache_key] = AttributedLimitReader(user)
+        return self.context[cache_key]
 
     @extend_schema_field(
         serializers.DictField(

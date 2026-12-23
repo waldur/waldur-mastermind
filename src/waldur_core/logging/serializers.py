@@ -29,7 +29,7 @@ from waldur_core.logging import (
     event_logger,
     models,
 )
-from waldur_core.logging.log import event_context_for
+from waldur_core.logging.context_rules import contexts_for
 from waldur_core.permissions.enums import BINDABLE_TYPE_MAP
 
 if TYPE_CHECKING:
@@ -40,20 +40,42 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class EventListSerializer(serializers.ListSerializer):
+    """Reads the contexts of a page of events at once, not once per event."""
+
+    def to_representation(self, data):
+        events = list(data)
+        child = cast(EventSerializer, self.child)
+        if "context" in child.fields:
+            child.load_contexts(events)
+        return super().to_representation(events)
+
+
 class EventSerializer(RestrictedSerializerMixin, serializers.ModelSerializer):
     context = serializers.JSONField(read_only=True)  # ty: ignore[invalid-assignment]
 
     class Meta:
         model = models.Event
         fields = ("uuid", "created", "event_type", "message", "context")
+        list_serializer_class = EventListSerializer
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._contexts: dict = {}
+
+    def load_contexts(self, events):
+        request = self.context.get("request")
+        self._contexts = contexts_for(getattr(request, "user", None), events)
+
+    def _context_of(self, event):
+        if event.pk not in self._contexts:
+            self.load_contexts([event])
+        return self._contexts[event.pk]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if "context" in data:
-            request = self.context.get("request")
-            data["context"] = event_context_for(
-                getattr(request, "user", None), data["context"]
-            )
+            data["context"] = self._context_of(instance)
         return data
 
 
