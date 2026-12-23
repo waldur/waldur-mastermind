@@ -84,9 +84,10 @@ THROTTLED_RESPONSES = {429: ReauthenticationThrottledSerializer}
 THROTTLE_SCOPE = "reauthentication"
 
 
-# Scopes that reach everything. A token carrying one is never minted or
-# renewed under a waiver: with no re-authentication, a stolen session would
-# turn into a long-lived global credential.
+# Scopes that reach everything. A token carrying one is not minted or renewed
+# under a waiver, except by staff while REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF
+# is off: with no re-authentication, a stolen session would turn into a
+# long-lived global credential.
 GLOBAL_TOKEN_SCOPES = frozenset(
     {PermissionEnum.STAFF_ACCESS.value, PermissionEnum.SUPPORT_ACCESS.value}
 )
@@ -403,6 +404,26 @@ def _signs_in_only_through_an_identity_provider(user: User) -> bool:
     )
 
 
+def _is_waived(user: User, action, waive_without_methods: bool) -> bool:
+    """Whether a user with no method to re-authenticate with goes through
+    without a grant."""
+    if not _signs_in_only_through_an_identity_provider(user):
+        return False
+    # Temporary, until sign-in through an identity provider can
+    # re-authenticate: such staff could otherwise not make these changes, nor
+    # register a passkey or set themselves a password to confirm with. A
+    # deployment setting, as staff can change the ones in the database. Not
+    # under passkey enforcement: a session no passkey has verified could
+    # register one of its own and sign in as verified.
+    if (
+        user.is_staff
+        and not settings.WALDUR_CORE.get("REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF")
+        and not passkey_policy.is_enforced_for(user)
+    ):
+        return True
+    return waive_without_methods and action in WAIVABLE_ACTIONS
+
+
 @contextmanager
 def guarded(
     request, action: ReauthenticationAction, waive_without_methods: bool = False
@@ -418,8 +439,11 @@ def guarded(
     ``waive_without_methods``: a caller who has no method at all, making one
     of ``WAIVABLE_ACTIONS``, goes through without a grant, and that is
     recorded. The waiver depends only on the caller's own account; for token
-    actions that includes staff acting on a service account's tokens. Delegated and impersonated requests are
-    refused before this applies.
+    actions that includes staff acting on a service account's tokens.
+    Unless ``REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF`` is on or passkeys are
+    enforced for them, staff who sign in only through an identity provider go
+    through for every action, whatever this says. Delegated and impersonated requests are refused before either
+    applies.
     """
     user = request.user
     refuse_delegated(request, action)
@@ -431,12 +455,7 @@ def guarded(
             emit_used(user, action, grant.method)
             return
     methods = available_methods(user)
-    if (
-        not methods
-        and waive_without_methods
-        and action in WAIVABLE_ACTIONS
-        and _signs_in_only_through_an_identity_provider(user)
-    ):
+    if not methods and _is_waived(user, action, waive_without_methods):
         with transaction.atomic():
             yield None
             emit_waived(user, action)

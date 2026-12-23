@@ -1107,6 +1107,7 @@ class NoMethodPersonalAccessTokenWaiverTest(TokenHolderTest):
         self.assert_challenge(self.create_pat(), CREATE_PAT, methods=[])
         self.assertFalse(self.waived().exists())
 
+    @override_waldur_core_settings(REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF=True)
     def test_a_token_with_staff_access_is_not_waived(self):
         # A stolen session must not turn into a long-lived global credential.
         self.user.is_staff = True
@@ -1170,6 +1171,139 @@ class NoMethodPersonalAccessTokenWaiverTest(TokenHolderTest):
 
         self.assertEqual(self.create_pat().status_code, status.HTTP_403_FORBIDDEN)
         self.assertFalse(self.waived().exists())
+
+
+class IdentityProviderStaffTest(TokenHolderTest):
+    """Staff who sign in only through an identity provider have nothing to
+    confirm with. Unless REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF is on, every
+    guarded change goes through for them, and is recorded."""
+
+    def setUp(self):
+        super().setUp()
+        self.staff = make_user(
+            is_staff=True,
+            registration_method="keycloak",
+            can_use_personal_access_tokens=True,
+        )
+        self.staff.set_unusable_password()
+        self.staff.save()
+        self.authenticate(self.staff)
+
+    def set_password(self, user):
+        return self.client.post(
+            structure_factories.UserFactory.get_url(user, "change_password"),
+            {"new_password": "Another-Horse-Battery-7"},
+        )
+
+    def create_global_token(self):
+        return self.client.post(
+            PAT_URL,
+            {
+                "name": "Global",
+                "scopes": [PermissionEnum.STAFF_ACCESS.value],
+                "expires_at": (timezone.now() + timedelta(days=30)).isoformat(),
+            },
+            format="json",
+        )
+
+    def waived_actions(self):
+        return [
+            event.context["reauthentication_action"]
+            for event in Event.objects.filter(event_type="reauthentication_waived")
+        ]
+
+    def assert_password_kept(self):
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(PASSWORD))
+        self.assertEqual(self.waived_actions(), [])
+
+    def test_setting_another_users_password_goes_through_and_is_recorded(self):
+        response = self.set_password(self.user)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("Another-Horse-Battery-7"))
+        event = Event.objects.get(event_type="reauthentication_waived")
+        self.assertEqual(event.context["reauthentication_action"], CHANGE_PASSWORD)
+        self.assertEqual(event.context["affected_user_username"], self.staff.username)
+
+    @enable_passkeys()
+    def test_registering_a_first_passkey_goes_through(self):
+        response = self.begin_passkey_registration()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.waived_actions(), [REGISTER_PASSKEY])
+
+    def test_a_token_with_staff_access_goes_through(self):
+        response = self.create_global_token()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(self.waived_actions(), [CREATE_PAT])
+
+    @override_waldur_core_settings(REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF=True)
+    def test_the_setting_brings_the_challenge_back(self):
+        self.assert_challenge(self.set_password(self.user), CHANGE_PASSWORD, methods=[])
+        self.assert_password_kept()
+
+    def test_passkey_enforcement_keeps_the_challenge(self):
+        # A session no passkey has verified must not enrol one of its own.
+        with (
+            enable_passkeys(),
+            override_waldur_core_settings(PASSKEY_ENFORCED_FOR_STAFF=True),
+        ):
+            self.assert_challenge(
+                self.begin_passkey_registration(), REGISTER_PASSKEY, methods=[]
+            )
+            self.assert_challenge(
+                self.set_password(self.user), CHANGE_PASSWORD, methods=[]
+            )
+        self.assert_password_kept()
+
+    def test_a_user_who_is_not_staff_still_gets_the_challenge(self):
+        self.user.registration_method = "keycloak"
+        self.user.set_unusable_password()
+        self.user.save()
+        self.authenticate(self.user)
+
+        self.assert_challenge(self.change_token_lifetime(), TOKEN_LIFETIME, methods=[])
+        self.assertEqual(self.waived_actions(), [])
+
+    @override_waldur_core_settings(AUTHENTICATION_METHODS=["LOCAL_SIGNIN"])
+    def test_staff_with_a_password_still_confirm(self):
+        self.staff.set_password(PASSWORD)
+        self.staff.save()
+
+        self.assert_challenge(self.set_password(self.user), CHANGE_PASSWORD)
+        self.assert_password_kept()
+
+    def test_local_staff_without_a_method_still_get_the_challenge(self):
+        self.staff.registration_method = "default"
+        self.staff.save()
+
+        self.assert_challenge(self.set_password(self.user), CHANGE_PASSWORD, methods=[])
+        self.assert_password_kept()
+
+    @override_config(PAT_ENABLED=True)
+    def test_a_personal_access_token_is_refused(self):
+        _pat, token = create_pat(self.staff, scopes=[PermissionEnum.STAFF_ACCESS.value])
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        self.assertEqual(
+            self.set_password(self.user).status_code, status.HTTP_403_FORBIDDEN
+        )
+        self.assert_password_kept()
+
+    def test_impersonation_is_refused(self):
+        other_staff = make_user(is_staff=True)
+        refresh_token(self.staff)
+        self.authenticate(
+            other_staff, HTTP_X_IMPERSONATED_USER_UUID=self.staff.uuid.hex
+        )
+
+        self.assertEqual(
+            self.set_password(self.user).status_code, status.HTTP_403_FORBIDDEN
+        )
+        self.assert_password_kept()
 
 
 class PendingEmailChangeMigrationTest(TokenHolderTest):
