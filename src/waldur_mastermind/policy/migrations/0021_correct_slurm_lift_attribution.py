@@ -23,6 +23,8 @@ and then applied to locked rows, only where the entry and the fields naming the
 holder are still the ones judged.
 """
 
+from datetime import UTC
+
 from django.db import migrations
 from django.db.models import F, Min, Q
 from django.utils.dateparse import parse_datetime
@@ -49,10 +51,23 @@ def _last_change_was_lift(versions, resource, field, action) -> bool:
     return bool(comment) and f"{prefix}True to False." in comment
 
 
+def _entries(attributes) -> dict:
+    """The entries, less what an order may have written that is not one."""
+    entries = (attributes or {}).get(ATTRIBUTION_KEY)
+    if not isinstance(entries, dict):
+        return {}
+    return {field: entry for field, entry in entries.items() if isinstance(entry, dict)}
+
+
 def _recorded_at(entry):
     try:
-        return parse_datetime(entry.get("timestamp") or "")
-    except (TypeError, ValueError):
+        recorded = parse_datetime(entry.get("timestamp") or "")
+        # Waldur records the offset; without one it cannot be compared.
+        if recorded is None or recorded.tzinfo is None:
+            return None
+        # PostgreSQL rejects some offsets that Python accepts.
+        return recorded.astimezone(UTC)
+    except (OverflowError, TypeError, ValueError):
         return None
 
 
@@ -89,7 +104,7 @@ def _apply(Resource, corrections):
             if _holder(resource) != holder:
                 continue
             attributes = dict(resource.attributes or {})
-            attribution = dict(attributes.get(ATTRIBUTION_KEY) or {})
+            attribution = _entries(attributes)
             still_valid = {
                 field: corrected
                 for field, (judged, corrected) in entries.items()
@@ -138,7 +153,7 @@ def correct_lift_entries(apps, schema_editor):
     corrections = {}
     for resource in candidates.iterator(chunk_size=BATCH_SIZE):
         for field, (action, lift_action) in ACTIONS.items():
-            entry = resource.attributes[ATTRIBUTION_KEY].get(field) or {}
+            entry = _entries(resource.attributes).get(field) or {}
             if (
                 not getattr(resource, field)
                 or entry.get("action") != action

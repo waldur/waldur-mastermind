@@ -361,8 +361,8 @@ def _covered_ids(policy) -> set:
 
 
 def _paused_by_policy(resource, policy) -> bool:
-    attribution = (resource.attributes or {}).get("_policy_attribution", {})
-    return attribution.get("paused", {}).get("policy_uuid") == policy.uuid.hex
+    entry = resources_services.get_flag_attribution(resource, "paused") or {}
+    return entry.get("policy_uuid") == policy.uuid.hex
 
 
 def request_slurm_resource_pausing(policy: models.Policy):
@@ -818,7 +818,7 @@ def _joins_grace_pause(resource, field_name) -> bool:
     """
     if field_name != "paused" or not resource.paused_by_grace_period:
         return False
-    entry = ((resource.attributes or {}).get("_policy_attribution") or {}).get("paused")
+    entry = resources_services.get_flag_attribution(resource, "paused")
     return (
         not entry
         or entry.get("source") == resources_services.GRACE_PERIOD_ATTRIBUTION_SOURCE
@@ -835,9 +835,7 @@ def _cost_policy_set_it(resource, field_name, policy) -> bool:
     before entries were kept, or by hand without one) and a flag a firing
     policy set all stay.
     """
-    entry = ((resource.attributes or {}).get("_policy_attribution") or {}).get(
-        field_name
-    )
+    entry = resources_services.get_flag_attribution(resource, field_name)
     if not entry or entry.get("action") != _FIELD_TO_REQUEST_ACTION[field_name]:
         return False
     policy_uuid = entry.get("policy_uuid")

@@ -18,9 +18,16 @@ flag would be explained by, and liftable as, that policy's.
 
 The helpers only change ``resource.attributes`` in memory: the caller saves
 ``attributes`` with the flag.
+
+``attributes`` also holds the order form values, which come from whoever placed
+the order. ``without_entries`` keeps the key out of those, and ``get_entries``
+reads a stored value that is not what the writers above record as no entry: one
+resource's value must not stop a policy or the grace period for the others.
 """
 
 from django.utils import timezone
+
+from waldur_core.core.utils import is_uuid_like
 
 ATTRIBUTION_KEY = "_policy_attribution"
 
@@ -34,15 +41,41 @@ GRACE_PERIOD_SOURCE = "grace_period"
 USAGE_LIMIT_SOURCE = "usage_limit"
 
 
+def _is_entry(value) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if not all(
+        isinstance(value.get(key, ""), str)
+        for key in ("source", "policy_class", "action", "timestamp")
+    ):
+        return False
+    return "policy_uuid" not in value or is_uuid_like(value["policy_uuid"])
+
+
+def get_entries(attributes) -> dict:
+    """The well-formed entries in a resource's ``attributes``, by flag."""
+    entries = attributes.get(ATTRIBUTION_KEY) if isinstance(attributes, dict) else None
+    if not isinstance(entries, dict):
+        return {}
+    return {field: entry for field, entry in entries.items() if _is_entry(entry)}
+
+
+def without_entries(attributes):
+    """``attributes`` less the entries, which are not order input."""
+    if not isinstance(attributes, dict):
+        return attributes
+    return {key: value for key, value in attributes.items() if key != ATTRIBUTION_KEY}
+
+
 def get_entry(resource, field: str) -> dict | None:
     """The entry recorded for ``field``, or None."""
-    return ((resource.attributes or {}).get(ATTRIBUTION_KEY) or {}).get(field)
+    return get_entries(resource.attributes).get(field)
 
 
 def record_source(resource, field: str, source: str, **details) -> None:
     """Record ``source`` as having set ``field``, replacing any earlier entry."""
     attributes = dict(resource.attributes or {})
-    attribution = dict(attributes.get(ATTRIBUTION_KEY) or {})
+    attribution = get_entries(attributes)
     attribution[field] = {
         "source": source,
         "timestamp": timezone.now().isoformat(),
@@ -61,7 +94,7 @@ def drop_entry(resource, field: str, source: str | None = None) -> bool:
     if entry is None or (source is not None and entry.get("source") != source):
         return False
     attributes = dict(resource.attributes or {})
-    attribution = dict(attributes.get(ATTRIBUTION_KEY) or {})
+    attribution = get_entries(attributes)
     attribution.pop(field, None)
     attributes[ATTRIBUTION_KEY] = attribution
     resource.attributes = attributes

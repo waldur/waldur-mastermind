@@ -364,6 +364,25 @@ class AttributeHeldFlagsMigrationTest(test.APITestCase):
         models.Resource.objects.filter(pk=resource.pk).update(**values)
         return resource
 
+    def test_skips_attributes_that_are_not_an_object(self):
+        values = {"paused": True, "paused_by_grace_period": True}
+        broken = {
+            self.make(attributes=attributes, **values): attributes
+            for attributes in ("x", [1], 5)
+        }
+        valid = self.make(attributes={}, **values)
+
+        self.migration.attribute_flags(django_apps, None)
+
+        for resource, attributes in broken.items():
+            resource.refresh_from_db()
+            self.assertEqual(resource.attributes, attributes)
+        valid.refresh_from_db()
+        self.assertEqual(
+            valid.attributes,
+            {"_policy_attribution": {"paused": {"source": "grace_period"}}},
+        )
+
     def test_backfills_grace_and_usage_limit_holders(self):
         grace = self.make(
             paused=True,

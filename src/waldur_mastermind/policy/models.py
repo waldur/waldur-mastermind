@@ -1189,11 +1189,14 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         carry none: a flag without one is still taken to be the policy's when
         it has the action, so those stay liftable until they clear.
         """
+        # Imported here: the services import models.
+        from waldur_mastermind.marketplace.resources import (
+            services as resources_services,
+        )
+
         if self.FLAG_ACTIONS[field_name] not in (self.actions or ""):
             return False
-        attribution = (
-            (resource.attributes or {}).get("_policy_attribution") or {}
-        ).get(field_name)
+        attribution = resources_services.get_flag_attribution(resource, field_name)
         return not attribution or attribution.get("policy_uuid") == self.uuid.hex
 
     def liftable_uncovered_flags(self, resource) -> list:

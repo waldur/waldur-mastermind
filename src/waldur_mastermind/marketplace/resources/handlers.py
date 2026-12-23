@@ -31,6 +31,7 @@ from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
 from waldur_mastermind.marketplace.resources import events as resource_events
+from waldur_mastermind.marketplace.resources import flag_attribution
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
@@ -342,13 +343,6 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
     transaction.on_commit(lambda: usage_handlers.update_or_create_quotas(instance))
 
 
-def _without_policy_attribution(attributes) -> dict:
-    """``attributes`` less the ``_policy_attribution`` bookkeeping."""
-    if not isinstance(attributes, dict):
-        return attributes
-    return {k: v for k, v in attributes.items() if k != "_policy_attribution"}
-
-
 def resource_has_been_changed(sender, instance: Resource, created=False, **kwargs):
     """Log resource changes.
 
@@ -364,9 +358,9 @@ def resource_has_been_changed(sender, instance: Resource, created=False, **kwarg
     changed_fields = instance.tracker.changed().copy()
     for field in resources_models.Resource.NON_LOGGABLE_FIELDS:
         changed_fields.pop(field, None)
-    if "attributes" in changed_fields and _without_policy_attribution(
+    if "attributes" in changed_fields and flag_attribution.without_entries(
         changed_fields["attributes"]
-    ) == _without_policy_attribution(instance.attributes):
+    ) == flag_attribution.without_entries(instance.attributes):
         changed_fields.pop("attributes")
 
     if not changed_fields:

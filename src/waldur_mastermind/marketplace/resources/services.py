@@ -995,6 +995,7 @@ STAFF_ATTRIBUTION_SOURCE = flag_attribution.STAFF_SOURCE
 GRACE_PERIOD_ATTRIBUTION_SOURCE = flag_attribution.GRACE_PERIOD_SOURCE
 
 attribution_records_lift = flag_attribution.records_lift
+get_flag_attribution = flag_attribution.get_entry
 
 
 def _record_staff_flag(

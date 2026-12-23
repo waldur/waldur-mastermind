@@ -19,6 +19,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.log import get_order_scopes
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.permissions import (
@@ -283,7 +284,12 @@ def sync_resource_limit_when_order(sender, instance: Order, created=False, **kwa
     update_fields = set()
     for prop in ("limits", "attributes", "plan_id"):
         if order.tracker.has_changed(prop):
-            setattr(order.resource, prop, getattr(order, prop))
+            value = (
+                orders_utils.resource_attributes_from_order(order)
+                if prop == "attributes"
+                else getattr(order, prop)
+            )
+            setattr(order.resource, prop, value)
             update_fields.add(prop)
     if update_fields:
         order.resource.save(update_fields=update_fields)

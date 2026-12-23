@@ -36,6 +36,7 @@ from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources.services import (
     STAFF_ATTRIBUTION_SOURCE,
     attribution_records_lift,
+    get_flag_attribution,
 )
 
 
@@ -238,11 +239,7 @@ class ExplainResourcePausedReasonTool(BaseTool):
             }
 
         # Resource IS paused — read attribution blob.
-        attribution = None
-        if isinstance(resource.attributes, dict):
-            attribution = resource.attributes.get("_policy_attribution", {}).get(
-                "paused"
-            )
+        attribution = get_flag_attribution(resource, "paused")
         if attribution_records_lift(attribution):
             # The policy lifted its pause; somebody else set this one.
             attribution = None
