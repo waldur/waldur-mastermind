@@ -2162,21 +2162,23 @@ def user_reads_change_request(user, change_request, access=None) -> bool:
     """
     if user.is_staff or user.is_support:
         return True
+    # Asked through ``access``, which keeps its answers: a list of contributions
+    # asks about every row.
+    access = access or contributions.Access(user)
     proposal = change_request.proposal
-    on_team = proposal_roles.is_on_applicant_team(user, proposal)
+    on_team = access.on_applicant_team(proposal)
     if change_request.contribution_id is None:
         if on_team:
             return True
-        if manages_proposal_workflow(user, proposal):
+        if access.oversees(proposal):
             return True
         return user_completes_step(
             user, proposal, change_request.step_instance.call_step
         )
     if on_team:
         return False
-    if manages_proposal_workflow(user, proposal):
+    if access.oversees(proposal):
         return True
-    access = access or contributions.Access(user)
     contribution = change_request.contribution
     # The person the slot is handed to revises it; its holders keep reading
     # it, as they read the slot itself.

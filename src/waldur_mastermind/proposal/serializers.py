@@ -2823,10 +2823,22 @@ CALL_IMAGE_MAX_BYTES = 2 * 1024 * 1024
 def _load_call_component_rules(calls, ctx: field_contributions.RenderContext):
     """Batch-load the component rules of the accepted offerings of every call."""
     by_call: dict[int, list[models.CallOfferingComponent]] = {}
-    for rule in models.CallOfferingComponent.objects.filter(
-        requested_offering__call_id__in=[call.pk for call in calls],
-        requested_offering__state=RequestedOfferingStates.ACCEPTED,
-    ).select_related("requested_offering__offering", "requested_offering__plan"):
+    rules = (
+        models.CallOfferingComponent.objects.filter(
+            requested_offering__call_id__in=[call.pk for call in calls],
+            requested_offering__state=RequestedOfferingStates.ACCEPTED,
+        )
+        .select_related(
+            "requested_offering__offering", "requested_offering__plan__offering"
+        )
+        # What requestable_components() reads to tell each rule's unit.
+        .prefetch_related(
+            "requested_offering__offering__components",
+            "requested_offering__plan__offering__components",
+            "requested_offering__plan__components__component",
+        )
+    )
+    for rule in rules:
         by_call.setdefault(rule.requested_offering.call_id, []).append(rule)
     return by_call
 
@@ -8817,9 +8829,12 @@ class StepContributionSerializer(serializers.Serializer):
 
     @extend_schema_field(StepContributionReopeningSerializer(allow_null=True))
     def get_reopening(self, obj):
-        reopenings = list(obj.change_requests.all())
         access = self._access()
-        if not reopenings or access is None:
+        if access is None:
+            # Rendered for nobody in particular, as in a mail.
+            return None
+        reopenings = list(obj.change_requests.all())
+        if not reopenings:
             return None
         latest = max(reopenings, key=lambda row: row.pk)
         # Loaded with the contribution: asking costs no query.
@@ -8939,7 +8954,14 @@ class StepContributionSerializer(serializers.Serializer):
         # read the amounts of: as clean_recommended_limits accepts them.
         if not self._reads_recommended_limits(obj):
             return None
-        return contributions.recommendable_component_types(obj)
+        proposal_id = obj.proposal_step.proposal_id
+        requested = field_contributions.RenderContext(self.context).memo(
+            ("proposal.requested_component_types", proposal_id),
+            lambda: contributions.requested_component_types_by_offering(proposal_id),
+        )
+        return contributions.recommendable_component_types(
+            obj, requested.get(obj.requested_offering_id, set())
+        )
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_extended(self, obj) -> bool:

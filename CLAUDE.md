@@ -353,6 +353,12 @@ Runtime lock guardrails (`waldur_core.core.tests.lock_guardrails`, wired in `con
   synchronous `pre_save`/`post_save`/`pre_delete`/`post_delete` receivers acquiring row
   locks on unlocked foreign tables.
 
+Runtime N+1 guardrail (`waldur_core.core.tests.query_guardrails`, wired in `conftest.py`):
+a test fails when a list serializer repeats a `SELECT` for a second row. Preload the
+relation in the view's queryset; do not add your own new query to
+`n_plus_one_baseline.txt`, which is for queries that predate your change. Remove a line
+from it when you fix its query.
+
 ### Demo Presets
 
 Demo presets are JSON files in `src/waldur_mastermind/demo_presets/presets/` that define complete marketplace ecosystems for testing and demos.

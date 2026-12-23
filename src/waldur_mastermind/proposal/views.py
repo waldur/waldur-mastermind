@@ -12782,6 +12782,7 @@ class ProposalViewSet(
             access=contributions.access_for(request),
             with_handed_over=True,
         )
+        contributions.prefetch_recommendable_components(readable)
         serializer = serializers.StepContributionSerializer(
             readable, many=True, context={"request": request}
         )

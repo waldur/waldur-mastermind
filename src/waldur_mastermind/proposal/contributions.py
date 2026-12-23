@@ -23,7 +23,16 @@ from uuid import UUID
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Exists, F, Max, OuterRef, Prefetch, Q
+from django.db.models import (
+    Avg,
+    Exists,
+    F,
+    Max,
+    OuterRef,
+    Prefetch,
+    Q,
+    prefetch_related_objects,
+)
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
@@ -2344,6 +2353,8 @@ def unanswered_required_questions(instance):
         answers = checklist_utils.latest_answers_by_question(
             answers_by_completion[completion.pk] if completion.pk else []
         )
+        # Every completion here is of this form: spare a query for each.
+        completion.checklist = checklist
         progress = completion.get_progress(answers, questions)
         answered |= progress.answered_question_ids
         shown_required |= progress.unanswered_required_question_ids
@@ -2716,24 +2727,60 @@ def requested_component_types(proposal_id, requested_offering_id) -> set[str]:
     return types
 
 
-def _recommendable_components(contribution) -> tuple[dict, list[str]]:
+def requested_component_types_by_offering(proposal_id) -> dict[int, set[str]]:
+    """``requested_component_types`` of every offering ``proposal`` requests,
+    by the requested offering's id, in one query."""
+    by_offering: dict[int, set[str]] = {}
+    for offering_id, limits in models.RequestedResource.objects.filter(
+        proposal_id=proposal_id
+    ).values_list("requested_offering_id", "limits"):
+        by_offering.setdefault(offering_id, set()).update(limits or {})
+    return by_offering
+
+
+def prefetch_recommendable_components(contributions):
+    """Load in bulk the plans and components that
+    ``recommendable_component_types`` reads of the slots that record
+    recommended amounts; nothing when there are none."""
+    prefetch_related_objects(
+        [
+            c
+            for c in contributions
+            if c.is_per_offering
+            and c.proposal_step.call_step.collects_recommended_amounts
+        ],
+        "requested_offering__offering__components",
+        "requested_offering__plan__offering__components",
+        "requested_offering__plan__components__component",
+    )
+
+
+def _recommendable_components(
+    contribution, requested: set[str] | None = None
+) -> tuple[dict, list[str]]:
     """The requested offering's requestable components, by type, and the
     sorted types of those the proposal requests an amount of: the ones a
-    recommended amount may be given of."""
+    recommended amount may be given of.
+
+    ``requested``, the types the proposal requests of the offering, saves
+    looking them up when the caller already has them."""
     requested_offering = contribution.requested_offering
     components = requested_offering.requestable_components()
-    requested = requested_component_types(
-        contribution.proposal_step.proposal_id, requested_offering.pk
-    )
+    if requested is None:
+        requested = requested_component_types(
+            contribution.proposal_step.proposal_id, requested_offering.pk
+        )
     return components, sorted(set(components) & requested)
 
 
-def recommendable_component_types(contribution) -> list[str]:
+def recommendable_component_types(
+    contribution, requested: set[str] | None = None
+) -> list[str]:
     """The component types the hosting entity of ``contribution``'s
     offering may recommend an amount of: those its offering bills by the
     limit under the call's plan and the proposal requests an amount of
     (what ``clean_recommended_limits`` accepts), sorted."""
-    return _recommendable_components(contribution)[1]
+    return _recommendable_components(contribution, requested)[1]
 
 
 def still_requested(recommended_limits, requested_types) -> dict:

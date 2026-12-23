@@ -116,6 +116,10 @@ class CallListQueriesTest(test.APITestCase):
             q for q in context if 'FROM "proposal_callofferingcomponent"' in q["sql"]
         ]
         self.assertEqual(len(queries), 1)
+        # The plans each rule's unit is read from, too: one query for the rules
+        # and one for the offerings of the calls, however many calls there are.
+        queries = [q for q in context if 'FROM "marketplace_plancomponent"' in q["sql"]]
+        self.assertEqual(len(queries), 2)
 
     def test_locked_rules_are_looked_up_once_per_page(self):
         self.add_offering()
