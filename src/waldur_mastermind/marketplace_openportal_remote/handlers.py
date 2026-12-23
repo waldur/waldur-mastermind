@@ -74,12 +74,6 @@ def drop_offering_user_for_openportal_remote_user(
     accounts_models.OfferingUser.objects.filter(offering=offering, user=user).delete()
 
 
-def sync_component_user_usage_when_allocation_user_usage_is_submitted(
-    sender, instance, **kwargs
-):
-    usage_utils.sync_component_user_usage(instance, PLUGIN_NAME)
-
-
 def sync_offering_resource_options(sender, instance, **kwargs):
     logger.debug(
         f"Synchronizing OpenPortal Remote resource options for Offering {instance}"

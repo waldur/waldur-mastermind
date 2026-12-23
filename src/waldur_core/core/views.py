@@ -1225,18 +1225,6 @@ else:
     _ViewSetHost = object
 
 
-class CheckExtensionMixin(_APIViewHost):
-    """Raise exception if extension is disabled"""
-
-    extension_name = cast(str, NotImplemented)
-
-    def initial(self, request, *args, **kwargs):
-        conf = getattr(settings, self.extension_name, None)
-        if not conf or not conf["ENABLED"]:
-            raise ExtensionDisabled()
-        return super().initial(request, *args, **kwargs)
-
-
 class ConstanceCheckExtensionMixin(_APIViewHost):
     """Raise exception if extension is disabled"""
 

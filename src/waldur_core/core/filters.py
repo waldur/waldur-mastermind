@@ -202,25 +202,6 @@ class TimestampFilter(django_filters.NumberFilter):
         return super().filter(qs, datetime_value)
 
 
-class CategoryFilter(django_filters.CharFilter):
-    """
-    Filters queryset by category names.
-    If category name does not match, it will work as CharFilter.
-
-    :param categories: dictionary of category names as keys and category elements as values.
-    """
-
-    def __init__(self, categories, **kwargs):
-        super().__init__(**kwargs)
-        self.categories = categories
-
-    def filter(self, qs, value):
-        if value in self.categories.keys():
-            return qs.filter(**{"%s__in" % self.name: self.categories[value]})
-
-        return super().filter(qs, value)
-
-
 class StaffOrUserFilter(BaseFilterBackend):
     """Staff see every row; support see every row read-only; others see their own.
 

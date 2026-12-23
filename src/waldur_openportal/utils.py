@@ -2,7 +2,6 @@ import datetime
 import decimal
 import json
 import logging
-import re
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 from django.db.models import DecimalField, Q
@@ -250,11 +249,6 @@ def get_openportal_robot():
         robot_user.set_unusable_password()
         robot_user.save(update_fields=["password"])
     return robot_user
-
-
-def sanitize_allocation_name(name):
-    incorrect_symbols_regex = r"[^%s]+" % models.OPENPORTAL_ALLOCATION_REGEX
-    return re.sub(incorrect_symbols_regex, "", name)
 
 
 def get_project_allocations(user):
