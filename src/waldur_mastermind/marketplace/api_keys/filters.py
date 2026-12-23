@@ -31,11 +31,11 @@ class ResourceApiKeyFilter(django_filters.FilterSet):
         label="Offering UUID",
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        ResourceApiKeyStates.CHOICES, label="API key state", distinct=False
+        ResourceApiKeyStates.choices, label="API key state", distinct=False
     )
     # Lets the agent's sweep tell a stuck pause from a stuck rotation.
     pending_action = django_filters.MultipleChoiceFilter(
-        choices=ResourceApiKeyActions.CHOICES, label="Pending command", distinct=False
+        choices=ResourceApiKeyActions.choices, label="Pending command", distinct=False
     )
     # pending_action cannot match its blank value, so settled keys are asked
     # for this way.

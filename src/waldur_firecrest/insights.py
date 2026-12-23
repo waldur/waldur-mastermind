@@ -19,7 +19,7 @@ from dateutil.relativedelta import relativedelta
 from django.db.models import Sum
 from django.utils import timezone
 
-from waldur_mastermind.marketplace.enums import ImpactLevel, LimitPeriods
+from waldur_mastermind.marketplace.enums import BillingTypes, ImpactLevel, LimitPeriods
 from waldur_mastermind.marketplace.usage import models as usage_models
 
 MIB = 1024 * 1024
@@ -632,9 +632,10 @@ def allocation_usage(resource, today: datetime.date | None = None) -> dict:
     limits = resource.limits or {}
     components = []
     for component in resource.offering.components.all().order_by("name"):
-        if component.billing_type not in ("usage", "limit") and component.type not in (
-            limits
-        ):
+        if component.billing_type not in (
+            BillingTypes.USAGE,
+            BillingTypes.LIMIT,
+        ) and component.type not in (limits):
             continue
         limit = limits.get(component.type)
         start, end = _period_bounds(component, resource, today)

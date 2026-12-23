@@ -24,6 +24,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from django.contrib.contenttypes.models import ContentType
+from django.db import models
 from django.db.models import (
     BooleanField,
     Case,
@@ -67,36 +68,23 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 
-class AccountWarnings:
+class AccountWarnings(models.TextChoices):
     """Codes of the warnings about one offering user."""
 
-    NO_USERNAME = "no_username"
-    STUCK_CREATING = "stuck_creating"
-    STUCK_VALIDATION = "stuck_validation"
-    STUCK_DELETING = "stuck_deleting"
-    ERROR = "error"
-    ERROR_WITHOUT_REASON = "error_without_reason"
-    WITHOUT_ACCESS = "without_access"
-    RESTRICTED = "restricted"
-    USERNAME_CONFLICT = "username_conflict"
-    NOT_PROVIDER_BACKED = "not_provider_backed"
-    MISSING_POSIX_IDS = "missing_posix_ids"
-
-    CHOICES = (
-        (NO_USERNAME, _("In OK state without a username")),
-        (STUCK_CREATING, _("Waiting to be created for too long")),
-        (STUCK_VALIDATION, _("Waiting for account linking or validation for too long")),
-        (STUCK_DELETING, _("Waiting to be deleted for too long")),
-        (ERROR, _("Creation or deletion failed")),
-        (ERROR_WITHOUT_REASON, _("Failed without a reason")),
-        (WITHOUT_ACCESS, _("Holds an account but no longer has access")),
-        (RESTRICTED, _("Restricted")),
-        (USERNAME_CONFLICT, _("Username also used by another person")),
-        (NOT_PROVIDER_BACKED, _("Not backed by a provider account")),
-        (MISSING_POSIX_IDS, _("Missing a UID or primary GID")),
+    NO_USERNAME = "no_username", _("In OK state without a username")
+    STUCK_CREATING = "stuck_creating", _("Waiting to be created for too long")
+    STUCK_VALIDATION = (
+        "stuck_validation",
+        _("Waiting for account linking or validation for too long"),
     )
-
-    VALUES = [code for code, _label in CHOICES]
+    STUCK_DELETING = "stuck_deleting", _("Waiting to be deleted for too long")
+    ERROR = "error", _("Creation or deletion failed")
+    ERROR_WITHOUT_REASON = "error_without_reason", _("Failed without a reason")
+    WITHOUT_ACCESS = "without_access", _("Holds an account but no longer has access")
+    RESTRICTED = "restricted", _("Restricted")
+    USERNAME_CONFLICT = "username_conflict", _("Username also used by another person")
+    NOT_PROVIDER_BACKED = "not_provider_backed", _("Not backed by a provider account")
+    MISSING_POSIX_IDS = "missing_posix_ids", _("Missing a UID or primary GID")
 
 
 class MissingAccountKinds:
@@ -386,7 +374,7 @@ def attach_account_warnings(offering_users) -> None:
     offering_users = list(offering_users)
     if not offering_users:
         return
-    names = [f"{ANNOTATION_PREFIX}{code}" for code in AccountWarnings.VALUES]
+    names = [f"{ANNOTATION_PREFIX}{code}" for code in AccountWarnings.values]
     rows = annotate_account_warnings(
         accounts_models.OfferingUser.objects.filter(
             pk__in=[offering_user.pk for offering_user in offering_users]
@@ -411,7 +399,7 @@ def account_warnings_of(offering_user) -> list:
         offering_user = annotated
     return [
         code
-        for code in AccountWarnings.VALUES
+        for code in AccountWarnings.values
         if getattr(offering_user, f"{ANNOTATION_PREFIX}{code}", False)
     ]
 

@@ -77,7 +77,7 @@ from waldur_mastermind.marketplace.enums import (
     RenewalTerms,
     ResourceStates,
     ResourceStatesType,
-    UsageLimitAction,
+    UsageLimitRestrictions,
 )
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.option_registry import strip_hidden_options
@@ -264,7 +264,7 @@ class MemberSyncStatusEntrySerializer(serializers.Serializer):
     username = serializers.CharField(required=False, allow_blank=True)
     user_uuid = serializers.UUIDField(required=False)
     scope_type = serializers.ChoiceField(
-        choices=resource_projects_models.ResourceMemberSyncStatus.ScopeTypes.CHOICES
+        choices=resource_projects_models.ResourceMemberSyncStatus.ScopeTypes.choices
     )
     resource_project_uuid = serializers.UUIDField(required=False)
     # Bounded by the column: a longer name used to reach the INSERT and fail
@@ -275,7 +275,7 @@ class MemberSyncStatusEntrySerializer(serializers.Serializer):
         ).max_length
     )
     state = serializers.ChoiceField(
-        choices=resource_projects_models.ResourceMemberSyncStatus.States.CHOICES
+        choices=resource_projects_models.ResourceMemberSyncStatus.States.choices
     )
     message = serializers.CharField(required=False, allow_blank=True, default="")
 
@@ -404,7 +404,7 @@ class RenewalEstimateComponentSerializer(serializers.Serializer):
     billing_type = serializers.CharField()
     billing_period = serializers.CharField(allow_null=True)
     term = serializers.ChoiceField(
-        choices=RenewalTerms.CHOICES,
+        choices=RenewalTerms.choices,
         allow_null=True,
         help_text=_(
             "For a prepaid line, the term it covers: the rest of the current "
@@ -794,7 +794,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     # (ValueError: '' is not a valid UsageLimitRestrictionEnum) on the empty
     # string the API returns for every unrestricted resource (WAL-10158).
     usage_limit_restriction = serializers.ChoiceField(
-        choices=UsageLimitAction.FLAG_CHOICES,
+        choices=UsageLimitRestrictions.choices,
         read_only=True,
         allow_blank=True,
         help_text=(
@@ -1590,7 +1590,7 @@ class ReleaseChangelogSerializer(serializers.Serializer):
 class ResourceReleaseSerializer(ReleaseChangelogSerializer):
     uuid = serializers.UUIDField()
     status = serializers.ChoiceField(
-        choices=catalog_models.OfferingRelease.Statuses.CHOICES
+        choices=catalog_models.OfferingRelease.Statuses.choices
     )
     stability = serializers.SerializerMethodField()
 
@@ -2827,7 +2827,7 @@ class UserHasResourceAccessSerializer(serializers.Serializer):
 
 # Named in ENUM_NAME_OVERRIDES, which loads choices from a module attribute.
 RESOURCE_ROLE_SCOPE_TYPES = (
-    resource_projects_models.ResourceMemberSyncStatus.ScopeTypes.CHOICES
+    resource_projects_models.ResourceMemberSyncStatus.ScopeTypes.choices
 )
 
 

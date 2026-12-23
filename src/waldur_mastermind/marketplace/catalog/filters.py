@@ -1066,7 +1066,7 @@ class OfferingReleaseFilter(django_filters.FilterSet):
         label="Offering UUID",
     )
     status = django_filters.ChoiceFilter(
-        choices=catalog_models.OfferingRelease.Statuses.CHOICES
+        choices=catalog_models.OfferingRelease.Statuses.choices
     )
     version = django_filters.CharFilter(field_name="version", label="Version")
 

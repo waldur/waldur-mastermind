@@ -139,7 +139,7 @@ class ComponentUsage(
     billing_period = models.DateField()
     missing_usage_policy = models.CharField(
         max_length=10,
-        choices=MissingUsagePolicies.CHOICES,
+        choices=MissingUsagePolicies.choices,
         default=MissingUsagePolicies.NONE,
         help_text="What to record when no usage is reported for the following billing period.",
     )

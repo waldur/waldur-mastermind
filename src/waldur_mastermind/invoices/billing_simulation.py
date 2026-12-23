@@ -729,7 +729,10 @@ def _new_items(resource, plan_component, bill) -> list[int]:
 
 
 LONG_PERIODS = {LimitPeriods.QUARTERLY: 3, LimitPeriods.ANNUAL: 12}
-PERIOD_NAMES = {LimitPeriods.QUARTERLY: "quarter", LimitPeriods.ANNUAL: "year"}
+PERIOD_NAMES: dict[str, str] = {
+    LimitPeriods.QUARTERLY: "quarter",
+    LimitPeriods.ANNUAL: "year",
+}
 QUARTER_MONTHS = 3
 QUARTER_START_MONTHS = (1, 4, 7, 10)
 

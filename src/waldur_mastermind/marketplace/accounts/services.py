@@ -995,7 +995,7 @@ def update_offering_user_runtime_state(
     actor: User | None = None,
 ) -> accounts_models.OfferingUser:
     """Update the operational runtime state and optional provider comment."""
-    if runtime_state not in OfferingUserRuntimeStates.VALUES:
+    if runtime_state not in OfferingUserRuntimeStates.values:
         raise rf_exceptions.ValidationError(
             {
                 "runtime_state": _("Invalid runtime state '%(state)s'.")

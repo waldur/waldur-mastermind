@@ -221,59 +221,19 @@
       "Invoice.States",
       "PaymentType"
     ],
-    "src/waldur_mastermind/marketplace/accounts/warnings.py": [
-      "AccountWarnings"
-    ],
     "src/waldur_mastermind/marketplace/enums.py": [
-      "AccountSettingSources",
-      "BillingModes",
-      "BillingTypes",
-      "CategoryColumnWidget",
-      "DiscountAggregations",
       "ImpactLevel",
-      "LimitDecreasePolicies",
-      "LimitPeriods",
       "MaintenanceState",
-      "MaintenanceTimingBucket",
       "MaintenanceType",
-      "MissingUsagePolicies",
-      "OfferingReleaseStatuses",
       "OfferingStates",
-      "OfferingUserRuntimeStates",
       "OfferingUserStates",
       "OrderStates",
       "OrderTypes",
-      "RemoteResourceSyncStatus",
-      "RenewalLimitDecreasePolicies",
-      "RenewalTerms",
-      "ResourceAction",
-      "ResourceApiKeyActions",
-      "ResourceApiKeyStates",
       "ResourceStates",
       "RobotAccountStates",
-      "S3VersioningStatuses",
-      "ServiceAccountState",
-      "SiteAgentDeliveryProblems",
-      "SpendingLimitPeriods",
-      "SwitchBillingModes",
-      "UsageLimitAction"
-    ],
-    "src/waldur_mastermind/marketplace/models.py": [
-      "DemoPresetLoad.States"
-    ],
-    "src/waldur_mastermind/marketplace/offering_merge/models.py": [
-      "OfferingMerge.InvoicePolicies",
-      "OfferingMerge.States"
-    ],
-    "src/waldur_mastermind/marketplace/resource_projects/models.py": [
-      "ResourceMemberSyncStatus.ScopeTypes",
-      "ResourceMemberSyncStatus.States"
-    ],
-    "src/waldur_mastermind/marketplace/resources/models.py": [
-      "ResourceOptionSecret.Sources"
+      "ServiceAccountState"
     ],
     "src/waldur_mastermind/marketplace/site_agent/models.py": [
-      "BackendResourceRequest.States",
       "IntegrationStatus.AgentTypes",
       "IntegrationStatus.States"
     ],

@@ -77,10 +77,10 @@ class ResourceApiKey(
             "alone."
         ),
     )
-    state = FSMField(choices=States.CHOICES, default=States.CREATING)
+    state = FSMField(choices=States.choices, default=States.CREATING)
     pending_action = models.CharField(
         max_length=16,
-        choices=ResourceApiKeyActions.CHOICES,
+        choices=ResourceApiKeyActions.choices,
         blank=True,
         default="",
         help_text=_(

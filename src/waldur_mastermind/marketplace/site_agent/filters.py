@@ -59,7 +59,7 @@ class BackendResourceRequestFilter(
     started = django_filters.DateTimeFilter(lookup_expr="gte", label="Created after")
     finished = django_filters.DateTimeFilter(lookup_expr="gte", label="Modified after")
     state = core_filters.MappedMultipleChoiceFilter(
-        site_agent_models.BackendResourceRequest.States.CHOICES,
+        site_agent_models.BackendResourceRequest.States.choices,
         label="Backend resource request state",
         distinct=False,
     )

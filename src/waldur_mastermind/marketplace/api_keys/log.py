@@ -6,7 +6,7 @@ from waldur_mastermind.marketplace.shared.log import acting_user, resource_scope
 from . import models
 
 # What each key command reads as in the audit log, and the event it emits.
-_API_KEY_COMMAND_EVENTS = {
+_API_KEY_COMMAND_EVENTS: dict[str, tuple[str, EventType]] = {
     ResourceApiKeyActions.CREATE: (
         "Creation",
         EventType.MARKETPLACE_RESOURCE_API_KEY_REQUESTED,

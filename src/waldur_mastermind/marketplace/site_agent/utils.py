@@ -671,7 +671,7 @@ def publish_api_key_event(
     (``api_keys.agent.command_settings``). Returns True if at least one agent
     subscription received the command.
     """
-    if action not in ResourceApiKeyActions.VALUES:
+    if action not in ResourceApiKeyActions.values:
         raise ValueError(f"Unknown API key action: {action}")
     resource = api_key.resource
     _log_api_key_command(api_key, action)

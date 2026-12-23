@@ -6,7 +6,10 @@ models it may call — is decided here, so the transport needs no knowledge of k
 governance or model narrowing.
 """
 
-from waldur_mastermind.marketplace.enums import ResourceApiKeyActions
+from waldur_mastermind.marketplace.enums import (
+    API_KEY_ACTIONS_WITH_SETTINGS,
+    ResourceApiKeyActions,
+)
 
 from . import agent_commands, key_models, models
 
@@ -20,7 +23,7 @@ def command_settings(api_key: models.ResourceApiKey, action: str) -> dict | None
     key management the key's settings are not shown or applied, so a rotation
     there does not carry them either.
     """
-    if action not in Actions.CARRY_SETTINGS or (
+    if action not in API_KEY_ACTIONS_WITH_SETTINGS or (
         action == Actions.ROTATE and not api_key.is_managed
     ):
         return None

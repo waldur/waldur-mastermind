@@ -161,8 +161,9 @@ PROVIDER_RULES: tuple[Rule, ...] = (
     Rule(
         "remote_auto_approve",
         "Remote offerings with remote auto-approval skip provider review.",
-        applies=lambda f: f.offering_type == REMOTE_OFFERING
-        and f.auto_approve_remote_orders,
+        applies=lambda f: (
+            f.offering_type == REMOTE_OFFERING and f.auto_approve_remote_orders
+        ),
         skips=lambda f: True,
         sources=(Source("offering", "type"), _po("auto_approve_remote_orders")),
     ),
@@ -170,8 +171,9 @@ PROVIDER_RULES: tuple[Rule, ...] = (
         "remote_provider_owner",
         "Remote offerings: an order approved by an owner of the provider's "
         "organization (or staff) skips provider review.",
-        applies=lambda f: f.offering_type == REMOTE_OFFERING
-        and f.approver_owns_provider,
+        applies=lambda f: (
+            f.offering_type == REMOTE_OFFERING and f.approver_owns_provider
+        ),
         skips=lambda f: True,
         sources=(Source("offering", "type"), Source("orderer", "provider_owner")),
     ),
@@ -179,8 +181,9 @@ PROVIDER_RULES: tuple[Rule, ...] = (
         "remote_service_manager",
         "Remote offerings: an order approved by a service manager of the "
         "provider who is also a user of the offering skips provider review.",
-        applies=lambda f: f.offering_type == REMOTE_OFFERING
-        and f.approver_manages_offering,
+        applies=lambda f: (
+            f.offering_type == REMOTE_OFFERING and f.approver_manages_offering
+        ),
         skips=lambda f: True,
         sources=(
             Source("offering", "type"),

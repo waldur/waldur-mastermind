@@ -218,7 +218,7 @@ class DemoPresetStatusView(views.APIView):
         if not demo_presets_gate.is_enabled():
             raise rf_exceptions.NotFound()
         load = demo_preset_jobs.latest_load()
-        loading = bool(load and load.state in models.DemoPresetLoad.States.ACTIVE)
+        loading = bool(load and load.state in models.DemoPresetLoad.ACTIVE_STATES)
         users = []
         if (
             load

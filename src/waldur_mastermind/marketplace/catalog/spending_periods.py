@@ -15,13 +15,17 @@ from dateutil.relativedelta import relativedelta
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.marketplace.enums import BillingTypes, SpendingLimitPeriods
+from waldur_mastermind.marketplace.enums import (
+    SPENDING_LIMIT_PERIOD_ORDER,
+    BillingTypes,
+    SpendingLimitPeriods,
+)
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
 
 
-PERIODS = SpendingLimitPeriods.ORDER
+PERIODS = SPENDING_LIMIT_PERIOD_ORDER
 BOUND_KEYS = ("default", "maximum")
 # The precision of ComponentUsage.usage, which limits are compared with.
 DECIMAL_PLACES = 2

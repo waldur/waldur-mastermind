@@ -129,6 +129,6 @@ OFFERING_USER_FACETS = (
         "runtime_state",
         field="runtime_state",
         params=("runtime_state",),
-        choices=OfferingUserRuntimeStates.CHOICES,
+        choices=OfferingUserRuntimeStates.choices,
     ),
 )

@@ -30,6 +30,7 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace.api_keys import agent as api_keys_agent
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
+from waldur_mastermind.marketplace.enums import API_KEY_ACTIONS_WITH_SETTINGS
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -2603,7 +2604,7 @@ class CommandEnumTest(test.APITestCase):
             key = models.ResourceApiKey.objects.create(
                 resource=self.managed_resource(), allowed_models=allowed_models
             )
-            for action in Actions.CARRY_SETTINGS:
+            for action in API_KEY_ACTIONS_WITH_SETTINGS:
                 with (
                     self.subTest(allowed_models=allowed_models, action=action),
                     mock.patch(PREPARE, return_value=[]) as prepare,
@@ -2618,12 +2619,14 @@ class CommandEnumTest(test.APITestCase):
             client_id="cid-1",
             spending_limits={"tokens": {"month": 5}},
         )
-        for action in Actions.VALUES:
+        for action in Actions.values:
             with self.subTest(action), mock.patch(PREPARE, return_value=[]) as prepare:
                 api_keys_agent.publish(key, action)
                 payload = prepare.call_args.args[1]
                 self.assertEqual(payload["action"], action)
-                self.assertEqual("limits" in payload, action in Actions.CARRY_SETTINGS)
+                self.assertEqual(
+                    "limits" in payload, action in API_KEY_ACTIONS_WITH_SETTINGS
+                )
 
 
 class CapabilityGatingTest(ApiKeyManagementTestBase):

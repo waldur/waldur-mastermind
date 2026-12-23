@@ -610,7 +610,7 @@ class ComponentUsageItemSerializer(serializers.Serializer):
         required=False, allow_blank=True, help_text="Optional description of usage"
     )
     missing_usage_policy = serializers.ChoiceField(
-        choices=MissingUsagePolicies.CHOICES,
+        choices=MissingUsagePolicies.choices,
         required=False,
         help_text="What to record for this component when the following billing "
         "period passes with no usage report.",

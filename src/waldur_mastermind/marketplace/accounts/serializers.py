@@ -518,7 +518,7 @@ class OfferingUserSerializer(
     is_restricted = serializers.ReadOnlyField()
     state = serializers.SerializerMethodField()
     runtime_state = serializers.ChoiceField(
-        choices=OfferingUserRuntimeStates.VALUES, read_only=True
+        choices=OfferingUserRuntimeStates.values, read_only=True
     )
     warnings = serializers.SerializerMethodField(
         help_text=(
@@ -664,7 +664,7 @@ class OfferingUserSerializer(
     @extend_schema_field(
         serializers.ListField(
             child=serializers.ChoiceField(
-                choices=account_warnings.AccountWarnings.VALUES
+                choices=account_warnings.AccountWarnings.values
             )
         )
     )
@@ -1177,7 +1177,7 @@ class OfferingUserUpdateRestrictionSerializer(serializers.Serializer):
 
 class OfferingUserUpdateRuntimeStateSerializer(serializers.Serializer):
     runtime_state = serializers.ChoiceField(
-        choices=OfferingUserRuntimeStates.VALUES,
+        choices=OfferingUserRuntimeStates.values,
         help_text="Operational/access state of the user account.",
     )
     service_provider_comment = core_serializers.HTMLCleanField(

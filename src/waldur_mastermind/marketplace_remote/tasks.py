@@ -1107,7 +1107,7 @@ def _resolve_missing_usage_policy(remote_usage) -> str:
     if policy is None:
         extra = getattr(remote_usage, "additional_properties", None) or {}
         policy = extra.get("missing_usage_policy")
-    if isinstance(policy, str) and policy in dict(MissingUsagePolicies.CHOICES):
+    if isinstance(policy, str) and policy in MissingUsagePolicies.values:
         return policy
     if getattr(remote_usage, "recurring", False) is True:
         return MissingUsagePolicies.REUSE

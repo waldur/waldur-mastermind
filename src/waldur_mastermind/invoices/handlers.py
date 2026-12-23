@@ -33,6 +33,7 @@ from waldur_mastermind.invoices.billing import (
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
+    CARRIED_OVER_USAGE_POLICIES,
     MissingUsagePolicies,
     ResourceStates,
 )
@@ -279,7 +280,7 @@ def create_carried_over_usage_if_invoice_has_been_created(
     # the value written would depend on unordered row iteration.
     usages = usage_models.ComponentUsage.objects.filter(
         resource__project__customer=invoice.customer,
-        missing_usage_policy__in=MissingUsagePolicies.CARRIED_OVER,
+        missing_usage_policy__in=CARRIED_OVER_USAGE_POLICIES,
         billing_period=prev_month_start,
     ).exclude(resource__state=ResourceStates.TERMINATED)
 

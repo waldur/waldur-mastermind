@@ -65,7 +65,7 @@ class OfferingMergeViewSet(core_views.ActionsViewSet):
     def perform_update(self, serializer):
         with transaction.atomic():
             merge = self._lock(serializer.instance)
-            if merge.state not in models.OfferingMerge.States.EDITABLE:
+            if merge.state not in models.OfferingMerge.EDITABLE_STATES:
                 raise IncorrectStateException(
                     _("Only a draft or previewed merge can be edited.")
                 )
@@ -78,7 +78,7 @@ class OfferingMergeViewSet(core_views.ActionsViewSet):
     def perform_destroy(self, instance):
         with transaction.atomic():
             merge = self._lock(instance)
-            if merge.state not in models.OfferingMerge.States.EDITABLE:
+            if merge.state not in models.OfferingMerge.EDITABLE_STATES:
                 raise IncorrectStateException(
                     _("Only a draft or previewed merge can be deleted.")
                 )
@@ -156,7 +156,7 @@ class OfferingMergeViewSet(core_views.ActionsViewSet):
         receive the same preview without it being stored.
         """
         merge = self.get_object()
-        if merge.state not in models.OfferingMerge.States.PREVIEWABLE:
+        if merge.state not in models.OfferingMerge.PREVIEWABLE_STATES:
             raise IncorrectStateException(
                 _("A merge in state %s cannot be previewed.") % merge.state
             )

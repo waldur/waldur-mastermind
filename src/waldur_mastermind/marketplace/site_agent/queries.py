@@ -38,7 +38,7 @@ NEVER_CONFIRMED = SiteAgentDeliveryProblems.NEVER_CONFIRMED
 # Counted, never shown as a problem: the offering does not say which QoS to expect.
 NOT_VERIFIABLE = "not_verifiable"
 
-PROBLEM_CHOICES = SiteAgentDeliveryProblems.CHOICES
+PROBLEM_CHOICES = SiteAgentDeliveryProblems.choices
 
 
 @dataclasses.dataclass(frozen=True)

@@ -29,7 +29,7 @@ CHANGED_VALUES = {
     "grace_period_days": 5,
     "resource_expiration_reminders": [3],
     "include_purchase_orders_in_operator_report": True,
-    "limit_decrease_policy": LimitDecreasePolicies.STRETCH_PAID_TERM,
+    "limit_decrease_policy": LimitDecreasePolicies.STRETCH_PAID_TERM.value,
 }
 
 

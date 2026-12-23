@@ -62,7 +62,7 @@ class BaseAccount(
     runtime_state = models.CharField(
         max_length=50,
         default=OfferingUserRuntimeStates.ACTIVE,
-        choices=OfferingUserRuntimeStates.CHOICES,
+        choices=OfferingUserRuntimeStates.choices,
         help_text=_(
             "Operational/access state of the user account. "
             "Separate from lifecycle state; can be set by the service provider at any time."

@@ -39,6 +39,7 @@ from waldur_core.core.utils import utc_today
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.enums import (
+    DAILY_SPENDING_LIMIT_PERIODS,
     BillingTypes,
     ResourceStates,
     SpendingLimitPeriods,
@@ -161,7 +162,7 @@ def period_usage(resource, component, period, day: datetime.date) -> Decimal:
     )
     if period != SpendingLimitPeriods.TOTAL:
         start, end = spending_periods.period_bounds(period, day)
-        if period in SpendingLimitPeriods.DAILY:
+        if period in DAILY_SPENDING_LIMIT_PERIODS:
             total = usage_models.ComponentDailyUsage.objects.filter(
                 resource=resource, component=component, date__gte=start, date__lt=end
             ).aggregate(total=Sum("usage"))["total"]

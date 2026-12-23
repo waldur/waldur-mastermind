@@ -382,7 +382,7 @@ ProviderAccountOptionsSerializer = serializer_from_options(
 class InheritedAccountSettingSerializer(serializers.Serializer):
     value = serializers.CharField(help_text="The value the setting resolves to.")
     source = serializers.ChoiceField(
-        choices=AccountSettingSources.CHOICES,
+        choices=AccountSettingSources.choices,
         help_text=(
             "Where the value comes from: the offering's own plugin option, the "
             "service provider's account options, or the built-in default."
@@ -1220,7 +1220,7 @@ class DiscountConfigSerializer(serializers.Serializer):
         ),
     )
     discount_aggregation = serializers.ChoiceField(
-        choices=DiscountAggregations.CHOICES,
+        choices=DiscountAggregations.choices,
         required=False,
         help_text=(
             "Whether the discount is computed on a single resource's usage or "
@@ -1311,7 +1311,7 @@ class NestedPlanComponentSerializer(serializers.ModelSerializer):
         effective = self._effective(plan_component)
         return effective.measured_unit if effective else None
 
-    @extend_schema_field(serializers.ChoiceField(choices=BillingTypes.CHOICES))
+    @extend_schema_field(serializers.ChoiceField(choices=BillingTypes.choices))
     def get_billing_type(self, plan_component):
         effective = self._effective(plan_component)
         return effective.billing_type if effective else None
@@ -1321,7 +1321,7 @@ class NestedPlanComponentSerializer(serializers.ModelSerializer):
         effective = self._effective(plan_component)
         return effective.is_prepaid if effective else False
 
-    @extend_schema_field(serializers.ChoiceField(choices=LimitPeriods.CHOICES))
+    @extend_schema_field(serializers.ChoiceField(choices=LimitPeriods.choices))
     def get_limit_period(self, plan_component):
         effective = self._effective(plan_component)
         return effective.limit_period if effective else None
@@ -1351,7 +1351,7 @@ class BasePlanSerializer(
     init_price = serializers.FloatField(read_only=True)
     switch_price = serializers.FloatField(read_only=True)
     billing_mode = serializers.ChoiceField(
-        choices=BillingModes.CHOICES,
+        choices=BillingModes.choices,
         required=False,
         default=BillingModes.INHERIT,
         help_text=_(
@@ -3081,7 +3081,7 @@ class PlanComponentSerializer(serializers.ModelSerializer):
             plan_component.component, plan_component.plan
         ).measured_unit
 
-    @extend_schema_field(serializers.ChoiceField(choices=BillingTypes.CHOICES))
+    @extend_schema_field(serializers.ChoiceField(choices=BillingTypes.choices))
     def get_billing_type(self, plan_component):
         if plan_component.component is None:
             return None
@@ -3164,10 +3164,10 @@ class BillingModeComponentSerializer(serializers.Serializer):
     """An offering component as a plan in one billing mode would bill it."""
 
     type = serializers.CharField()
-    billing_type = serializers.ChoiceField(choices=BillingTypes.CHOICES)
+    billing_type = serializers.ChoiceField(choices=BillingTypes.choices)
     measured_unit = serializers.CharField(allow_blank=True)
     is_prepaid = serializers.BooleanField()
-    limit_period = serializers.ChoiceField(choices=LimitPeriods.CHOICES)
+    limit_period = serializers.ChoiceField(choices=LimitPeriods.choices)
 
 
 class OfferingComplianceChecklistSerializer(serializers.ModelSerializer):
@@ -3603,7 +3603,7 @@ class ProviderOfferingDetailsSerializer(
         """
         return {
             mode: billing_mode.billing_period_applies(offering, mode)
-            for mode, _label in BillingModes.CHOICES
+            for mode in BillingModes.values
         }
 
     @extend_schema_field(
@@ -3638,7 +3638,7 @@ class ProviderOfferingDetailsSerializer(
                     offering, billing_mode.PlanModeStub(mode)
                 ).components.values()
             ]
-            for mode, _label in BillingModes.CHOICES
+            for mode in BillingModes.values
         }
 
     @extend_schema_field(OfferingComponentSerializer(many=True))
@@ -5482,7 +5482,7 @@ class PluginComponentSerializer(serializers.Serializer):
         help_text="Unit of measurement for the component"
     )
     billing_type = serializers.ChoiceField(
-        choices=BillingTypes.CHOICES, help_text="Billing type for the component"
+        choices=BillingTypes.choices, help_text="Billing type for the component"
     )
 
 
@@ -6136,7 +6136,7 @@ class ExportPlanDataSerializer(serializers.Serializer):
     article_code = serializers.CharField(allow_blank=True)
     backend_id = serializers.CharField(allow_blank=True)
     billing_mode = serializers.ChoiceField(
-        choices=BillingModes.CHOICES, default=BillingModes.INHERIT
+        choices=BillingModes.choices, default=BillingModes.INHERIT
     )
     components = ExportPlanComponentDataSerializer(many=True)
 
@@ -6417,7 +6417,7 @@ set_override(
 
 class SwitchBillingModeSerializer(serializers.Serializer):
     billing_mode = serializers.ChoiceField(
-        choices=SwitchBillingModes.CHOICES,
+        choices=SwitchBillingModes.choices,
         help_text="Switch all builtin components to monthly (LIMIT), prepaid (ONE_TIME + is_prepaid), or usage-based billing.",
     )
 

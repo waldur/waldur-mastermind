@@ -318,11 +318,20 @@ def _match_choice_value(allowed: Sequence[Any], value: Any) -> bool:
     return any(type(item) is type(value) and item == value for item in allowed)
 
 
+def _plain_value(value: Any) -> Any:
+    """An enum member as the JSON value it is stored as.
+
+    Options assigned in Python hold members until the offering is read back.
+    """
+    return value.value if isinstance(value, Enum) else value
+
+
 def _coerce_enum_or_literal(hint: Any, value: Any) -> tuple[Any, bool]:
     """Coerce ``value`` to a ``Literal``, ``Enum``/``TextChoices``, or union thereof."""
     origin = get_origin(hint)
     if origin is Literal:
         allowed = get_args(hint)
+        value = _plain_value(value)
         if _match_choice_value(allowed, value):
             return value, True
         return None, False
@@ -465,6 +474,7 @@ def _coerce_value(
             coerced, ok = _coerce_enum_or_literal(inner, value)
             if ok:
                 return coerced, True
+        value = _plain_value(value)
         allowed_values = _extract_choice_values(choices)
         if _match_choice_value(allowed_values, value):
             return value, True
