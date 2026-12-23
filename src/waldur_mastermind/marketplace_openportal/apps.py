@@ -42,6 +42,7 @@ class MarketplaceOpenPortalConfig(AppConfig):
             PluginSpec(
                 offering_type=PLUGIN_NAME,
                 create_resource_processor=processor.CreateAllocationProcessor,
+                update_resource_processor=processor.UpdateAllocationLimitsProcessor,
                 delete_resource_processor=processor.DeleteAllocationProcessor,
                 can_update_limits=True,
                 # Allocation.node_limit is a BigIntegerField.

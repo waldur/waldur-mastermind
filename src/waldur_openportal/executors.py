@@ -25,6 +25,17 @@ class AllocationSetLimitsExecutor(core_executors.ActionExecutor):
         )
 
 
+class AllocationChangeNodeLimitExecutor(core_executors.ActionExecutor):
+    @classmethod
+    def get_task_signature(cls, allocation, serialized_allocation, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_allocation,
+            "change_node_limit",
+            kwargs["node_limit"],
+            state_transition="begin_updating",
+        )
+
+
 class AllocationPullExecutor(core_executors.ActionExecutor):
     action = "Pull"
 

@@ -480,6 +480,14 @@ def fix_total_allocation(project):
         set_project_credits(project, allocation, silent=True)
 
 
+def is_limit_set_from_credit(project: structure_models.Project) -> bool:
+    """Whether ``sync_allocation_limits`` sets the project's allocation limits.
+
+    It does for every project with credit, and overwrites any other limit.
+    """
+    return invoice_models.ProjectCredit.objects.filter(project=project).exists()
+
+
 def infer_allocation_from_accounting(
     project, silent: bool = False
 ) -> decimal.Decimal | None:
