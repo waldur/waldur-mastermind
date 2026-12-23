@@ -83,9 +83,7 @@ def import_resource_metadata(resource: resources_models.Resource):
     if instance.backend_id:
         resource.backend_id = instance.backend_id
     resource.name = instance.name
-    resource.save(
-        update_fields=["backend_metadata", "attributes", "name", "backend_id"]
-    )
+    resource.save(update_fields=["backend_metadata", "name", "backend_id"])
 
 
 def renewal_limits(resource, new_limits):
@@ -1317,7 +1315,11 @@ def adopt_grace_period_pauses() -> int:
                 # still shows the grace pause last. Marking it would only be
                 # undone by the release, every day, and would replace the
                 # policy's entry -- the one its own reset needs to lift it.
-                if another_reason_keeps_paused(resource):
+                # Nor is one staff took over: the flag did not change then, so
+                # that records no event either.
+                if flag_attribution.set_by_staff(
+                    resource, "paused"
+                ) or another_reason_keeps_paused(resource):
                     continue
                 resource.paused_by_grace_period = True
                 if not flag_attribution.holds_flag(
@@ -1377,10 +1379,10 @@ def release_project_grace_pauses(resources, today=None) -> list:
     Only pauses the grace period set itself (``paused_by_grace_period``) are
     considered. A project that is now expired keeps its resources paused until
     they are terminated. The marker is always cleared, but ``paused`` stays set
-    while another automatic reason still applies: a usage-limit restriction, or
-    any registered keeper (``PAUSE_KEEPERS``: a firing cost policy,
-    usage over a SLURM policy's grace limit). Returns the resources that were
-    unpaused.
+    where staff set it, and while another automatic reason still applies: a
+    usage-limit restriction, or any registered keeper (``PAUSE_KEEPERS``: a
+    firing cost policy, usage over a SLURM policy's grace limit). Returns the
+    resources that were unpaused.
     """
     candidate_ids = list(
         resources.filter(paused_by_grace_period=True)
@@ -1411,7 +1413,11 @@ def release_project_grace_pauses(resources, today=None) -> list:
                 resource, "paused", flag_attribution.GRACE_PERIOD_SOURCE
             ):
                 update_fields.append("attributes")
-            if resource.paused and not another_reason_keeps_paused(resource):
+            if (
+                resource.paused
+                and not flag_attribution.set_by_staff(resource, "paused")
+                and not another_reason_keeps_paused(resource)
+            ):
                 resource.paused = False
                 update_fields.append("paused")
                 unpaused.append(resource)

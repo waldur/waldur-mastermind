@@ -36,4 +36,6 @@ def create_issue_for_pending_order(serialized_order):
         resource = order.resource
         resource.scope = issue
         resource.backend_id = issue.backend_id or ""
-        resource.save()
+        # Only these: the resource was read before the helpdesk's call, and
+        # staff may have paused it, say, since.
+        resource.save(update_fields=["backend_id", "content_type", "object_id"])

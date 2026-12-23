@@ -654,13 +654,14 @@ def evaluate_usage_limit_restriction(resource):
                     # Kept until nothing else holds it; the periodic
                     # re-evaluation then makes the switch.
                     return
-                setattr(locked, stale, False)
-                update_fields.add(stale)
-                if flag_attribution.drop_entry(
-                    locked, stale, flag_attribution.USAGE_LIMIT_SOURCE
-                ):
-                    update_fields.add("attributes")
-                _emit_usage_limit_event(locked, stale, applied=False, switched=True)
+                if not flag_attribution.set_by_staff(locked, stale):
+                    setattr(locked, stale, False)
+                    update_fields.add(stale)
+                    if flag_attribution.drop_entry(
+                        locked, stale, flag_attribution.USAGE_LIMIT_SOURCE
+                    ):
+                        update_fields.add("attributes")
+                    _emit_usage_limit_event(locked, stale, applied=False, switched=True)
                 if getattr(locked, flag) and not _automatic_flag_holds(locked, flag):
                     # The new flag was set by hand. Marking it would make the
                     # automatic lift undo that restriction.
@@ -692,6 +693,14 @@ def evaluate_usage_limit_restriction(resource):
             # Lifted under the flag it was applied with, which differs from
             # ``flag`` once the offering has switched or dropped its action.
             stale = locked.usage_limit_restriction
+            if flag_attribution.set_by_staff(locked, stale):
+                # Set again by staff since: the flag is theirs to lift.
+                locked.usage_limit_restriction = ""
+                locked.usage_limit_resumes_at = None
+                locked.save(
+                    update_fields=["usage_limit_restriction", "usage_limit_resumes_at"]
+                )
+                return
             if _flag_held_elsewhere(locked, stale):
                 # The project grace period or a registered keeper (a policy
                 # that fired after the limit restricted the resource) still
@@ -748,8 +757,11 @@ def _automatic_flag_holds(resource, flag) -> bool:
     Such a flag is lifted by its own mechanism, which leaves it set while a
     usage-limit restriction is marked on the resource. The grace period is
     known by its marker rather than by the project's state, so a pause set by
-    hand during the grace period still counts as manual.
+    hand during the grace period still counts as manual. So does a flag staff
+    set that a policy wants as well.
     """
+    if flag_attribution.set_by_staff(resource, flag):
+        return False
     if flag == "paused":
         return resource.paused_by_grace_period or any(
             keeper(resource) for keeper in resources_utils.PAUSE_KEEPERS
