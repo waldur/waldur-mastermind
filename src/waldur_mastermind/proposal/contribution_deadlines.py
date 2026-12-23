@@ -117,8 +117,8 @@ def is_extended(contribution) -> bool:
 
 def own_due(contribution) -> datetime | None:
     """When ``contribution`` is due: its own date when it was given more
-    time, else its step's deadline."""
-    if is_extended(contribution):
+    time or reopened it after its step, else its step's deadline."""
+    if is_extended(contribution) or contributions.is_being_revised(contribution):
         return contribution.due_at
     return contribution.proposal_step.deadline
 

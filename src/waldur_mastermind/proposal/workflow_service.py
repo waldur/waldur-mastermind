@@ -21,6 +21,7 @@ from waldur_mastermind.proposal import (
     archive,
     budgets,
     change_requests,
+    contribution_versions,
     contributions,
     dry_run_context,
     models,
@@ -620,6 +621,10 @@ def complete_step(
     """
     archive.refuse_step(proposal, current_instance)
     call_step = current_instance.call_step
+    if current_instance.is_allocation_decision:
+        # Decided, its gates included, on what was submitted: a contribution
+        # still being revised is too late.
+        contribution_versions.end_revisions(proposal)
     enforce_completion_gates(proposal, current_instance, outcome)
     record_award_item_responses(
         proposal, current_instance, outcome, declined_awarded_resources
@@ -1668,6 +1673,8 @@ def reject_at_step(proposal, current_instance, reason, completed_by, internal_no
     instance; see ``complete_step`` for the rationale.
     """
     archive.refuse_step(proposal, current_instance)
+    if current_instance.is_allocation_decision:
+        contribution_versions.end_revisions(proposal)
     current_instance.status = WorkflowStepInstanceStatuses.COMPLETED
     current_instance.outcome = WorkflowStepOutcomes.REJECTED
     current_instance.outcome_reason = reason
@@ -1804,6 +1811,8 @@ def expire_step(current_instance):
         return _mark_overdue(current_instance)
     if current_instance.responds_to_inputs:
         return _complete_without_response(proposal, current_instance)
+    if current_instance.is_allocation_decision:
+        contribution_versions.end_revisions(proposal)
     current_instance.status = WorkflowStepInstanceStatuses.EXPIRED
     current_instance.outcome = WorkflowStepOutcomes.EXPIRED
     current_instance.completed_at = timezone.now()
@@ -2281,6 +2290,29 @@ def may_reopen_step_work(instance) -> bool:
     return is_awaiting_manual_advance(proposal)
 
 
+def may_revise_step_work(proposal, instance) -> bool:
+    """Whether the work submitted to the completed step ``instance`` may be
+    reopened although the proposal has moved on, the step staying completed:
+    until the allocation decision is made."""
+    if instance.status != WorkflowStepInstanceStatuses.COMPLETED or instance.run_id:
+        return False
+    decision = allocation_decision_instance(proposal)
+    return decision is None or decision.status not in (
+        WorkflowStepInstanceStatuses.COMPLETED,
+        WorkflowStepInstanceStatuses.EXPIRED,
+    )
+
+
+def _revision_due(proposal, instance):
+    """When a contribution to a completed step is due by default: the step's
+    duration counted from now. None on a step without one."""
+    round_step = round_reports.round_step_of(proposal.round, instance.call_step)
+    duration, _source = round_schedule.duration_of(instance.call_step, round_step)
+    if not duration:
+        return None
+    return round_schedule.calendar_of(instance).due_after(timezone.now(), duration)
+
+
 def _reactivate(proposal, instance):
     """Make a completed step of the stage the proposal stands in active
     again, its outcome cleared, as ``reopen_held_decision`` does for a held
@@ -2334,17 +2366,26 @@ def _reactivate(proposal, instance):
         proposal.save(update_fields=["current_step"])
 
 
-def reopen_contribution(proposal, instance, contribution, user, message):
+def reopen_contribution(proposal, instance, contribution, user, message, due_at=None):
     """Hand a submitted contribution back to its contributor to submit again.
 
     Its answers are kept, so the contributor revises rather than retypes;
     its outcome, conditions and recommended amounts are cleared, and it
-    counts again only once resubmitted. A slot handed to someone who took it over and may still
-    hold it goes back to them, already accepted. Allowed while the step is active, or completed with the
-    proposal parked on it for a manual advance, in which case the step
-    becomes active again. Not for a review, which keeps its own states, nor
-    for an applicant's form. The caller holds the proposal's, the step's and
-    the contribution's row locks, in that order, inside a transaction.
+    counts again only once resubmitted. What was submitted is kept
+    (``contribution_versions``). A slot handed to someone who took it over
+    and may still hold it goes back to them, already accepted.
+
+    While the step is active it stays so; completed with the proposal still
+    in its stage, it becomes active again. Once the proposal has moved on,
+    and until its allocation decision is made, the step stays completed with
+    its outcome and the proposal stays where it is
+    (``contribution_versions.settle``).
+
+    ``due_at`` is when the contribution is due: by default with its step, or
+    on a completed one after the step's duration, counted from now. Not for a
+    review, which keeps its own states, nor for an applicant's form. The
+    caller holds the proposal's, the step's and the contribution's row locks,
+    in that order, inside a transaction.
     Returns the request recording the reopening.
     """
     call_step = instance.call_step
@@ -2367,12 +2408,15 @@ def reopen_contribution(proposal, instance, contribution, user, message):
         )
     if proposal.state != ProposalStates.IN_REVIEW or proposal.decision_held:
         raise ChangeRequestError("Contributions are reopened while in review.")
-    if not may_reopen_step_work(instance):
+    revised = not may_reopen_step_work(instance)
+    if revised and not may_revise_step_work(proposal, instance):
         raise ChangeRequestError(
-            f"The step {_step_label(instance)} is over and the proposal has "
-            "moved on: its contributions can no longer be reopened."
+            f"The step {_step_label(instance)} was not completed, or the "
+            "allocation decision is made: its contributions can no longer be "
+            "reopened."
         )
-    if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
+    step_score = contribution_versions.step_score_before(instance)
+    if not revised and instance.status != WorkflowStepInstanceStatuses.ACTIVE:
         if contribution.is_additional:
             # It decides nothing, so it does not undo what the step decided.
             raise ChangeRequestError(
@@ -2380,7 +2424,26 @@ def reopen_contribution(proposal, instance, contribution, user, message):
                 "assessment does not reopen it."
             )
         _reactivate(proposal, instance)
+    if revised and due_at is None:
+        due_at = _revision_due(proposal, instance)
     contribution.proposal_step = instance
+    change_request = models.ProposalChangeRequest.objects.create(
+        proposal=proposal,
+        step_instance=instance,
+        contribution=contribution,
+        requested_by=user,
+        message=message,
+        due_at=due_at,
+    )
+    contribution_versions.save(contribution, change_request, step_score)
+    dated = []
+    if revised or due_at is not None:
+        # A date of its own, as one the call's managers extend.
+        dated = ["due_at", "extended_at", "lapsed_at", "sent_notifications"]
+        contribution.due_at = due_at
+        contribution.extended_at = timezone.now() if due_at is not None else None
+        contribution.lapsed_at = None
+        contribution.sent_notifications = []
     # A slot handed to someone who took it over goes back to them, accepted:
     # they wrote it and revise it. Else to its holders.
     contribution.status = (
@@ -2399,15 +2462,9 @@ def reopen_contribution(proposal, instance, contribution, user, message):
             "conditions",
             "recommended_limits",
             "submitted_at",
+            *dated,
             "modified",
         ]
-    )
-    change_request = models.ProposalChangeRequest.objects.create(
-        proposal=proposal,
-        step_instance=instance,
-        contribution=contribution,
-        requested_by=user,
-        message=message,
     )
     _announce_change(change_request, NotificationRuleTriggers.CONTRIBUTION_REOPENED)
     return change_request

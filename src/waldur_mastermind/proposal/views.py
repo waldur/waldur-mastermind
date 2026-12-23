@@ -111,6 +111,7 @@ from waldur_mastermind.proposal import (
     change_requests,
     coi_detection,
     contribution_deadlines,
+    contribution_versions,
     contributions,
     dry_run,
     earlier_answers,
@@ -9950,7 +9951,9 @@ class ProposalViewSet(
                     output.instance, context=step_context
                 ).data,
                 "contributions": serializers.StepContributionWithAnswersSerializer(
-                    output.contributions, many=True, context={"request": request}
+                    output.contributions,
+                    many=True,
+                    context={"request": request, "as_inputs": True},
                 ).data,
                 "reviews": serializers.ProposalReviewSerializer(
                     output.reviews, many=True, context={"request": request}
@@ -11922,10 +11925,15 @@ class ProposalViewSet(
         description=(
             "Reopen a submitted contribution -- one offering's technical "
             "assessment, say -- for its contributor to revise and submit "
-            "again. While its step is active, or completed with the proposal "
-            "waiting to be advanced by hand, in which case the step becomes "
-            "active again. Its answers are kept; its outcome counts again once "
-            "resubmitted. Not for reviews. For the call's managers and "
+            "again, by due_at. While its step is active, or completed with the "
+            "proposal waiting to be advanced by hand, in which case the step "
+            "becomes active again; or completed with the proposal past it, "
+            "until the allocation decision is made: the step then stays "
+            "completed and the proposal where it is, and a change of the "
+            "step's outcome is recorded once the contribution is resubmitted. "
+            "Its answers are kept; its outcome counts again once resubmitted. "
+            "Still open when the decision is made, it stands as it was "
+            "submitted. Not for reviews. For the call's managers and "
             "organizers, and staff. The applicant is not told."
         ),
         request=serializers.ReopenContributionSerializer,
@@ -11968,7 +11976,12 @@ class ProposalViewSet(
             archive.refuse_step(proposal, instance)
             try:
                 change_request = workflow_service.reopen_contribution(
-                    proposal, instance, contribution, request.user, data["message"]
+                    proposal,
+                    instance,
+                    contribution,
+                    request.user,
+                    data["message"],
+                    due_at=data["due_at"],
                 )
             except workflow_service.ChangeRequestError as e:
                 raise exceptions.ValidationError({"detail": str(e)})
@@ -12757,7 +12770,20 @@ class ProposalViewSet(
                 raise exceptions.ValidationError(
                     {"detail": "The proposal has no such workflow step."}
                 )
-            if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
+            is_active = instance.status == WorkflowStepInstanceStatuses.ACTIVE
+            try:
+                contribution = contributions.resolve_contribution(
+                    request.user,
+                    instance,
+                    contribution_uuid=data.get("contribution_uuid"),
+                    create=is_active,
+                )
+            except contributions.ContributionError as e:
+                raise exceptions.ValidationError({"detail": str(e)})
+            if not is_active and (
+                contribution is None or not contributions.is_being_revised(contribution)
+            ):
+                # Past its step, only a contribution reopened since.
                 raise exceptions.ValidationError(
                     {
                         "detail": (
@@ -12767,14 +12793,6 @@ class ProposalViewSet(
                         )
                     }
                 )
-            try:
-                contribution = contributions.resolve_contribution(
-                    request.user,
-                    instance,
-                    contribution_uuid=data.get("contribution_uuid"),
-                )
-            except contributions.ContributionError as e:
-                raise exceptions.ValidationError({"detail": str(e)})
             if contribution is None:
                 raise exceptions.ValidationError(
                     {"detail": "You have no contribution to this workflow step."}
@@ -12787,6 +12805,8 @@ class ProposalViewSet(
                     "You cannot submit this contribution, or it is no longer open."
                 )
             archive.refuse_step(proposal, instance)
+            contribution.proposal_step = instance
+            reopening = contributions.open_reopening(contribution)
             try:
                 contributions.submit(
                     contribution,
@@ -12799,6 +12819,11 @@ class ProposalViewSet(
             except contributions.ContributionError as e:
                 raise exceptions.ValidationError({"detail": str(e)})
             activity.log_contribution_submitted(contribution)
+            if not is_active:
+                instance.proposal = proposal
+                contribution_versions.settle(
+                    instance, contribution_versions.of_reopening(reopening)
+                )
             completed, next_instance = workflow_service.complete_from_contributions(
                 proposal, instance, request.user
             )

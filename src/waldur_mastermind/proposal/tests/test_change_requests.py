@@ -736,14 +736,19 @@ class ReopenContributionTest(PerOfferingAssessmentBase):
         self.assertEqual(self.instance.status, WorkflowStepInstanceStatuses.COMPLETED)
         self.assertEqual(self.proposal.current_step_id, self.instance.pk)
 
-    def test_refused_once_the_next_step_started(self):
+    def test_reopened_past_the_step_leaves_it_completed(self):
         slot_a = self._slot(self.requested_a)
         self._fill(self.manager_a, slot_a)
         self._fill(self.manager_b, self._slot(self.requested_b))
         self.proposal.refresh_from_db()
-        self.assertNotEqual(self.proposal.current_step_id, self.instance.pk)
+        current_step_id = self.proposal.current_step_id
+        self.assertNotEqual(current_step_id, self.instance.pk)
         response = self._reopen(self.call_manager, slot_a)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.instance.refresh_from_db()
+        self.assertEqual(self.instance.status, WorkflowStepInstanceStatuses.COMPLETED)
+        self.proposal.refresh_from_db()
+        self.assertEqual(self.proposal.current_step_id, current_step_id)
 
     def test_only_the_call_team_reopens(self):
         slot_a = self._slot(self.requested_a)
@@ -1228,7 +1233,7 @@ class ReopenInParkedStageTest(ParallelStageBase):
         ]
         self.assertEqual(started, ["allocation_decision"])
 
-    def test_work_of_a_stage_the_proposal_left_is_not_reopened(self):
+    def test_work_of_a_stage_the_proposal_left_is_reopened_in_place(self):
         self._complete(self.panel_member, "panel_review", WorkflowStepOutcomes.APPROVED)
         self._assess_all()
         self.client.force_authenticate(self.call_manager)
@@ -1237,4 +1242,6 @@ class ReopenInParkedStageTest(ParallelStageBase):
             requested_offering=self.requested_a
         )
         response = self._reopen(slot_a)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self._instance("technical_assessment").status, "completed")
+        self.assertEqual(self._instance("allocation_decision").status, ACTIVE)

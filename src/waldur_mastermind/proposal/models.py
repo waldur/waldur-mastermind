@@ -9758,8 +9758,9 @@ class ProposalChangeRequest(TimeStampedModel, core_models.UuidMixin):
         null=True,
         blank=True,
         help_text=(
-            "When the changes are due. Past it, the request lapses and the "
-            "step returns to its actor."
+            "When the changes are due. Past it, a request to the applicant "
+            "lapses and the step returns to its actor; a reopened "
+            "contribution stays open."
         ),
     )
     closed_at = models.DateTimeField(null=True, blank=True)
@@ -9802,6 +9803,64 @@ class ProposalChangeRequest(TimeStampedModel, core_models.UuidMixin):
     @property
     def is_open(self) -> bool:
         return self.closed_at is None
+
+
+class StepContributionVersion(TimeStampedModel, core_models.UuidMixin):
+    """A contribution as it was submitted, kept when it is reopened.
+
+    Reopening clears its outcome, conditions and recommended amounts, and
+    its contributor then overwrites its answers. Written once
+    (``contribution_versions.save``) and never changed: it is what stands
+    should the proposal be decided before the contribution is submitted again
+    (``contribution_versions.restore``).
+    """
+
+    contribution = models.ForeignKey(
+        StepContribution, on_delete=models.CASCADE, related_name="versions"
+    )
+    change_request = models.OneToOneField(
+        ProposalChangeRequest,
+        on_delete=models.CASCADE,
+        related_name="submitted_version",
+        help_text="The reopening the version was kept for.",
+    )
+    outcome = models.CharField(max_length=32, blank=True)
+    conditions = models.TextField(blank=True)
+    recommended_limits = models.JSONField(default=dict, blank=True)
+    comment = models.TextField(blank=True)
+    answers = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "The answers to the step's form: [{question_uuid, question, "
+            "user_uuid, answer_data}]. A file answer names its stored file, "
+            "which is kept."
+        ),
+    )
+    submitted_by = models.ForeignKey["core_models.User | None"](
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    step_score = models.FloatField(
+        null=True,
+        blank=True,
+        help_text=(
+            "The score of the step when the contribution was reopened, to "
+            "tell whether its revision changed it."
+        ),
+    )
+
+    class Meta:
+        ordering = ["created", "id"]
+        verbose_name = _("Submitted version of a step contribution")
+        verbose_name_plural = _("Submitted versions of step contributions")
+
+    def __str__(self):
+        return f"{self.contribution} — submitted {self.submitted_at}"
 
 
 class ProposalReviewerSuggestion(

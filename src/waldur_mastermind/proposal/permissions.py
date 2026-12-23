@@ -2554,10 +2554,10 @@ def can_submit_step_checklist_answers(request, view, obj=None):
         # write, say, a consensus report in the place of whoever holds the
         # role that writes it.
         instance = step_instance_for(obj, call_step)
-        allowed = (
-            instance is not None
-            and instance.status == WorkflowStepInstanceStatuses.ACTIVE
-            and contributions.may_contribute(request.user, instance)
+        allowed = instance is not None and (
+            contributions.may_contribute(request.user, instance)
+            if instance.status == WorkflowStepInstanceStatuses.ACTIVE
+            else contributions.revises_own(request.user, instance)
         )
         if not allowed:
             raise exceptions.PermissionDenied(

@@ -776,6 +776,46 @@ not the proposal's applicant. For everyone else:
 `held_decisions_count` counts the round's held decisions; after publication it
 counts only those whose release failed.
 
+### Reopening a contribution
+
+`POST /api/proposal-proposals/{uuid}/reopen_contribution/` hands a submitted
+contribution -- a report, one offering's technical assessment -- back to its
+contributor with a `message` and an optional future `due_at`
+(`workflow_service.reopen_contribution`). For staff and those overseeing the
+call; the applicant team is never told. It is recorded as a
+`ProposalChangeRequest` naming the contribution. Its answers are kept, while its
+outcome, conditions and recommended amounts are cleared.
+
+What happens to the step depends on where the proposal stands:
+
+- **The step is active**: it stays so, and the contribution is due with it
+  unless `due_at` says otherwise.
+- **The step is completed and the proposal still in its stage** (parked for a
+  manual advance, or another step of the stage running): the step becomes active
+  again.
+- **The proposal has moved on**: the step stays completed with its outcome and
+  the proposal stays where it is. The contribution is due after the step's
+  duration, counted from now, unless `due_at` says otherwise.
+
+In the last case the contribution is *being revised*
+(`contributions.being_revised_q`). A later step that reads it as an input lists
+it with `reopening.is_being_revised` and the message, without its comment and
+answers, until it is submitted again. Once every contribution of the step being
+revised is in, the step's outcome is recomputed; a change of it or of the step's
+score is logged as `proposal_step_revised`. No step starts, ends or reopens
+because of it, whatever the new outcome.
+
+It is refused once the allocation decision is made or held, for applicant steps
+and steps without contributions, and for reviews. A contribution still being
+revised when the proposal is decided goes back to what was submitted, and its
+request is closed as `cancelled` (`contribution_versions.end_revisions`): the
+decision is made on that version.
+
+**The submitted version is kept.** Every reopening first saves a
+`StepContributionVersion`: the answers, outcome, conditions, recommended amounts
+and comment, who submitted them and when. It is never changed afterwards, and the
+files its answers name are kept. No endpoint shows it yet.
+
 ### Completing a round
 
 `complete` closes a `results_published` round. It is refused with `400` and
