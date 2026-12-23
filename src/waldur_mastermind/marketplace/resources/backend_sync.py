@@ -81,7 +81,7 @@ def apply_policy_flags(
 
     with transaction.atomic():
         locked = _lock_any(resource)
-        attributes = dict(locked.attributes or {})
+        attributes = flag_attribution.copy_attributes(locked.attributes)
         policy_attribution = flag_attribution.get_entries(attributes)
         policy_attribution.update(attribution)
         attributes[flag_attribution.ATTRIBUTION_KEY] = policy_attribution
@@ -133,7 +133,7 @@ def record_flag_attribution(
         return
     with transaction.atomic():
         locked = _lock_any(resource)
-        attributes = dict(locked.attributes or {})
+        attributes = flag_attribution.copy_attributes(locked.attributes)
         policy_attribution = flag_attribution.get_entries(attributes)
         policy_attribution.update(attribution)
         attributes[flag_attribution.ATTRIBUTION_KEY] = policy_attribution
@@ -182,6 +182,9 @@ def sync_resource_from_backend(
     which are returned. Every targeted field is also synced on ``resource``
     itself, so the caller's copy stays current even where it was stale and the
     stored value already matched.
+
+    Who holds the resource's flags is not the backend's to say: the entries in
+    reported ``attributes`` are ignored, and the stored ones kept.
     """
     merge_map = merge or {}
     unknown = set(values) - BACKEND_FIELDS
@@ -206,9 +209,15 @@ def sync_resource_from_backend(
         for field, patch in merge_map.items():
             stored = getattr(locked, field)
             merged = {**dict(stored or {}), **patch}
+            if field == "attributes":
+                merged = flag_attribution.with_entries_of(merged, stored)
             if merged != stored:
                 setattr(locked, field, merged)
                 changed.add(field)
+        if "attributes" in values:
+            values["attributes"] = flag_attribution.with_entries_of(
+                values["attributes"], locked.attributes
+            )
         for field, value in values.items():
             if getattr(locked, field) != value:
                 setattr(locked, field, value)
