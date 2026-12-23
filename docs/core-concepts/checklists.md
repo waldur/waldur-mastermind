@@ -36,6 +36,7 @@ Individual questions with configurable types, ordering, conditional user guidanc
 **Question Types:**
 
 - **Boolean**: Yes/No/N/A responses
+- **Confirmation**: A statement to tick, such as a declaration before submission; only a ticked box counts as answered (see below)
 - **Single Select**: Choose one option from a list
 - **Multi Select**: Choose multiple options from a list
 - **Text Input**: Short text responses
@@ -63,6 +64,15 @@ Individual questions with configurable types, ordering, conditional user guidanc
 - Conditional user guidance display
 - Required/optional questions
 - Ordered display
+
+#### CONFIRMATION Question Type
+
+A declaration the respondent ticks. Its text is the question's `description`, and its answer is `true` or `false`.
+
+- Only `true` counts as answered. An unticked box may be saved with a draft, but a required confirmation then stays unanswered: a proposal cannot be submitted, and the question is listed among the unanswered ones. A required BOOLEAN question, by contrast, is answered by "No" too.
+- Conditions, review triggers and guidance on it use the `equals` operator with the value `true` only.
+- A workflow step whose form is required cannot be completed while no contributor has ticked it. A survey summary counts only ticks.
+- It may be a question of a repeating group, ticked once per row.
 
 #### TITLE, INSTRUCTIONS and SECTION Layout Elements
 
@@ -857,7 +867,7 @@ The checklist system supports sophisticated conditional logic through two mechan
 All conditional logic supports these operators, with specific question type compatibility:
 
 - `equals` - Exact match
-  - **Compatible with**: NUMBER, DATE, BOOLEAN, FILE, YEAR, RATING, DATETIME, PHONE_NUMBER, EMAIL, URL, COUNTRY question types
+  - **Compatible with**: NUMBER, DATE, BOOLEAN, CONFIRMATION (with `true` only), FILE, YEAR, RATING, DATETIME, PHONE_NUMBER, EMAIL, URL, COUNTRY question types
   - **Example**: Check if boolean answer is `true`, or if file name equals `"document.pdf"`
 
 - `not_equals` - Not equal to
@@ -883,7 +893,7 @@ All conditional logic supports these operators, with specific question type comp
   - **Note**: For multi-select and multiple files, checks if none of the selected values are in the condition list
 
 - `not_empty` - Has any answer
-  - **Compatible with**: all question types
+  - **Compatible with**: all question types except CONFIRMATION, whose conditions use `equals` with `true`
   - **Example**: Show a follow-up question once a free-text question has been answered
   - **Note**: Only for question dependencies, not for review triggers or guidance
   - **Note**: Takes no `required_answer_value`; one that is given is stored as `[]`

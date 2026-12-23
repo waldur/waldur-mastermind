@@ -8,7 +8,10 @@ from rest_framework import status, test
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.proposal.enums import ChangeRequestParts
+from waldur_mastermind.proposal.tests import factories
 from waldur_mastermind.proposal.tests.fixtures import ensure_checklist_completion
 from waldur_mastermind.proposal.tests.test_pdf_page_limits import SubmitMixin
 
@@ -108,4 +111,51 @@ class ComplianceAnswerLimitsTest(SubmitMixin, test.APITestCase):
         checklist_models.Answer.objects.filter(question=ethics).update(
             answer_data=False
         )
+        self.assertEqual(self.submit().status_code, status.HTTP_200_OK)
+
+    def test_every_required_confirmation_is_ticked_to_submit(self, _notify):
+        read, agreed = (
+            self.question(text, "confirmation", required=True, order=order)
+            for order, text in enumerate(("I have read the terms", "I agree"), start=2)
+        )
+        self.answer(read, True)
+        self.answer(agreed, False)
+        response = self.submit()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            [q["uuid"] for q in response.data["unanswered_questions"]],
+            [agreed.uuid.hex],
+        )
+        self.assert_draft()
+        self.assertFalse(self.proposal.can_submit()[0])
+        checklist_models.Answer.objects.filter(question=agreed).update(answer_data=True)
+        self.assertEqual(self.submit().status_code, status.HTTP_200_OK)
+
+    def test_the_last_tick_or_untick_of_the_team_counts(self, _notify):
+        self.abstract.delete()
+        agreed = self.question("I agree", "confirmation", required=True, order=2)
+        url = factories.ProposalFactory.get_url(self.proposal, "submit_answers")
+        author, teammate = self.proposal.created_by, self.fixture.staff
+        for role_permission in (
+            PermissionEnum.UPDATE_PROPOSAL,
+            PermissionEnum.MANAGE_PROPOSAL,
+        ):
+            ProposalRole.MANAGER.add_permission(role_permission)
+        for user, answer_data, completed in (
+            (author, True, True),
+            (teammate, False, False),
+            # Clearing an answer brings back the author's.
+            (teammate, None, True),
+            (author, False, False),
+            (author, True, True),
+        ):
+            with self.subTest(user=user.username, answer_data=answer_data):
+                self.client.force_authenticate(user)
+                response = self.client.post(
+                    url,
+                    [{"question_uuid": agreed.uuid.hex, "answer_data": answer_data}],
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(response.data["completion"]["is_completed"], completed)
         self.assertEqual(self.submit().status_code, status.HTTP_200_OK)

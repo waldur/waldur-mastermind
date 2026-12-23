@@ -216,6 +216,8 @@ class CompletionProgress(NamedTuple):
     instructions or a section is never counted."""
 
     visible_question_ids: set[int]
+    # Those with an answer that counts: not a draft, nor an unticked confirmation.
+    answered_question_ids: set[int]
     unanswered_required_question_ids: set[int]
     percentage: float
 
@@ -419,7 +421,7 @@ class Checklist(
             percentage = round((answered / len(visible)) * 100, 1)
         else:
             percentage = 100
-        return CompletionProgress(visible_ids, unanswered, percentage)
+        return CompletionProgress(visible_ids, answered_ids, unanswered, percentage)
 
     def __str__(self):
         return f"{self.name} ({self.get_checklist_type_display()})"
@@ -1553,7 +1555,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         as a draft, not counted. Only the question's own options and distinct
         stored files count. A text or number that breaks a limit set after it
         was saved does not count either, nor does a blank text where a minimum
-        length is set."""
+        length is set. A CONFIRMATION is answered only when ticked."""
+        if self.question_type == enums.QuestionTypes.CONFIRMATION:
+            return answer_data is True
         if self.question_type in (*TEXT_LENGTH_TYPES, enums.QuestionTypes.NUMBER):
             if self.min_length is not None and utils.is_empty_answer(answer_data):
                 return False

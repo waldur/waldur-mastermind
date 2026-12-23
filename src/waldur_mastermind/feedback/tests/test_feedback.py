@@ -989,6 +989,40 @@ class SummaryTest(FeedbackTestMixin, test.APITestCase):
         self.assertEqual(likert_result["distribution"][0]["value"], "1")
         self.assertEqual(select_result["distribution"][0]["count"], 1)
 
+    def test_unticked_required_confirmation_keeps_the_request_pending(self):
+        self.question.delete()
+        confirmation = checklist_factories.QuestionFactory(
+            checklist=self.survey.checklist,
+            question_type=checklist_enums.QuestionTypes.CONFIRMATION,
+            required=True,
+            operator="",
+        )
+        self.prompt()
+        request = models.FeedbackRequest.objects.get(user=self.user)
+        for ticked, state in ((False, States.PENDING), (True, States.ANSWERED)):
+            response = self.client.post(
+                factories.get_request_url(request, "submit_answers"),
+                [{"question_uuid": confirmation.uuid.hex, "answer_data": ticked}],
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            request.refresh_from_db()
+            self.assertEqual(request.state, state)
+
+    def test_summary_counts_only_ticked_confirmations(self):
+        confirmation = checklist_factories.QuestionFactory(
+            checklist=self.survey.checklist,
+            question_type=checklist_enums.QuestionTypes.CONFIRMATION,
+            operator="",
+        )
+        for ticked in (True, True, False):
+            self.answer(confirmation, ticked)
+
+        summary = utils.get_survey_summary(self.survey)
+
+        self.assertEqual(summary["answered"], 3)
+        self.assertEqual(summary["questions"][-1]["answer_count"], 2)
+
 
 class ChecklistAdminLockTest(FeedbackTestMixin, test.APITestCase):
     def edit(self, checklist):

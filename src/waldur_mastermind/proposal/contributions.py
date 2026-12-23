@@ -2143,7 +2143,8 @@ def unanswered_required_questions(instance):
     contributions, such a step read exactly those.
 
     Each contributor sees the questions their own answers show, so a question
-    stays open while it is shown to any of them and nobody has answered it.
+    stays open while it is shown to any of them and nobody has answered it. A
+    draft, or an unticked confirmation, is not an answer.
     """
     checklist = instance.call_step.checklist
     completions = list(contribution_completions(instance))
@@ -2164,10 +2165,9 @@ def unanswered_required_questions(instance):
         answers = checklist_utils.latest_answers_by_question(
             answers_by_completion[completion.pk] if completion.pk else []
         )
-        answered |= answers.keys()
-        shown_required |= completion.get_progress(
-            answers, questions
-        ).unanswered_required_question_ids
+        progress = completion.get_progress(answers, questions)
+        answered |= progress.answered_question_ids
+        shown_required |= progress.unanswered_required_question_ids
     return checklist.questions.filter(id__in=shown_required - answered)
 
 

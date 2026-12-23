@@ -338,6 +338,30 @@ class ProposalOverviewToolExecuteTest(TestCase):
         self.assertEqual(compliance["total_questions"], 2)
         self.assertEqual(compliance["answered"], 1)
 
+    def test_compliance_counts_only_ticked_confirmations(self):
+        completion = ChecklistCompletion.objects.create(
+            checklist=checklist_factories.ChecklistFactory(), scope=self.proposal
+        )
+        for ticked in (True, False):
+            checklist_factories.AnswerFactory(
+                completion=completion,
+                question=checklist_factories.QuestionFactory(
+                    checklist=completion.checklist,
+                    question_type="confirmation",
+                    operator="",
+                ),
+                user=self.fixture.staff,
+                answer_data=ticked,
+            )
+
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": str(self.proposal.uuid)}
+        )
+
+        compliance = result["data"]["compliance"]
+        self.assertEqual(compliance["total_questions"], 2)
+        self.assertEqual(compliance["answered"], 1)
+
 
 class CallInsightsToolExecuteTest(TestCase):
     def setUp(self):

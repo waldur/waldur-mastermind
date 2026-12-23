@@ -7,6 +7,7 @@ from django.db import transaction as db_transaction
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -2953,6 +2954,82 @@ class CompleteWorkflowStepChecklistGateTest(test.APITestCase):
         # The later "no" hides the question from the other contributor only
         response = self._complete()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def _required(self, question_type, **kwargs):
+        """The form's only required question, of ``question_type``."""
+        self.question.delete()
+        return checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=question_type,
+            required=True,
+            operator="",
+            **kwargs,
+        )
+
+    def _answer(self, question, answer_data, user=None):
+        user = user or self.fixture.staff
+        checklist_factories.AnswerFactory(
+            completion=factories.contribution_completion(
+                self.proposal, "administrative_check", user
+            ),
+            question=question,
+            user=user,
+            answer_data=answer_data,
+        )
+
+    def test_unticked_confirmation_blocks_completion(self):
+        question = self._required("confirmation")
+        self._answer(question, False)
+        self.assertEqual(self._complete().status_code, status.HTTP_400_BAD_REQUEST)
+        self.proposal.refresh_from_db()
+        self.assertEqual(self.proposal.workflow_step, "administrative_check")
+
+    def test_ticked_confirmation_allows_completion(self):
+        question = self._required("confirmation")
+        self._answer(question, True)
+        self.assertEqual(self._complete().status_code, status.HTTP_200_OK)
+
+    def test_confirmation_ticked_by_one_contributor_is_enough(self):
+        question = self._required("confirmation")
+        self._answer(question, True)
+        self._answer(question, False, structure_factories.UserFactory())
+        self.assertEqual(self._complete().status_code, status.HTTP_200_OK)
+
+    def test_confirmation_left_unticked_by_every_contributor_blocks(self):
+        question = self._required("confirmation")
+        self._answer(question, False)
+        self._answer(question, False, structure_factories.UserFactory())
+        self.assertEqual(self._complete().status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_no_to_a_required_yes_no_question_allows_completion(self):
+        question = self._required("boolean")
+        self._answer(question, False)
+        self.assertEqual(self._complete().status_code, status.HTTP_200_OK)
+
+    def test_selection_below_its_minimum_blocks_completion(self):
+        question = self._required("multi_select", min_selections=2)
+        options = checklist_factories.QuestionOptionFactory.create_batch(
+            2, question=question
+        )
+        chosen = [option.uuid.hex for option in options]
+        self._answer(question, chosen[:1])
+        self.assertEqual(self._complete().status_code, status.HTTP_400_BAD_REQUEST)
+        checklist_models.Answer.objects.filter(question=question).update(
+            answer_data=chosen
+        )
+        self.assertEqual(self._complete().status_code, status.HTTP_200_OK)
+
+    def test_half_filled_group_row_blocks_completion(self):
+        group = self._required("repeating_group")
+        name, role = checklist_factories.QuestionFactory.create_batch(
+            2, checklist=self.checklist, parent=group, required=True, operator=""
+        )
+        self._answer(group, [{name.uuid.hex: "Ada"}])
+        self.assertEqual(self._complete().status_code, status.HTTP_400_BAD_REQUEST)
+        checklist_models.Answer.objects.filter(question=group).update(
+            answer_data=[{name.uuid.hex: "Ada", role.uuid.hex: "Lead"}]
+        )
+        self.assertEqual(self._complete().status_code, status.HTTP_200_OK)
 
 
 class WorkflowStepResponsibleUsersTest(test.APITestCase):

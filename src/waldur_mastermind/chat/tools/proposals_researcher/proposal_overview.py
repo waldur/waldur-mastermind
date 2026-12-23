@@ -178,11 +178,10 @@ class ProposalOverviewTool(BaseTool):
             ).first()
             if completion:
                 # Only the questions shown for the answers count
-                answers = completion.get_latest_answers()
-                shown = completion.get_progress(answers).visible_question_ids
+                progress = completion.get_progress()
                 compliance_status = {
-                    "total_questions": len(shown),
-                    "answered": len(shown & answers.keys()),
+                    "total_questions": len(progress.visible_question_ids),
+                    "answered": len(progress.answered_question_ids),
                     "is_completed": completion.is_completed,
                     "requires_review": completion.requires_review,
                 }

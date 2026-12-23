@@ -1662,7 +1662,7 @@ def example_answer(question):
         return None
     if kind == QuestionTypes.REPEATING_GROUP:
         return _example_rows(question)
-    if kind == QuestionTypes.BOOLEAN:
+    if kind in (QuestionTypes.BOOLEAN, QuestionTypes.CONFIRMATION):
         return True
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
         value = _number(question.max_value, 1)

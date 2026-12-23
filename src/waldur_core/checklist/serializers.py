@@ -1121,23 +1121,25 @@ class QuestionAdminSerializer(QuestionSerializer):
         # Validate operator for question type
         if (
             operator
-            and question_type
-            and not utils.is_valid_operator_for_question_type(question_type, operator)
+            and effective_question_type
+            and not utils.is_valid_operator_for_question_type(
+                effective_question_type, operator
+            )
         ):
             raise serializers.ValidationError(
-                f"Operator '{operator}' is not valid for question type '{question_type}'."
+                f"Operator '{operator}' is not valid for question type '{effective_question_type}'."
             )
 
         # Validate review answer value for question type
         if (
             review_answer_value
-            and question_type
+            and effective_question_type
             and not utils.is_valid_condition_value(
-                review_answer_value, question_type, operator
+                review_answer_value, effective_question_type, operator
             )
         ):
             raise serializers.ValidationError(
-                f"Review answer value '{review_answer_value}' is not valid for question type '{question_type}'."
+                f"Review answer value '{review_answer_value}' is not valid for question type '{effective_question_type}'."
             )
 
         # Validate guidance configuration
@@ -1148,28 +1150,46 @@ class QuestionAdminSerializer(QuestionSerializer):
                     "When 'always_show_guidance' is False, both 'guidance_operator' and 'guidance_answer_value' must be set."
                 )
 
+        # Always shown, guidance has no condition in use, and one put in use later
+        # is sent whole: without the type sent, what is left of it is not checked.
+        guidance_question_type = question_type
+        if _effective(attrs, self.instance, "always_show_guidance") is False:
+            guidance_question_type = effective_question_type
+
         # Validate guidance operator for question type
         if (
             guidance_operator
-            and question_type
+            and guidance_question_type
             and not utils.is_valid_operator_for_question_type(
-                question_type, guidance_operator
+                guidance_question_type, guidance_operator
             )
         ):
             raise serializers.ValidationError(
-                f"Guidance operator '{guidance_operator}' is not valid for question type '{question_type}'."
+                f"Guidance operator '{guidance_operator}' is not valid for question type '{guidance_question_type}'."
             )
 
         # Validate guidance answer value for question type
         if (
             guidance_answer_value
-            and question_type
+            and guidance_question_type
             and not utils.is_valid_condition_value(
-                guidance_answer_value, question_type, guidance_operator
+                guidance_answer_value,
+                guidance_question_type,
+                # A PATCH may send the value alone.
+                _effective(attrs, self.instance, "guidance_operator"),
             )
         ):
             raise serializers.ValidationError(
-                f"Guidance answer value '{guidance_answer_value}' is not valid for question type '{question_type}'."
+                f"Guidance answer value '{guidance_answer_value}' is not valid for question type '{guidance_question_type}'."
+            )
+
+        # The checks above skip False, a value to match for Yes/No questions only.
+        if effective_question_type == enums.QuestionTypes.CONFIRMATION and (
+            review_answer_value is False or guidance_answer_value is False
+        ):
+            raise serializers.ValidationError(
+                "A review trigger or guidance on a confirmation can only ask "
+                "whether it is ticked: use the value true."
             )
 
         # A trigger or guidance value on a stepped question is one of its steps.
@@ -2181,9 +2201,10 @@ def _fits(question_type, operator, value) -> bool:
         return False
     # The number checks take True and False for 1 and 0.
     items = value if isinstance(value, list) else [value]
-    if question_type != enums.QuestionTypes.BOOLEAN and any(
-        isinstance(item, bool) for item in items
-    ):
+    if question_type not in (
+        enums.QuestionTypes.BOOLEAN,
+        enums.QuestionTypes.CONFIRMATION,
+    ) and any(isinstance(item, bool) for item in items):
         return False
     return utils.is_valid_condition_value(value, question_type, operator)
 
