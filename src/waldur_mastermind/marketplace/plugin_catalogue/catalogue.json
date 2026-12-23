@@ -108,6 +108,20 @@
             "sensitive": true,
             "title": "Allowed Ssh Ranges"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -568,6 +582,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -1075,6 +1103,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -1387,6 +1429,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -1658,6 +1714,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -1928,6 +1998,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -2208,6 +2292,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -2516,6 +2614,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "apikey_secret": {
             "default": "envoy-ai-gateway-apikeys",
             "description": "Secret the SecurityPolicy reads keys from (clientID: key)",
@@ -2729,6 +2841,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "api_token": {
             "anyOf": [
@@ -3117,6 +3243,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -3603,6 +3743,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -3908,6 +4062,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -4451,6 +4619,20 @@
             "description": "Levels the order's 'security_level' attribute may choose besides 'default_security_level' (default: none)",
             "sensitive": true,
             "title": "Allowed Security Levels"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -5176,6 +5358,20 @@
             "description": "Levels the order's 'security_level' attribute may choose besides 'default_security_level' (default: none)",
             "sensitive": true,
             "title": "Allowed Security Levels"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -6347,6 +6543,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -6747,6 +6957,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "api_token": {
             "description": "LiteLLM master or admin key used for the management API",
             "secret": true,
@@ -7030,6 +7254,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "api_token": {
             "description": "LiteLLM master or admin key used for the spend API",
             "secret": true,
@@ -7241,6 +7479,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -7385,6 +7637,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "api_url": {
             "description": "MUP API URL",
@@ -7727,6 +7993,20 @@
             "sensitive": true,
             "title": "Allow Resharing"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -8017,6 +8297,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "api_url": {
             "anyOf": [
@@ -8375,6 +8669,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "api_url": {
             "description": "OpenNebula XML-RPC endpoint",
@@ -8956,6 +9264,20 @@
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -9249,6 +9571,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -9749,6 +10085,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [
@@ -11113,6 +11463,20 @@
             "title": "Allocation Prefix",
             "type": "string"
           },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
           "backend_id_max_retries": {
             "anyOf": [
               {
@@ -11599,6 +11963,20 @@
             "default": null,
             "description": "Prefix for resource (allocation) backend ids",
             "title": "Allocation Prefix"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
           },
           "backend_id_max_retries": {
             "anyOf": [

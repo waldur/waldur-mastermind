@@ -11,7 +11,7 @@ below. The agent-side mechanics build on the
 
 ## Overview
 
-- A resource owns **multiple** API keys, each independently revealed and
+- A resource can own **multiple** API keys, each independently revealed and
   rotated from the portal.
 - **Zero-downtime rotation**: rotating one key never disturbs the others, so
   consumers on a different key keep working.
@@ -52,26 +52,29 @@ agent.
 
 **Keys are shared by default, personal when assigned.** Two keys are provisioned
 by default — two independent keys are what make rotation zero-downtime, and they
-model the operator reality of primary/standby credentials. On a team-shared
-inference offering that is not enough: usage cannot be attributed to a person, a
-single key cannot be limited, and a leaked key can only be rotated. So a key may
-carry an **assignee**, and then only that person can reveal it. Staff and
-support are no exception: a revealed key is a working credential that spends
-against its holder's limit, so neither reads one directly, and a reveal while
-impersonating a user is refused. Signed in with the API token or a session, a
-reveal also needs step-up re-authentication (see [Revealing a key needs
+model the operator reality of primary/standby credentials. The agent's
+`api_keys_per_resource` backend setting changes the number for new and restored
+resources. On a team-shared inference offering that is not enough: usage cannot
+be attributed to a person, a single key cannot be limited, and a leaked key can
+only be rotated. So a key may carry an **assignee**, and then only that person
+can reveal it. Staff and support are no exception: a revealed key is a working
+credential that spends against its holder's limit, so neither reads one
+directly, and a reveal while impersonating a user is refused. Signed in with the
+API token or a session, a reveal also needs step-up re-authentication (see
+[Revealing a key needs
 re-authentication](#revealing-a-key-needs-re-authentication)).
 
 **A resource under per-key management starts with no keys.** Where the offering
 manages keys one by one (`enable_api_key_provisioning`, below) and the agent's
 backend can mint a key on request, the agent provisions none. A key can be
-requested at any time there, so a replacement is created, clients move to it, and
-the old key is deleted. The default pair would only be two shared keys with no
-assignee and no limits, which everyone holding `RESOURCE.REVEAL_API_KEY` on the
-resource's project or organization can reveal. Its users request their own keys instead. A restored
-resource follows the same rule. Its key rows were deleted when it terminated, so
-it comes back with none. Existing resources keep the keys they have when the option is turned
-on or off. Wherever either condition does not hold, the pair stays, as on a
+requested at any time there, so a replacement is created, clients move to it,
+and the old key is deleted. The default pair would only be two shared keys with
+no assignee and no limits, which everyone holding `RESOURCE.REVEAL_API_KEY` on
+the resource's project or organization can reveal. Its users request their own
+keys instead. A restored resource follows the same rule. Its key rows were
+deleted when it terminated, so it comes back with none. Existing resources keep
+the keys they have when the option is turned on or off. Wherever either
+condition does not hold, the agent provisions its configured number, as on a
 backend without per-key commands such as ceph-s3. The agent decides this, so
 Waldur's API and models are unchanged.
 
@@ -432,7 +435,7 @@ sequenceDiagram
     participant A as Site agent
     participant B as Backend Secret
 
-    Note over M,B: Create (2 keys)
+    Note over M,B: Create (2 keys by default)
     W->>Q: provision event
     Q->>A: event
     A->>A: generate key-1, key-2
@@ -462,7 +465,9 @@ sequenceDiagram
 
 Rotation never touches the other keys, so a consumer authenticating with a
 sibling key keeps working throughout — that is what makes it zero-downtime, and
-why two keys are provisioned where keys are not managed one by one.
+why two keys are provisioned by default where keys are not managed one by one.
+With `api_keys_per_resource` set to 1 there is no sibling key, so a rotation
+interrupts consumers.
 
 Commands (observable type `resource_api_key_rotation` — the name predates the
 other commands and agents subscribe to it by name) carry a **slim** payload:
