@@ -59,6 +59,17 @@ class WaldurCore(BaseModel):
         "passkey; run 'waldur revoke_unverified_staff_tokens' as part of the "
         "rollout.",
     )
+    REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF: bool = Field(
+        False,
+        description="Require staff who sign in only through an identity "
+        "provider to confirm their identity again before sensitive changes, "
+        "such as setting another user's password. They have no password or "
+        "passkey to confirm with, so while this is on those changes are "
+        "refused for them. While it is off, the changes go through without "
+        "confirmation and each is logged, so a stolen staff session is enough "
+        "to make them. Where passkeys are enforced for staff, the changes are "
+        "refused either way.",
+    )
     INVITATIONS_ENABLED: bool = Field(
         True, description="Allows to disable invitations feature."
     )

@@ -389,6 +389,7 @@ WALDUR_CORE = {'ATTACHMENT_LINK_MAX_AGE': datetime.timedelta(seconds=3600),
  'PASSKEY_RP_ID': '',
  'PASSKEY_RP_NAME': '',
  'PROTECT_USER_DETAILS_FOR_REGISTRATION_METHODS': [],
+ 'REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF': False,
  'REQUEST_HEADER_IMPERSONATED_USER_UUID': 'HTTP_X_IMPERSONATED_USER_UUID',
  'RESPONSE_HEADER_IMPERSONATOR_UUID': 'X-impersonator-uuid',
  'SELLER_COUNTRY_CODE': None,
@@ -772,6 +773,12 @@ Human-readable Relying Party name shown by the authenticator during registration
 **Type:** List[str]
 
 List of authentication methods for which a manual update of user details is not allowed.
+
+#### REAUTHENTICATION_ENFORCED_FOR_IDP_STAFF
+
+**Type:** bool
+
+Require staff who sign in only through an identity provider to confirm their identity again before sensitive changes, such as setting another user's password. They have no password or passkey to confirm with, so while this is on those changes are refused for them. While it is off, the changes go through without confirmation and each is logged, so a stolen staff session is enough to make them. Where passkeys are enforced for staff, the changes are refused either way.
 
 #### REQUEST_HEADER_IMPERSONATED_USER_UUID
 
