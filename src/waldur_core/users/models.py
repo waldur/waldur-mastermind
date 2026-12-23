@@ -33,7 +33,7 @@ class BaseInvitation(core_models.UuidMixin, core_mixins.ScopeMixin, TimeStampedM
     class Meta:
         abstract = True
 
-    created_by = models.ForeignKey[core_models.User](
+    created_by = models.ForeignKey["core_models.User | None"](
         on_delete=models.CASCADE,
         to=settings.AUTH_USER_MODEL,
         related_name="+",
@@ -158,7 +158,7 @@ class Invitation(
             (ERRED, ERRED),
         )
 
-    approved_by = models.ForeignKey[core_models.User](
+    approved_by = models.ForeignKey["core_models.User | None"](
         on_delete=models.CASCADE,
         to=settings.AUTH_USER_MODEL,
         related_name="+",

@@ -32,6 +32,8 @@ from rest_framework import serializers
 from waldur_mastermind.common.serializers import VISIBLE_IF_OPERATOR_NOT_EMPTY
 
 if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
     from waldur_core.core.models import User
     from waldur_core.structure import models as structure_models
 
@@ -257,7 +259,7 @@ class OptionType:
         operator: str,
         keys: tuple[str, ...],
         values: list,
-    ) -> str | None:
+    ) -> StrOrPromise | None:
         """Why a visible_if rule on ``option`` cannot be kept; None when it can.
 
         ``operator`` is the rule's, ``keys`` the path it names inside the

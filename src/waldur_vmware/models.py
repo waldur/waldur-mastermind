@@ -82,16 +82,18 @@ class VirtualMachine(
             (NOT_RUNNING, "Not running"),
         )
 
-    template = models.ForeignKey["Template"](
+    template = models.ForeignKey["Template | None"](
         "Template", null=True, on_delete=models.SET_NULL
     )
-    cluster = models.ForeignKey["Cluster"](
+    cluster = models.ForeignKey["Cluster | None"](
         "Cluster", null=True, on_delete=models.SET_NULL
     )
-    datastore = models.ForeignKey["Datastore"](
+    datastore = models.ForeignKey["Datastore | None"](
         "Datastore", null=True, on_delete=models.SET_NULL
     )
-    folder = models.ForeignKey["Folder"]("Folder", null=True, on_delete=models.SET_NULL)
+    folder = models.ForeignKey["Folder | None"](
+        "Folder", null=True, on_delete=models.SET_NULL
+    )
     networks = models.ManyToManyField("Network", blank=True)
     guest_power_enabled = models.BooleanField(
         default=False,

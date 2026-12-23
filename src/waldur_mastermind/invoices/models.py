@@ -344,7 +344,7 @@ class InvoiceItem(
     )
     project_uuid = models.CharField(max_length=32, blank=True)
     backend_uuid = models.UUIDField(null=True, blank=True)
-    credit = models.ForeignKey["CustomerCredit"](
+    credit = models.ForeignKey["CustomerCredit | None"](
         "CustomerCredit", on_delete=models.SET_NULL, null=True, editable=False
     )
     #: The month whose cost a compensation pays when that is not the month of

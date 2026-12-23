@@ -30,7 +30,7 @@ class AuthResult(
             (ERRED, ERRED),
         )
 
-    user = models.ForeignKey[core_models.User](
+    user = models.ForeignKey["core_models.User | None"](
         on_delete=models.CASCADE,
         to=settings.AUTH_USER_MODEL,
         related_name="auth_valimo_results",

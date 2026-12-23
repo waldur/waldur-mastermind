@@ -79,7 +79,7 @@ class Issue(
     resolution = models.CharField(max_length=255, blank=True)
     priority = models.CharField(max_length=255, blank=True)
 
-    caller = models.ForeignKey[core_models.User](
+    caller = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         related_name="created_issues",
         blank=True,
@@ -87,7 +87,7 @@ class Issue(
         help_text=_("Waldur user who has reported the issue."),
         on_delete=models.SET_NULL,
     )
-    reporter = models.ForeignKey["SupportUser"](
+    reporter = models.ForeignKey["SupportUser | None"](
         "SupportUser",
         related_name="reported_issues",
         blank=True,
@@ -97,7 +97,7 @@ class Issue(
         ),
         on_delete=models.PROTECT,
     )
-    assignee = models.ForeignKey["SupportUser"](
+    assignee = models.ForeignKey["SupportUser | None"](
         "SupportUser",
         related_name="issues",
         blank=True,
@@ -141,7 +141,7 @@ class Issue(
     )
 
     resolution_date = models.DateTimeField(blank=True, null=True)
-    template = models.ForeignKey["Template"](
+    template = models.ForeignKey["Template | None"](
         "Template",
         related_name="issues",
         blank=True,
@@ -393,7 +393,7 @@ class SupportUser(
         ordering = ["name", "id"]
         unique_together = ("backend_name", "backend_id", "user")
 
-    user = models.ForeignKey[core_models.User](
+    user = models.ForeignKey["core_models.User | None"](
         on_delete=models.CASCADE,
         to=settings.AUTH_USER_MODEL,
         related_name="+",

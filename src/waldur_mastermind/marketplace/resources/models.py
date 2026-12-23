@@ -211,7 +211,7 @@ class ResourceDetailsMixin(
             "The resource is scheduled for termination on this date, so the day before is the last full day of use."
         ),
     )
-    end_date_requested_by = models.ForeignKey[core_models.User](
+    end_date_requested_by = models.ForeignKey["core_models.User | None"](
         on_delete=models.SET_NULL,
         to=core_models.User,
         blank=True,
@@ -358,7 +358,7 @@ class Resource(
 
     state = FSMIntegerField(default=States.CREATING, choices=States.CHOICES)
     project = models.ForeignKey(structure_models.Project, on_delete=models.CASCADE)
-    parent = models.ForeignKey["Resource"](
+    parent = models.ForeignKey["Resource | None"](
         on_delete=models.SET_NULL,
         to="Resource",
         related_name="children",

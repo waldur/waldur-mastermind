@@ -126,7 +126,7 @@ def set_mirrored_organization_groups(
     *, offering: catalog_models.Offering, group_ids: Collection[int]
 ) -> None:
     """Make ``offering`` available to the organization groups ``group_ids``."""
-    offering.organization_groups.set(group_ids)  # ty: ignore[invalid-argument-type]
+    offering.organization_groups.set(group_ids)
 
 
 def create_mirrored_component(

@@ -77,7 +77,7 @@ import datetime
 import logging
 from collections.abc import Callable, Collection, Sequence
 from decimal import Decimal
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any
 
 import reversion
 from django.core.files.uploadedfile import UploadedFile
@@ -121,6 +121,9 @@ from waldur_mastermind.marketplace.resources import releases as resources_releas
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
 logger = logging.getLogger(__name__)
 
 type ChangeRequest = (
@@ -128,7 +131,7 @@ type ChangeRequest = (
     | resources_models.ResourceEndDateChangeRequest
 )
 
-_ALREADY_DECIDED: dict[type[Model], str] = {
+_ALREADY_DECIDED: dict[type[Model], StrOrPromise] = {
     resources_models.ResourceLimitChangeRequest: _(
         "This limit change request has already been %(state)s."
     ),
@@ -145,9 +148,7 @@ def _lock_pending[R: ChangeRequest](change_request: R) -> R:
     locked the resource first.
     """
     model = type(change_request)
-    locked = cast(
-        R, model.objects.select_for_update(of=("self",)).get(pk=change_request.pk)
-    )
+    locked = model.objects.select_for_update(of=("self",)).get(pk=change_request.pk)
     if locked.state != ReviewStates.PENDING:
         raise IncorrectStateException(
             _ALREADY_DECIDED[model] % {"state": getattr(locked, "get_state_display")()}
