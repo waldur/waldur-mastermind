@@ -10,8 +10,9 @@ expression that selects the marker).
 The marker was introduced to replace a module-import-time httpx probe that
 could wedge a CI shard indefinitely on runner networks that drop packets to
 unbound ports — collection-time `skip` keeps the matrix_chat test surface
-fast and reliable in CI while the integration tests stay easy to run
-locally against `docker/matrix-dev/`.
+fast and reliable in the sharded suite. The "Run Matrix integration tests" CI
+job opts in with `-m matrix_integration` and brings up Tuwunel as a service;
+locally, `docker/matrix-dev/` does the same.
 """
 
 import pytest

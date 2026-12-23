@@ -1,11 +1,12 @@
 """
 Integration tests for the Matrix chat module.
 
-These tests hit the real Tuwunel homeserver at localhost:6167
-(from docker/matrix-dev/) with NO mocking of matrix_client.
+These tests hit a real Tuwunel homeserver with NO mocking of matrix_client: the
+one at MATRIX_TEST_HOMESERVER_URL, by default docker/matrix-dev/'s at
+localhost:6167.
 
-All tests are skipped unless the run selects them with -m matrix_integration;
-CI never does, so run them after changing how Waldur talks to the homeserver.
+All tests are skipped unless the run selects them with -m matrix_integration, as
+the "Run Matrix integration tests" CI job does.
 
 To run:
     (cd docker/matrix-dev && docker compose up -d tuwunel)
@@ -61,7 +62,7 @@ logger = logging.getLogger(__name__)
 # shard. Marker-based skipping avoids any network I/O during collection.
 pytestmark = pytest.mark.matrix_integration
 
-HOMESERVER_URL = "http://localhost:6167"
+HOMESERVER_URL = os.environ.get("MATRIX_TEST_HOMESERVER_URL", "http://localhost:6167")
 AS_TOKEN = "dev-as-token-0000000000000000"
 HS_TOKEN = "dev-hs-token-0000000000000000"
 REGISTRATION_SECRET = "devregistrationsecret"

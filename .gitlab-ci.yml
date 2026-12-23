@@ -915,6 +915,84 @@ Run VMware integration tests:
     VCSIM_USERNAME: waldur
     VCSIM_PASSWORD: waldur
 
+# The Matrix chat tests that talk to a real homeserver: Tuwunel, the one the
+# Helm chart and waldur-docker-compose install. The sharded suite skips them at
+# collection time (src/waldur_mastermind/matrix_chat/tests/conftest.py), so they
+# need a job of their own. The chat drawer and the bot's answers are covered by
+# "E2E Matrix chat tests" in waldur-integration-testing.
+Run Matrix integration tests:
+  extends: .Unit test runner
+  rules:
+    - if: '$SKIP_TESTS == "true" || $SKIP_TESTS == "yes"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_TAG =~ /^\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/waldur_mastermind/matrix_chat/**/*
+        - docker/matrix-dev/**/*
+  script:
+    - |
+      echo "[+] Setting up test database configuration..."
+      cat > src/waldur_mastermind/test_settings.py <<-EOF
+      from waldur_core.server.test_settings import *
+      from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+
+      # Using UNLOGGED tables in PostgreSQL is a significant performance boost for
+      # tests, as it reduces disk I/O by not writing to the WAL.
+      BaseDatabaseSchemaEditor.sql_create_table = "CREATE UNLOGGED TABLE %(table)s (%(definition)s)"
+
+      DATABASES = {
+          'default': {
+              'ENGINE': 'django.db.backends.postgresql',
+              'NAME': 'test_waldur',
+              'USER': 'runner',
+              'HOST': 'postgres',
+              'PORT': 5432,
+              'PASSWORD': 'waldur',
+          }
+      }
+      EOF
+    - uv run pytest --no-migrations -m matrix_integration src/waldur_mastermind/matrix_chat/ -v
+  services:
+    - name: "registry.hpc.ut.ee/mirror/library/postgres:15-alpine"
+      alias: postgres
+      command:
+        [
+          "postgres",
+          "-cfsync=off",
+          "-cfull_page_writes=off",
+          "-cmax_connections=1000",
+          "-cshared_buffers=1GB",
+          "-ceffective_cache_size=4GB",
+          "-cwork_mem=32MB",
+          "-cmaintenance_work_mem=32MB",
+          "-ctemp_buffers=16MB",
+          "-cwal_buffers=48MB",
+        ]
+    # Keep the version and the settings in step with docker/matrix-dev/.
+    - name: "registry.hpc.ut.ee/mirror/jevolk/tuwunel:v2.1.1"
+      alias: tuwunel
+      variables:
+        TUWUNEL_SERVER_NAME: localhost
+        TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+        TUWUNEL_ADDRESS: '["0.0.0.0"]'
+        # A port the image declares: the runner waits for those to open, and
+        # would wait out its 30 seconds for any other.
+        TUWUNEL_PORT: "8008"
+        TUWUNEL_ALLOW_REGISTRATION: "true"
+        TUWUNEL_REGISTRATION_TOKEN: devregistrationsecret
+        TUWUNEL_REGISTRATION_SHARED_SECRET: devregistrationsecret
+        TUWUNEL_ACCESS_TOKEN_TTL: "300"
+        TUWUNEL_REFRESH_TOKEN_TTL: "86400"
+  variables:
+    POSTGRES_DB: test_waldur
+    POSTGRES_USER: runner
+    POSTGRES_PASSWORD: waldur
+    DJANGO_SETTINGS_MODULE: waldur_mastermind.test_settings
+    MATRIX_TEST_HOMESERVER_URL: "http://tuwunel:8008"
+    MATRIX_TEST_REGISTER_APPSERVICE: "1"
+
 # This is the "preparation" job. It's not parallelized.
 # Its only responsibilities are to check for merge conflicts and generate the dynamic
 # child pipeline configuration based on the code changes.
