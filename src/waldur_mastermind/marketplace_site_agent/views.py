@@ -1155,8 +1155,8 @@ class DeliveryHealthView(generics.GenericAPIView):
             "For each site agent offering: resources whose reported QoS "
             "disagrees with their pause or downscale, resources that never "
             "confirm the syncs asked of them, paused or downscaled resources "
-            "that cannot be checked, and its agents with their version and "
-            "last run. Read from what agents report; nothing is changed. "
+            "that cannot be checked, the progress of the periodic resync, and "
+            "its agents with their version and last run. Read from what agents report; nothing is changed. "
             "Staff and support only."
         ),
         parameters=_DELIVERY_QUERY,

@@ -1,3 +1,6 @@
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
 # Re-exported. Defined in marketplace.enums next to the User-Agent mark
 # ``waldur-site-agent-<mode>``, so the service mode and the request that
 # refreshes usage reporting stay the same word. A quiet report service is
@@ -59,3 +62,12 @@ class AgentHealthProblems:
         (SILENT, "Silent"),
         (UNKNOWN_VERSION, "Unknown version"),
     )
+
+
+class ResourceSyncStatuses(models.TextChoices):
+    """How the periodic sync of an offering's resources is doing."""
+
+    UP_TO_DATE = "up_to_date", _("Up to date")
+    BEHIND = "behind", _("Behind")
+    STALLED = "stalled", _("Stalled")
+    NOT_SERVED = "not_served", _("Not served")

@@ -9,7 +9,7 @@ import dataclasses
 import datetime
 from collections import defaultdict
 
-from django.db.models import Max, Q
+from django.db.models import Count, F, Max, Q
 from django.utils import timezone
 from packaging.version import InvalidVersion, Version
 
@@ -19,8 +19,11 @@ from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import queries
-from waldur_mastermind.marketplace_site_agent import models
-from waldur_mastermind.marketplace_site_agent.enums import AgentHealthProblems
+from waldur_mastermind.marketplace_site_agent import models, tasks
+from waldur_mastermind.marketplace_site_agent.enums import (
+    AgentHealthProblems,
+    ResourceSyncStatuses,
+)
 
 # The first agent release that applies every resource's pause and downscale
 # periodically in event mode, and so recovers a flag message it missed.
@@ -56,6 +59,29 @@ CHECKED_FIELDS = (
 )
 
 
+# How old a last sync may be and still count as in sync. The reconcile asks once
+# it is an hour old, so in a working round it stays well below this.
+IN_SYNC_WITHIN = datetime.timedelta(hours=2)
+
+# last_sync starts at a resource's creation, give or take this, which is no sign
+# of a working agent.
+CREATION_MARGIN = datetime.timedelta(minutes=1)
+
+
+@dataclasses.dataclass
+class SyncProgress:
+    """How far the periodic sync of an offering's resources has come."""
+
+    status: str = ResourceSyncStatuses.NOT_SERVED
+    total: int = 0
+    synced: int = 0
+    synced_last_hour: int = 0
+    unconfirmed: int = 0
+    due: int = 0
+    last_requested_at: datetime.datetime | None = None
+    last_synced_at: datetime.datetime | None = None
+
+
 @dataclasses.dataclass
 class OfferingHealth:
     offering: catalog_models.Offering
@@ -66,12 +92,14 @@ class OfferingHealth:
     # Whether a resync of one resource, or of the offering, reaches an agent.
     takes_resource_messages: bool = False
     takes_sync_requests: bool = False
+    sync: SyncProgress = dataclasses.field(default_factory=SyncProgress)
 
     @property
     def has_problems(self) -> bool:
         return bool(
             self.flags_not_applied
             or self.never_confirmed
+            or self.sync.status == ResourceSyncStatuses.STALLED
             or any(agent["problems"] for agent in self.agents)
         )
 
@@ -202,6 +230,56 @@ def _agents(offerings, now):
     return by_offering
 
 
+def _sync_status(progress: SyncProgress, served: bool, now) -> str:
+    since = now - IN_SYNC_WITHIN
+    asked = progress.last_requested_at
+    # An agent may subscribe without a queue of its own for the offering: being
+    # asked lately says the reconcile reaches it.
+    if not served and (asked is None or asked <= since):
+        return ResourceSyncStatuses.NOT_SERVED
+    if progress.synced == progress.total:
+        return ResourceSyncStatuses.UP_TO_DATE
+    if asked is None:
+        # Not in sync for hours and never asked: the reconcile does not reach it.
+        return ResourceSyncStatuses.NOT_SERVED
+    quiet = progress.last_synced_at is None or progress.last_synced_at <= since
+    # Without a recent request left open, Waldur stopped asking: not the agent's
+    # fault.
+    if quiet and progress.unconfirmed and asked > since:
+        return ResourceSyncStatuses.STALLED
+    return ResourceSyncStatuses.BEHIND
+
+
+def _sync_progress(offerings, served, now) -> dict[int, SyncProgress]:
+    synced_by_agent = Q(last_sync__gt=F("created") + CREATION_MARGIN)
+    counts = (
+        tasks.resources_to_reconcile()
+        .filter(offering__in=offerings)
+        .order_by()
+        .values("offering_id")
+        .annotate(
+            total=Count("id"),
+            synced=Count("id", filter=Q(last_sync__gt=now - IN_SYNC_WITHIN)),
+            synced_last_hour=Count(
+                "id",
+                filter=synced_by_agent
+                & Q(last_sync__gt=now - datetime.timedelta(hours=1)),
+            ),
+            unconfirmed=Count("id", filter=Q(last_sync_requested__gt=F("last_sync"))),
+            due=Count("id", filter=tasks.due_for_sync(now)),
+            last_requested_at=Max("last_sync_requested"),
+            last_synced_at=Max("last_sync", filter=synced_by_agent),
+        )
+    )
+    result = {}
+    for row in counts:
+        offering_id = row.pop("offering_id")
+        progress = SyncProgress(**row)
+        progress.status = _sync_status(progress, offering_id in served, now)
+        result[offering_id] = progress
+    return result
+
+
 def offering_health(offering_uuid=None, now=None) -> list[OfferingHealth]:
     now = now or timezone.now()
     offerings = list(site_agent_offerings(offering_uuid))
@@ -220,10 +298,13 @@ def offering_health(offering_uuid=None, now=None) -> list[OfferingHealth]:
                 row.not_verifiable += 1
     for offering_id, agents in _agents(offerings, now).items():
         health[offering_id].agents = agents
-    for offering_id in queries.offerings_reached_by(
-        offerings, ObservableObjectType.RESOURCE
-    ):
+    served = queries.offerings_reached_by(offerings, ObservableObjectType.RESOURCE)
+    for offering_id in served:
         health[offering_id].takes_resource_messages = True
+        # Served without resources: nothing to sync.
+        health[offering_id].sync.status = ResourceSyncStatuses.UP_TO_DATE
+    for offering_id, progress in _sync_progress(offerings, served, now).items():
+        health[offering_id].sync = progress
     for offering_id in queries.offerings_reached_by(
         offerings, ObservableObjectType.OFFERING_RESOURCES_SYNC
     ):
