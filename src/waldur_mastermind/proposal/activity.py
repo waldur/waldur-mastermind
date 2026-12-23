@@ -469,6 +469,22 @@ def log_contribution_submitted(contribution):
     )
 
 
+def log_step_revised(instance, previous_outcome, score_changed):
+    """Log that a contribution submitted again changed what a completed step
+    concluded. For the call team, as every contribution's event; the scores
+    themselves are left out."""
+    _emit(
+        "Step {step_name} of proposal {proposal_name} was updated by a revised "
+        "contribution: its outcome was {previous_outcome} and is now {outcome}.",
+        EventType.PROPOSAL_STEP_REVISED,
+        instance.proposal,
+        step_name=_step_name(instance),
+        previous_outcome=previous_outcome or "",
+        outcome=instance.outcome or "",
+        score_changed=score_changed,
+    )
+
+
 def contribution_holder(contribution) -> str:
     """Who a contribution is, for the call team's feed: its contributor, or
     the offering a per-offering slot assesses."""

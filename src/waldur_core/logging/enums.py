@@ -349,6 +349,7 @@ class EventType(StrEnum):
     PROPOSAL_RUN_CLOSED = "proposal_run_closed"
     PROPOSAL_RUN_OPENED = "proposal_run_opened"
     PROPOSAL_STEP_COMPLETED = "proposal_step_completed"
+    PROPOSAL_STEP_REVISED = "proposal_step_revised"
     PROPOSAL_STEP_SKIPPED = "proposal_step_skipped"
     PROPOSAL_STEP_STARTED = "proposal_step_started"
     PROPOSAL_STEP_WITHDRAWN = "proposal_step_withdrawn"
@@ -975,6 +976,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PROPOSAL_REJECTED_AT_ROUND_COMPLETION,
         EventType.PROPOSAL_REPORT_RELEASED,
         EventType.PROPOSAL_STEP_COMPLETED,
+        EventType.PROPOSAL_STEP_REVISED,
         EventType.PROPOSAL_STEP_SKIPPED,
         EventType.PROPOSAL_STEP_STARTED,
         EventType.PROPOSAL_STEP_WITHDRAWN,

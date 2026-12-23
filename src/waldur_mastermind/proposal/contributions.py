@@ -533,6 +533,70 @@ EVALUATOR_SIDE = "evaluator"
 APPLICANT_SIDE = "applicant"
 
 
+def open_reopenings():
+    """The reopenings of the contribution at hand (an outer query's) its
+    contributor has not answered yet."""
+    return models.ProposalChangeRequest.objects.filter(
+        contribution=OuterRef("pk"), closed_at__isnull=True
+    )
+
+
+def being_revised_q() -> Q:
+    """Contributions to a completed step their contributor is revising: they
+    were reopened after the proposal moved on
+    (``workflow_service.reopen_contribution``), and the step stays completed.
+    Their slot may have lapsed since with their contributor's standing."""
+    return Q(
+        status__in=(*Statuses.OPEN, LAPSED),
+        proposal_step__status=WorkflowStepInstanceStatuses.COMPLETED,
+    ) & Q(Exists(open_reopenings()))
+
+
+def workable_q() -> Q:
+    """Open contributions that can be worked on now: their step is active,
+    or completed and they are being revised."""
+    return Q(status__in=Statuses.OPEN) & (
+        Q(proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE) | being_revised_q()
+    )
+
+
+def revisions(proposal):
+    """The contributions being revised on ``proposal`` (``being_revised_q``)."""
+    return models.StepContribution.objects.filter(
+        being_revised_q(), proposal_step__proposal=proposal
+    )
+
+
+def open_reopening(contribution):
+    """The reopening its contributor is answering, or None. Read off the
+    prefetched ``change_requests`` where they are."""
+    for change_request in contribution.change_requests.all():
+        if change_request.is_open:
+            return change_request
+    return None
+
+
+def is_being_revised(contribution) -> bool:
+    """``being_revised_q`` for one contribution its contributor still holds."""
+    return (
+        contribution.status in Statuses.OPEN
+        and contribution.proposal_step.status == WorkflowStepInstanceStatuses.COMPLETED
+        and open_reopening(contribution) is not None
+    )
+
+
+def revises_own(user, instance) -> bool:
+    """Whether ``user`` has a contribution to the completed step ``instance``
+    to revise."""
+    access = Access(user)
+    return any(
+        access.can_fill(contribution)
+        for contribution in fillable_contributions(user, instance).filter(
+            being_revised_q()
+        )
+    )
+
+
 def steps_reading(input_instance):
     """The proposal's started steps that take ``input_instance``'s step as an
     input and come after it in the proposal's path. A step of a post-award
@@ -648,7 +712,7 @@ def takes_part_in_step(user, instance, access=None) -> bool:
     return access.holds_step_work(instance) or access.input_side(instance) is not None
 
 
-def is_input_output(contribution, side, access=None) -> bool:
+def is_input_output(contribution, side, access=None, revised=False) -> bool:
     """Whether ``contribution`` is part of its step's output for ``side``.
 
     Only what was submitted -- on a step without contributors, the form its
@@ -662,11 +726,16 @@ def is_input_output(contribution, side, access=None) -> bool:
     are shown in their applicant-safe form. Per-offering conclusions wait
     for a held decision like everything else about it, and everything a step
     shown at results publication produced waits for the decision's release.
+    ``revised`` asks of a contribution being revised whether it was part of
+    it, and so is marked as such; the applicant is never told.
     """
     instance = contribution.proposal_step
     call_step = instance.call_step
     source = call_step.contributor_source_kind
-    if contribution.status != Statuses.SUBMITTED:
+    if revised:
+        if side == APPLICANT_SIDE:
+            return False
+    elif contribution.status != Statuses.SUBMITTED:
         return False
     if side == APPLICANT_SIDE:
         if source in (ContributorSources.NONE, ContributorSources.ASSIGNED_REVIEWERS):
@@ -936,7 +1005,8 @@ class Access:
         """Whether the user may answer and submit ``contribution``.
 
         Never once it is submitted. Staff and the call's managers otherwise
-        always may. A contributor only while the step is active and the
+        always may. A contributor only while the step is active, or the
+        contribution reopened after it (``is_being_revised``), and the
         contribution open: a per-offering slot is anyone on that offering's
         team, a per-person slot its contributor alone. On a call requiring
         expert contracts, the completer's form of a step the panel, its
@@ -951,7 +1021,10 @@ class Access:
 
         if self.oversees(instance.proposal):
             return True
-        if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
+        if (
+            instance.status != WorkflowStepInstanceStatuses.ACTIVE
+            and not is_being_revised(contribution)
+        ):
             return False
         if contribution.status not in Statuses.OPEN:
             return False
@@ -1708,7 +1781,7 @@ def sync_role_slots(user, proposal, slots_q=None):
         .filter(role_slot_q() if slots_q is None else slots_q)
         .select_related("proposal_step__call_step", "proposal_step__proposal")
     )
-    withdrawn, reopened = [], []
+    withdrawn, reopened, revised = [], [], []
     oversees = None
     for slot in slots:
         instance = slot.proposal_step
@@ -1726,10 +1799,11 @@ def sync_role_slots(user, proposal, slots_q=None):
         if slot.status in Statuses.OPEN:
             if not may_contribute(user, instance):
                 withdrawn.append(slot.pk)
-        elif instance.status == WorkflowStepInstanceStatuses.ACTIVE and (
-            may_contribute(user, instance)
-        ):
-            reopened.append(slot.pk)
+        elif may_contribute(user, instance):
+            if instance.status == WorkflowStepInstanceStatuses.ACTIVE:
+                reopened.append(slot.pk)
+            elif open_reopening(slot) is not None:
+                revised.append(slot.pk)
     now = timezone.now()
     # Each only while the slot still stands as it was read: one submitted,
     # or a step decided, meanwhile is left as it is.
@@ -1750,6 +1824,11 @@ def sync_role_slots(user, proposal, slots_q=None):
             # (``contribution_deadlines.reopen_lapsed``).
             .update(status=Statuses.PENDING, lapsed_at=None, modified=now)
         )
+    if revised:
+        # Being revised after its step: the step's own deadline is past.
+        changed += models.StepContribution.objects.filter(
+            pk__in=revised, status=LAPSED
+        ).update(status=Statuses.PENDING, lapsed_at=None, modified=now)
     return bool(changed)
 
 
@@ -1848,6 +1927,7 @@ def readable_contributions(
             "delegate",
             "review",
         )
+        .prefetch_related("change_requests__requested_by")
         .order_by(
             "proposal_step__order",
             "proposal_step_id",

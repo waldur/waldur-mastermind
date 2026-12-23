@@ -158,14 +158,22 @@ def step_outputs(user, instance, access=None):
                 "requested_offering__offering",
                 "contributor",
                 "review",
-            ).order_by(*contributions.listing_order(input_instance.call_step))
+            )
+            .prefetch_related("change_requests__requested_by")
+            .order_by(*contributions.listing_order(input_instance.call_step))
         )
         # A reviewer's contribution is their review, listed as such.
         readable = [
             contribution
             for contribution in candidates
             if contribution.review_id is None
-            and contributions.is_input_output(contribution, side, access)
+            and contributions.is_input_output(
+                contribution,
+                side,
+                access,
+                # Listed without what is being written.
+                revised=contributions.is_being_revised(contribution),
+            )
         ]
         contributions.prefetch_answers(readable)
         # The reviews of a step shown at results publication wait for the

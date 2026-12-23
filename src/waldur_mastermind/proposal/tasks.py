@@ -1974,10 +1974,12 @@ def mark_expired_workflow_steps():
                         and not proposal.decision_held
                     ):
                         transaction.on_commit(
-                            lambda proposal_uuid=proposal.uuid: notify_proposal_decision(
-                                proposal_uuid,
-                                ProposalStates.IN_REVIEW,
-                                ProposalStates.ACCEPTED,
+                            lambda proposal_uuid=proposal.uuid: (
+                                notify_proposal_decision(
+                                    proposal_uuid,
+                                    ProposalStates.IN_REVIEW,
+                                    ProposalStates.ACCEPTED,
+                                )
                             )
                         )
         except Exception:
@@ -3539,6 +3541,8 @@ def change_request_mails(change_request, event):
                 NotificationRuleTriggers.CONTRIBUTION_REOPENED,
             ):
                 context["message"] = change_request.message
+            if event == NotificationRuleTriggers.CONTRIBUTION_REOPENED:
+                context["due_at"] = change_request.due_at
             if event == NotificationRuleTriggers.CHANGES_REQUESTED:
                 context["unlocked_parts"] = [
                     part_label(part) for part in change_request.unlocked_parts
@@ -3645,15 +3649,14 @@ def send_offering_team_digests():
     opened since yesterday or fell overdue."""
     since = timezone.now() - timedelta(days=1)
     by_user: dict = {}
-    for requested_offering in (
-        proposal_models.RequestedOffering.objects.filter(
-            state=RequestedOfferingStates.ACCEPTED,
-            step_contributions__status__in=StepContributionStatuses.OPEN,
-            step_contributions__proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
-        )
-        .distinct()
-        .select_related("offering__customer", "call")
-    ):
+    for requested_offering in proposal_models.RequestedOffering.objects.filter(
+        Exists(
+            proposal_models.StepContribution.objects.filter(
+                contributions.workable_q(), requested_offering=OuterRef("pk")
+            )
+        ),
+        state=RequestedOfferingStates.ACCEPTED,
+    ).select_related("offering__customer", "call"):
         offering = requested_offering.offering
         slots = provider_calls.open_team_slots(requested_offering)
         if requested_offering.call.state == CallStates.ARCHIVED:

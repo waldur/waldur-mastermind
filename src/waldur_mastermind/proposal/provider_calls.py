@@ -22,7 +22,7 @@ from django.utils import timezone
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.proposal import models
+from waldur_mastermind.proposal import contributions, models
 from waldur_mastermind.proposal.enums import (
     ContributorSources,
     DelegationTargets,
@@ -30,7 +30,6 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     ResponsibleRoles,
     StepContributionStatuses,
-    WorkflowStepInstanceStatuses,
 )
 
 
@@ -228,9 +227,8 @@ def open_team_slots(requested_offering) -> list[dict]:
         models.StepContribution.objects.filter(
             requested_offering=requested_offering,
             is_additional=False,
-            status__in=StepContributionStatuses.OPEN,
-            proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
         )
+        .filter(contributions.workable_q())
         .select_related(
             "proposal_step__proposal", "proposal_step__call_step", "delegate"
         )

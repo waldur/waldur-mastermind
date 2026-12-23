@@ -19,6 +19,7 @@ from waldur_mastermind.proposal import (
     activity,
     call_team,
     change_requests,
+    contribution_versions,
     contributions,
     dry_run_context,
     enums,
@@ -461,7 +462,8 @@ def close_open_reviews_on_decision(sender, instance, created=False, **kwargs):
     as no one's: the request that decided the proposal is not its reviewer's.
     Submitted reviews are left as they are. Reviewers are not emailed. The
     closed reviews' open contributions are withdrawn, on whichever step they
-    are: the workflow withdraws only those of the steps it ended.
+    are: the workflow withdraws only those of the steps it ended. A submitted
+    contribution still being revised stands as it was submitted.
     """
     if created or not instance.tracker.has_changed("state"):
         return
@@ -485,6 +487,12 @@ def close_open_reviews_on_decision(sender, instance, created=False, **kwargs):
             modified=timezone.now(),
         )
         contributions.withdraw_open_of_reviews(reviews)
+        contribution_versions.end_revisions(
+            instance,
+            enums.ChangeRequestResolutions.WITHDRAWN
+            if instance.state == enums.ProposalStates.CANCELED
+            else enums.ChangeRequestResolutions.CANCELLED,
+        )
         with activity.without_actor():
             for review in reviews:
                 review.state = models.Review.States.REJECTED

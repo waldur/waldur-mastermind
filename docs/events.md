@@ -441,6 +441,7 @@
 - proposal_run_closed
 - proposal_run_opened
 - proposal_step_completed
+- proposal_step_revised
 - proposal_step_skipped
 - proposal_step_started
 - proposal_step_withdrawn

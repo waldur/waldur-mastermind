@@ -966,8 +966,9 @@ class StepWork:
             )
         ]
 
-    def _work_tasks(self):
-        """The user's open contributions, else completing the step."""
+    def slot_tasks(self, opens_own=True):
+        """The user's open contributions, one a task each; with
+        ``opens_own``, also the one their first answer makes."""
         if not self.may_contribute():
             own = []
         else:
@@ -993,7 +994,7 @@ class StepWork:
                 )
                 for slot in self.fillable_open_slots()
             ]
-            if not own and self.opens_own_slot():
+            if not own and opens_own and self.opens_own_slot():
                 own.append(
                     self._task(
                         Needs.CONTRIBUTE,
@@ -1043,6 +1044,11 @@ class StepWork:
             for slot in self.stand_in_slots()
             if not any(task.key == f"contribution:{slot.uuid.hex}" for task in own)
         )
+        return own
+
+    def _work_tasks(self):
+        """The user's open contributions, else completing the step."""
+        own = self.slot_tasks()
         if own:
             return own
         short = self.reviews_short()
@@ -1248,6 +1254,39 @@ def _active_step_tasks(standing):
     for instance in instances:
         work = StepWork(standing, instance, slots.get(instance.pk, []))
         tasks.extend(work.tasks())
+    return tasks
+
+
+def _revision_tasks(standing):
+    """Contributions reopened after the proposal moved on from their step
+    (``contributions.being_revised_q``), for who revises them."""
+    revised = models.StepContribution.objects.filter(
+        contributions.being_revised_q(), proposal_step=OuterRef("pk")
+    )
+    instances = list(
+        step_candidates(standing, [WorkflowStepInstanceStatuses.COMPLETED])
+        .filter(Exists(revised), proposal__state=ProposalStates.IN_REVIEW)
+        .select_related("call_step__checklist")
+    )
+    if not instances:
+        return []
+    standing.load_proposals(
+        [i.proposal_id for i in instances],
+        [i.proposal.round.call_id for i in instances],
+    )
+    slots = {}
+    for slot in (
+        models.StepContribution.objects.filter(
+            contributions.being_revised_q(), proposal_step__in=instances
+        )
+        .select_related("requested_offering__offering__customer", "delegate")
+        .order_by("id")
+    ):
+        slots.setdefault(slot.proposal_step_id, []).append(slot)
+    tasks = []
+    for instance in instances:
+        work = StepWork(standing, instance, slots.get(instance.pk, []))
+        tasks.extend(work.slot_tasks(opens_own=False))
     return tasks
 
 
@@ -1773,6 +1812,7 @@ def tasks_of(user, offering_uuid=None, provider_uuid=None, include_upcoming=Fals
     confirmations = _coi_confirmation_tasks(standing)
     tasks = [
         *_active_step_tasks(standing),
+        *_revision_tasks(standing),
         *_release_tasks(standing),
         *_advance_tasks(standing),
         *_round_report_tasks(standing),
