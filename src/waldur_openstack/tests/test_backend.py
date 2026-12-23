@@ -4,6 +4,7 @@ from unittest import mock
 
 from cinderclient import exceptions as cinder_exceptions
 from cinderclient.v2.volumes import Volume
+from cinderclient.v3.volume_snapshots import Snapshot
 from ddt import data, ddt
 from django.test import TestCase
 from django.utils import timezone
@@ -24,6 +25,7 @@ from waldur_openstack.exceptions import (
     OpenStackBackendError,
     OpenStackRateLimited,
 )
+from waldur_openstack.executors import SnapshotPullExecutor
 from waldur_openstack.models import Port
 from waldur_openstack.tests.factories import (
     FloatingIPFactory,
@@ -480,6 +482,69 @@ class PullVolumeTest(BaseBackendTest):
 
         self.assertIsNone(volume.instance)
         self.assertFalse(volume.bootable)
+
+
+class PullSnapshotTest(BaseBackendTest):
+    def setUp(self):
+        super().setUp()
+        self.snapshot = self.fixture.snapshot
+        self.snapshot.backend_id = "snapshot-id"
+        self.snapshot.save()
+        volume = self.fixture.volume
+        volume.backend_id = "volume-id"
+        volume.save()
+
+        self.mocked_cinder.volume_snapshots.get.return_value = Snapshot(
+            manager=None,
+            info=dict(
+                id="snapshot-id",
+                name="Renamed in Cinder",
+                description=None,
+                size=2,
+                metadata={"key": "value"},
+                status="available",
+                volume_id="volume-id",
+            ),
+        )
+
+    def test_changes_are_pulled_from_backend(self):
+        self.backend.pull_snapshot(self.snapshot)
+
+        self.mocked_cinder.volume_snapshots.get.assert_called_once_with("snapshot-id")
+        self.snapshot.refresh_from_db()
+        self.assertEqual(self.snapshot.name, "Renamed in Cinder")
+        self.assertEqual(self.snapshot.description, "")
+        self.assertEqual(self.snapshot.size, 2048)
+        self.assertEqual(self.snapshot.metadata, {"key": "value"})
+        self.assertEqual(self.snapshot.runtime_state, "available")
+        self.assertEqual(self.snapshot.source_volume, self.fixture.volume)
+
+    def test_pull_keeps_what_the_backend_does_not_know(self):
+        self.backend.pull_snapshot(self.snapshot)
+
+        self.snapshot.refresh_from_db()
+        self.assertEqual(self.snapshot.tenant, self.tenant)
+        self.assertEqual(self.snapshot.service_settings, self.openstack_settings)
+        self.assertEqual(self.snapshot.project, self.fixture.project)
+
+    def test_pulled_snapshot_returns_to_ok(self):
+        SnapshotPullExecutor.execute(self.snapshot, is_async=False)
+
+        self.snapshot.refresh_from_db()
+        self.assertEqual(self.snapshot.state, CoreStates.OK)
+        self.assertEqual(self.snapshot.name, "Renamed in Cinder")
+
+    def test_imported_snapshot_belongs_to_the_tenant(self):
+        self.snapshot.delete()
+
+        snapshot = self.backend.import_snapshot(
+            self.tenant, "snapshot-id", project=self.fixture.project
+        )
+
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.tenant, self.tenant)
+        self.assertEqual(snapshot.service_settings, self.openstack_settings)
+        self.assertEqual(snapshot.project, self.fixture.project)
 
 
 class PullTenantVolumesTest(BaseBackendTest):

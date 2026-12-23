@@ -24937,12 +24937,6 @@
         "startColumn": 12,
         "endColumn": 39,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 19,
-        "endColumn": 42,
-        "lineCount": 1
       }
     ],
     "src/waldur_mastermind/promotions/models.py": [
@@ -30968,12 +30962,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 16,
         "endColumn": 42,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 49,
-        "endColumn": 68,
         "lineCount": 1
       },
       {
