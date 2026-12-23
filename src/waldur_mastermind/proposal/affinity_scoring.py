@@ -9,6 +9,7 @@ import math
 import re
 from collections import Counter
 from datetime import date
+from typing import Any, TypedDict, cast
 
 from django.db.models import Prefetch
 
@@ -182,7 +183,7 @@ def get_proposal_text(proposal: "models.Proposal") -> str:
     """
     Get combined text from proposal for matching.
     """
-    texts = []
+    texts: list[str] = []
 
     if proposal.name:
         texts.append(proposal.name)
@@ -193,7 +194,7 @@ def get_proposal_text(proposal: "models.Proposal") -> str:
 
     # Also check projectindication for backwards compatibility
     if hasattr(proposal, "projectindication"):
-        indication = proposal.projectindication
+        indication = cast(Any, proposal).projectindication
         if hasattr(indication, "project_summary") and indication.project_summary:
             texts.append(indication.project_summary)
 
@@ -219,10 +220,26 @@ def get_call_text(call: "models.Call") -> str:
     return " ".join(texts)
 
 
+class KeywordMatch(TypedDict):
+    score: float
+    matched_keywords: list[str]
+    total_keywords: int
+
+
+class Affinity(TypedDict):
+    affinity_score: float
+    keyword_score: float | None
+    text_score: float | None
+
+
+class TextAffinity(Affinity):
+    matched_keywords: list[str]
+
+
 def compute_keyword_match_details(
     reviewer: "models.ReviewerProfile",
     target_text: str,
-) -> dict:
+) -> KeywordMatch:
     """
     Compute keyword matching with details about which keywords matched.
 
@@ -295,7 +312,7 @@ def compute_affinity_against_text(
     target_text: str,
     config: "models.MatchingConfiguration | None" = None,
     corpus_idf: dict[str, float] | None = None,
-) -> dict[str, float | list]:
+) -> TextAffinity:
     """
     Compute affinity between a reviewer and arbitrary target text.
 
@@ -317,7 +334,11 @@ def compute_affinity_against_text(
         keyword_weight = 0.4
         text_weight = 0.6
 
-    keyword_result = {"score": 0.0, "matched_keywords": []}
+    keyword_result: KeywordMatch = {
+        "score": 0.0,
+        "matched_keywords": [],
+        "total_keywords": 0,
+    }
     text_score = 0.0
 
     if method in [MatchingAffinityMethods.KEYWORD, MatchingAffinityMethods.COMBINED]:
@@ -409,7 +430,7 @@ def compute_affinity(
     proposal: "models.Proposal",
     config: "models.MatchingConfiguration | None" = None,
     corpus_idf: dict[str, float] | None = None,
-) -> dict[str, float]:
+) -> Affinity:
     """
     Compute combined affinity score between reviewer and proposal.
 
@@ -684,7 +705,7 @@ def get_affinity_matrix(
     """
     from waldur_mastermind.proposal.enums import ReviewerSuggestionStatuses
 
-    results = []
+    results: list[dict[str, Any]] = []
 
     # Build COI lookup indexed by (user_id, proposal_id): a conflict may be
     # recorded on the person without a reviewer profile
@@ -1159,7 +1180,7 @@ def _generate_from_proposals(
 
     for reviewer in reviewer_list:
         # Compute affinity for each proposal
-        proposal_scores = []
+        proposal_scores: list[dict[str, Any]] = []
 
         for proposal in proposals:
             scores = compute_affinity(reviewer, proposal, config, corpus_idf)

@@ -6,7 +6,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericRelation
@@ -120,6 +120,9 @@ from . import status_labels as step_status_labels
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
+    from django_stubs_ext import StrOrPromise
+
+    from .review_scale import ReviewScale
 
 logger = logging.getLogger(__name__)
 
@@ -515,6 +518,7 @@ class Call(
         proposal_roles: RelatedManager["CallProposalRole"]
         proposalprojectrolemapping_set: RelatedManager["ProposalProjectRoleMapping"]
         requestedoffering_set: RelatedManager["RequestedOffering"]
+        resource_templates: RelatedManager["CallResourceTemplate"]
 
     class Meta:
         ordering = ["-created", "id"]
@@ -1033,7 +1037,7 @@ class Call(
             return annotated
         return self._is_scored()
 
-    def lock_review_scale(self) -> "review_scale.ReviewScale":
+    def lock_review_scale(self) -> "ReviewScale":
         """The review scale as saved, reloaded with the call's row locked: a
         scale change and a score checked against the scale wait for each
         other, so that no score is saved on a scale it was not checked
@@ -1054,7 +1058,7 @@ class Call(
             )
         return self.review_scale
 
-    def _saved_review_scale(self) -> "review_scale.ReviewScale":
+    def _saved_review_scale(self) -> "ReviewScale":
         """The review scale as committed, with the call's row locked as
         ``lock_review_scale`` locks it, but leaving the unsaved values of this
         instance alone: every way of changing the scale -- the API, a
@@ -1407,7 +1411,9 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
 
     @classmethod
     def model_default(cls, field_name: str) -> str:
-        return cls._meta.get_field(cls.column_for(field_name)).default
+        return cast(
+            "models.Field", cls._meta.get_field(cls.column_for(field_name))
+        ).default
 
     def get_states(self) -> dict[str, str]:
         return {
@@ -1440,7 +1446,10 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         config = getattr(call, "proposal_field_config", None)
         if config is not None:
             return config.minimum_supporting_documents
-        return cls._meta.get_field("minimum_supporting_documents").default
+        field = cast(
+            "models.Field", cls._meta.get_field("minimum_supporting_documents")
+        )
+        return field.default
 
     @classmethod
     def supporting_documentation_types_for_call(cls, call) -> list[str]:
@@ -1650,7 +1659,7 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
     body_text = models.TextField()
     body_html = models.TextField(blank=True, default="")
     enabled = models.BooleanField(default=True)
-    updated_by = models.ForeignKey(
+    updated_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -1736,7 +1745,7 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     )
     reference = models.CharField(max_length=255, blank=True)
     notes = models.TextField(blank=True)
-    created_by = models.ForeignKey(
+    created_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -1850,7 +1859,7 @@ class ExpertAvailability(TimeStampedModel, core_models.UuidMixin):
         ),
     )
     office_note = models.TextField(blank=True)
-    office_decided_by = models.ForeignKey(
+    office_decided_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -1945,7 +1954,7 @@ class CallPanel(
     order = models.PositiveSmallIntegerField(
         default=0, help_text="Position of the panel in the call's list."
     )
-    chair = models.ForeignKey(
+    chair = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         null=True,
         blank=True,
@@ -2749,7 +2758,10 @@ class CallWorkflowStep(
         if not steps.filter(order=order).exists():
             return
         if exclude_pk is not None:
-            last = steps.order_by("-order").values_list("order", flat=True).first()
+            # There is one: the step that has the order wanted.
+            last = cast(
+                int, steps.order_by("-order").values_list("order", flat=True).first()
+            )
             cls.objects.filter(pk=exclude_pk).update(order=last + 2)
         for pk, current in (
             steps.filter(order__gte=order).order_by("-order").values_list("pk", "order")
@@ -2874,7 +2886,7 @@ class CallWorkflowStep(
         append), ``is_enabled``, ``kind``, ``outcome_set`` and ``has_inputs``;
         ``removed_pk`` a step about to be deleted.
         """
-        rows = {
+        rows: dict[Any, dict[str, Any]] = {
             step.pk: {
                 "pk": step.pk,
                 "name": step.name,
@@ -2882,7 +2894,7 @@ class CallWorkflowStep(
                 "is_enabled": step.is_enabled,
                 "kind": step.kind,
                 "outcome_set": step.outcome_set,
-                "has_inputs": step.has_inputs,
+                "has_inputs": step.has_inputs,  # ty: ignore[missing-attribute]
                 "conditional": bool(step.run_condition),
             }
             for step in cls.objects.filter(call_id=call_id).annotate(
@@ -4138,15 +4150,15 @@ class CallWorkflowStepNotificationRule(
             )
         if (
             self.recipient == enums.NotificationRuleRecipients.PROPOSAL_ROLE_LEAD
-            and self.proposal_role_id
+            and self.proposal_role
             and not self.proposal_role.allows_lead
         ):
             raise DjangoValidationError(
                 {"proposal_role": "The evaluator role has no lead to notify."}
             )
         if (
-            self.proposal_role_id
-            and self.workflow_step_id
+            self.workflow_step_id
+            and self.proposal_role
             and self.proposal_role.call_id != self.workflow_step.call_id
         ):
             raise DjangoValidationError(
@@ -4210,6 +4222,12 @@ def filter_call_proposal_project_role_mappings(user):
     )
 
 
+def _model_name(content_type: ContentType) -> str | None:
+    """The name of the model, None of one the code no longer has."""
+    model = content_type.model_class()
+    return model.__name__ if model else None
+
+
 class ProposalProjectRoleMapping(
     core_models.UuidMixin,
 ):
@@ -4242,10 +4260,10 @@ class ProposalProjectRoleMapping(
     def clean(self):
         if (
             self.project_role
-            and self.project_role.content_type.model_class().__name__ != "Project"
+            and _model_name(self.project_role.content_type) != "Project"
         ):
             raise ValidationError(_("Role should belong to the project type."))
-        if self.proposal_role.content_type.model_class().__name__ != "Proposal":
+        if _model_name(self.proposal_role.content_type) != "Proposal":
             raise ValidationError(_("Role should belong to the proposal type."))
 
 
@@ -4304,7 +4322,7 @@ class RequestedOffering(
         default="",
         help_text="Why the provider declined to take part in the call.",
     )
-    default_delegate = models.ForeignKey(
+    default_delegate = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -4396,7 +4414,7 @@ class RequestedOffering(
 
         ``priced``, the component types the plan prices, saves looking them
         up when the caller already has them."""
-        if self.plan_id:
+        if self.plan:
             resolved = billing_mode.resolve_plan(self.plan)
             if priced is None:
                 cached = self.plan._cached_components()
@@ -4944,7 +4962,8 @@ class Round(
 
     def reset_lifecycle(self):
         for name in self.LIFECYCLE_FIELDS:
-            setattr(self, name, self._meta.get_field(name).get_default())
+            field = cast("models.Field", self._meta.get_field(name))
+            setattr(self, name, field.get_default())
 
     @property
     def undecided_at_completion_rule(self) -> str:
@@ -4997,7 +5016,7 @@ class ProposalDocumentation(
         null=True,
         help_text="Upload supporting documentation in PDF format.",
     )
-    uploaded_by = models.ForeignKey(
+    uploaded_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -5582,7 +5601,7 @@ class Proposal(
             return annotated
         return CallResourceTemplate.objects.filter(call_id=self.round.call_id).exists()
 
-    def resource_template_error(self) -> str | None:
+    def resource_template_error(self) -> "StrOrPromise | None":
         """Why the requests break the call's template rules, or None."""
         # Creation enforces these too; this catches drafts from before the
         # rules, requests whose template was deleted, and calls that gained
@@ -5705,7 +5724,10 @@ class Proposal(
             .order_by("created", "id")
         )
         for requested_resource in requests:
-            checklist = requested_resource.requested_offering.request_checklist
+            checklist = cast(  # Only the requests with one are listed.
+                checklist_models.Checklist,
+                requested_resource.requested_offering.request_checklist,
+            )
             if checklist.pk not in questions_of:
                 questions_of[checklist.pk] = list(checklist.get_visibility_questions())
             unanswered = requested_resource.unanswered_request_questions(
@@ -5784,7 +5806,7 @@ class Proposal(
         only a call that restricts formats costs a query for the documents.
         """
         if hasattr(self, "_supporting_documentation_types"):
-            formats = self._supporting_documentation_types or []
+            formats = cast(list[str], self._supporting_documentation_types or [])
         else:
             formats = CallProposalFieldConfig.supporting_documentation_types_for_call(
                 self.round.call
@@ -6119,11 +6141,11 @@ class Proposal(
         ids = self._unanswered_compliance_question_ids()
         if not ids:
             return []
-        return list(
-            self.round.call.compliance_checklist.questions.filter(id__in=ids).order_by(
-                "order", "id"
-            )
+        # The call has the checklist these questions are of.
+        checklist = cast(
+            checklist_models.Checklist, self.round.call.compliance_checklist
         )
+        return list(checklist.questions.filter(id__in=ids).order_by("order", "id"))
 
     def save(self, *args, **kwargs):
         if not self.slug:
@@ -6583,7 +6605,7 @@ class ProposalRun(TimeStampedModel, core_models.UuidMixin):
         default=enums.ProposalRunStates.OPEN,
         db_index=True,
     )
-    opened_by = models.ForeignKey(
+    opened_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -6607,7 +6629,7 @@ class ProposalRun(TimeStampedModel, core_models.UuidMixin):
         blank=True,
         help_text="Extension: the end date the decision grants.",
     )
-    granted_by = models.ForeignKey(
+    granted_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -6746,7 +6768,7 @@ class ProposalWorkflowStepInstance(
         null=True,
         blank=True,
     )
-    completed_by = models.ForeignKey(
+    completed_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -6799,7 +6821,7 @@ class ProposalWorkflowStepInstance(
         blank=True,
         help_text="When the step's report was released to the applicant.",
     )
-    released_by = models.ForeignKey(
+    released_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -6918,7 +6940,7 @@ class ProposalRoleAssignment(
         related_name="+",
     )
     is_lead = models.BooleanField(default=False)
-    assigned_by = models.ForeignKey(
+    assigned_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -6934,7 +6956,7 @@ class ProposalRoleAssignment(
         help_text="The assignment step the holder was picked in, if any.",
     )
     revoked_at = models.DateTimeField(null=True, blank=True)
-    revoked_by = models.ForeignKey(
+    revoked_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -6981,7 +7003,7 @@ class ProposalRoleAssignment(
             "no approval."
         ),
     )
-    approval_decided_by = models.ForeignKey(
+    approval_decided_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -7052,6 +7074,7 @@ class Review(
 
     if TYPE_CHECKING:
         # Reverse relations, which ty does not infer.
+        assignment_item: "AssignmentItem"
         contribution: "StepContribution"
 
     class Meta:
@@ -7352,7 +7375,7 @@ class ReviewerProfile(
         ),
     )
     standing_reason = models.TextField(blank=True)
-    standing_changed_by = models.ForeignKey(
+    standing_changed_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -7434,7 +7457,7 @@ class ReviewerPublicationRequest(
         on_delete=models.CASCADE,
         related_name="publication_requests",
     )
-    created_by = models.ForeignKey(
+    created_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -7882,7 +7905,7 @@ class ConflictOfInterest(
     )
 
     # Who/what is the conflict with
-    conflicting_user = models.ForeignKey(
+    conflicting_user = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -7936,7 +7959,7 @@ class ConflictOfInterest(
     )
 
     # Management
-    reviewed_by = models.ForeignKey(
+    reviewed_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -8164,7 +8187,7 @@ class CallReviewerPool(
         blank=True,
         help_text=_("Email address for direct invitations"),
     )
-    invited_user = models.ForeignKey(
+    invited_user = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -8172,7 +8195,7 @@ class CallReviewerPool(
         related_name="reviewer_invitations",
         help_text=_("Waldur user if email matches existing account"),
     )
-    invited_by = models.ForeignKey(
+    invited_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -8216,7 +8239,7 @@ class CallReviewerPool(
         blank=True,
         help_text=_("Reason for manager override of invitation status."),
     )
-    overridden_by = models.ForeignKey(
+    overridden_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -8327,7 +8350,7 @@ class CallReviewerPool(
     def is_addressed_to(self, user) -> bool:
         if not user or not user.is_authenticated:
             return False
-        if self.reviewer_id:
+        if self.reviewer:
             return self.reviewer.user_id == user.id
         if self.invited_user_id and self.invited_user_id == user.id:
             return True
@@ -8435,7 +8458,7 @@ class ReviewerSuggestion(
     )
 
     # Manager decision
-    reviewed_by = models.ForeignKey(
+    reviewed_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -8546,6 +8569,8 @@ class BulkStepDecision(TimeStampedModel, core_models.UuidMixin):
     """
 
     if TYPE_CHECKING:
+        # Set on a preview that is not saved, for its serializer.
+        preview_results: list
         # Reverse relations, which ty does not infer.
         result_rows: RelatedManager["BulkStepDecisionResult"]
 
@@ -8798,7 +8823,7 @@ class ProposedAssignment(
     # Deployment status
     is_deployed = models.BooleanField(default=False)
     deployed_at = models.DateTimeField(null=True, blank=True)
-    deployed_by = models.ForeignKey(
+    deployed_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9015,7 +9040,7 @@ class AssignmentBatch(
         choices=AssignmentSources.CHOICES,
         default=AssignmentSources.ALGORITHM,
     )
-    created_by = models.ForeignKey(
+    created_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9252,7 +9277,7 @@ class AssignmentItem(
         blank=True,
         help_text=_("Reason for manager override of COI block."),
     )
-    overridden_by = models.ForeignKey(
+    overridden_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9438,6 +9463,9 @@ class StepContribution(
 
     if TYPE_CHECKING:
         change_requests: RelatedManager["ProposalChangeRequest"]
+        # Set for OfferingAssessmentSerializer, for who reads the row.
+        shows_contributor: bool
+        shows_recommended_limits: bool
 
     proposal_step = models.ForeignKey(
         ProposalWorkflowStepInstance,
@@ -9462,7 +9490,7 @@ class StepContribution(
             "read the offering's own slot."
         ),
     )
-    contributor = models.ForeignKey(
+    contributor = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9556,7 +9584,7 @@ class StepContribution(
         ),
     )
     submitted_at = models.DateTimeField(null=True, blank=True)
-    delegate = models.ForeignKey(
+    delegate = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9568,7 +9596,7 @@ class StepContribution(
             "(the slot is then accepted). The slot's holders keep reading it."
         ),
     )
-    delegated_by = models.ForeignKey(
+    delegated_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9617,9 +9645,9 @@ class StepContribution(
     def __str__(self):
         target = (
             self.requested_offering.offering.name
-            if self.requested_offering_id
+            if self.requested_offering
             else self.contributor.full_name
-            if self.contributor_id
+            if self.contributor
             else "-"
         )
         return f"{self.proposal_step} — {target} [{self.status}]"
@@ -9701,7 +9729,7 @@ class StepContributionCoiConfirmation(models.Model):
     contribution = models.ForeignKey(
         StepContribution, on_delete=models.CASCADE, related_name="coi_confirmations"
     )
-    user = models.ForeignKey(
+    user = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9755,7 +9783,7 @@ class ProposalChangeRequest(TimeStampedModel, core_models.UuidMixin):
         related_name="change_requests",
         help_text="The contribution reopened; empty for a request to the applicant.",
     )
-    requested_by = models.ForeignKey(
+    requested_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9787,7 +9815,7 @@ class ProposalChangeRequest(TimeStampedModel, core_models.UuidMixin):
         ),
     )
     closed_at = models.DateTimeField(null=True, blank=True)
-    closed_by = models.ForeignKey(
+    closed_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9919,7 +9947,7 @@ class ProposalReviewerSuggestion(
         related_name="reviewer_suggestions",
         help_text="The suggester's contribution to the step the suggestion came from.",
     )
-    suggested_user = models.ForeignKey(
+    suggested_user = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         null=True,
@@ -9939,7 +9967,7 @@ class ProposalReviewerSuggestion(
         related_name="proposal_reviewer_suggestions",
         help_text="The pool invitation the suggestion was turned into.",
     )
-    invited_by = models.ForeignKey(
+    invited_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9948,7 +9976,7 @@ class ProposalReviewerSuggestion(
     )
     invited_at = models.DateTimeField(null=True, blank=True)
     discarded_at = models.DateTimeField(null=True, blank=True)
-    discarded_by = models.ForeignKey(
+    discarded_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -9980,7 +10008,7 @@ class ProposalReviewerSuggestion(
     def __str__(self):
         who = (
             self.suggested_user.full_name
-            if self.suggested_user_id
+            if self.suggested_user
             else self.suggested_email
         )
         return f"{who} for {self.proposal}"
@@ -10180,7 +10208,7 @@ class RoundMeetingNoteDocument(TimeStampedModel, core_models.UuidMixin):
 
     @property
     def name(self) -> str:
-        return self.file.name.rsplit("/", 1)[-1] if self.file else ""
+        return self.file.name.rsplit("/", 1)[-1] if self.file.name else ""
 
 
 class RoundStep(TimeStampedModel, core_models.UuidMixin):
@@ -10290,7 +10318,7 @@ class StepDiscussion(TimeStampedModel, core_models.UuidMixin):
         related_name="discussions",
         help_text="The panel whose round discussion this is, on a call with panels.",
     )
-    opened_by = models.ForeignKey(
+    opened_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,
@@ -10367,15 +10395,15 @@ class StepDiscussion(TimeStampedModel, core_models.UuidMixin):
 
     @property
     def call_step(self):
-        if self.proposal_step_id:
+        if self.proposal_step:
             return self.proposal_step.call_step
-        return self.round_step.call_step
+        return cast(RoundStep, self.round_step).call_step
 
     @property
     def call(self):
-        if self.proposal_step_id:
+        if self.proposal_step:
             return self.proposal_step.proposal.round.call
-        return self.round_step.round.call
+        return cast(RoundStep, self.round_step).round.call
 
     @property
     def is_open(self) -> bool:

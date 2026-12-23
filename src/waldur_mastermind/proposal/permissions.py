@@ -813,12 +813,12 @@ def support_can_read(check):
     for attr in ("permission", "sources"):
         if hasattr(check, attr):
             setattr(wrapper, attr, getattr(check, attr))
-    wrapper.access_entries = [
+    wrapper.access_entries = [  # ty: ignore[missing-attribute]
         access.any_of(
             access.custom("Global support, for reads."), *access.describe_check(check)
         )
     ]
-    wrapper.needs_object = access.needs_object(check)
+    wrapper.needs_object = access.needs_object(check)  # ty: ignore[missing-attribute]
     return wrapper
 
 
@@ -1594,6 +1594,7 @@ def calls_hiding_round_events_from(user):
     return calls.exclude(pk__in=call_team_ids(user))
 
 
+@access.looks_up_object
 def can_reopen_held_decision(request, view, obj=None):
     """ActionsPermission check for reopening a held allocation decision."""
     if obj is None:
@@ -1602,9 +1603,6 @@ def can_reopen_held_decision(request, view, obj=None):
         raise exceptions.PermissionDenied(
             "Only the call's managers can reopen a held decision."
         )
-
-
-can_reopen_held_decision.sources = ["*"]
 
 
 def _requested_step_uuid(request):
@@ -1641,6 +1639,7 @@ def user_can_set_proposal_panel(user, proposal) -> bool:
     return False
 
 
+@access.looks_up_object
 def can_set_proposal_panel(request, view, obj=None):
     """Staff, whoever may update the proposal's call, and the completer of its
     running panel-based assignment step move the proposal to another panel;
@@ -1654,9 +1653,6 @@ def can_set_proposal_panel(request, view, obj=None):
         )
 
 
-can_set_proposal_panel.sources = ["*"]
-
-
 def user_can_view_proposal_panel(user, proposal) -> bool:
     """Whether ``user`` sees which panel evaluates ``proposal``: whoever sees
     who evaluates it (``user_can_view_proposal_roles``), never the applicant
@@ -1664,6 +1660,7 @@ def user_can_view_proposal_panel(user, proposal) -> bool:
     return user_can_view_proposal_roles(user, proposal)
 
 
+@access.looks_up_object
 def can_read_call_panels(request, view, obj=None):
     """Read a call's panels: staff and support, whoever may update the call,
     and the call's panel members. Not its reviewers, nor anyone else with a
@@ -1683,9 +1680,6 @@ def can_read_call_panels(request, view, obj=None):
     ):
         return
     raise exceptions.PermissionDenied("You cannot see the call's panels.")
-
-
-can_read_call_panels.sources = ["*"]
 
 
 def export_panel(call, raw):
@@ -1819,6 +1813,7 @@ def can_read_panel_assignments(request, view, obj=None):
     )
 
 
+@access.looks_up_object
 def can_act_on_active_workflow_step(request, view, obj=None):
     """ActionsPermission check for complete/reject workflow step actions,
     on the active step the request names (``step_uuid``)."""
@@ -1835,10 +1830,7 @@ def can_act_on_active_workflow_step(request, view, obj=None):
         )
 
 
-# Mark check as needing the object so ActionsPermission fetches it.
-can_act_on_active_workflow_step.sources = ["*"]
-
-
+@access.looks_up_object
 def can_reject_at_active_workflow_step(request, view, obj=None):
     """ActionsPermission check for rejecting a proposal at its active step.
 
@@ -1857,9 +1849,6 @@ def can_reject_at_active_workflow_step(request, view, obj=None):
         raise exceptions.PermissionDenied(
             "The applicant cannot reject their own proposal at a step of theirs."
         )
-
-
-can_reject_at_active_workflow_step.sources = ["*"]
 
 
 def completes_round_step(user, call, call_step, round=None) -> bool:
@@ -1931,6 +1920,7 @@ def _round_of_route(call, view):
     return call.round_set.filter(uuid=round_uuid).first()
 
 
+@access.looks_up_object
 def can_complete_workflow_step_round(request, view, obj=None):
     """The call's managers complete any step for a round; the completer of a
     round step completes it for the proposals of the round they act on."""
@@ -1958,9 +1948,6 @@ def can_complete_workflow_step_round(request, view, obj=None):
         )
 
 
-can_complete_workflow_step_round.sources = ["*"]
-
-
 def may_decide_in_bulk(user, call, call_step, staff=False) -> bool:
     """Whether ``user`` may decide ``call_step`` for many proposals of
     ``call`` at once: acting as staff, driving the call's proposals through
@@ -1976,6 +1963,7 @@ def may_decide_in_bulk(user, call, call_step, staff=False) -> bool:
     )
 
 
+@access.looks_up_object
 def can_decide_workflow_steps_in_bulk(request, view, obj=None):
     """Users with the staff flag, the call's managers and organisers who
     decide its proposals (CALL.APPROVE_AND_REJECT_PROPOSALS on its managing
@@ -2001,9 +1989,6 @@ def can_decide_workflow_steps_in_bulk(request, view, obj=None):
             "Only the call's managers, or the completer of the step, decide "
             "a step for many proposals at once."
         )
-
-
-can_decide_workflow_steps_in_bulk.sources = ["*"]
 
 
 @access.describes(
@@ -2033,6 +2018,7 @@ def can_complete_step_for_selection(request, view, obj=None):
         )
 
 
+@access.looks_up_object
 def can_advance_workflow_step(request, view, obj=None):
     """Only call managers and organisers (or staff) may manually advance a
     workflow."""
@@ -2045,9 +2031,6 @@ def can_advance_workflow_step(request, view, obj=None):
         raise exceptions.PermissionDenied(
             "Only the call manager can advance this workflow step."
         )
-
-
-can_advance_workflow_step.sources = ["*"]
 
 
 @access.describes(
@@ -2372,6 +2355,7 @@ def pick_needs_approval(user, proposal) -> bool:
     )
 
 
+@access.looks_up_object
 def can_decide_evaluator_picks(request, view, obj=None):
     """Approve or reject a pick waiting for approval: staff and those
     overseeing the proposal's call, never from its applicant team
@@ -2382,9 +2366,6 @@ def can_decide_evaluator_picks(request, view, obj=None):
         raise exceptions.PermissionDenied(
             "Only the call's managers approve or reject a pick."
         )
-
-
-can_decide_evaluator_picks.sources = ["*"]
 
 
 def user_can_view_proposal_roles(user, proposal) -> bool:
@@ -2407,6 +2388,7 @@ def user_can_view_proposal_roles(user, proposal) -> bool:
     )
 
 
+@access.looks_up_object
 def can_view_proposal_roles(request, view, obj=None):
     """Who holds the evaluator roles on the proposal is read by users with the
     staff or support flag, those overseeing its call, the holders themselves
@@ -2416,9 +2398,6 @@ def can_view_proposal_roles(request, view, obj=None):
         return
     if not user_can_view_proposal_roles(request.user, obj):
         raise exceptions.PermissionDenied("You cannot see who evaluates this proposal.")
-
-
-can_view_proposal_roles.sources = ["*"]
 
 
 def user_can_answer_step_checklist(user, proposal, call_step, staff=None):
@@ -2509,6 +2488,7 @@ def _may_contribute_to(user, proposal, call_step) -> bool:
     return instance is not None and contributions.may_contribute(user, instance)
 
 
+@access.looks_up_object
 def can_read_step_checklist(request, view, obj=None):
     """ActionsPermission check for the step_checklist GET action."""
     if obj is None:
@@ -2532,9 +2512,7 @@ def can_read_step_checklist(request, view, obj=None):
         )
 
 
-can_read_step_checklist.sources = ["*"]
-
-
+@access.looks_up_object
 def can_submit_step_checklist_answers(request, view, obj=None):
     """ActionsPermission check for the submit_step_checklist_answers action."""
     if obj is None:
@@ -2589,9 +2567,7 @@ def can_submit_step_checklist_answers(request, view, obj=None):
         )
 
 
-can_submit_step_checklist_answers.sources = ["*"]
-
-
+@access.looks_up_object
 def can_view_step_checklist_responses(request, view, obj=None):
     """ActionsPermission check for the threaded responses of a step's form.
 
@@ -2648,9 +2624,6 @@ def can_view_step_checklist_responses(request, view, obj=None):
     raise exceptions.PermissionDenied(
         "You do not have permission to view technical assessment responses."
     )
-
-
-can_view_step_checklist_responses.sources = ["*"]
 
 
 def _user_is_call_manager(user, proposal) -> bool:
@@ -2813,6 +2786,7 @@ def user_can_view_awarded_resources(user, proposal) -> bool:
     return _user_reads_published_award(user, proposal)
 
 
+@access.looks_up_object
 def can_access_awarded_resources(request, view, obj=None):
     """ActionsPermission check for the awarded resources endpoints.
 
@@ -2848,9 +2822,7 @@ def can_access_awarded_resources(request, view, obj=None):
     )
 
 
-can_access_awarded_resources.sources = ["*"]
-
-
+@access.looks_up_object
 def user_is_assignment_reviewer(request, view, obj=None):
     """ActionsPermission check for the assignment accept / decline actions.
 
@@ -2872,9 +2844,7 @@ def user_is_assignment_reviewer(request, view, obj=None):
     )
 
 
-user_is_assignment_reviewer.sources = ["*"]
-
-
+@access.looks_up_object
 def can_manage_call_budgets(request, view, obj=None):
     """The call's budgets and what they have awarded: read by its managers,
     staff and support; written by its managers and staff."""
@@ -2891,9 +2861,6 @@ def can_manage_call_budgets(request, view, obj=None):
         raise exceptions.PermissionDenied()
 
 
-can_manage_call_budgets.sources = ["*"]
-
-
 def user_can_view_proposal_budget(user, proposal) -> bool:
     """Whether ``user`` reads where the proposal's award stands against the
     call's budgets: what other proposals were awarded is the call team's,
@@ -2907,6 +2874,7 @@ def user_can_view_proposal_budget(user, proposal) -> bool:
     )
 
 
+@access.looks_up_object
 def can_view_proposal_budget(request, view, obj=None):
     """Where the proposal's award stands against the call's budgets is read by
     users with the staff or support flag, those overseeing its call and those
@@ -2916,9 +2884,6 @@ def can_view_proposal_budget(request, view, obj=None):
         return
     if not user_can_view_proposal_budget(request.user, obj):
         raise exceptions.PermissionDenied()
-
-
-can_view_proposal_budget.sources = ["*"]
 
 
 # =============================================================================
@@ -2937,6 +2902,7 @@ def user_can_view_runs(user, proposal) -> bool:
     return _user_follows_the_award(user, proposal)
 
 
+@access.looks_up_object
 def can_view_runs(request, view, obj=None):
     """An accepted proposal's extension requests and final report are read by
     whoever reads its award (``user_can_view_runs``): users with the staff or
@@ -2950,9 +2916,7 @@ def can_view_runs(request, view, obj=None):
         )
 
 
-can_view_runs.sources = ["*"]
-
-
+@access.looks_up_object
 def can_request_extension(request, view, obj=None):
     """Only the proposal's team asks for an extension: its managers, who act
     for the applicant (``acts_for_applicant``). Not the members of the
@@ -2965,9 +2929,6 @@ def can_request_extension(request, view, obj=None):
         )
 
 
-can_request_extension.sources = ["*"]
-
-
 def user_drives_runs(user, proposal) -> bool:
     """Staff, and whoever drives the call's workflow, without being on the
     proposal's team: they open a final report early and call off a run."""
@@ -2976,6 +2937,7 @@ def user_drives_runs(user, proposal) -> bool:
     return manages_proposal_workflow(user, proposal)
 
 
+@access.looks_up_object
 def can_open_final_report(request, view, obj=None):
     """Staff, and whoever drives the call's workflow without being on the
     proposal's team, open a final report ahead of time
@@ -2988,9 +2950,7 @@ def can_open_final_report(request, view, obj=None):
         )
 
 
-can_open_final_report.sources = ["*"]
-
-
+@access.looks_up_object
 def can_provision_awarded_item(request, view, obj=None):
     """Staff, and whoever drives the call's workflow without being on the
     proposal's team, order an awarded item again (``user_drives_runs``)."""
@@ -3000,9 +2960,6 @@ def can_provision_awarded_item(request, view, obj=None):
         raise exceptions.PermissionDenied(
             "Only the call's managers order an awarded item again."
         )
-
-
-can_provision_awarded_item.sources = ["*"]
 
 
 def reads_proposal_checklist(request_or_user, proposal) -> bool:

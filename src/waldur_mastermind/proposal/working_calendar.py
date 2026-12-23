@@ -21,6 +21,7 @@ import dataclasses
 import datetime
 import functools
 import zoneinfo
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
@@ -59,7 +60,7 @@ def supported_countries() -> dict[str, list[str]]:
 def _public_holidays(country, subdivision, year) -> dict[datetime.date, str]:
     import holidays
 
-    kwargs = {"years": year, "subdiv": subdivision or None}
+    kwargs: dict[str, Any] = {"years": year, "subdiv": subdivision or None}
     try:
         days = holidays.country_holidays(country, language="en_US", **kwargs)
     except NotImplementedError:

@@ -25,13 +25,14 @@ import os
 import re
 import uuid
 from collections import Counter
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Field, Model, Prefetch, Q
 from django.utils.translation import gettext
 from rest_framework import serializers
 from rest_framework.settings import api_settings
@@ -149,6 +150,11 @@ _ONE_TO_ONE_CONFIGS = {
         ("assignment_configuration", models.CallAssignmentConfiguration),
     ),
 }
+
+
+def _max_length(model: type[Model], field_name: str) -> int:
+    """The limit of a text field that has one."""
+    return cast(int, cast("Field", model._meta.get_field(field_name)).max_length)
 
 
 def _plain_fields(model, exclude=frozenset()):
@@ -1067,7 +1073,7 @@ class _Importer:
                     {"call.administrative_checks": e.detail}
                 )
         if reference_code:
-            max_length = models.Call._meta.get_field("backend_id").max_length
+            max_length = _max_length(models.Call, "backend_id")
             if len(reference_code) > max_length:
                 raise serializers.ValidationError(
                     {
@@ -1654,7 +1660,7 @@ class _Importer:
         by name stays unambiguous. Other organisations' forms do not count:
         they are out of the call's reach, and the name must not tell of
         them."""
-        max_length = checklist_models.Checklist._meta.get_field("name").max_length
+        max_length = _max_length(checklist_models.Checklist, "name")
         candidates = itertools.chain(
             [name],
             (
@@ -2218,7 +2224,7 @@ class _Importer:
         for key, values, context in entries:
             step = existing.get(key) or models.CallWorkflowStep(call=call)
             # Parked above; an entry that names no order is appended.
-            step.order = None
+            step.order = None  # ty: ignore[invalid-assignment]
             self._assign(step, values, context)
             if step.has_discussion and not matrix_client.is_enabled():
                 # A discussion is a Matrix room: this portal has none to

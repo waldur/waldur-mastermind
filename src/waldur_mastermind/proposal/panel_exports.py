@@ -333,22 +333,28 @@ def unique_headers(headers) -> list[str]:
 
 
 @dataclass(frozen=True)
-class Column:
+class Column[R: Row]:
     """One column of a sheet: its header, and its cell for a row."""
 
     header: str
-    value: Callable[["Row"], object]
+    value: Callable[[R], object]
 
 
 @dataclass
 class Row:
-    """What one row is written from: a proposal, and a contribution to one of
-    its steps on the evaluations export."""
+    """What one row is written from: a proposal, and who reads it."""
 
     proposal: models.Proposal
-    contribution: models.StepContribution | None = None
-    viewer: Viewer | None = None
+    viewer: Viewer
     extra: dict = field(default_factory=dict)
+
+
+@dataclass(kw_only=True)
+class EvaluationRow(Row):
+    """A row of the evaluations export: a contribution to one of the
+    proposal's steps."""
+
+    contribution: models.StepContribution
 
 
 def _concealable(attribute, value):
@@ -368,12 +374,12 @@ def _round(row: Row) -> str:
 
 
 def _panel(row: Row) -> str:
-    return row.proposal.panel.name if row.proposal.panel_id else ""
+    return row.proposal.panel.name if row.proposal.panel else ""
 
 
 # The evaluations export: one row per contribution. The question columns of
 # the steps' forms follow these.
-EVALUATION_COLUMNS = [
+EVALUATION_COLUMNS: list[Column[EvaluationRow]] = [
     Column("Proposal ID", lambda row: row.proposal.slug),
     Column("Proposal", lambda row: row.proposal.name),
     Column("Round", _round),
@@ -389,7 +395,7 @@ EVALUATION_COLUMNS = [
         "Offering",
         lambda row: (
             row.contribution.requested_offering.offering.name
-            if row.contribution.requested_offering_id
+            if row.contribution.requested_offering
             else ""
         ),
     ),
@@ -423,7 +429,7 @@ EVALUATION_COLUMNS = [
 ]
 
 
-def _max_review_score(row: Row):
+def _max_review_score(row: EvaluationRow):
     """The highest score the row's review could have, where the reader is
     shown its score."""
     review = row.contribution.review if row.contribution else None
@@ -433,10 +439,12 @@ def _max_review_score(row: Row):
 
 
 # After "Review score", on a call that adds the criteria up.
-MAX_REVIEW_SCORE_COLUMN = Column("Maximum review score", _max_review_score)
+MAX_REVIEW_SCORE_COLUMN: Column[EvaluationRow] = Column(
+    "Maximum review score", _max_review_score
+)
 
 
-def evaluation_columns(call) -> list[Column]:
+def evaluation_columns(call) -> list[Column[EvaluationRow]]:
     if call.review_scale.sums:
         return [*EVALUATION_COLUMNS, MAX_REVIEW_SCORE_COLUMN]
     return EVALUATION_COLUMNS
@@ -444,7 +452,7 @@ def evaluation_columns(call) -> list[Column]:
 
 # The panel sheet: one row per proposal routed to the panel. The requested
 # amounts, review scores, step outcomes and technical assessments follow.
-PANEL_SHEET_COLUMNS = [
+PANEL_SHEET_COLUMNS: list[Column[Row]] = [
     Column("Proposal ID", lambda row: row.proposal.slug),
     Column("Name", lambda row: row.proposal.name),
     Column("Round", _round),
@@ -778,7 +786,7 @@ def evaluation_rows(viewer: Viewer, call, proposals, call_step=None) -> Iterator
 
 
 def _evaluation_row(viewer, contribution, columns, visibility) -> list:
-    row = Row(
+    row = EvaluationRow(
         proposal=contribution.proposal_step.proposal,
         contribution=contribution,
         viewer=viewer,
@@ -905,7 +913,7 @@ def panel_sheet_rows(
 
 
 def _amounts(schema: exports.CallExportSchema, proposal) -> dict:
-    amounts: dict[tuple[int, str], Decimal] = {}
+    amounts: dict[tuple[int | None, str], Decimal] = {}
     for requested_resource in proposal.requestedresource_set.all():
         offering_id = schema.offering_of_requested_offering.get(
             requested_resource.requested_offering_id

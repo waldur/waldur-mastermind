@@ -4,9 +4,10 @@ import os
 import re
 import types
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -393,6 +394,15 @@ TEAM_MEMBER_QUERY_MAP: dict[str, dict[str, list[str]]] = {
 }
 
 
+def _max_length(model: type[django_models.Model], field_name: str) -> int | None:
+    return cast("django_models.Field", model._meta.get_field(field_name)).max_length
+
+
+def _related(field: serializers.Field) -> serializers.RelatedField:
+    """``field``, a relation, whose choices a serializer narrows."""
+    return cast("serializers.RelatedField", field)
+
+
 def get_concealed_applicant_attributes(user, proposal) -> set[str] | None:
     """Applicant attributes the call's visibility config conceals from ``user``.
 
@@ -403,13 +413,13 @@ def get_concealed_applicant_attributes(user, proposal) -> set[str] | None:
     return ApplicantVisibility(user).concealed_attributes(proposal)
 
 
-def get_applicant_visibility(context: dict, user) -> ApplicantVisibility:
+def get_applicant_visibility(context: Mapping[str, Any], user) -> ApplicantVisibility:
     """The viewer's ApplicantVisibility, shared through a serializer context
     so that every row of one response reuses its lookups."""
     visibility = context.get("_applicant_visibility")
     if visibility is None or visibility.user != user:
         visibility = ApplicantVisibility(user)
-        context["_applicant_visibility"] = visibility
+        cast(dict, context)["_applicant_visibility"] = visibility
     return visibility
 
 
@@ -529,7 +539,7 @@ class NestedCallActionHyperlinkedRelatedField(serializers.HyperlinkedRelatedFiel
 
     def get_object(self, view_name, view_args, view_kwargs):
         # A link resolves only to an object of the call it names.
-        return self.get_queryset().get(
+        return cast("django_models.QuerySet", self.get_queryset()).get(
             call__uuid=view_kwargs.get("uuid"),
             **{self.lookup_field: view_kwargs.get("obj_uuid")},
         )
@@ -688,7 +698,7 @@ class CallFormField(serializers.SlugRelatedField):
     checked by the serializer, which knows the call."""
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = cast("django_models.QuerySet", super().get_queryset())
         request = self.context.get("request")
         user = getattr(request, "user", None)
         if user is None or not user.is_authenticated:
@@ -808,7 +818,8 @@ class NestedRequestedResourceSerializer(serializers.HyperlinkedModelSerializer):
                     },
                 )
             )
-        return None
+        # The published schema does not say that it may be null.
+        return None  # ty: ignore[invalid-explicit-return]
 
     # Whether this row needs a purchase order, resolved from the call's setting
     # so the form does not have to re-derive it from plugin_options.
@@ -1413,7 +1424,7 @@ class ProposalReviewSerializer(
         )
         index = numbers.get(obj.pk)
         if index is None:
-            return _("Reviewer")
+            return str(_("Reviewer"))
         return _("Reviewer %(index)s") % {"index": index}
 
     @extend_schema_field(StepContributionReopeningSerializer(allow_null=True))
@@ -1570,7 +1581,7 @@ class ReviewSubmitSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        review = self.instance
+        review = cast(models.Review, self.instance)
         criteria = _criteria_of(review, self.context)
         if review and criteria and review.proposal.round.call.review_scale.sums:
             # Worked out below; a client may send it as it last read it.
@@ -1683,16 +1694,22 @@ class ProtectedProposalListSerializer(serializers.HyperlinkedModelSerializer):
             not on_team
             and proposal_permissions.manages_call_workflow(user, obj.round.call)
         ):
-            return ProposalReviewSerializer(
-                reviews_qs, many=True, context=self.context
-            ).data
+            return cast(
+                list,
+                ProposalReviewSerializer(
+                    reviews_qs, many=True, context=self.context
+                ).data,
+            )
 
         if not on_team:
             own_reviews = reviews_qs.filter(reviewer=user)
             if own_reviews.exists():
-                return ProposalReviewSerializer(
-                    own_reviews, many=True, context=self.context
-                ).data
+                return cast(
+                    list,
+                    ProposalReviewSerializer(
+                        own_reviews, many=True, context=self.context
+                    ).data,
+                )
 
         # The applicant team's view
         if (
@@ -1704,9 +1721,12 @@ class ProtectedProposalListSerializer(serializers.HyperlinkedModelSerializer):
             and on_team
         ):
             submitted_reviews = reviews_qs.filter(state=models.Review.States.SUBMITTED)
-            return ProposalReviewSerializer(
-                submitted_reviews, many=True, context=self.context
-            ).data
+            return cast(
+                list,
+                ProposalReviewSerializer(
+                    submitted_reviews, many=True, context=self.context
+                ).data,
+            )
 
         return []
 
@@ -2949,7 +2969,10 @@ class PublicCallSerializer(
         }
 
     def get_start_date(self, obj) -> datetime:
-        return min((r.start_time for r in obj.round_set.all()), default=None)
+        # The published schema does not say that it may be null.
+        return min(  # ty: ignore[invalid-explicit-return]
+            (r.start_time for r in obj.round_set.all()), default=None
+        )
 
     @extend_schema_field(serializers.DateTimeField(allow_null=True))
     def get_end_date(self, obj) -> datetime | None:
@@ -4442,7 +4465,7 @@ class RequestChecklistSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        requested_offering = self.instance
+        requested_offering = cast(models.RequestedOffering, self.instance)
         validate_request_checklist(
             attrs["request_checklist"], requested_offering.call, requested_offering
         )
@@ -4468,7 +4491,8 @@ class RequestedOfferingRoundsSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        validate_requested_offering_rounds(attrs["rounds"], self.instance.call)
+        requested_offering = cast(models.RequestedOffering, self.instance)
+        validate_requested_offering_rounds(attrs["rounds"], requested_offering.call)
         return attrs
 
     def update(self, instance, validated_data):
@@ -5421,7 +5445,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
         manager who wants a stricter next round duplicates the call, where the
         copy starts in draft with no proposals.
         """
-        call: models.Call = self.instance
+        call = cast("models.Call | None", self.instance)
         if call is None or not value:
             return value
         if not call.has_proposals():
@@ -5485,9 +5509,13 @@ class ProtectedCallSerializer(PublicCallSerializer):
 
     def validate_compliance_checklist(self, value):
         """Prevent changing compliance checklist if proposals exist."""
-        call: models.Call = self.instance
-        conflict = call and call.proposals_lock_conflict(
-            "compliance_checklist_id", value.pk if value else None
+        call = cast("models.Call | None", self.instance)
+        conflict = (
+            call.proposals_lock_conflict(
+                "compliance_checklist_id", value.pk if value else None
+            )
+            if call
+            else None
         )
         if conflict:
             raise serializers.ValidationError(conflict)
@@ -5527,9 +5555,11 @@ class ProtectedCallSerializer(PublicCallSerializer):
 
     def validate_proposal_slug_template(self, value):
         """Validate that the template only uses allowed placeholders."""
-        call: models.Call = self.instance
-        conflict = call and call.proposals_lock_conflict(
-            "proposal_slug_template", value
+        call = cast("models.Call | None", self.instance)
+        conflict = (
+            call.proposals_lock_conflict("proposal_slug_template", value)
+            if call
+            else None
         )
         if conflict:
             raise serializers.ValidationError(conflict)
@@ -6440,7 +6470,8 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
         many=True,
         required=False,
         # Checked before each row is: a row costs a query.
-        max_length=science_fields.MAX_FIELDS,
+        # Taken by the ListSerializer that many=True makes.
+        max_length=science_fields.MAX_FIELDS,  # ty: ignore[unknown-argument]
         error_messages={"max_length": science_fields.TOO_MANY_FIELDS_MESSAGE},
         help_text=(
             "The proposal's science fields, in order. Replaces those it has; "
@@ -6478,7 +6509,8 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
         ]
 
     def validate_contact_emails(self, value):
-        error = hidden_contact_emails_error(self.instance.round.call, value)
+        proposal = cast(models.Proposal, self.instance)
+        error = hidden_contact_emails_error(proposal.round.call, value)
         if error:
             raise serializers.ValidationError(error)
         return value
@@ -6501,7 +6533,7 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
     def validate_requested_duration_months(self, value):
         if value is None:
             return value
-        proposal = self.instance
+        proposal = cast(models.Proposal, self.instance)
         allowed = proposal.round.call.allowed_duration_months
         if not allowed:
             raise serializers.ValidationError(
@@ -6542,7 +6574,7 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
     def _refuse_locked_changes(self, attrs):
         """Once submitted, a field changes only while an open request for
         changes unlocks it. A field sent with the value it has is no change."""
-        proposal = self.instance
+        proposal = cast(models.Proposal, self.instance)
         if proposal.state == ProposalStates.DRAFT:
             return
         unlocked = change_requests.unlocked_parts(proposal)
@@ -6722,7 +6754,9 @@ class RequestExtensionSerializer(serializers.Serializer):
     requested_limits = serializers.JSONField(required=False)
 
     def validate(self, attrs):
-        return ProposalRunUpdateSerializer.validate(self, attrs)
+        return ProposalRunUpdateSerializer.validate(
+            cast(ProposalRunUpdateSerializer, self), attrs
+        )
 
 
 class WithdrawRunSerializer(serializers.Serializer):
@@ -7066,7 +7100,8 @@ class UnlockablePartsSerializer(serializers.Serializer):
 
 class ProposalStatusLabelSerializer(serializers.Serializer):
     step = serializers.CharField(help_text="Key of the step the label is for.")
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class OfferingTeamProviderSerializer(serializers.Serializer):
@@ -7114,7 +7149,8 @@ class ProposalSerializer(
         many=True,
         required=False,
         # Checked before each row is: a row costs a query.
-        max_length=science_fields.MAX_FIELDS,
+        # Taken by the ListSerializer that many=True makes.
+        max_length=science_fields.MAX_FIELDS,  # ty: ignore[unknown-argument]
         error_messages={"max_length": science_fields.TOO_MANY_FIELDS_MESSAGE},
         help_text=(
             "The research fields the proposal names, each a science sub-domain "
@@ -8019,7 +8055,8 @@ class CallManagingOrganisationStatSerializer(serializers.Serializer):
 
 class CallStatsStepSerializer(serializers.Serializer):
     step = serializers.CharField()
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     count = serializers.IntegerField()
 
 
@@ -8874,7 +8911,7 @@ class StepContributionSerializer(serializers.Serializer):
     def _reads_recommended_limits(self, obj) -> bool:
         """Whether the slot records recommended amounts and the caller may
         read them; asked once per slot, for both fields that depend on it."""
-        reads = self.context.setdefault("_reads_recommended_limits", {})
+        reads = cast(dict, self.context).setdefault("_reads_recommended_limits", {})
         if obj.pk not in reads:
             # call_step is loaded with the contribution on every list path.
             access = self._access()
@@ -10730,7 +10767,8 @@ class OrcidCallbackSerializer(serializers.Serializer):
 class ImportPublicationsSerializer(serializers.Serializer):
     """Serializer for importing publications from various sources."""
 
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=[("orcid", "ORCID"), ("doi", "DOI")],
         default="orcid",
         help_text="Source to import publications from",
@@ -10802,7 +10840,8 @@ class AffinityMatrixEntrySerializer(serializers.Serializer):
     coi_severity = serializers.CharField(allow_null=True)
     coi_status = serializers.CharField(allow_null=True)
     # Source field: "pool" or "suggestion"
-    source = serializers.CharField()
+    # A field named like an attribute of the base class.
+    source = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class AffinityMatrixResponseSerializer(serializers.Serializer):
@@ -10825,7 +10864,7 @@ class DuplicateCallRequestSerializer(serializers.Serializer):
     """Request body for the protected-calls duplicate action."""
 
     name = serializers.CharField(
-        max_length=models.Call._meta.get_field("name").max_length,
+        max_length=_max_length(models.Call, "name"),
         required=True,
         allow_blank=False,
         trim_whitespace=True,
@@ -10877,7 +10916,7 @@ class UpdatableCallField(serializers.SlugRelatedField):
         if user is None or not user.is_authenticated:
             return models.Call.objects.none()
 
-        queryset = super().get_queryset()
+        queryset = cast("django_models.QuerySet", super().get_queryset())
         if user.is_staff:
             return queryset
         return queryset.filter(pk__in=proposal_permissions.configurable_call_ids(user))
@@ -10905,7 +10944,8 @@ class StartApplicationFormSerializer(serializers.Serializer):
     SOURCE_CALL = "call"
     SOURCE_BLANK = "blank"
 
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=[SOURCE_TEMPLATE, SOURCE_CALL, SOURCE_BLANK],
         help_text=(
             "What the form starts from: a template (a form the call may "
@@ -10935,7 +10975,7 @@ class StartApplicationFormSerializer(serializers.Serializer):
         ),
     )
     name = serializers.CharField(
-        max_length=checklist_models.Checklist._meta.get_field("name").max_length,
+        max_length=_max_length(checklist_models.Checklist, "name"),
         allow_blank=False,
         trim_whitespace=True,
     )
@@ -11014,7 +11054,7 @@ class StepOfUpdatableCallField(serializers.SlugRelatedField):
         user = getattr(request, "user", None)
         if user is None or not user.is_authenticated:
             return models.CallWorkflowStep.objects.none()
-        queryset = super().get_queryset()
+        queryset = cast("django_models.QuerySet", super().get_queryset())
         if user.is_staff:
             return queryset
         return queryset.filter(
@@ -11030,7 +11070,8 @@ class StartStepFormSerializer(serializers.Serializer):
     SOURCE_STEP = "step"
     SOURCE_BLANK = "blank"
 
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=[SOURCE_TEMPLATE, SOURCE_STEP, SOURCE_BLANK],
         help_text=(
             "What the form starts from: a template (a step form the call may "
@@ -11060,7 +11101,7 @@ class StartStepFormSerializer(serializers.Serializer):
         ),
     )
     name = serializers.CharField(
-        max_length=checklist_models.Checklist._meta.get_field("name").max_length,
+        max_length=_max_length(checklist_models.Checklist, "name"),
         allow_blank=False,
         trim_whitespace=True,
     )
@@ -11201,7 +11242,7 @@ class CallImportParametersSerializer(serializers.Serializer):
         help_text="Call managing organization that will own the imported call.",
     )
     name = serializers.CharField(
-        max_length=models.Call._meta.get_field("name").max_length,
+        max_length=_max_length(models.Call, "name"),
         required=False,
         allow_blank=False,
         trim_whitespace=True,
@@ -11246,7 +11287,7 @@ class CallImportParametersSerializer(serializers.Serializer):
         # Staff may create a call from an unpublished template, to try it out;
         # anyone else sees the published ones only.
         if request is not None and request.user.is_staff:
-            fields["template"].queryset = models.CallTemplate.objects.all()
+            _related(fields["template"]).queryset = models.CallTemplate.objects.all()
         return fields
 
     def validate_call_data(self, value):
@@ -11462,7 +11503,7 @@ class CallTemplateSerializer(serializers.ModelSerializer):
         if info is None:
             return None
         if "programmes" not in self.context:
-            self.context["programmes"] = call_templates.programmes()
+            cast(dict, self.context)["programmes"] = call_templates.programmes()
         try:
             # Naming a programme no longer shipped, or stored before blocks
             # were checked: only a well-formed one shows.
@@ -11557,7 +11598,7 @@ class CallSaveAsTemplateSerializer(serializers.Serializer):
     """Request body for the protected-calls save_as_template action."""
 
     name = serializers.CharField(
-        max_length=models.CallTemplate._meta.get_field("name").max_length,
+        max_length=_max_length(models.CallTemplate, "name"),
         required=False,
         allow_blank=False,
         help_text="Name of the template. Defaults to the call's name.",
@@ -11615,7 +11656,8 @@ class ComputeAffinitiesResponseSerializer(serializers.Serializer):
 class GenerateSuggestionsRequestSerializer(serializers.Serializer):
     """Request parameters for configurable suggestion generation."""
 
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=SuggestionSourceTypes.CHOICES,
         default=SuggestionSourceTypes.ALL_PROPOSALS,
         help_text="What content to match reviewers against",
@@ -14788,7 +14830,9 @@ class CallWorkflowStepSerializer(
             return
         if any(
             models.is_applicant_recipient(rule.recipient, candidate)
-            for rule in self.instance.notification_rules.all()
+            for rule in cast(
+                models.CallWorkflowStep, self.instance
+            ).notification_rules.all()
         ):
             raise serializers.ValidationError(
                 {
@@ -14906,7 +14950,7 @@ class CallWorkflowStepSerializer(
         """Keep a step's form once proposals have reached the step
         (``utils.reached_steps``). A step no proposal has reached yet takes
         another form freely."""
-        instance = self.instance
+        instance = cast(models.CallWorkflowStep, self.instance)
         if "checklist" not in attrs or attrs["checklist"] == instance.checklist:
             return
         if utils.step_form_locked(instance):
@@ -14924,7 +14968,7 @@ class CallWorkflowStepSerializer(
         """
         if "criteria" not in attrs:
             return
-        instance = self.instance
+        instance = cast(models.CallWorkflowStep, self.instance)
         current = {c.name: c.weight for c in instance.criteria.all()}
         # A criterion sent without a weight keeps the one it has.
         wanted = {
@@ -14991,7 +15035,7 @@ class CallWorkflowStepSerializer(
         And an active call cannot lose its allocation decision, by unflagging
         or disabling it.
         """
-        instance = self.instance
+        instance = cast(models.CallWorkflowStep, self.instance)
         flag = attrs.get("is_allocation_decision", instance.is_allocation_decision)
         if (
             flag != instance.is_allocation_decision
@@ -17101,8 +17145,10 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         instance = self.instance
-        call_round = attrs.get("round") or instance.round
-        proposal = attrs.get("proposal") or instance.proposal
+        # Required for a new ranking.
+        saved = cast(models.ProposalRanking, instance)
+        call_round = attrs.get("round") or saved.round
+        proposal = attrs.get("proposal") or saved.proposal
         note = attrs.get("meeting_note") if instance is None else instance.meeting_note
         request = self.context["request"]
         if note is not None and note.round_id != call_round.pk:
@@ -17341,7 +17387,9 @@ class RoundMeetingNoteSerializer(serializers.ModelSerializer):
                     )
                 )
             return attrs
-        call_round = attrs.get("round") or self.instance.round
+        call_round = (
+            attrs.get("round") or cast(models.RoundMeetingNote, self.instance).round
+        )
         rankings.ensure_can_write(user, call_round)
         return attrs
 
@@ -17388,7 +17436,13 @@ class SubmitRoundReportResponseSerializer(serializers.Serializer):
     failed = RoundStepProposalResultSerializer(many=True)
 
 
-class _RoundStepChoiceMixin:
+if TYPE_CHECKING:
+    _SerializerHost = serializers.Serializer
+else:
+    _SerializerHost = object
+
+
+class _RoundStepChoiceMixin(_SerializerHost):
     """Names a call step of the round's call by step_uuid or its key."""
 
     def _call_step(self, attrs):
@@ -17751,7 +17805,8 @@ class RoundScheduleStepSerializer(serializers.Serializer):
     due_at = serializers.DateTimeField(
         allow_null=True, help_text="Planned due date; null without a duration."
     )
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=ScheduleSources.CHOICES,
         allow_null=True,
         help_text="Where the due date comes from.",
@@ -17885,7 +17940,8 @@ class CallCalendarEventSerializer(serializers.Serializer):
     step_uuid = serializers.UUIDField(allow_null=True)
     step_key = serializers.CharField(allow_blank=True)
     step_name = serializers.CharField(allow_blank=True)
-    source = serializers.ChoiceField(choices=ScheduleSources.CHOICES, allow_null=True)
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(choices=ScheduleSources.CHOICES, allow_null=True)  # ty: ignore[invalid-assignment]
     warnings = serializers.ListField(
         child=serializers.ChoiceField(choices=ScheduleWarnings.CHOICES)
     )
@@ -18130,7 +18186,8 @@ class MyTaskProgressSerializer(serializers.Serializer):
             "How many of the required questions are answered, as the form counts them."
         )
     )
-    required = serializers.IntegerField(
+    # A field named like an attribute of the base class.
+    required = serializers.IntegerField(  # ty: ignore[invalid-assignment]
         help_text=(
             "How many required questions the form shows for the answers "
             "given so far; answered equals it once the form's required "
@@ -18331,7 +18388,8 @@ class MyTaskSerializer(serializers.Serializer):
 
 
 class WorkflowDescriptionRefSerializer(serializers.Serializer):
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=["step", "call", "rule", "engine"],
         help_text=(
             "Where the reason lives: a field of a step, of the call or of a "
@@ -18384,7 +18442,8 @@ class WorkflowDescriptionActorSerializer(serializers.Serializer):
         ]
     )
     role_key = serializers.CharField(allow_null=True)
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     notes = serializers.ListField(child=serializers.CharField())
     holders = serializers.IntegerField(
         allow_null=True, help_text="How many hold the role on the call; counts only."
@@ -18416,7 +18475,8 @@ class WorkflowDescriptionCoiDeclarationSerializer(serializers.Serializer):
         allow_blank=True,
         help_text="The declaration; empty for the platform's standard one.",
     )
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=["step", "call", "platform"],
         help_text="Where its wording comes from.",
     )
@@ -18426,7 +18486,8 @@ class WorkflowDescriptionCoiDeclarationSerializer(serializers.Serializer):
 
 
 class WorkflowDescriptionContributorsSerializer(serializers.Serializer):
-    source = serializers.CharField()
+    # A field named like an attribute of the base class.
+    source = serializers.CharField()  # ty: ignore[invalid-assignment]
     parameter = serializers.CharField(allow_null=True)
     per_requested_offering = serializers.BooleanField()
     lead_only = serializers.BooleanField()
@@ -18441,7 +18502,8 @@ class WorkflowDescriptionDelegationSerializer(serializers.Serializer):
 
 class WorkflowDescriptionChecklistSerializer(serializers.Serializer):
     name = serializers.CharField(allow_null=True)
-    required = serializers.BooleanField()
+    # A field named like an attribute of the base class.
+    required = serializers.BooleanField()  # ty: ignore[invalid-assignment]
 
 
 class WorkflowDescriptionApplicantSerializer(serializers.Serializer):
@@ -18462,7 +18524,8 @@ class WorkflowDescriptionApplicantSerializer(serializers.Serializer):
             "internal_check",
         ]
     )
-    label = serializers.CharField(
+    # A field named like an attribute of the base class.
+    label = serializers.CharField(  # ty: ignore[invalid-assignment]
         help_text="What the applicant's tracker shows while the step is current."
     )
     labels = StepAudienceStatusLabelsSerializer(
@@ -18866,7 +18929,7 @@ class ApplyCallTemplateSerializer(serializers.Serializer):
         request = self.context.get("request")
         # As for a new call: staff may try out an unpublished template.
         if request is not None and request.user.is_staff:
-            fields["template"].queryset = models.CallTemplate.objects.all()
+            _related(fields["template"]).queryset = models.CallTemplate.objects.all()
         return fields
 
 
@@ -19241,7 +19304,10 @@ class DryRunActionSerializer(serializers.Serializer):
         max_length=DRY_RUN_MAX_TEXT, required=False, allow_blank=True
     )
     contributions = DryRunContributionSerializer(
-        many=True, required=False, max_length=50
+        many=True,
+        required=False,
+        # Taken by the ListSerializer that many=True makes.
+        max_length=50,  # ty: ignore[unknown-argument]
     )
     parts = serializers.ListField(
         child=serializers.CharField(max_length=100), required=False, max_length=50
@@ -19349,7 +19415,10 @@ class WorkflowDryRunParametersSerializer(serializers.Serializer):
         ),
     )
     actions = DryRunActionSerializer(
-        many=True, required=False, max_length=DRY_RUN_MAX_ACTIONS
+        many=True,
+        required=False,
+        # Taken by the ListSerializer that many=True makes.
+        max_length=DRY_RUN_MAX_ACTIONS,  # ty: ignore[unknown-argument]
     )
     view_as = DryRunViewAsSerializer(required=False, allow_null=True)
     round = serializers.UUIDField(
@@ -19366,7 +19435,8 @@ class WorkflowDryRunParametersSerializer(serializers.Serializer):
 class DryRunAudienceSerializer(serializers.Serializer):
     recipient = serializers.CharField()
     actor = serializers.CharField(allow_null=True)
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     count = serializers.IntegerField()
     cc_count = serializers.IntegerField(
         required=False,
@@ -19408,7 +19478,8 @@ class DryRunLogEntrySerializer(serializers.Serializer):
 class DryRunContributionStateSerializer(serializers.Serializer):
     slot = serializers.IntegerField()
     offering = serializers.IntegerField(allow_null=True)
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     status = serializers.CharField()
     outcome = serializers.CharField(allow_null=True)
     delegated = serializers.BooleanField()
@@ -19539,7 +19610,8 @@ class ProposalPreviewRoleSerializer(serializers.Serializer):
         allow_null=True,
         help_text="For an offering's team: the index of its requested offering.",
     )
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class ProposalPreviewAsSerializer(serializers.Serializer):
@@ -19736,7 +19808,10 @@ class ScenarioRequestSerializer(serializers.Serializer):
         ),
     )
     actions = DryRunActionSerializer(
-        many=True, required=False, max_length=DRY_RUN_MAX_ACTIONS
+        many=True,
+        required=False,
+        # Taken by the ListSerializer that many=True makes.
+        max_length=DRY_RUN_MAX_ACTIONS,  # ty: ignore[unknown-argument]
     )
 
 
@@ -19926,7 +20001,7 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
         # one the wording belongs to.
         call = self.context.get("call") or getattr(self.instance, "call", None)
         if isinstance(call, models.Call):
-            fields["step"].queryset = call.workflow_steps.all()
+            _related(fields["step"]).queryset = call.workflow_steps.all()
         return fields
 
     def get_key(self, obj) -> str:
@@ -19989,7 +20064,8 @@ class CallNotificationMailTypeSerializer(serializers.Serializer):
     key = serializers.CharField()
     mail_type = serializers.CharField()
     variant = serializers.CharField(allow_blank=True)
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     audience = serializers.CharField()
     variables = NotificationVariableSerializer(many=True)
     portal_wording = NotificationWordingSerializer(
@@ -20098,13 +20174,15 @@ class NotificationPreviewSerializer(serializers.Serializer):
     key = serializers.CharField()
     mail_type = serializers.CharField()
     variant = serializers.CharField(allow_blank=True)
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     audience = serializers.CharField()
     notification = serializers.CharField()
     enabled = serializers.BooleanField(
         help_text="Whether the portal sends this notification at all."
     )
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=["step", "call", "portal", "default"],
         help_text=(
             "Whose wording: the step's own, the call's, the portal's, or Waldur's."
@@ -20924,7 +21002,7 @@ class RoundDomainPanelChairSerializer(serializers.Serializer):
         super().__init__(*args, **kwargs)
         call_round = self.context.get("round")
         if call_round is not None:
-            self.fields["panel"].queryset = models.CallPanel.objects.filter(
+            _related(self.fields["panel"]).queryset = models.CallPanel.objects.filter(
                 call_id=call_round.call_id
             )
 

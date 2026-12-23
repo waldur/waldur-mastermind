@@ -28,6 +28,7 @@ from django.utils import timezone
 from rest_framework import exceptions
 
 from waldur_core.configuration import config
+from waldur_core.core import access
 from waldur_core.core.models import User
 from waldur_mastermind.proposal import (
     call_team,
@@ -820,6 +821,7 @@ def discard(proposal, suggestion_uuids, user):
 # =============================================================================
 
 
+@access.looks_up_object
 def can_view(request, view, obj=None):
     """The proposal's suggested reviewers are read by staff and, unless a
     conflict of interest is recorded against them, by support, those
@@ -833,9 +835,7 @@ def can_view(request, view, obj=None):
         )
 
 
-can_view.sources = ["*"]
-
-
+@access.looks_up_object
 def can_invite(request, view, obj=None):
     """Staff and those overseeing the proposal's call, who manage its reviewer
     pool, turn suggestions into invitations; never anyone on the applicant
@@ -848,9 +848,7 @@ def can_invite(request, view, obj=None):
         )
 
 
-can_invite.sources = ["*"]
-
-
+@access.looks_up_object
 def can_suggest(request, view, obj=None):
     """The applicant team is refused outright; whether the caller holds the
     step's evaluator role is checked when suggesting."""
@@ -864,9 +862,7 @@ def can_suggest(request, view, obj=None):
         )
 
 
-can_suggest.sources = ["*"]
-
-
+@access.looks_up_object
 def can_search_candidates(request, view, obj=None):
     """A holder of the evaluator role contributing to the proposal's active step
     collecting suggestions searches for reviewers to suggest; never anyone on
@@ -877,6 +873,3 @@ def can_search_candidates(request, view, obj=None):
         raise exceptions.PermissionDenied(
             "Only the holders of the step's evaluator role suggest reviewers."
         )
-
-
-can_search_candidates.sources = ["*"]

@@ -18,6 +18,7 @@ import math
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from typing import cast
 from uuid import UUID
 
 from django.contrib.contenttypes.models import ContentType
@@ -1729,11 +1730,13 @@ def _still_due_q(now) -> Q:
     holding = models.StepContribution.objects.filter(
         proposal_step=OuterRef("proposal_step")
     ).filter(holds_step_q(now))
-    return (
+    # The stubs do not know that a Q stays one next to an Exists.
+    return cast(
+        Q,
         Q(proposal_step__deadline__isnull=True)
         | Q(proposal_step__deadline__gt=now)
         | Q(extended_at__isnull=False, due_at__gt=now)
-        | ~Exists(holding)
+        | ~Exists(holding),
     )
 
 

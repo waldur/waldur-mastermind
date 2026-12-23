@@ -38,6 +38,7 @@ its visibility.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -146,6 +147,17 @@ def describes(*entries, needs_object=False):
         return check
 
     return decorate
+
+
+def looks_up_object[C: Callable](check: C) -> C:
+    """Have ``ActionsPermission`` look the object up before it calls ``check``.
+
+    For a check function that tests the object and is not made by
+    ``permission_factory``; see ``requires_object``.
+    """
+    # Only that there are sources is read for such a check, not what they are.
+    check.sources = ["*"]  # ty: ignore[missing-attribute]
+    return check
 
 
 def shows(description):

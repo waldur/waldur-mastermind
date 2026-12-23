@@ -3,7 +3,7 @@ import logging
 import uuid as uuid_module
 from collections import Counter
 from datetime import datetime, timedelta
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -41,6 +41,7 @@ from rest_framework import (
     viewsets,
 )
 from rest_framework import permissions as rf_permissions
+from rest_framework.request import Request
 from rest_framework.throttling import UserRateThrottle
 
 from waldur_core.checklist import enums as checklist_enums
@@ -210,6 +211,9 @@ from .managers import (
 )
 from .models import Proposal
 from .serializers import ReviewSubmitSerializer
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 logger = logging.getLogger(__name__)
 
@@ -4388,7 +4392,10 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             )
         except round_lifecycle.UndecidedProposalsError as e:
             return response.Response(
-                {"detail": e.detail[0], "undecided_count": e.undecided_count},
+                {
+                    "detail": cast(list, e.detail)[0],
+                    "undecided_count": e.undecided_count,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         call_round.refresh_from_db()
@@ -4426,13 +4433,16 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             )
         except round_lifecycle.UndecidedAtCompletionError as e:
             return response.Response(
-                {"detail": e.detail[0], "undecided_count": e.undecided_count},
+                {
+                    "detail": cast(list, e.detail)[0],
+                    "undecided_count": e.undecided_count,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except round_lifecycle.HeldDecisionsAtCompletionError as e:
             return response.Response(
                 {
-                    "detail": e.detail[0],
+                    "detail": cast(list, e.detail)[0],
                     "held_decisions_count": e.held_decisions_count,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -4580,7 +4590,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             )
         except round_steps.LaggingProposalsError as e:
             return response.Response(
-                {"detail": e.detail[0], "lagging_count": e.lagging_count},
+                {"detail": cast(list, e.detail)[0], "lagging_count": e.lagging_count},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return response.Response(
@@ -4902,7 +4912,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             )
         except round_lifecycle.NotReadyForAllocationError as e:
             return response.Response(
-                {"detail": e.detail[0], "waiting_count": e.waiting_count},
+                {"detail": cast(list, e.detail)[0], "waiting_count": e.waiting_count},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return response.Response(
@@ -5852,7 +5862,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             )
 
             # Build prefetch context to avoid N+1 in serializer
-            context = self.get_serializer_context()
+            context = dict(self.get_serializer_context())
             context.update(self._build_pool_serializer_context(pool_members, call))
 
             serializer = serializers.CallReviewerPoolSerializer(
@@ -7468,8 +7478,10 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 decided_count=decided,
                 refused_count=len(results) - decided,
             )
-            preview.uuid = None
-            preview.created = preview.modified = None
+            # Never saved, so that it has neither an address nor dates.
+            preview.uuid = None  # ty: ignore[invalid-assignment]
+            preview.created = None  # ty: ignore[invalid-assignment]
+            preview.modified = None  # ty: ignore[invalid-assignment]
             preview.preview_results = results
             return response.Response(
                 serializers.BulkStepDecisionSerializer(preview).data,
@@ -8360,7 +8372,7 @@ class ProposalViewSet(
         )
     )
 
-    def _compliance_checklist_permission(request, view, obj=None):
+    def _compliance_checklist_permission(request: Request, view, obj=None):
         """Restrict the review view of a checklist -- the answers that trigger
         a review, the review triggers and notes -- to whoever manages the call
         for compliance checklists (a call manager, or an organiser through the
@@ -9207,7 +9219,8 @@ class ProposalViewSet(
                     {"detail": "The applicant declined the item."},
                     status=status.HTTP_409_CONFLICT,
                 )
-            if item.resource_id is not None and not item.refused:
+            # "refused" is annotated above.
+            if item.resource_id is not None and not item.refused:  # ty: ignore[missing-attribute]
                 return response.Response(
                     {"detail": "The item is provisioned already."},
                     status=status.HTTP_409_CONFLICT,
@@ -10178,13 +10191,16 @@ class ProposalViewSet(
             contributions=self._read_as_endpoint("contributions"),
             assessments=self._read_as_endpoint("offering_assessments"),
             reports=self._read_as_endpoint("released_reports"),
-            rankings=serializers.ProposalRankingSerializer(
-                rankings.readable_rankings(request.user)
-                .filter(proposal=proposal)
-                .order_by("meeting_note_id", "rank"),
-                many=True,
-                context=self.get_serializer_context(),
-            ).data,
+            rankings=cast(
+                list,
+                serializers.ProposalRankingSerializer(
+                    rankings.readable_rankings(request.user)
+                    .filter(proposal=proposal)
+                    .order_by("meeting_note_id", "rank"),
+                    many=True,
+                    context=self.get_serializer_context(),
+                ).data,
+            ),
             award=self._read_as_endpoint("awarded_resources"),
         )
         if reads.resources:
@@ -13257,7 +13273,7 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
     # Assigning or removing a review needs PROPOSAL.MANAGE_REVIEW on the call
     # or its managing organisation. The request, not the user, is checked so
     # that a personal access token's scopes and bindings apply.
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         """Check permissions for creating reviews."""
         serializer = view.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -13273,7 +13289,7 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
         # No new reviewer for a proposal of an archived call either.
         archive.refuse(proposal)
 
-    def check_destroy_permissions(request, view, obj=None):
+    def check_destroy_permissions(request: Request, view, obj=None):
         """Check permissions for destroying reviews."""
         if obj and not permissions_utils.has_permission_on_any_source(
             request,
@@ -13303,7 +13319,9 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
         access.any_of(access.owned("The review's reviewer."), access.staff()),
         needs_object=True,
     )
-    def action_permission_check(request, view, obj: models.Review | None = None):
+    def action_permission_check(
+        request: Request, view, obj: models.Review | None = None
+    ):
         """The review's reviewer, or a request acting as staff."""
         if not obj:
             return
@@ -14427,7 +14445,7 @@ class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
         # also 10, so the page the dashboard renders is unchanged, but a manager
         # running more than ten open rounds no longer sees the first ten
         # presented as all of them.
-        page = self.paginate_queryset(rounds)
+        page = cast(list, self.paginate_queryset(rounds))
         if request.method == "HEAD":
             # Count-only request (the `_count` companion): the X-Result-Count
             # header is set from the paginator, so skip serialising the page.
@@ -15891,7 +15909,7 @@ class COIDisclosureViewSet(ActionsViewSet):
         needs_object=True,
     )
     def is_disclosing_expert(
-        request, view, obj: models.COIDisclosureForm | None = None
+        request: Request, view, obj: models.COIDisclosureForm | None = None
     ):
         # A disclosure is the expert's own certification: nobody, staff or a
         # call manager included, withdraws it on their behalf.
@@ -15938,7 +15956,7 @@ class COIDisclosureViewSet(ActionsViewSet):
 # =============================================================================
 
 
-def expired_response_error(kind: str, expires_at) -> str:
+def expired_response_error(kind: "StrOrPromise", expires_at) -> str:
     """Why a reviewer can no longer answer an assignment or invitation."""
     if expires_at is None:
         return _(
@@ -16204,7 +16222,7 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
 
     def get_serializer_context(self):
         """Add prefetched COI and review counts to context to avoid N+1 queries."""
-        context = super().get_serializer_context()
+        context = dict(super().get_serializer_context())
 
         # Only prefetch for list actions
         if self.action not in ["list", "retrieve"]:
@@ -16212,7 +16230,7 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
 
         # Get the queryset that will be serialized
         queryset = self.filter_queryset(self.get_queryset())
-        pool_members = list(queryset)
+        pool_members = cast(list[models.CallReviewerPool], list(queryset))
 
         if not pool_members:
             return context
@@ -16305,7 +16323,9 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
             return response.Response(error, status=error_status)
         # Accepting takes on review work: refused to a reviewer the operator
         # has suspended or blocked, or outside the call's reviewer eligibility.
-        reviewer_standing.ensure_reviewer_eligible(profile.user, invitation.call)
+        reviewer_standing.ensure_reviewer_eligible(
+            cast(models.ReviewerProfile, profile).user, invitation.call
+        )
 
         self._link_profile(invitation, profile, request.user)
 
@@ -16678,7 +16698,7 @@ class PublicReviewerInvitationViewSet(InvitationAcceptanceMixin, viewsets.ViewSe
         "decline": _INVITEE,
     }
 
-    def _get_invitation(self, token: str) -> models.CallReviewerPool:
+    def _get_invitation(self, token: str | None) -> models.CallReviewerPool:
         """Get and validate invitation by token."""
         try:
             invitation = models.CallReviewerPool.objects.select_related(
@@ -16777,7 +16797,9 @@ class PublicReviewerInvitationViewSet(InvitationAcceptanceMixin, viewsets.ViewSe
             return response.Response(error, status=error_status)
         # Accepting takes on review work: refused to a reviewer the operator
         # has suspended or blocked, or outside the call's reviewer eligibility.
-        reviewer_standing.ensure_reviewer_eligible(profile.user, invitation.call)
+        reviewer_standing.ensure_reviewer_eligible(
+            cast(models.ReviewerProfile, profile).user, invitation.call
+        )
 
         self._link_profile(invitation, profile, request.user)
 
@@ -18658,7 +18680,7 @@ class RoundMeetingNoteViewSet(UserChecklistMixin, ActionsViewSet):
         ),
         needs_object=True,
     )
-    def _writes_round_report(request, view, obj=None):
+    def _writes_round_report(request: Request, view, obj=None):
         if obj is None:
             return
         if not obj.is_report or not rankings.can_write_note(request.user, obj):

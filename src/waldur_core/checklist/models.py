@@ -2168,6 +2168,8 @@ class ChecklistCompletion(
     if TYPE_CHECKING:
         # Reverse relations, which ty does not infer.
         answers: RelatedManager["Answer"]
+        # Set by a caller that loads the answers of many completions at once.
+        _prefetched_answers: list["Answer"]
 
     # Reference to the checklist being completed
     checklist = models.ForeignKey(
