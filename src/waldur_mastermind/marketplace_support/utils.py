@@ -3,10 +3,12 @@ import logging
 import re
 import textwrap
 from decimal import Decimal
+from typing import cast
 
 import yaml
 from django.contrib.contenttypes.models import ContentType
 from django.template import Context
+from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
@@ -53,7 +55,9 @@ def get_request_link(resource: resources_models.Resource):
 
 
 def format_description(template_name, context):
-    template = get_template("marketplace_support/" + template_name + ".txt")
+    template = cast(
+        DjangoTemplate, get_template("marketplace_support/" + template_name + ".txt")
+    )
     return template.template.render(Context(context, autoescape=False))
 
 
@@ -627,7 +631,7 @@ def create_issue(order, description, summary, confirmation_comment=None):
         resources_services.sync_resource_from_backend(
             resource=order.resource, state=ResourceStates.ERRED
         )
-        raise rf_exceptions.ValidationError(e)
+        raise rf_exceptions.ValidationError(str(e))
 
     ids = orders_models.Order.objects.filter(resource=order.resource).values_list(
         "id", flat=True
@@ -836,7 +840,7 @@ def create_issue_about_project_team_changes(project, created_by, summary, descri
                 project.name,
             )
             issue.delete()
-            raise rf_exceptions.ValidationError(e)
+            raise rf_exceptions.ValidationError(str(e))
     except Exception as e:
         logger.exception(
             "Unexpected error while creating issue. User: %s, Project: %s. Error: %s",

@@ -105,7 +105,8 @@ class ServiceBackend(ABC):
         remote_resources = list(remote_resources)
         local_backend_ids = set(
             resource_model.objects.filter(
-                service_settings=self.settings,
+                # Set by the backends themselves, not all of them to a model.
+                service_settings=self.settings,  # ty: ignore[missing-attribute]
                 backend_id__in=[r["backend_id"] for r in remote_resources],
             ).values_list("backend_id", flat=True)
         )

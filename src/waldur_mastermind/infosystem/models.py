@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -20,6 +21,9 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 # An availability in percent: above 0, at most 100, up to three decimals.
 AVAILABILITY_VALIDATORS = [
@@ -45,6 +49,10 @@ class Infosystem(
     the tax system. It runs in one or more environments (production,
     staging, test), each with its own components, resources and protection.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        environments: RelatedManager["InfosystemEnvironment"]
 
     customer = models.ForeignKey(
         structure_models.Customer,
@@ -101,6 +109,12 @@ class InfosystemEnvironment(
     roles held on the environment reach it and nothing else of the
     organisation.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        components: RelatedManager["Component"]
+        dependencies: RelatedManager["Dependency"]
+        dr_policy: "DRPolicy"
 
     infosystem = models.ForeignKey(
         Infosystem,
@@ -192,6 +206,13 @@ class Component(
 ):
     """What the customer means ("the API", "the database"). Its identity
     survives the resources behind it being recreated."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        bindings: RelatedManager["Binding"]
+        # Set by analysis.py and suggestions.py on the components they load.
+        live_bindings: list["Binding"]
+        candidate_resources: list[resources_models.Resource]
 
     environment = models.ForeignKey(
         InfosystemEnvironment, on_delete=models.CASCADE, related_name="components"
@@ -648,6 +669,10 @@ class DRProfile(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
 class DRPolicy(TimeStampedModel):
     """How an infosystem is protected."""
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        gates: RelatedManager["DRGate"]
+
     environment = models.OneToOneField(
         InfosystemEnvironment, on_delete=models.CASCADE, related_name="dr_policy"
     )
@@ -723,6 +748,12 @@ class DRPolicy(TimeStampedModel):
 
 class DROperation(core_models.UuidMixin, TimeStampedModel):
     """A command for a DR service (spec §9.2); its uuid is the taskId."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        events: RelatedManager["DREvent"]
+        gate_runs: RelatedManager["DRGateRun"]
+        validation_run: "DRValidationRun"
 
     environment = models.ForeignKey(
         InfosystemEnvironment, on_delete=models.CASCADE, related_name="dr_operations"
@@ -872,6 +903,10 @@ class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
     """A validation of a package revision (DRIM §8), as the DR service
     summarized it: a verdict per run and per level, and where its signed
     report sits in the package store."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        levels: RelatedManager["DRValidationLevel"]
 
     operation = models.OneToOneField(
         DROperation, on_delete=models.CASCADE, related_name="validation_run"
@@ -1088,6 +1123,10 @@ class DRGateRun(core_models.UuidMixin, TimeStampedModel):
     """A recovery waiting at a gate: opened when the DR service reports
     WAITING_INPUT pointing at the gate, with what the gate asked for then."""
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        actions: RelatedManager["DRGateAction"]
+
     operation = models.ForeignKey(
         DROperation, on_delete=models.CASCADE, related_name="gate_runs"
     )
@@ -1163,6 +1202,10 @@ class InfosystemTemplate(
     how they depend on each other and how big each is. It names no
     offering: an environment started from it picks, for each function, one
     of the offerings of its category that covers the sizing."""
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        components: RelatedManager["TemplateComponent"]
 
     state = models.CharField(
         max_length=16,

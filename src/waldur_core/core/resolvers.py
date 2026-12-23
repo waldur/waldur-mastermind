@@ -47,6 +47,7 @@ import logging
 from collections import defaultdict
 from functools import reduce
 from operator import or_
+from typing import Any
 
 from django.db.models import Q
 
@@ -75,7 +76,7 @@ def register_resolver(lookup_key: str):
     return decorator
 
 
-def get_resource_ids(lookup_key: str, value: any) -> list[tuple[int, int]]:
+def get_resource_ids(lookup_key: str, value: Any) -> list[tuple[int, int]]:
     """
     Finds all resolvers for a given lookup key, executes them with the value,
     and returns an aggregated list of (content_type_id, object_id) tuples.

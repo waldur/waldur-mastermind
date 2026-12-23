@@ -461,7 +461,9 @@ class OwnedFormEditTest(OwnedFormsMixin, test.APITestCase):
                 format="json",
             )
 
-        for user in (self.client.handler._force_user, self.staff):
+        # The test client of DRF, unlike that of Django, keeps the user it signs in.
+        signed_in = self.client.handler._force_user  # ty: ignore[missing-attribute]
+        for user in (signed_in, self.staff):
             self.client.force_authenticate(user)
             response = depend(self.question, later)
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

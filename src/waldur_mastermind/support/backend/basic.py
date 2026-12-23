@@ -1,5 +1,6 @@
 from datetime import timedelta
 from functools import cached_property
+from typing import cast
 
 from django.core.cache import cache
 from django.utils import timezone
@@ -140,10 +141,12 @@ class BasicBackend(SupportBackend):
         return self.issue_is_active(issue)
 
     def comment_update_is_available(self, comment=None):
-        return self.issue_is_active(comment.issue)
+        # Callers always pass one.
+        return self.issue_is_active(cast(models.Comment, comment).issue)
 
     def comment_destroy_is_available(self, comment=None):
-        return self.issue_is_active(comment.issue)
+        # Callers always pass one.
+        return self.issue_is_active(cast(models.Comment, comment).issue)
 
     def attachment_create_is_available(self, issue=None):
         return self.issue_is_active(issue)

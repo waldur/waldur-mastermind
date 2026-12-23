@@ -153,7 +153,8 @@ class ReviewQuerySet(django_models.QuerySet):
         )
         round_deadline = ExpressionWrapper(
             F("created")
-            + timedelta(days=1) * F("proposal__round__review_duration_in_days"),
+            # F multiplies a timedelta from the right, which the stubs leave out.
+            + timedelta(days=1) * F("proposal__round__review_duration_in_days"),  # ty: ignore[unsupported-operator]
             output_field=DateTimeField(),
         )
         own_deadline = Coalesce(

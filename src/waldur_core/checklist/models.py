@@ -12,7 +12,7 @@ import unicodedata
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Set
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -32,6 +32,10 @@ from waldur_core.media import models as media_models
 from waldur_core.media import utils as media_utils
 
 from . import enums, utils
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+    from django_stubs_ext import StrOrPromise
 
 # A PDF is parsed in a child process (pdf_pages.py) held to these limits: a
 # small crafted file can keep a parser busy for minutes or fill memory, and
@@ -174,7 +178,7 @@ HiddenCells = Callable[[dict], Set[int]] | Set[int]
 
 def hidden_in(hidden: HiddenCells, row) -> Set[int]:
     """The ids of the questions ``hidden`` hides in ``row``."""
-    return hidden(row) if callable(hidden) else hidden
+    return cast("Set[int]", hidden(row)) if callable(hidden) else hidden
 
 
 def _format_decimal(value: decimal.Decimal) -> str:
@@ -278,7 +282,8 @@ class Checklist(
 ):
     """Main container for metadata questions."""
 
-    objects = ChecklistQuerySet.as_manager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast("ChecklistQuerySet", ChecklistQuerySet.as_manager())
 
     questions: models.Manager["Question"]
 
@@ -433,7 +438,16 @@ class Checklist(
 class Question(core_models.UuidMixin, core_models.DescribableMixin):
     """Individual questions with configurable types, ordering, and review trigger logic based on answer values."""
 
-    objects = QuestionQuerySet.as_manager()
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        children: RelatedManager["Question"]
+        dependencies: RelatedManager["QuestionDependency"]
+        dependent_questions: RelatedManager["QuestionDependency"]
+        question_options: RelatedManager["QuestionOption"]
+        section_questions: RelatedManager["Question"]
+
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast("QuestionQuerySet", QuestionQuerySet.as_manager())
 
     checklist = models.ForeignKey(
         to=Checklist,
@@ -1048,7 +1062,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         check_phone_format=True,
         hidden: HiddenCells = frozenset(),
         every_error=False,
-    ) -> list[str]:
+    ) -> list["StrOrPromise"]:
         """What keeps a repeating group's rows from being saved, as messages.
 
         A row names only the group's questions, by UUID, and gives each a
@@ -1371,7 +1385,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             )
         return None
 
-    def answer_limit_error(self, answer_data) -> str | None:
+    def answer_limit_error(self, answer_data) -> "StrOrPromise | None":
         """Why an answer cannot be saved, as a message naming the limit it
         breaks: too many options or files, a text too short or too long, or a
         decimal where only whole numbers are taken. None if it breaks none.
@@ -1421,7 +1435,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             ) % {"limit": self.max_length, "length": length}
         return None
 
-    def _whole_number_error(self, answer_data) -> str | None:
+    def _whole_number_error(self, answer_data) -> "StrOrPromise | None":
         if not self.integer_only or isinstance(answer_data, bool):
             return None
         try:
@@ -1465,7 +1479,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             except decimal.DecimalException:
                 return None
 
-    def number_range_error(self, answer_data) -> str | None:
+    def number_range_error(self, answer_data) -> "StrOrPromise | None":
         """Why a number answer is outside the question's range or between
         its steps, as a message naming them: "Enter a number between 0 and 5
         in steps of 0.5." None if it is inside, or is no number."""
@@ -1832,7 +1846,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         """Validate file answer data against file constraints."""
         return self.file_answer_error(answer_data) is None
 
-    def file_answer_error(self, answer_data) -> str | None:
+    def file_answer_error(self, answer_data) -> "StrOrPromise | None":
         """Why a FILE or MULTIPLE_FILES answer cannot be saved, as a message
         naming the file; None if it can."""
         if self.question_type == "file":
@@ -1931,7 +1945,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             hash=content_hash,
         )
 
-    def should_trigger_review(self, answer_data: any) -> bool | None:
+    def should_trigger_review(self, answer_data: Any) -> bool:
         """Check if this answer should trigger a review"""
         if self.always_requires_review:
             return True
@@ -1943,7 +1957,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         return False
 
-    def should_show_guidance(self, answer_data: any) -> bool:
+    def should_show_guidance(self, answer_data: Any) -> bool:
         """Check if user guidance should be shown for this answer"""
         if self.always_show_guidance:
             return bool(self.user_guidance.strip())
@@ -1960,8 +1974,8 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return False
 
     def get_answer_display(
-        self, answer_data: any, hidden: HiddenCells | None = None
-    ) -> any:
+        self, answer_data: Any, hidden: HiddenCells | None = None
+    ) -> Any:
         """
         Convert answer data to human-readable format.
 
@@ -2083,7 +2097,7 @@ class QuestionDependency(core_models.UuidMixin, TimeStampedModel):
         return f"{self.question.description[:30]}... depends on {self.depends_on_question.description[:30]}..."
 
     def clean(self):
-        field = self._meta.get_field("required_answer_value")
+        field = cast("models.JSONField", self._meta.get_field("required_answer_value"))
         if self.operator == "not_empty":
             # It compares against nothing, but the column is not nullable.
             self.required_answer_value = []
@@ -2134,6 +2148,10 @@ class ChecklistCompletion(
 ):
     """Generic checklist completion tracking for any domain model."""
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        answers: RelatedManager["Answer"]
+
     # Reference to the checklist being completed
     checklist = models.ForeignKey(
         Checklist, on_delete=models.CASCADE, help_text=_("Checklist being completed")
@@ -2182,7 +2200,7 @@ class ChecklistCompletion(
 
     # Set to decide conditions on other forms' questions otherwise than for
     # ``scope``, as for a form nobody has answered yet, which has none.
-    outside_conditions = None
+    outside_conditions: Callable[[Any], bool] | None = None
 
     def outside_condition_met(self, dependency) -> bool:
         """Whether ``dependency``, a condition on a question of another form,
@@ -2200,7 +2218,9 @@ class ChecklistCompletion(
                 )
             scope = self.scope if resolver else None
             self.outside_conditions = (
-                resolver(scope) if scope is not None else lambda dependency: False
+                resolver(scope)
+                if resolver is not None and scope is not None
+                else lambda dependency: False
             )
         return self.outside_conditions(dependency)
 
@@ -2355,7 +2375,8 @@ class ChecklistCompletion(
             except ValueError as error:
                 reason = str(error)
             else:
-                if pages <= question.max_pdf_pages:
+                # Only questions that set the limit are looked at.
+                if pages <= cast("int", question.max_pdf_pages):
                     continue
                 reason = pdf_page_limit_message(name, pages, question.max_pdf_pages)
             errors.append(

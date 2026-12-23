@@ -90,7 +90,7 @@ ALL_PROFILE_ATTRIBUTES = frozenset(
 )
 
 
-def get_enabled_profile_attributes() -> set[str]:
+def get_enabled_profile_attributes() -> frozenset[str]:
     """
     Get enabled profile attributes from Constance + core attributes.
 
@@ -105,7 +105,7 @@ def get_enabled_profile_attributes() -> set[str]:
     return CORE_USER_ATTRIBUTES | enabled_profile
 
 
-def get_enabled_idp_sync_fields() -> set[str]:
+def get_enabled_idp_sync_fields() -> frozenset[str]:
     """
     Get fields to sync from IdP (intersection with WRITABLE_USER_FIELDS).
 

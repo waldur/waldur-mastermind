@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from lxml import etree
+from lxml import etree  # ty: ignore[missing-module-member]
 
 from waldur_core.configuration import config
 from waldur_core.structure import vies

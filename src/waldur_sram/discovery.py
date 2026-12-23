@@ -9,6 +9,8 @@ on the SRAM switch like the resource endpoints it describes.
 
 from __future__ import annotations
 
+from typing import cast
+
 from drf_spectacular.utils import extend_schema
 from scim2_models import (
     Attribute,
@@ -55,7 +57,7 @@ def _string(name: str, description: str, multi_valued: bool = False) -> Attribut
 
 def _sram_user_core_schema() -> ScimSchema:
     schema = scim_views.trimmed_user_schema(SRAM_USER_ATTRIBUTES)
-    for attr in schema.attributes:
+    for attr in cast(list[Attribute], schema.attributes):
         if attr.name in ("userName", "displayName"):
             # Stored as sent and echoed back, so SRAM's sweep sees its own value.
             attr.mutability = Mutability.read_write

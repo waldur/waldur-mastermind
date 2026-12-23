@@ -33,14 +33,11 @@ import argparse
 import ast
 import collections
 import json
-import shlex
 import sys
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-
-import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
@@ -48,7 +45,7 @@ MP = "waldur_mastermind.marketplace"
 MP_DIR = SRC / "waldur_mastermind" / "marketplace"
 BASELINE = ROOT / "docs" / "architecture" / "marketplace-metrics.json"
 MODULARIZATION_DOC = ROOT / "docs" / "guides" / "modularization.md"
-CI_FILE = ROOT / ".gitlab-ci.yml"
+TY_BASELINE = ROOT / "docs" / "architecture" / "ty-baseline.json"
 
 LOWER = "lower"
 HIGHER = "higher"
@@ -1356,64 +1353,14 @@ def complexity_hotspots(
 # M11
 
 
-class _CILoader(yaml.SafeLoader):
-    pass
-
-
-def _reference(loader: yaml.SafeLoader, node: yaml.SequenceNode) -> list:
-    """GitLab's ``!reference [job, key]``, read as the plain list it is written as."""
-    return loader.construct_sequence(node)
-
-
-_CILoader.add_constructor("!reference", _reference)
-
-
-def _scripts(value) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, list):
-        for item in value:
-            yield from _scripts(item)
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _scripts(item)
-
-
-def type_checked_files(ci_text: str, root: Path = ROOT) -> list[str]:
-    """M11: marketplace production files that a ``ty check`` command in CI covers.
-
-    Reads every ``script`` string of ``.gitlab-ci.yml``. In a command that
-    runs ``ty check``, each argument that is not an option is a path; a path
-    inside ``src/waldur_mastermind/marketplace/`` counts with every
-    production ``.py`` file it names or contains.
-    """
-    config = yaml.load(ci_text, Loader=_CILoader) or {}
-    marketplace = root / "src" / "waldur_mastermind" / "marketplace"
-    covered: set[str] = set()
-    for job in config.values() if isinstance(config, dict) else ():
-        if not isinstance(job, dict):
-            continue
-        for key in ("before_script", "script", "after_script"):
-            for command in _scripts(job.get(key)):
-                if "ty check" not in command:
-                    continue
-                tokens = shlex.split(command.replace("\\\n", " "))
-                if "ty" not in tokens:
-                    continue
-                # Skips ``ty`` and its ``check`` subcommand.
-                for token in tokens[tokens.index("ty") + 2 :]:
-                    if token.startswith("-"):
-                        continue
-                    path = (root / token).resolve()
-                    if not in_dir(path, marketplace):
-                        continue
-                    candidates = [path] if path.is_file() else path.rglob("*.py")
-                    for candidate in candidates:
-                        parts = candidate.relative_to(root).parts
-                        if "tests" in parts or "migrations" in parts:
-                            continue
-                        covered.add(str(candidate.relative_to(root)))
-    return sorted(covered)
+def files_with_type_errors(baseline: str) -> list[str]:
+    """M11: marketplace production files with errors in ty's baseline."""
+    return sorted(
+        path
+        for path in json.loads(baseline)["files"]
+        if path.startswith("src/waldur_mastermind/marketplace/")
+        and not {"tests", "migrations"} & set(Path(path).parts)
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1858,12 +1805,10 @@ def collect(*, with_django: bool = True) -> list[Metric]:
     m.details["complex_functions_15"] = watched
     metrics.append(m)
 
-    m = Metric(
-        "M11", "Marketplace files ty checks in CI", "all services, events, pricing"
-    )
-    covered = type_checked_files(CI_FILE.read_text())
-    m.higher("type_checked_files", len(covered))
-    m.details["files"] = [Site(path, "") for path in covered]
+    m = Metric("M11", "Marketplace files with recorded ty errors", "0")
+    untyped = files_with_type_errors(TY_BASELINE.read_text())
+    m.lower("files_with_type_errors", len(untyped))
+    m.details["files"] = [Site(path, "") for path in untyped]
     metrics.append(m)
 
     m = Metric("M12", "Contexts with a verified CONTEXT.md", "every context")

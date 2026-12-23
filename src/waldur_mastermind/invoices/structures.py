@@ -55,6 +55,12 @@ class InvoiceDetailsDict(TypedDict):
     resource_limit_periods: NotRequired[
         list[InvoiceResourceLimitPeriodDict]
     ]  # For limit-based items, a list of periods detailing limit changes.
+    original_invoice_item_uuid: NotRequired[
+        str
+    ]  # On a refund, the UUID of the item it refunds.
     unit_price: NotRequired[
         float
     ]  # The original unit price before a campaign discount was applied.
+    discount_usage: NotRequired[
+        float
+    ]  # The volume the item adds to the organization's volume discount.

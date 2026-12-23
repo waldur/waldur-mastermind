@@ -126,11 +126,9 @@ class ArrowBillingSyncItemAdmin(admin.ModelAdmin):
     readonly_fields = ("uuid", "created", "modified")
     raw_id_fields = ("billing_sync", "invoice_item", "compensation_item")
 
+    @admin.display(boolean=True, description="Has Compensation")
     def has_compensation(self, obj):
         return obj.compensation_item is not None
-
-    has_compensation.boolean = True
-    has_compensation.short_description = "Has Compensation"
 
 
 @admin.register(models.ArrowConsumptionRecord)
@@ -213,14 +211,10 @@ class ArrowConsumptionRecordAdmin(admin.ModelAdmin):
         ),
     )
 
+    @admin.display(boolean=True, description="Finalized")
     def is_finalized(self, obj):
         return obj.is_finalized
 
-    is_finalized.boolean = True
-    is_finalized.short_description = "Finalized"
-
+    @admin.display(boolean=True, description="Reconciled")
     def is_reconciled(self, obj):
         return obj.is_reconciled
-
-    is_reconciled.boolean = True
-    is_reconciled.short_description = "Reconciled"

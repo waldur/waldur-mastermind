@@ -6,6 +6,7 @@ import os
 import time
 from pathlib import Path
 from textwrap import dedent
+from typing import cast
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -34,7 +35,10 @@ from waldur_mastermind.chat.tools.marketplace.helpers import (
 from waldur_mastermind.chat.tools.tool_sets import is_tool_permitted
 from waldur_mastermind.chat.validation.evaluators import get_evaluator
 from waldur_mastermind.chat.validation.presets import is_preset_loaded
-from waldur_mastermind.chat.validation.scenarios import load_all_scenarios
+from waldur_mastermind.chat.validation.scenarios import (
+    EvaluationCriteria,
+    load_all_scenarios,
+)
 from waldur_mastermind.chat.validation.turn_blocks import (
     response_text,
     tool_calls_from_blocks,
@@ -129,7 +133,7 @@ class Command(BaseCommand):
         docs_parser = subparsers.add_parser(
             "docs_evaluation",
             help="Score the docs search and the assistant's docs answers per role",
-            description=dedent(docs_evaluation.__doc__),
+            description=dedent(cast(str, docs_evaluation.__doc__)),
         )
         docs_parser.add_argument(
             "--database",
@@ -364,7 +368,9 @@ class Command(BaseCommand):
                 self.stdout.write(f"    Evaluations: {len(scenario.evaluations)}")
 
                 # Show evaluation types
-                eval_types = [ev.type for ev in scenario.evaluations]
+                # A loaded scenario has turned the dicts into criteria.
+                evaluations = cast(list[EvaluationCriteria], scenario.evaluations)
+                eval_types = [ev.type for ev in evaluations]
                 self.stdout.write(f"    Types: {', '.join(eval_types)}")
 
             self.stdout.write("")
@@ -673,7 +679,10 @@ class Command(BaseCommand):
                                 f"the stream ended in an error: {stream_error}"
                             )
 
-                        for evaluation in scenario.evaluations:
+                        # A loaded scenario has turned the dicts into criteria.
+                        for evaluation in cast(
+                            list[EvaluationCriteria], scenario.evaluations
+                        ):
                             evaluator = get_evaluator(evaluation.type)
 
                             eval_config = dict(evaluation.config)

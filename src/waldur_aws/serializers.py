@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from libcloud.compute.types import NodeState
@@ -147,6 +149,10 @@ class AwsInstanceSerializer(structure_serializers.VirtualMachineSerializer):
 class AwsInstanceResizeSerializer(
     structure_serializers.PermissionFieldFilteringMixin, serializers.Serializer
 ):
+    if TYPE_CHECKING:
+        # The view passes the object the action is on.
+        instance: models.Instance  # ty: ignore[incompatible-mutable-override]
+
     size = serializers.HyperlinkedRelatedField(
         view_name="aws-size-detail",
         lookup_field="uuid",
@@ -252,7 +258,7 @@ class AwsVolumeAttachSerializer(
         return ("instance",)
 
     def validate(self, attrs):
-        volume = self.instance
+        volume = cast(models.Volume, self.instance)
         instance = attrs["instance"]
 
         if volume.instance:

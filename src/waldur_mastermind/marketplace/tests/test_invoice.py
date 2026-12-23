@@ -1016,7 +1016,7 @@ class QuarterlyBillingMonthDetectionTest(test.APITestCase):
         month, expected = month_and_expected
 
         # Create a test date for the given month
-        test_date = timezone.datetime(2020, month, 15)
+        test_date = datetime.datetime(2020, month, 15)
 
         result = LimitPeriodProcessor._should_process_billing(
             LimitPeriods.QUARTERLY, test_date
@@ -1028,7 +1028,7 @@ class QuarterlyBillingMonthDetectionTest(test.APITestCase):
     def test_quarterly_billing_period_calculation(self):
         """Test quarterly billing period calculation for each quarter."""
         # Test Q1 (January)
-        q1_date = timezone.datetime(2020, 1, 15)
+        q1_date = datetime.datetime(2020, 1, 15)
         q1_start, q1_end = LimitPeriodProcessor._get_billing_period(
             LimitPeriods.QUARTERLY, q1_date
         )
@@ -1038,7 +1038,7 @@ class QuarterlyBillingMonthDetectionTest(test.APITestCase):
         self.assertEqual(q1_end.day, 31)
 
         # Test Q2 (April)
-        q2_date = timezone.datetime(2020, 4, 15)
+        q2_date = datetime.datetime(2020, 4, 15)
         q2_start, q2_end = LimitPeriodProcessor._get_billing_period(
             LimitPeriods.QUARTERLY, q2_date
         )
@@ -1048,7 +1048,7 @@ class QuarterlyBillingMonthDetectionTest(test.APITestCase):
         self.assertEqual(q2_end.day, 30)
 
         # Test Q3 (July)
-        q3_date = timezone.datetime(2020, 7, 15)
+        q3_date = datetime.datetime(2020, 7, 15)
         q3_start, q3_end = LimitPeriodProcessor._get_billing_period(
             LimitPeriods.QUARTERLY, q3_date
         )
@@ -1058,7 +1058,7 @@ class QuarterlyBillingMonthDetectionTest(test.APITestCase):
         self.assertEqual(q3_end.day, 30)
 
         # Test Q4 (October)
-        q4_date = timezone.datetime(2020, 10, 15)
+        q4_date = datetime.datetime(2020, 10, 15)
         q4_start, q4_end = LimitPeriodProcessor._get_billing_period(
             LimitPeriods.QUARTERLY, q4_date
         )
@@ -1443,7 +1443,7 @@ class AnnualBillingMonthDetectionTest(test.APITestCase):
         self.fixture = fixtures.MarketplaceFixture()
         self.resource = self.fixture.resource
         # Resource created in March
-        self.resource.created = timezone.datetime(2020, 3, 15, tzinfo=UTC)
+        self.resource.created = datetime.datetime(2020, 3, 15, tzinfo=UTC)
         self.resource.save()
 
     @data(
@@ -1464,7 +1464,7 @@ class AnnualBillingMonthDetectionTest(test.APITestCase):
         """Test that annual billing triggers on the resource's creation month."""
         month, expected = month_and_expected
 
-        test_date = timezone.datetime(2020, month, 15)
+        test_date = datetime.datetime(2020, month, 15)
 
         result = LimitPeriodProcessor._should_process_billing(
             LimitPeriods.ANNUAL, test_date, self.resource
@@ -1475,7 +1475,7 @@ class AnnualBillingMonthDetectionTest(test.APITestCase):
 
     def test_annual_billing_without_resource_returns_false(self):
         """Test that annual billing returns False when no resource is provided."""
-        test_date = timezone.datetime(2020, 3, 15)
+        test_date = datetime.datetime(2020, 3, 15)
         result = LimitPeriodProcessor._should_process_billing(
             LimitPeriods.ANNUAL, test_date
         )
@@ -1483,7 +1483,7 @@ class AnnualBillingMonthDetectionTest(test.APITestCase):
 
     def test_annual_billing_period_from_creation_date(self):
         """Test annual billing period is based on resource creation anniversary."""
-        test_date = timezone.datetime(2020, 3, 20, tzinfo=UTC)
+        test_date = datetime.datetime(2020, 3, 20, tzinfo=UTC)
         start, end = LimitPeriodProcessor._get_billing_period(
             LimitPeriods.ANNUAL, test_date, self.resource
         )
@@ -1496,7 +1496,7 @@ class AnnualBillingMonthDetectionTest(test.APITestCase):
 
     def test_annual_billing_period_before_anniversary(self):
         """Test annual billing period when date is before this year's anniversary."""
-        test_date = timezone.datetime(2021, 2, 10, tzinfo=UTC)
+        test_date = datetime.datetime(2021, 2, 10, tzinfo=UTC)
         start, end = LimitPeriodProcessor._get_billing_period(
             LimitPeriods.ANNUAL, test_date, self.resource
         )
@@ -1841,7 +1841,7 @@ class LimitBillingDuplicateInvoiceTest(test.APITestCase):
                 self.resource.save()
 
                 # Verify that invoice items are created for each UPDATE order
-                update_datetime = timezone.datetime.strptime(update_date, "%Y-%m-%d")
+                update_datetime = datetime.datetime.strptime(update_date, "%Y-%m-%d")
                 update_invoice = invoices_models.Invoice.objects.get(
                     customer=self.resource.project.customer,
                     year=update_datetime.year,
@@ -2110,9 +2110,9 @@ class LimitBillingDuplicateInvoiceTest(test.APITestCase):
             customer=test_resource.project.customer, year=2024, month=10
         )
 
-        october_1st = timezone.datetime(2024, 10, 1, tzinfo=UTC)
-        october_15th = timezone.datetime(2024, 10, 15, tzinfo=UTC)
-        october_31st = timezone.datetime(2024, 10, 31, tzinfo=UTC)
+        october_1st = datetime.datetime(2024, 10, 1, tzinfo=UTC)
+        october_15th = datetime.datetime(2024, 10, 15, tzinfo=UTC)
+        october_31st = datetime.datetime(2024, 10, 31, tzinfo=UTC)
 
         LimitPeriodProcessor._create_invoice_item(
             source=test_resource,
@@ -2224,8 +2224,8 @@ class FractionalLimitBillingBase(test.APITestCase):
             source=resource,
             plan_component=self.plan_component,
             invoice=self.invoice,
-            start=timezone.datetime(2024, 10, 1, tzinfo=UTC),
-            end=timezone.datetime(2024, 10, 31, 23, 59, 59, tzinfo=UTC),
+            start=datetime.datetime(2024, 10, 1, tzinfo=UTC),
+            end=datetime.datetime(2024, 10, 31, 23, 59, 59, tzinfo=UTC),
         )
         return resource
 
@@ -2299,7 +2299,7 @@ class MonthlyLimitFractionalQuantityTest(FractionalLimitBillingBase):
         self.change_limit_to(0.5)
         item = self.get_item()
 
-        item.terminate(end=timezone.datetime(2024, 10, 20, tzinfo=UTC))
+        item.terminate(end=datetime.datetime(2024, 10, 20, tzinfo=UTC))
 
         item.refresh_from_db()
         periods = item.details["resource_limit_periods"]
@@ -2356,7 +2356,7 @@ class NonDailyFractionalQuantityTest(FractionalLimitBillingBase):
         self.change_limit_to(0.5)
         item = self.get_item()
 
-        item.terminate(end=timezone.datetime(2024, 10, 20, tzinfo=UTC))
+        item.terminate(end=datetime.datetime(2024, 10, 20, tzinfo=UTC))
 
         item.refresh_from_db()
         self.assertGreater(Decimal(item.quantity), 0)

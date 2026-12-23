@@ -72,7 +72,8 @@ def create_offering_attributes_schema(processor_class, generator):
     if getattr(processor_class, "create_serializer_class", None):
         serializer_class = processor_class.create_serializer_class
         auto = AutoSchema()
-        auto.view = OrderViewSet.as_view({"post": "create"})
+        # The view function has what the schema of a serializer reads of a view.
+        auto.view = OrderViewSet.as_view({"post": "create"})  # ty: ignore[invalid-assignment]
         auto.view.request = mock.Mock()
         auto.view.request.query_params.getlist.return_value = []
         auto.registry = generator.registry

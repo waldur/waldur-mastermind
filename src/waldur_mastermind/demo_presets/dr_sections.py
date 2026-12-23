@@ -16,6 +16,7 @@ whose bindings the manifests are built from.
 
 import datetime
 import re
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.utils import timezone
@@ -27,6 +28,12 @@ from waldur_mastermind.infosystem import models as infosystem_models
 from waldur_mastermind.infosystem.drim import gates as dr_gates
 from waldur_mastermind.infosystem.drim import manifest as dr_manifest
 from waldur_mastermind.marketplace.catalog.models import Offering
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from django.core.management.base import BaseCommand
+    from django.db.models import Manager, Model
 
 SECTIONS = ("dr_stores", "dr_profiles", "dr_policies", "dr_gates", "dr_operations")
 
@@ -83,7 +90,43 @@ def _checks(manifest, policy, verdict):
     }
 
 
-class DRSections:
+if TYPE_CHECKING:
+
+    class ImportCommandHost(BaseCommand):
+        """What ``import_structure``'s command gives the sections mixed into it."""
+
+        stats: dict[str, dict[str, int]]
+        dry_run: bool
+        update_existing: bool
+
+        def _safe_import(
+            self, import_type: str, import_func: Callable[[], object]
+        ) -> None: ...
+
+        def _import_plain_rows(
+            self,
+            section: str,
+            model: type[Model],
+            rows: list[dict],
+            build: Callable[[dict], dict],
+            quiet: bool = False,
+        ) -> list[dict]: ...
+
+        @staticmethod
+        def _row_of[M: Model](
+            model: type[M], uuid, what: str, manager: Manager[M] | None = None
+        ) -> M: ...
+
+        @staticmethod
+        def _optional_row[M: Model](
+            model: type[M], uuid, manager: Manager[M] | None = None
+        ) -> M | None: ...
+
+else:
+    ImportCommandHost = object
+
+
+class DRSections(ImportCommandHost):
     def import_dr_sections(self, data):
         self._dr_now = timezone.now()
         self._dr_manifests = {}

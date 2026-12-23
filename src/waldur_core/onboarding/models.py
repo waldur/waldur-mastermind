@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -15,6 +16,9 @@ from waldur_core.structure import models as structure_models
 
 from . import enums
 from .backends.base import ErrorCode
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +85,13 @@ class OnboardingVerification(
     Required fields (legal_person_identifier) are provided during creation.
     Uses portal-wide checklists for intent and customer data collection.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        justifications: RelatedManager["OnboardingJustification"]
+        # Set before deleting, for the pre_delete handler to log who did it.
+        _deleted_by: User | None
+        _deleted_by_task: bool
 
     user = models.ForeignKey(
         User,
@@ -220,9 +231,12 @@ class OnboardingVerification(
                 f"Multiple {checklist_type} checklists found. "
                 "Only one checklist per type should exist for onboarding."
             )
-            checklist = checklist_models.Checklist.objects.filter(
-                checklist_type=checklist_type
-            ).first()
+            checklist = cast(
+                "checklist_models.Checklist",
+                checklist_models.Checklist.objects.filter(
+                    checklist_type=checklist_type
+                ).first(),
+            )
 
         # Get or create completion linked to this verification via generic foreign key
         content_type = ContentType.objects.get_for_model(OnboardingVerification)
@@ -479,16 +493,17 @@ class OnboardingVerification(
                 customer_data[key] = value
 
         # Create the customer
-        self.customer = structure_models.Customer.objects.create(**customer_data)
+        customer = structure_models.Customer.objects.create(**customer_data)
+        self.customer = customer
         self.save(update_fields=["customer"])
 
         # Add user as customer owner. force=True: the creator must own the new
         # organization even if that role is concealed for it.
-        self.customer.add_user(self.user, RoleEnum.CUSTOMER_OWNER, force=True)
+        customer.add_user(self.user, RoleEnum.CUSTOMER_OWNER, force=True)
 
         logger.info(
             "Customer (ID=%s) created from onboarding verification (UUID=%s)",
-            self.customer.id,
+            customer.id,
             self.uuid,
         )
 

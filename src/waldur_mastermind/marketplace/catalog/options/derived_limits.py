@@ -495,9 +495,10 @@ def compute_derived_limits(options, attributes, limits, components, fallback=Non
             exact[component_type] = _round_up(amount, components.get(component_type))
 
     # Before the sums, so that a sum over a kept value adds it in.
+    kept = fallback or {}
     for component_type in derived:
-        if component_type not in exact and component_type in (fallback or {}):
-            exact[component_type] = Fraction(str(fallback[component_type]))
+        if component_type not in exact and component_type in kept:
+            exact[component_type] = Fraction(str(kept[component_type]))
 
     for target, sources in _sum_order(options):
         present = [exact[source] for source in sources if source in exact]

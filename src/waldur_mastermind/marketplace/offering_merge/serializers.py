@@ -44,7 +44,8 @@ class OfferingMergeInvoicePreviewSerializer(serializers.Serializer):
 class OfferingMergeEntrySerializer(serializers.Serializer):
     """One coverage registry entry: what it holds, what happens, how many rows."""
 
-    label = serializers.CharField(
+    # A field named like an attribute of the base class.
+    label = serializers.CharField(  # ty: ignore[invalid-assignment]
         help_text="Coverage registry entry, as model.Field label."
     )
     area = serializers.ChoiceField(

@@ -3,7 +3,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable
 from operator import itemgetter
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from django.contrib.contenttypes.models import ContentType
@@ -32,11 +32,16 @@ from waldur_core.logging import (
 from waldur_core.logging.log import event_context_for
 from waldur_core.permissions.enums import BINDABLE_TYPE_MAP
 
+if TYPE_CHECKING:
+    from django.db.models import Model
+
+    from waldur_core.logging.mixins import LoggableMixin
+
 logger = logging.getLogger(__name__)
 
 
 class EventSerializer(RestrictedSerializerMixin, serializers.ModelSerializer):
-    context = serializers.JSONField(read_only=True)
+    context = serializers.JSONField(read_only=True)  # ty: ignore[invalid-assignment]
 
     class Meta:
         model = models.Event
@@ -501,7 +506,8 @@ def visible_scopes(user, deliveries) -> dict:
             continue
         try:
             rows = list(
-                model.get_permitted_objects(user)
+                cast("type[LoggableMixin]", model)
+                .get_permitted_objects(user)
                 .filter(pk__in=ids)
                 .values_list("pk", "uuid")
             )
@@ -524,7 +530,7 @@ def _load_visible_scopes(deliveries, ctx):
     for (content_type_id, object_id), scope_uuid in scopes.items():
         content_type = ContentType.objects.get_for_id(content_type_id)
         result[(content_type_id, object_id)] = (
-            str(content_type.model_class()._meta),
+            str(cast("type[Model]", content_type.model_class())._meta),
             scope_uuid,
         )
     return result
@@ -552,7 +558,7 @@ class MyNotificationSerializer(
     serializer_url_field = NotificationUrlField
 
     body_html = serializers.SerializerMethodField()
-    source = serializers.ChoiceField(
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         source="notification_source",
         choices=models.NotificationSource.choices,
         read_only=True,
@@ -693,7 +699,7 @@ class SystemLogSerializer(serializers.ModelSerializer):
 
 
 class SystemLogStatsInstanceSerializer(serializers.Serializer):
-    source = serializers.CharField(read_only=True)
+    source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     instance = serializers.CharField(read_only=True)
     count = serializers.IntegerField(read_only=True)
 
@@ -705,7 +711,7 @@ class SystemLogStatsResponseSerializer(serializers.Serializer):
 
 
 class SystemLogInstanceSerializer(serializers.Serializer):
-    source = serializers.CharField(read_only=True)
+    source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     instance = serializers.CharField(read_only=True)
     last_seen = serializers.DateTimeField(read_only=True)
     count = serializers.IntegerField(read_only=True)
@@ -1583,9 +1589,8 @@ class EventConsumerRegistrationSerializer(serializers.Serializer):
             except ContentType.DoesNotExist:
                 errors.append(f"Unknown scope type '{type_key}'.")
                 continue
-            instance = (
-                content_type.model_class().objects.filter(uuid=uuid_value).first()
-            )
+            model = cast("type[Model]", content_type.model_class())
+            instance = model.objects.filter(uuid=uuid_value).first()
             if instance is None:
                 errors.append(f"{type_key} with uuid {uuid_value} does not exist.")
                 continue
@@ -1606,12 +1611,12 @@ class EventConsumerRegistrationSerializer(serializers.Serializer):
             # this module is deliberately free of marketplace imports -- the same
             # reason EventConsumerScope binds through a GenericForeignKey.
             if (app_label, model_name) == ("marketplace", "serviceprovider"):
-                instance = instance.customer
+                instance = instance.customer  # ty: ignore[missing-attribute]
                 content_type = ContentType.objects.get_by_natural_key(
                     "structure", "customer"
                 )
             resolved.append(
-                {"content_type_id": content_type.id, "object_id": instance.id}
+                {"content_type_id": content_type.id, "object_id": instance.pk}
             )
         if errors:
             raise serializers.ValidationError(errors)

@@ -18,6 +18,7 @@ Shared by the REST views and the AI assistant tools.
 import time
 from dataclasses import dataclass
 from functools import cached_property
+from typing import TYPE_CHECKING, cast
 
 import jwt
 from django.core.cache import cache
@@ -38,6 +39,10 @@ from waldur_mastermind.marketplace.slurm_qos import models as slurm_qos_models
 from . import allowlist, insights, monitoring, outputs, scripts, software
 from .client import FirecrestClient, FirecrestException
 from .options import FirecrestPluginOptions
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+
 
 API_URL_OPTION = "firecrest_api_url"
 
@@ -193,7 +198,7 @@ def with_elapsed(job: dict) -> dict:
 @dataclass
 class HpcWorkspace:
     resource: resources_models.Resource
-    user: object
+    user: "User"
 
     @classmethod
     def for_resource(cls, resource, user) -> "HpcWorkspace":
@@ -259,7 +264,8 @@ class HpcWorkspace:
                 f"({offering_user.get_state_display()}). The workspace opens once "
                 "the provider has finished setting it up."
             )
-        return offering_user.username
+        # The query leaves out accounts without a username.
+        return cast("str", offering_user.username)
 
     @property
     def _on_behalf_of(self) -> str:

@@ -347,7 +347,8 @@ def guest_os_to_guest_id(guest_os):
 
     if _GUEST_ID_BY_NORMALISED_NAME is None:
         table = {}
-        for identifier in vim.vm.GuestOsDescriptor.GuestOsIdentifier.values:
+        # pyVmomi sets values on its enumerations; the stubs leave it out.
+        for identifier in vim.vm.GuestOsDescriptor.GuestOsIdentifier.values:  # ty: ignore[missing-attribute]
             table.setdefault(_normalise_guest_name(identifier), identifier)
         _GUEST_ID_BY_NORMALISED_NAME = table
 

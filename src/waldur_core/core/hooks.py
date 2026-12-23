@@ -10,15 +10,18 @@ Security- and visibility-related hooks fail closed when unregistered.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from django.db.models import Model
 
 
 @dataclass(frozen=True)
 class TenancyProvider:
     """Capabilities supplied by ``waldur_core.structure`` to kernel apps."""
 
-    get_customer_model: Callable[[], type]
-    get_project_model: Callable[[], type]
+    get_customer_model: "Callable[[], type[Model]]"
+    get_project_model: "Callable[[], type[Model]]"
     filter_visible_users: Callable[[Any, Any], Any]
     filter_queryset_for_user: Callable[[Any, Any], Any]
     get_connected_customers: Callable[..., Any]
@@ -40,13 +43,13 @@ def register_tenancy_provider(provider: TenancyProvider) -> None:
     _tenancy_provider = provider
 
 
-def get_customer_model() -> type | None:
+def get_customer_model() -> "type[Model] | None":
     if _tenancy_provider is None:
         return None
     return _tenancy_provider.get_customer_model()
 
 
-def get_project_model() -> type | None:
+def get_project_model() -> "type[Model] | None":
     if _tenancy_provider is None:
         return None
     return _tenancy_provider.get_project_model()

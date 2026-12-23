@@ -311,7 +311,7 @@ def check_offering_restriction(request, project, offering):
 
 
 def check_order_creation_permission(
-    request, view, resource: resources_models.Resource = None
+    request, view, resource: resources_models.Resource | None = None
 ):
     """Authorize the order a resource action is about to create.
 
@@ -341,7 +341,7 @@ def check_order_creation_permission(
 
 
 def check_order_creation_permission_for_options(
-    request, view, resource: resources_models.Resource = None
+    request, view, resource: resources_models.Resource | None = None
 ):
     """Order authorization for resource option changes.
 
@@ -382,7 +382,7 @@ def check_order_creation_permission_as_consumer(request, view, resource):
     needs_object=True,
 )
 def check_order_creation_permission_for_release(
-    request, view, resource: resources_models.Resource = None
+    request, view, resource: resources_models.Resource | None = None
 ):
     """Order authorization for a release change, which is always an order:
     the consumer needs order creation rights; the offering's provider does not."""

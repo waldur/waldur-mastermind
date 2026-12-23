@@ -292,7 +292,7 @@ def is_valid_operator_for_question_type(question_type, operator):
 
 
 def _is_valid_trigger_value(
-    answer_data: list[str] | str | int | float | bool | datetime.date,
+    answer_data: list[str] | str | int | float | bool | datetime.date | None,
     question_type: str,
 ) -> bool:
     """Internal validator that checks if answer data matches expected format for the question type."""
@@ -472,7 +472,7 @@ def is_valid_condition_value(
 
 
 def is_valid_answer(
-    answer_data: list[str] | str | int | float | bool | datetime.date,
+    answer_data: list[str] | str | int | float | bool | datetime.date | None,
     question_type: str,
 ) -> bool:
     """Validates user-submitted answers, ensuring strings for text inputs and proper formats for other types."""
@@ -554,7 +554,7 @@ def is_empty_answer(user_answer) -> bool:
     return user_answer is None
 
 
-def apply_operator(user_answer: any, required_value: any, operator: str) -> bool:
+def apply_operator(user_answer: Any, required_value: Any, operator: str) -> bool:
     """Core comparison engine that applies operators between user answers and required values for dependency evaluation and review triggering."""
     if user_answer is None:
         return False

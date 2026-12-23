@@ -145,7 +145,8 @@ class PolicyChangeSerializer(serializers.Serializer):
 
 class PolicyActionChoiceSerializer(serializers.Serializer):
     value = serializers.CharField()
-    label = serializers.CharField()
+    # A field of the serializer, not the label of a field.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class ImportedPolicySerializer(serializers.Serializer):

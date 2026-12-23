@@ -3,10 +3,13 @@ import datetime
 import decimal
 import json
 import logging
+from collections.abc import Sequence
+from types import FunctionType
+from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Field, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
@@ -246,10 +249,12 @@ class PolicySerializer(serializers.HyperlinkedModelSerializer):
                 trigger_object_uuid=policy.uuid.hex,
             ):
                 for action in resets:
-                    action.reset_method(previous)
+                    # Those without one were left out above.
+                    reset_method = cast(FunctionType, action.reset_method)
+                    reset_method(previous)
                     logger.info(
                         "Reset method %s of edited policy %s has been executed.",
-                        action.reset_method.__name__,
+                        reset_method.__name__,
                         policy.uuid.hex,
                     )
                 reconcile_idempotent_actions(policy)
@@ -257,6 +262,10 @@ class PolicySerializer(serializers.HyperlinkedModelSerializer):
         transaction.on_commit(execute_changes)
 
     class Meta:
+        if TYPE_CHECKING:
+            # Every concrete serializer names its policy.
+            model: type[models.Policy]
+
         fields = (
             "uuid",
             "url",
@@ -1070,7 +1079,12 @@ class SlurmPolicyPreviewRequestSerializer(serializers.Serializer):
         help_text="Whether unused allocation carries over to next period",
     )
     limit_type = serializers.ChoiceField(
-        choices=models.SlurmPeriodicUsagePolicy._meta.get_field("limit_type").choices,
+        choices=cast(
+            Sequence[tuple[str, str]],
+            cast(
+                Field, models.SlurmPeriodicUsagePolicy._meta.get_field("limit_type")
+            ).choices,
+        ),
         required=False,
         help_text=(
             "SLURM limit type the command preview uses; 'none' previews no limit "

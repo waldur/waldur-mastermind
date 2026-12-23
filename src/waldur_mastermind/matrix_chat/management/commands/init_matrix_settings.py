@@ -1,4 +1,5 @@
 import os
+from typing import cast
 from urllib.parse import urlsplit, urlunsplit
 
 from django.core.management.base import BaseCommand, CommandError
@@ -168,7 +169,8 @@ class Command(BaseCommand):
                 try:
                     validator(serializer.validated_data[key])
                 except ValidationError as exc:
-                    errors[key] = exc.detail[0]
+                    # The validators raise with a message, which DRF lists.
+                    errors[key] = cast(list, exc.detail)[0]
         else:
             errors = {name: errs[0] for name, errs in serializer.errors.items()}
 

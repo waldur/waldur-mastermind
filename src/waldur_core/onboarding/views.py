@@ -856,7 +856,8 @@ class OnboardingJustificationViewSet(core_views.ActionsViewSet):
             justification_uuid = justification.uuid.hex
             queue_notification_after_commit(
                 lambda: tasks.send_justification_submitted_notification.apply_async(
-                    args=[justification_uuid],
+                    # The stubs want a tuple; Celery takes a list too.
+                    args=[justification_uuid],  # ty: ignore[invalid-argument-type]
                     countdown=tasks.JUSTIFICATION_SUBMITTED_NOTIFICATION_DELAY,
                 )
             )

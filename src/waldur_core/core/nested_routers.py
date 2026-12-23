@@ -28,14 +28,20 @@ Example:
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from rest_framework.routers import DefaultRouter, SimpleRouter
 
 IDENTIFIER_REGEX = re.compile(r"^[^\d\W]\w*$", re.UNICODE)
 
 
-class NestedMixin:
+if TYPE_CHECKING:
+    _RouterHost = SimpleRouter
+else:
+    _RouterHost = object
+
+
+class NestedMixin(_RouterHost):
     """Mixin for creating nested routers that handle hierarchical URL structures."""
 
     def __init__(
@@ -71,7 +77,7 @@ class NestedMixin:
 
         parent_registry = [
             registered
-            for registered in self.parent_router.registry  # type: ignore[union-attr]
+            for registered in self.parent_router.registry
             if registered[0] == self.parent_prefix
         ]
         try:
@@ -85,7 +91,7 @@ class NestedMixin:
         nested_routes = []
         parent_lookup_regex = parent_router.get_lookup_regex(
             parent_viewset, self.nest_prefix
-        )  # type: ignore[union-attr]
+        )
 
         self.parent_regex = f"{parent_prefix}/{parent_lookup_regex}/"
         # If there is no parent prefix, the first part of the url is probably
@@ -95,7 +101,9 @@ class NestedMixin:
         if not self.parent_prefix and self.parent_regex[0] == "/":
             self.parent_regex = self.parent_regex[1:]
         if hasattr(parent_router, "parent_regex"):
-            self.parent_regex = parent_router.parent_regex + self.parent_regex
+            self.parent_regex = (
+                cast(NestedMixin, parent_router).parent_regex + self.parent_regex
+            )
 
         for route in self.routes:  # type: ignore[has-type]
             route_contents = route._asdict()

@@ -1,5 +1,6 @@
 # Django test settings for Waldur Core.
 from pathlib import Path
+from typing import Any, cast
 
 from waldur_core.server.base_settings import *  # noqa
 
@@ -37,7 +38,7 @@ TEMPLATES = [
         **TEMPLATES[0],  # noqa: F405
         "DIRS": [Path(__file__).resolve().parent.parent / "templates"],
         "OPTIONS": {
-            **TEMPLATES[0]["OPTIONS"],  # noqa: F405
+            **cast(dict[str, Any], TEMPLATES[0]["OPTIONS"]),  # noqa: F405
             "loaders": (
                 "django.template.loaders.filesystem.Loader",
                 "django.template.loaders.app_directories.Loader",

@@ -9,18 +9,16 @@ portal offers a micro-app by these positions as well as by roles, so
 that is not archived, with no detail per call, in one query.
 """
 
-from django.contrib.auth import get_user_model
 from django.db.models import Exists, Q
 from rest_framework import serializers
 
 from waldur_core.core import contributions
+from waldur_core.core.models import User
 from waldur_mastermind.proposal import models, proposal_roles
 from waldur_mastermind.proposal.enums import (
     CallStates,
     ReviewerPoolInvitationStatuses,
 )
-
-User = get_user_model()
 
 
 class CallPosition:

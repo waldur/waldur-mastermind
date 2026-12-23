@@ -2,7 +2,7 @@ import collections
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import requests
@@ -37,6 +37,9 @@ from waldur_core.permissions.utils import (
 from waldur_core.structure import managers as structure_managers
 from waldur_core.users import models
 from waldur_core.users.enums import InvitationState
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import UuidMixin
 
 logger = logging.getLogger(__name__)
 
@@ -753,7 +756,7 @@ def post_invitation_to_url(url: str, context):
         "role_description": context["role"],
         "scope_type": context["type"],
         "scope_name": context["name"],
-        "scope_uuid": invitation.scope.uuid.hex,
+        "scope_uuid": cast("UuidMixin", invitation.scope).uuid.hex,
         "scope_slug": getattr(invitation.scope, "slug", ""),
         "extra_invitation_text": context["extra_invitation_text"],
         "created_by_full_name": invitation.created_by.full_name,

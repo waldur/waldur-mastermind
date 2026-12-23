@@ -1,4 +1,4 @@
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -7,6 +7,9 @@ from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class VirtualMachineMixin(models.Model):
@@ -38,6 +41,10 @@ class VirtualMachine(
     structure_models.BaseResource,
     core_models.AvailableMixin,
 ):
+    if TYPE_CHECKING:
+        # Reverse relation, which ty does not infer.
+        port_set: RelatedManager["Port"]
+
     class Meta(structure_models.BaseResource.Meta):
         pass
 

@@ -1,11 +1,14 @@
 import factory
 
+from waldur_core.core.tests.types import BaseMetaFactory
 from waldur_core.passkeys.models import PasskeyCredential
 from waldur_core.passkeys.tests.helpers import RP_ID
 from waldur_core.structure.tests import factories as structure_factories
 
 
-class PasskeyCredentialFactory(factory.django.DjangoModelFactory):
+class PasskeyCredentialFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[PasskeyCredential]
+):
     class Meta:
         model = PasskeyCredential
 

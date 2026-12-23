@@ -153,5 +153,6 @@ def _install_global_filter() -> None:
         queryset = original(self, queryset)
         return pat_filter.filter_queryset(self.request, queryset, self)
 
-    filter_queryset._pat_patched = True
+    # A mark on the function, read above.
+    filter_queryset._pat_patched = True  # ty: ignore[missing-attribute]
     GenericAPIView.filter_queryset = filter_queryset

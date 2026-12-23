@@ -87,7 +87,7 @@ class SupportBackend:
     #: backend whose tickets live in Waldur itself.
     desk_settings: tuple[str, ...] | None = None
 
-    def get_attachment_backend_name(self) -> str:
+    def get_attachment_backend_name(self) -> str | None:
         return self.attachment_backend_name or self.backend_name
 
     def holds_attachment(self, attachment) -> bool:

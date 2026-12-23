@@ -10,7 +10,6 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from waldur_core.core import access
-from waldur_core.core.models import User
 from waldur_core.core.utils import serialize_instance
 from waldur_core.core.views import ReadOnlyActionsViewSet
 from waldur_core.permissions.enums import PermissionEnum
@@ -101,7 +100,7 @@ class ManagedRancherViewSet(ReadOnlyActionsViewSet):
         _tasks.append(
             rancher_executors.NodeCreateExecutor.as_signature(
                 node,
-                user_id=cast(User, self.request.user).id,
+                user_id=self.request.user.id,
             )
         )
         transaction.on_commit(lambda: chain(*_tasks).apply_async())

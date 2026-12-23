@@ -2,6 +2,7 @@ import logging
 from collections.abc import Generator
 from dataclasses import dataclass
 from enum import Enum, auto
+from typing import cast
 
 from waldur_core.core.chart_spec import ChartSpecSerializer
 from waldur_core.core.chart_spec import fit as fit_chart
@@ -163,7 +164,8 @@ class StreamParser:
                 yield from self._open_block(tag, "")
             else:
                 # We have enough data to open the block
-                yield from self._open_block(extraction.tag, extraction.content)
+                tag = cast("str", extraction.tag)
+                yield from self._open_block(tag, extraction.content)
 
     def _extract_tag_from_fence_content(self, content: str) -> TagExtractionResult:
         """
@@ -205,7 +207,9 @@ class StreamParser:
         Transition to OUTSIDE_BLOCK state and emit the completed block.
         """
         full_content = "".join(self._block_buffer)
-        yield from self._render_block_content(self._current_block_tag, full_content)
+        # Only an open block is closed, and it has a tag.
+        tag = cast("str", self._current_block_tag)
+        yield from self._render_block_content(tag, full_content)
 
         # Reset state
         self._state = ParserState.OUTSIDE_BLOCK
@@ -296,7 +300,7 @@ class StreamParser:
                 # not only the required fields create_content checks. Text
                 # from user data is cut to the limits first, so a long name
                 # shortens a label instead of dropping the chart.
-                ui_data = fit_chart(ui_data)
+                ui_data = cast("dict", fit_chart(ui_data))
                 spec = ChartSpecSerializer(data=ui_data)
                 if not spec.is_valid():
                     raise ValueError(f"Invalid chart spec: {spec.errors}")

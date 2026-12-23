@@ -23,7 +23,8 @@ def request_ssh_key_for_heappe_robot_account(
         return
 
     try:
-        lexis_link = instance.lexis_link
+        # A reverse relation, which ty does not infer.
+        lexis_link = instance.lexis_link  # ty: ignore[missing-attribute]
     except models.LexisLink.DoesNotExist:
         logger.info(
             "The robot account %s doesn't have a related lexis link, skipping ssh key request",

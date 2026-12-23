@@ -1,7 +1,7 @@
 import copy
 import json
 import uuid
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 
 from cryptography.fernet import InvalidToken
 from django.core.exceptions import ValidationError
@@ -228,7 +228,17 @@ class JSONField(models.TextField):
         return super().get_default()
 
 
-class SelectiveEncryptionMixin:
+if TYPE_CHECKING:
+
+    class _DatabaseFieldHost(models.Field):
+        """What the mixins below are mixed into."""
+
+        def from_db_value(self, value, expression, connection) -> Any: ...
+else:
+    _DatabaseFieldHost = object
+
+
+class SelectiveEncryptionMixin(_DatabaseFieldHost):
     """Encrypts the values under sensitive keys of a JSON-valued field.
 
     Only the values whose key satisfies :meth:`_is_sensitive_key` are Fernet-encrypted;
@@ -362,7 +372,7 @@ class YearMonthField(serializers.CharField):
 DATING_EMAIL = "_dating_email"
 
 
-class EmailDatingFieldMixin:
+class EmailDatingFieldMixin(_DatabaseFieldHost):
     """A field of the date a user took their email, written only by the save
     that dates it (``DATING_EMAIL`` set on the instance). Every other save of
     an existing row keeps what the database holds, so a stale instance cannot

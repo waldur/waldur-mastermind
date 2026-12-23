@@ -309,8 +309,8 @@ def _issuer_lines(issuer: dict) -> list[str]:
         phone.get("national_number"),
         separator=" ",
     )
+    company = issuer.get("company") or ""
     lines = [
-        issuer.get("company") or "",
         issuer.get("address"),
         _join_present(issuer.get("country"), issuer.get("postal")),
         phone_line,
@@ -318,7 +318,7 @@ def _issuer_lines(issuer: dict) -> list[str]:
         f"{_('VAT')}: {issuer['vat_code']}" if issuer.get("vat_code") else "",
         issuer.get("email"),
     ]
-    return [lines[0]] + [line for line in lines[1:] if line]
+    return [company] + [line for line in lines if line]
 
 
 def _customer_lines(customer: Customer) -> list[str]:
@@ -596,7 +596,7 @@ EMPTY_RESOURCES_PRICE_ESTIMATE = _sum_price_estimate([])
 
 def get_billing_price_estimate_for_provider(
     customer: Customer, provider_uuid: str
-) -> dict[str, Decimal]:
+) -> dict[str, str]:
     """
     Calculate billing price estimates for a customer and specific provider.
 

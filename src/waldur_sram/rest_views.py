@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from django_filters import rest_framework as django_filters
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions, viewsets
@@ -11,8 +13,13 @@ from waldur_core.core.views import ActionsViewSet
 
 from . import models, rules, serializers
 
+if TYPE_CHECKING:
+    ViewSetBase = viewsets.GenericViewSet
+else:
+    ViewSetBase = object
 
-class SramIntegrationEnabledMixin:
+
+class SramIntegrationEnabledMixin(ViewSetBase):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         if not config.SRAM_INTEGRATION_ENABLED:

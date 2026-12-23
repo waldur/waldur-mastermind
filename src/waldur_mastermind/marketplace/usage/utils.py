@@ -1583,10 +1583,10 @@ def validate_component_usage_amount(component, resource, amount, date):
         usages = usages.filter(billing_period=core_utils.month_start(date))
     elif component.limit_period == LimitPeriods.QUARTERLY:
         # Convert date to datetime for quarter calculations
-        if isinstance(date, timezone.datetime):
+        if isinstance(date, datetime.datetime):
             datetime_obj = date
         else:
-            datetime_obj = timezone.datetime.combine(date, timezone.datetime.min.time())
+            datetime_obj = datetime.datetime.combine(date, datetime.datetime.min.time())
             datetime_obj = timezone.make_aware(datetime_obj)
 
         quarter_start = core_utils.get_quarter_start(datetime_obj)

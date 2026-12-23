@@ -1,11 +1,12 @@
 import hmac
 import logging
 from datetime import date, datetime
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings as django_settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Avg, Count, Prefetch, Q
+from django.db.models import Avg, Count, Prefetch, Q, QuerySet
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext
@@ -24,6 +25,7 @@ from rest_framework import (
 )
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.exceptions import ValidationError
+from rest_framework.request import Request
 
 from waldur_core.configuration import config
 from waldur_core.configuration.models import Setting, SettingLocked, Source
@@ -57,6 +59,9 @@ from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
 from . import backend, exceptions, executors, filters, models, serializers, tasks
 from . import permissions as support_permissions
 from . import utils as support_utils
+
+if TYPE_CHECKING:
+    from .managers import IssueQuerySet
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +137,7 @@ class IssueViewSet(FacetsMixin, CheckExtensionMixin, core_views.ActionsViewSet):
     @access.describes(
         access.custom("The signed-in user's profile has an email and a full name.")
     )
-    def can_create_user(request, view, obj=None):
+    def can_create_user(request: "core_views.UserRequest", view, obj=None):
         if not request.user.email:
             raise rf_exceptions.ValidationError(
                 _(
@@ -184,7 +189,10 @@ class IssueViewSet(FacetsMixin, CheckExtensionMixin, core_views.ActionsViewSet):
             backend.get_active_backend().create_issue(issue)
             backend.get_active_backend().create_confirmation_comment(issue)
             if first_comment:
-                comment = self._create_first_comment(issue, first_comment, sender)
+                # The sender was resolved above, as there is a first comment.
+                comment = self._create_first_comment(
+                    issue, first_comment, cast(models.SupportUser, sender)
+                )
                 # Pushes it to the remote desk; a failure raises and the whole
                 # create rolls back, so no issue is left without its message.
                 # On a remote desk the ticket created above is already there by
@@ -193,7 +201,7 @@ class IssueViewSet(FacetsMixin, CheckExtensionMixin, core_views.ActionsViewSet):
         except exceptions.SupportUserInactive:
             raise rf_exceptions.ValidationError({"caller": _("Caller is inactive.")})
         except structure_exceptions.ServiceBackendError as e:
-            raise rf_exceptions.ValidationError(e)
+            raise rf_exceptions.ValidationError(str(e))
 
     def _create_first_comment(
         self, issue: models.Issue, description: str, author: models.SupportUser
@@ -694,7 +702,7 @@ class CommentViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
         comment: models.Comment = serializer.save()
         backend.get_backend_for_issue(comment.issue).update_comment(comment)
 
-    def _update_is_available_validator(comment):
+    def _update_is_available_validator(comment: models.Comment):
         issue_backend = backend.find_backend_for_issue(comment.issue)
         if not issue_backend or not issue_backend.comment_update_is_available(comment):
             raise ValidationError("Updating is not available.")
@@ -709,7 +717,7 @@ class CommentViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
         backend.get_backend_for_issue(comment.issue).delete_comment(comment)
         comment.delete()
 
-    def _destroy_is_available_validator(comment):
+    def _destroy_is_available_validator(comment: models.Comment):
         issue_backend = backend.find_backend_for_issue(comment.issue)
         if not issue_backend or not issue_backend.comment_destroy_is_available(comment):
             raise ValidationError("Comment cannot be destroyed.")
@@ -847,7 +855,7 @@ class ProviderTicketViewSet(
         if has_support_access(self.request):
             return self.queryset
 
-        return self.queryset.filter(
+        return cast("QuerySet[models.Issue]", self.queryset).filter(
             provider_helpdesk_id__in=get_provider_helpdesk_ids(user)
         )
 
@@ -1058,7 +1066,7 @@ class ProviderTicketViewSet(
     def stats(self, request):
         from django.db.models import Avg, ExpressionWrapper, F, fields
 
-        qs = self.filter_queryset(self.get_queryset())
+        qs = cast("IssueQuerySet", self.filter_queryset(self.get_queryset()))
         # Same open/closed definition as the support statistics and the is_open
         # filter. resolved_qs below still keys off resolution_date, because it
         # needs the timestamp to measure a duration.
@@ -1112,7 +1120,9 @@ class ProviderHelpdeskViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
         if has_staff_access(self.request) or has_support_access(self.request):
             return self.queryset
         provider_customers = get_connected_customers(user, CustomerRole.OWNER)
-        return self.queryset.filter(service_provider__customer__in=provider_customers)
+        return cast("QuerySet[models.ProviderHelpdesk]", self.queryset).filter(
+            service_provider__customer__in=provider_customers
+        )
 
     # Creation has no object-level stage, so it stays staff-only; the owner
     # object-level check only makes sense for detail actions below.
@@ -1181,7 +1191,7 @@ class ProviderSupportUserViewSet(CheckExtensionMixin, core_views.ActionsViewSet)
         if user.is_staff or user.is_support:
             return self.queryset
         provider_customers = get_connected_customers(user, CustomerRole.OWNER)
-        return self.queryset.filter(
+        return cast("QuerySet[models.ProviderSupportUser]", self.queryset).filter(
             provider_helpdesk__service_provider__customer__in=provider_customers
         )
 
@@ -1240,7 +1250,7 @@ class ProviderCannedResponseViewSet(CheckExtensionMixin, core_views.ActionsViewS
         if user.is_staff or user.is_support:
             return self.queryset
         provider_customers = get_connected_customers(user, CustomerRole.OWNER)
-        return self.queryset.filter(
+        return cast("QuerySet[models.ProviderCannedResponse]", self.queryset).filter(
             provider_helpdesk__service_provider__customer__in=provider_customers
         )
 
@@ -1308,8 +1318,10 @@ class SavedFilterViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
     def get_queryset(self):
         user = self.request.user
         if user.is_staff or user.is_support:
-            return self.queryset.filter(Q(user=user) | Q(is_shared=True))
-        return self.queryset.filter(user=user)
+            return cast("QuerySet[models.SavedFilter]", self.queryset).filter(
+                Q(user=user) | Q(is_shared=True)
+            )
+        return cast("QuerySet[models.SavedFilter]", self.queryset).filter(user=user)
 
     list_permissions = retrieve_permissions = create_permissions = [
         structure_permissions.is_staff_or_support
@@ -1319,7 +1331,7 @@ class SavedFilterViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
         access.any_of(access.staff(), access.owned("The filter's owner.")),
         needs_object=True,
     )
-    def _is_owner_or_staff(request, view, obj=None):
+    def _is_owner_or_staff(request: "core_views.UserRequest", view, obj=None):
         # ActionsPermission calls this first without the filter; the owner can
         # only be told once the object is there.
         if obj is None or has_staff_access(request):
@@ -1738,7 +1750,7 @@ class AttachmentViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
             )
         attachment.delete()
 
-    def _destroy_is_available_validator(attachment):
+    def _destroy_is_available_validator(attachment: models.Attachment):
         if backend.is_orphaned(attachment.issue):
             return
         issue_backend = backend.find_backend_for_issue(attachment.issue)
@@ -1766,6 +1778,9 @@ class AttachmentViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
 
 
 class TemplateViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     permission_classes = [core_permissions.IsAdminOrReadOnly]
     queryset = models.Template.objects.all().order_by("name")
     lookup_field = "uuid"
@@ -1810,6 +1825,9 @@ class TemplateViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
 
 
 class FeedbackViewSet(core_mixins.ExecutorMixin, core_views.ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     lookup_field = "uuid"
     queryset = models.Feedback.objects.all().order_by("created")
     disabled_actions = ["update", "partial_update", "destroy"]
@@ -2040,7 +2058,8 @@ class SmaxWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
             logger.error(f"Failed to update order output from webhook: {e}")
 
 
-@extend_schema(
+# The stubs do not see that a function view is callable.
+@extend_schema(  # ty: ignore[invalid-argument-type]
     request=None,
     responses={202: None, 403: None},
     description="This view triggers synchronization of issues from backend.",
@@ -2522,8 +2541,9 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
             )
 
         except SettingLocked as e:
+            detail = cast(dict[str, list[str]], e.detail)
             return response.Response(
-                {"saved": False, "error": " ".join(sum(e.detail.values(), []))},
+                {"saved": False, "error": " ".join(sum(detail.values(), []))},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except Exception as e:

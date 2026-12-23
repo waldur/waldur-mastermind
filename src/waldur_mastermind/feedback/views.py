@@ -1,3 +1,4 @@
+import datetime
 import uuid
 from dataclasses import asdict
 
@@ -282,7 +283,7 @@ class FeedbackRequestViewSet(UserChecklistMixin, ActionsViewSet):
                     break
                 kept = [item for index, item in enumerate(kept) if index not in invalid]
             self.save_answers(completion, draft, request.user)
-        feedback_request.snoozed_until = timezone.now() + timezone.timedelta(
+        feedback_request.snoozed_until = timezone.now() + datetime.timedelta(
             days=feedback_request.survey.snooze_days
         )
         feedback_request.save(update_fields=["snoozed_until", "modified"])

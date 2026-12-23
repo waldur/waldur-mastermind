@@ -1,3 +1,5 @@
+import datetime
+
 from django.test import TestCase
 from django.utils import timezone
 
@@ -65,7 +67,7 @@ class PasskeyCeremonyTest(TestCase):
 
     def test_expired_ceremony_is_not_usable(self):
         ceremony = PasskeyCeremony.start(kind=CeremonyKind.SIGNIN, rp_id=RP_ID)
-        ceremony.expires_at = timezone.now() - timezone.timedelta(seconds=1)
+        ceremony.expires_at = timezone.now() - datetime.timedelta(seconds=1)
         self.assertFalse(ceremony.is_usable)
 
     def test_exhausted_ceremony_is_not_usable(self):

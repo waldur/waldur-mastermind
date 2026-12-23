@@ -20,6 +20,7 @@ A global grant never satisfies a permission in
 
 import threading
 import time
+from typing import TypedDict
 
 from django.contrib.contenttypes.models import ContentType
 
@@ -27,9 +28,15 @@ from . import enums, models
 
 SCOPE_RECHECK_SECONDS = 60
 
+
+class _ScopeState(TypedDict):
+    exists: bool
+    checked_at: float | None
+
+
 _now = time.monotonic
 _lock = threading.Lock()
-_scope = {"exists": False, "checked_at": None}
+_scope: _ScopeState = {"exists": False, "checked_at": None}
 _request = threading.local()
 
 

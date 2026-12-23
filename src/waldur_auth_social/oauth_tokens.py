@@ -275,10 +275,11 @@ def _refresh(oauth_token: OAuthToken) -> str:
 def _exchange(user, subject_token, audience, scope=None) -> str:
     oauth_token = OAuthToken.objects.filter(user=user).first()
     provider = (
-        oauth_token
-        and IdentityProvider.objects.filter(
+        IdentityProvider.objects.filter(
             provider=oauth_token.provider, is_active=True
         ).first()
+        if oauth_token
+        else None
     )
     if not provider:
         raise TokenUnavailable(SIGN_IN_AGAIN, oauth_token and oauth_token.provider)

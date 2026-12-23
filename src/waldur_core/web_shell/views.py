@@ -22,7 +22,8 @@ class WebShellTicketSerializer(serializers.Serializer):
     )
 
 
-@extend_schema(
+# ty does not take AsView, which api_view returns, for a callable.
+@extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Open a web shell session",
     description="Returns a single-use link that opens `waldur shell` in the browser "
     "as the calling staff user. Only available when the deployment runs with DEBUG "

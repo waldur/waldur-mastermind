@@ -26,6 +26,7 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from itertools import batched
+from typing import cast
 
 import magic
 from django.apps import apps
@@ -273,7 +274,8 @@ def _read_checked(entry: dict, media_dir: str) -> bytes:
     name = entry.get("name")
     if not name or not isinstance(name, str):
         raise ValueError("no name")
-    if len(name) > File._meta.get_field("name").max_length:
+    name_field = File._meta.get_field("name")
+    if len(name) > cast("int", cast("CharField", name_field).max_length):
         raise ValueError("name too long")
     path = os.path.join(media_dir, digest)
     try:

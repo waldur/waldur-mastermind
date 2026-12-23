@@ -191,10 +191,9 @@ class OnboardingQuestionMetadataAdmin(admin.ModelAdmin):
         ("Timeline", {"fields": ["created", "modified"], "classes": ["collapse"]}),
     ]
 
+    @admin.display(description="Question")
     def question_description(self, obj):
         return obj.question.description[:80]
-
-    question_description.short_description = "Question"
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("question__checklist")

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import QuerySet
@@ -66,7 +66,7 @@ class AccessContext:
         address, and ``data`` as a JSON body.
         """
         # Internal requests use localhost, which ALLOWED_HOSTS has to accept.
-        meta = {"SERVER_NAME": "localhost"}
+        meta: dict[str, Any] = {"SERVER_NAME": "localhost"}
         if self.client_ip is not None:
             # Already resolved: as the peer of a request without
             # X-Forwarded-For, get_ip_address returns it unchanged.

@@ -14,7 +14,7 @@ import datetime
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import yaml
 from django.utils.translation import gettext_lazy as _
@@ -134,7 +134,11 @@ class SelectionError(serializers.ValidationError):
     def __init__(self, message, offerings: list[dict]):
         super().__init__({"offering_index": [message]})
         self.offerings = offerings
-        self.detail = {**self.detail, "offerings": offerings}
+        # Not only error details, as the class says.
+        self.detail = {  # ty: ignore[invalid-assignment]
+            **cast(dict[str, Any], self.detail),
+            "offerings": offerings,
+        }
 
 
 def _configuration_error(message) -> serializers.ValidationError:

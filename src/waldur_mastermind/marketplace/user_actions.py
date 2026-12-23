@@ -1,7 +1,6 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 from django.utils import timezone
@@ -9,6 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
 from waldur_core.configuration import config
+from waldur_core.core.models import User
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import has_permission, holds_global_permission
@@ -36,8 +36,6 @@ from waldur_mastermind.marketplace.catalog.utils import (
 from . import models
 from .enums import OrderStates, ResourceStates
 from .orders.permissions import user_can_approve_order_as_consumer
-
-User = get_user_model()
 
 
 class PendingOrderProvider(BaseActionProvider):
@@ -378,9 +376,7 @@ class ExpiringResourceProvider(BaseActionProvider):
 
             # Create timezone-aware due_date for the action
             due_date_aware = timezone.make_aware(
-                timezone.datetime.combine(
-                    resource.end_date, timezone.datetime.min.time()
-                )
+                datetime.combine(resource.end_date, datetime.min.time())
             )
 
             # Generate description with next milestone info

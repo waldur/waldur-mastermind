@@ -1,4 +1,4 @@
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.db import models
@@ -10,6 +10,9 @@ from waldur_core.core import models as core_models
 from waldur_core.core.mixins import ReviewMixin
 from waldur_core.structure.models import PROJECT_NAME_LENGTH, Project
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class ProjectUpdateRequest(core_models.UuidMixin, ReviewMixin):
@@ -57,6 +60,10 @@ class ProjectUpdateRequest(core_models.UuidMixin, ReviewMixin):
 class RemoteSynchronisation(
     core_models.UuidMixin, core_models.ErrorMessageMixin, core_models.TimeStampedModel
 ):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        remotelocalcategory_set: RelatedManager["RemoteLocalCategory"]
+
     class States:
         SCHEDULED = "Scheduled"
         PROCESSING = "Processing"

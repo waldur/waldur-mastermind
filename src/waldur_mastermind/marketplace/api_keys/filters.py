@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 import django_filters
 from django.apps import apps
 from django.db.models import Q
@@ -10,6 +12,9 @@ from waldur_mastermind.marketplace.enums import (
 )
 
 from . import models
+
+if TYPE_CHECKING:
+    from rest_framework.request import Request
 
 
 class ResourceApiKeyFilter(django_filters.FilterSet):
@@ -121,5 +126,5 @@ class ResourceApiKeyFilter(django_filters.FilterSet):
         Resource = apps.get_model("marketplace", "Resource")
         resources = Resource.objects.filter(
             offering__customer__uuid=value
-        ).filter_for_service_provider(self.request.user)
+        ).filter_for_service_provider(cast("Request", self.request).user)
         return queryset.filter(resource__in=resources)

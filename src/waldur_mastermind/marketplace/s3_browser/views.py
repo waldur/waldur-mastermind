@@ -6,6 +6,8 @@ value and hands it over (``api_keys.credentials``), and knows nothing of
 buckets.
 """
 
+from typing import TYPE_CHECKING, cast
+
 from django.http import Http404
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
@@ -29,6 +31,9 @@ from waldur_mastermind.marketplace.api_keys import (
 from waldur_mastermind.marketplace.managers import ResourceQuerySet
 
 from . import log, serializers
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.api_keys.managers import ResourceApiKeyQuerySet
 
 
 @access.describes(
@@ -72,7 +77,8 @@ class S3BrowserViewSet(viewsets.GenericViewSet):
         f"{ResourceQuerySet.PROVIDER_VISIBILITY}"
     )
     def get_queryset(self):
-        return super().get_queryset().visible_to(self.request.user)
+        queryset = cast("ResourceApiKeyQuerySet", super().get_queryset())
+        return queryset.visible_to(self.request.user)
 
     def _api_key(self) -> api_keys_models.ResourceApiKey:
         api_key = self.get_object()

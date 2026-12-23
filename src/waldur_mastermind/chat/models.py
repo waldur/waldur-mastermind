@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 from enum import IntEnum
+from typing import TYPE_CHECKING
 
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVector, SearchVectorField
@@ -19,6 +20,9 @@ from waldur_mastermind.chat.input_guards import (
     InputGuardResult,
     SeverityLevel,
 )
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 logger = logging.getLogger(__name__)
 
@@ -312,6 +316,10 @@ class ChatSession(UuidMixin, TimeStampedModel):
 
 
 class ThreadSession(UuidMixin, TimeStampedModel):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        messages: RelatedManager["Message"]
+
     chat_session = models.ForeignKey(
         ChatSession, on_delete=models.CASCADE, related_name="threads"
     )

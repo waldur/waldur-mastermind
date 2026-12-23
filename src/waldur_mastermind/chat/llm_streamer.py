@@ -5,6 +5,7 @@ import queue
 import threading
 import time
 import uuid
+from typing import Any, cast
 
 import httpx
 from django.core.serializers.json import DjangoJSONEncoder
@@ -25,6 +26,7 @@ from waldur_mastermind.chat.parsers import StreamParser
 from waldur_mastermind.chat.prompts.rejection import TITLE_GENERATION_PROMPT
 from waldur_mastermind.chat.providers import ALLOWED_COMPLETION_KEYS
 from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.chat.tools.base import BaseTool
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -307,7 +309,9 @@ def validate_tool_call(tool_name, access: AccessContext, delegated=False):
             % {"tool_name": tool_name}
         )
 
-    if not access.allows(tool_registry.get(tool_name).definition):
+    # Known to the registry, as checked above.
+    tool = cast(BaseTool, tool_registry.get(tool_name))
+    if not access.allows(tool.definition):
         raise rf_exceptions.PermissionDenied(
             _(
                 "Tool '%(tool_name)s' needs permissions this personal access "
@@ -468,6 +472,7 @@ class LLMStreamer:
         # Initial tool surface depends on whether this is the authenticated
         # path (lazy load via search_tools, grow as the LLM asks for tools)
         # or the anonymous path (fixed, narrow surface known up-front).
+        self._enabled_tool_names: set[str]
         if self.user is None:
             # Anonymous chat endpoint: ship the marketplace tools +
             # ask_user up-front. NO search_tools — the anon system prompt
@@ -587,7 +592,7 @@ class LLMStreamer:
         exposed_enums = [tool for raw in exposed_names if (tool := ToolName.parse(raw))]
         tools = tool_registry.get_openai_tools(exposed_enums)
 
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "stream": True,
@@ -1714,6 +1719,8 @@ class LLMStreamer:
         message revives (SET_NULL on ``replaces``).  Otherwise, the
         placeholder is updated with the accumulated blocks.
         """
+        # Both callers check that there is a placeholder.
+        assistant_msg = cast(models.Message, self.assistant_msg)
         # Finalize any block still streaming.
         self._finalize_current_block()
 
@@ -1723,17 +1730,17 @@ class LLMStreamer:
         if self.error and all(
             block.get("key") in ("reasoning", "narration") for block in blocks
         ):
-            self.assistant_msg.delete()
+            assistant_msg.delete()
             return None
 
-        self.assistant_msg.blocks = blocks
-        self.assistant_msg.warning = self.accumulated_warning
-        self.assistant_msg.input_tokens = self.input_tokens
-        self.assistant_msg.output_tokens = self.output_tokens
-        self.assistant_msg.cache_read_tokens = self.cache_read_tokens
-        self.assistant_msg.cache_write_tokens = self.cache_write_tokens
-        self.assistant_msg.model = self.model
-        self.assistant_msg.save(
+        assistant_msg.blocks = blocks
+        assistant_msg.warning = self.accumulated_warning
+        assistant_msg.input_tokens = self.input_tokens
+        assistant_msg.output_tokens = self.output_tokens
+        assistant_msg.cache_read_tokens = self.cache_read_tokens
+        assistant_msg.cache_write_tokens = self.cache_write_tokens
+        assistant_msg.model = self.model
+        assistant_msg.save(
             update_fields=[
                 "blocks",
                 "warning",
@@ -1745,7 +1752,7 @@ class LLMStreamer:
                 "modified",
             ]
         )
-        return self.assistant_msg
+        return assistant_msg
 
     def _persist_reload_or_edit(self, locked_thread):
         """Handle RELOAD/EDIT persistence.
@@ -1768,7 +1775,7 @@ class LLMStreamer:
         logger.warning(
             "%s mode requested but no assistant message found in thread %s, falling back to normal mode",
             self.mode,
-            self.thread.uuid,
+            locked_thread.uuid,
         )
         return user_msg, None
 

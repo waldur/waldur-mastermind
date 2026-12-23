@@ -1,11 +1,13 @@
 import logging
 from ipaddress import ip_address
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import (
     Count,
     OuterRef,
     Q,
+    QuerySet,
     Sum,
 )
 from django.utils.translation import gettext_lazy as _
@@ -60,7 +62,13 @@ from . import permissions as openstack_permissions
 logger = logging.getLogger(__name__)
 
 
-class UnmanagedOwnerReadOnlyMixin:
+if TYPE_CHECKING:
+    _ViewSetHost = core_views.ActionsViewSet
+else:
+    _ViewSetHost = object
+
+
+class UnmanagedOwnerReadOnlyMixin(_ViewSetHost):
     """Refuse write actions on a tenant Waldur does not manage, and on its networks.
 
     Such a tenant is an OpenStack project that only shares networks with
@@ -91,7 +99,7 @@ class UnmanagedOwnerReadOnlyMixin:
             )
 
 
-class LBaaSAuditMixin:
+class LBaaSAuditMixin(_ViewSetHost):
     """Emit lifecycle audit events for LBaaS resources on create/update/delete.
 
     Designed to be mixed into ViewSets that also use ExecutorMixin. The events
@@ -477,7 +485,8 @@ class HypervisorViewSet(structure_views.BaseServicePropertyViewSet):
             raise exceptions.PermissionDenied(
                 "No accessible hypervisors for the given settings_uuid."
             )
-        settings = accessible_qs.first().settings
+        # The queryset was just found not to be empty.
+        settings = cast(models.Hypervisor, accessible_qs.first()).settings
 
         resources = serializers.AllocationCandidatesQuerySerializer.parse_resources(
             query.validated_data["resources"]
@@ -785,7 +794,7 @@ class FloatingIPViewSet(structure_views.ResourceViewSet):
         if openstack_permissions.can_manage_project(request, port.project):
             return True
         return bool(
-            port.instance_id
+            port.instance
             and openstack_permissions.can_manage_project(request, port.instance.project)
         )
 
@@ -952,7 +961,7 @@ class FloatingIPViewSet(structure_views.ResourceViewSet):
         responses={status.HTTP_202_ACCEPTED: StatusSerializer},
     )
     @decorators.action(detail=True, methods=["post"])
-    def update_description(self, request=None, uuid=None):
+    def update_description(self, request, uuid=None):
         floating_ip: models.FloatingIP = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1156,7 +1165,7 @@ On successful completion the task will synchronize quotas with the backend.
     create_network_validators = [core_validators.StateValidator(CoreStates.OK)]
     create_network_serializer_class = serializers.OpenStackNetworkSerializer
 
-    def external_network_is_defined(tenant):
+    def external_network_is_defined(tenant: models.Tenant):
         external_network_id = utils.get_external_network_id(tenant)
         if not external_network_id:
             raise core_exceptions.IncorrectStateException(
@@ -1431,7 +1440,7 @@ On successful completion the task will synchronize quotas with the backend.
                 backend.get_instances(tenant), many=True
             )
         except (ConnectFailure, OpenStackBackendError) as e:
-            raise exceptions.ValidationError(e)
+            raise exceptions.ValidationError(str(e))
         return response.Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -1449,7 +1458,7 @@ On successful completion the task will synchronize quotas with the backend.
                 backend.get_volumes(tenant), many=True
             )
         except (ConnectFailure, OpenStackBackendError) as e:
-            raise exceptions.ValidationError(e)
+            raise exceptions.ValidationError(str(e))
         return response.Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -2576,7 +2585,7 @@ class PortViewSet(structure_views.ResourceViewSet):
 
         return response.Response(status=status.HTTP_200_OK)
 
-    def no_allowed_address_pairs(port):
+    def no_allowed_address_pairs(port: models.Port):
         # Neutron rejects disabling port security while allowed address pairs
         # are set (AddressPairAndPortSecurityRequired). Reject early with a
         # clear message instead of letting the backend call fail.
@@ -3166,7 +3175,7 @@ class VolumeViewSet(
             {"status": _("extend was scheduled")}, status=status.HTTP_202_ACCEPTED
         )
 
-    def _is_volume_instance_ok(volume):
+    def _is_volume_instance_ok(volume: models.Volume):
         if volume.instance and volume.instance.state != CoreStates.OK:
             raise core_exceptions.IncorrectStateException(
                 _("Volume instance should be in OK state.")
@@ -3426,7 +3435,8 @@ class InstanceViewSet(
     )
     serializer_class = serializers.OpenStackInstanceSerializer
     filterset_class = filters.InstanceFilter
-    filter_backends = structure_views.ResourceViewSet.filter_backends + (
+    filter_backends = (
+        *structure_views.ResourceViewSet.filter_backends,
         structure_filters.StartTimeFilter,
     )
     pull_executor = executors.InstancePullExecutor
@@ -3475,7 +3485,7 @@ class InstanceViewSet(
             status=status.HTTP_202_ACCEPTED,
         )
 
-    def _can_change_flavor(instance):
+    def _can_change_flavor(instance: models.Instance):
         if (
             instance.state == CoreStates.OK
             and instance.runtime_state == models.Instance.RuntimeStates.ACTIVE
@@ -3555,7 +3565,7 @@ class InstanceViewSet(
             {"status": _("start was scheduled")}, status=status.HTTP_202_ACCEPTED
         )
 
-    def _can_start_instance(instance):
+    def _can_start_instance(instance: models.Instance):
         if (
             instance.state == CoreStates.OK
             and instance.runtime_state == models.Instance.RuntimeStates.ACTIVE
@@ -3585,7 +3595,7 @@ class InstanceViewSet(
             {"status": _("stop was scheduled")}, status=status.HTTP_202_ACCEPTED
         )
 
-    def _can_stop_instance(instance):
+    def _can_stop_instance(instance: models.Instance):
         if (
             instance.state == CoreStates.OK
             and instance.runtime_state == models.Instance.RuntimeStates.SHUTOFF
@@ -3615,7 +3625,7 @@ class InstanceViewSet(
             {"status": _("restart was scheduled")}, status=status.HTTP_202_ACCEPTED
         )
 
-    def _can_restart_instance(instance):
+    def _can_restart_instance(instance: models.Instance):
         if (
             instance.state == CoreStates.OK
             and instance.runtime_state == models.Instance.RuntimeStates.SHUTOFF
@@ -3650,7 +3660,7 @@ class InstanceViewSet(
             status=status.HTTP_202_ACCEPTED,
         )
 
-    def _can_hard_reboot_instance(instance):
+    def _can_hard_reboot_instance(instance: models.Instance):
         if (
             instance.state == CoreStates.OK
             and instance.runtime_state == models.Instance.RuntimeStates.SHUTOFF
@@ -4055,7 +4065,8 @@ class InstanceViewSet(
 class MarketplaceInstanceViewSet(structure_views.ResourceViewSet):
     queryset = models.Instance.objects.all()
     serializer_class = serializers.OpenStackInstanceCreateSerializer
-    filter_backends = structure_views.ResourceViewSet.filter_backends + (
+    filter_backends = (
+        *structure_views.ResourceViewSet.filter_backends,
         structure_filters.StartTimeFilter,
     )
 
@@ -4095,7 +4106,7 @@ class MarketplaceVolumeViewSet(structure_views.ResourceViewSet):
 
     create_executor = executors.VolumeCreateExecutor
 
-    def _can_destroy_volume(volume):
+    def _can_destroy_volume(volume: models.Volume):
         if volume.state == CoreStates.ERRED:
             return
         if volume.state != CoreStates.OK:
@@ -4106,7 +4117,7 @@ class MarketplaceVolumeViewSet(structure_views.ResourceViewSet):
             "available", "error", "error_restoring", "error_extending", ""
         )(volume)
 
-    def _volume_snapshots_exist(volume):
+    def _volume_snapshots_exist(volume: models.Volume):
         if volume.snapshots.exists():
             raise core_exceptions.IncorrectStateException(
                 _("Volume has dependent snapshots.")
@@ -4277,12 +4288,16 @@ class NetworkRBACPolicyViewSet(core_views.ActionsViewSet):
 
         connected_projects = get_connected_projects(user)
         connected_customers = get_connected_customers(user)
-        return self.queryset.filter(
-            Q(network__tenant__project__in=connected_projects)
-            | Q(network__tenant__project__customer__in=connected_customers)
-            | Q(target_tenant__project__in=connected_projects)
-            | Q(target_tenant__project__customer__in=connected_customers)
-        ).distinct()
+        return (
+            cast(QuerySet, self.queryset)
+            .filter(
+                Q(network__tenant__project__in=connected_projects)
+                | Q(network__tenant__project__customer__in=connected_customers)
+                | Q(target_tenant__project__in=connected_projects)
+                | Q(target_tenant__project__customer__in=connected_customers)
+            )
+            .distinct()
+        )
 
     def _check_rbac_policy_permissions(self, network, target_tenant):
         # Who may act for both sides' projects, as is_administrator decides:

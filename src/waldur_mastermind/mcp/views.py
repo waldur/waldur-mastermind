@@ -177,7 +177,8 @@ class DynamicClientRegistrationView(oauth2_views.DynamicClientRegistrationView):
 
     def post(self, request, *args, **kwargs):
         throttle = ClientRegistrationThrottle()
-        if not throttle.allow_request(request, self):
+        # A Django view and request: the throttle reads only request.META.
+        if not throttle.allow_request(request, self):  # ty: ignore[invalid-argument-type]
             return JsonResponse(
                 {
                     "error": "temporarily_unavailable",

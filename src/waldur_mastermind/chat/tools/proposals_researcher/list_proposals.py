@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.db.models import Q
 from django.utils import timezone
 
@@ -19,6 +21,10 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.proposal.applicant_visibility import ApplicantVisibility
 from waldur_mastermind.proposal.enums import ProposalStates
 from waldur_mastermind.proposal.models import Proposal
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+
 
 _VALID_PROPOSAL_STATES = {s for s, _ in ProposalStates.CHOICES}
 
@@ -108,7 +114,8 @@ class ListProposalsTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         call_uuid = (arguments.get("call_uuid") or "").strip()
         call_name = (arguments.get("call_name") or "").strip()
         states = arguments.get("state") or []

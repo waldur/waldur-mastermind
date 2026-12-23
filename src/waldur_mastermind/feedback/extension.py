@@ -1,4 +1,4 @@
-from django.utils import timezone
+import datetime
 
 from waldur_core.core import WaldurExtension
 
@@ -23,12 +23,12 @@ class FeedbackExtension(WaldurExtension):
         return {
             "expire-feedback-requests": {
                 "task": "waldur_mastermind.feedback.expire_requests",
-                "schedule": timezone.timedelta(hours=1),
+                "schedule": datetime.timedelta(hours=1),
                 "args": (),
             },
             "delete-old-feedback-screenshots": {
                 "task": "waldur_mastermind.feedback.delete_old_screenshots",
-                "schedule": timezone.timedelta(days=1),
+                "schedule": datetime.timedelta(days=1),
                 "args": (),
             },
         }

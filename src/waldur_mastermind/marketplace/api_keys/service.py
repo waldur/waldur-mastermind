@@ -30,6 +30,7 @@ key whose effective list it changes. See docs/resource-api-keys.md.
 import datetime
 import logging
 from decimal import Decimal
+from typing import TYPE_CHECKING, cast
 
 from django.db import transaction
 from django.utils import timezone
@@ -56,6 +57,10 @@ from . import agent, key_models, log, models
 from . import cost as api_key_cost
 from . import key_spending_limits as api_key_spending_limits
 from .options import ApiKeysPluginOptions
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +177,9 @@ def require_free_assignee(resource: resources_models.Resource, user) -> None:
     """
     if user is None:
         return
-    other = resource.api_keys.filter(user=user).exclude(state=States.DELETED).first()
+    # A reverse relation, which ty does not infer.
+    keys = resource.api_keys  # ty: ignore[missing-attribute]
+    other = keys.filter(user=user).exclude(state=States.DELETED).first()
     if other is not None:
         name = other.client_id or "a requested key"
         raise ValidationError(
@@ -311,7 +318,7 @@ def issue_command(
                 f"been acknowledged yet."
             )
         if assignee_only:
-            if api_key.user_id != actor.id:
+            if api_key.user_id != cast("User", actor).id:
                 raise PermissionDenied()
             # Once governance is off, a rotation may stand in for a governed
             # command that failed. That is a manager's call: it would bring
@@ -1086,7 +1093,8 @@ def resource_models_changed(
         return
     # A paused key is looked at too: _update_models locks it, so a resume
     # racing this change either waits for the new selection or is marked.
-    for api_key in resource.api_keys.exclude(
+    # The reverse relation is one ty does not infer.
+    for api_key in resource.api_keys.exclude(  # ty: ignore[missing-attribute]
         state__in=(States.DELETING, States.DELETED)
     ):
         if not key_models.same(

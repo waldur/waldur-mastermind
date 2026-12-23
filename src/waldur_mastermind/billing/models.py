@@ -43,9 +43,11 @@ class PriceEstimate(core_models.UuidMixin, models.Model):
         items = invoices_models.InvoiceItem.objects.filter(
             invoices_utils.month_q(year, month)
         ).select_related("invoice")
-        if self.content_type.model_class() == structure_models.Project:
+        # A scope is set only together with its content type.
+        model = cast("ContentType", self.content_type).model_class()
+        if model == structure_models.Project:
             items = items.filter(project__uuid=self.scope.uuid.hex)
-        elif self.content_type.model_class() == structure_models.Customer:
+        elif model == structure_models.Customer:
             items = items.filter(invoice__customer=self.scope)
         return aggregate_invoice_items_sum(items, current, tax)
 

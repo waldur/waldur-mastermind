@@ -44,7 +44,7 @@ SEVERITY_ORDER = tuple(FindingSeverities)
 # in a deployment's own permissions.yaml as a system role, and that deployment
 # has no way to add its roles to SYSTEM_ROLE_SCOPES — an error there would be
 # permanently non-zero for anyone shipping a role of their own.
-CHECK_SEVERITIES: dict[str, str] = {
+CHECK_SEVERITIES: dict[str, FindingSeverities] = {
     "name-not-a-code": ERROR,
     "system-name-unknown": WARNING,
     "system-scope-mismatch": ERROR,
@@ -87,7 +87,7 @@ class Finding:
     details: dict[str, Any] = dataclasses.field(default_factory=dict)
 
     @property
-    def severity(self) -> str:
+    def severity(self) -> FindingSeverities:
         return CHECK_SEVERITIES[self.check]
 
     def to_dict(self) -> dict[str, Any]:

@@ -461,9 +461,9 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
         previous_plan_period = marketplace_models.ResourcePlanPeriod.objects.create(
             resource=self.resource_low_usage,
             plan=self.resource_low_usage.plan,
-            start=timezone.datetime.combine(
+            start=datetime.datetime.combine(
                 previous_quarter_date,
-                timezone.datetime.min.time(),
+                datetime.datetime.min.time(),
                 datetime.UTC,
             ),
         )
@@ -481,9 +481,9 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
         current_plan_period = marketplace_models.ResourcePlanPeriod.objects.create(
             resource=self.resource_low_usage,
             plan=self.resource_low_usage.plan,
-            start=timezone.datetime.combine(
+            start=datetime.datetime.combine(
                 current_quarter_date,
-                timezone.datetime.min.time(),
+                datetime.datetime.min.time(),
                 datetime.UTC,
             ),
         )

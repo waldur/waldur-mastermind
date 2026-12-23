@@ -793,7 +793,7 @@ class ResourceRenewTest(test.APITestCase):
     @freeze_time("2024-06-01")
     def test_order_is_created_with_correct_data_and_cost(self):
         # Arrange
-        self.resource.end_date = timezone.datetime.fromisoformat("2024-07-01").date()
+        self.resource.end_date = datetime.datetime.fromisoformat("2024-07-01").date()
         self.resource.save()
 
         payload = {
@@ -894,7 +894,7 @@ class ResourceRenewTest(test.APITestCase):
 
     @freeze_time("2024-06-01")
     def test_renewal_with_a_purchase_order_keeps_its_limits(self):
-        self.resource.end_date = timezone.datetime.fromisoformat("2024-07-01").date()
+        self.resource.end_date = datetime.datetime.fromisoformat("2024-07-01").date()
         self.resource.save()
 
         response = self.renew_resource(
@@ -5105,7 +5105,7 @@ class ProviderSetEndDateOfferingScopeTest(test.APITestCase):
         # That rule is not what is under test here, and the fixture always
         # bills the resource on creation.
         invoices_models.InvoiceItem.objects.filter(resource=self.resource).delete()
-        self.end_date = timezone.datetime.today().date() + datetime.timedelta(days=90)
+        self.end_date = datetime.datetime.today().date() + datetime.timedelta(days=90)
 
     def set_end_date(self, resource, action="set_end_date"):
         url = factories.ResourceFactory.get_provider_resource_url(

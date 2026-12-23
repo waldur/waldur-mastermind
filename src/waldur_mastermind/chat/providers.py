@@ -1,3 +1,5 @@
+from typing import Any
+
 PROVIDER_DEFAULTS = {
     "ollama": {
         "temperature": 0.7,
@@ -62,7 +64,7 @@ def completion_kwargs(backend_type, admin_kwargs, exclude=frozenset()):
     The caller passes the settings in, so that it reads them, once, from the
     config it is tested with.
     """
-    kwargs = {
+    kwargs: dict[str, Any] = {
         key: dict(value) if isinstance(value, dict) else value
         for key, value in PROVIDER_DEFAULTS.get(backend_type, FALLBACK_DEFAULTS).items()
         if key not in exclude

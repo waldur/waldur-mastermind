@@ -12,11 +12,15 @@ otherwise. Answers are never copied.
 
 import itertools
 import uuid
+from typing import TYPE_CHECKING, cast
 
 from django.db import transaction
 from django.db.models import Q
 
 from . import models, utils
+
+if TYPE_CHECKING:
+    from django.db.models import Field
 
 # Neither copied nor shared: the copy gets its own.
 _OWN_FIELDS = frozenset({"id", "uuid", "created", "modified"})
@@ -42,7 +46,8 @@ def usable_names(organization_id):
 def labelled_name(name, label, organization_id):
     """``name`` followed by ``label`` in brackets, numbered when a checklist
     usable in the organization has that name already."""
-    max_length = models.Checklist._meta.get_field("name").max_length
+    name_field = cast("Field", models.Checklist._meta.get_field("name"))
+    max_length = cast("int", name_field.max_length)
     taken = usable_names(organization_id)
     for n in itertools.count(1):
         suffix = f" ({label[:60]}{'' if n == 1 else f', {n}'})"
@@ -324,7 +329,8 @@ def copy_checklist(checklist, name, copied=None, **overrides):
 
 def copy_description(text):
     suffix = " (copy)"
-    limit = models.Question._meta.get_field("description").max_length
+    field = cast("Field", models.Question._meta.get_field("description"))
+    limit = cast("int", field.max_length)
     return text[: limit - len(suffix)] + suffix
 
 

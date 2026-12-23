@@ -2,6 +2,7 @@ import math
 from decimal import Decimal
 from fractions import Fraction
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db.models import prefetch_related_objects
 from django.utils.translation import gettext_lazy as _
@@ -14,8 +15,18 @@ from waldur_core.structure import models as structure_models
 
 from . import answered_changes, enums, hidden_answers, models, sums, utils
 
+if TYPE_CHECKING:
+    from django.db.models import Field, QuerySet
 
-class _EditableOnly:
+    # The related field ``_EditableOnly`` is added to.
+    _RelatedFieldBase = serializers.RelatedField
+    _SerializerHost = serializers.Serializer
+else:
+    _RelatedFieldBase = object
+    _SerializerHost = object
+
+
+class _EditableOnly(_RelatedFieldBase):
     """A related field that takes only what lies in the checklists the caller
     may edit: the ``editable_checklists`` the checklist administration puts
     in the context, None when they may edit any."""
@@ -24,7 +35,7 @@ class _EditableOnly:
     checklist_lookup = "checklist"
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = cast("QuerySet", super().get_queryset())
         editable = self.context.get("editable_checklists")
         if editable is None:
             return queryset
@@ -517,7 +528,8 @@ class QuestionSerializer(
             "of the step this question is asked at."
         ),
     )
-    parent = EditableQuestionSlugField(
+    # The field shares its name with ``Field.parent``.
+    parent = EditableQuestionSlugField(  # ty: ignore[invalid-assignment]
         slug_field="uuid",
         queryset=models.Question.objects.all(),
         required=False,
@@ -675,7 +687,7 @@ class QuestionDependencyInfoSerializer(serializers.Serializer):
     conditions = QuestionConditionSerializer(many=True)
 
 
-class DependenciesInfoMixin:
+class DependenciesInfoMixin(_SerializerHost):
     """Serves a question's ``dependencies_info``: the conditions on other
     questions' answers that show it. Declare the field as a
     ``SerializerMethodField``."""
@@ -936,11 +948,12 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
         completion = self.context["completion"]
         answer_user = self.context.get("answer_user")
         key = ("_answers_by_question", completion.pk, getattr(answer_user, "pk", None))
-        if key not in self.context:
-            self.context[key] = (
+        cache = cast("dict[Any, Any]", self.context)
+        if key not in cache:
+            cache[key] = (
                 completion.get_latest_answers(user=answer_user) if completion.pk else {}
             )
-        return self.context[key]
+        return cache[key]
 
     @extend_schema_field(AnswerSerializer(allow_null=True))
     def get_existing_answer(self, obj):
@@ -1677,7 +1690,7 @@ def validate_integer_only(attrs, instance=None):
             "No whole number lies between min_value and max_value."
         )
     group = getattr(instance, "parent", None)
-    if group is None:
+    if instance is None or group is None:
         return
     for child, maximum, exact in group.column_rules()[0]:
         if child.pk == instance.pk and exact and maximum != int(maximum):
@@ -2227,7 +2240,7 @@ def reset_for_new_type(attrs, question, question_type):
     refused."""
 
     def default(name):
-        return models.Question._meta.get_field(name).get_default()
+        return cast("Field", models.Question._meta.get_field(name)).get_default()
 
     for name in utils.unused_type_fields(question_type):
         attrs.setdefault(name, default(name))
@@ -2500,7 +2513,8 @@ class AnswerSubmitSerializer(serializers.Serializer):
             # not apply to it, and it is stored as the server stores it.
             if answer_data is not None:
                 attrs["answer_data"] = sums.as_answer(
-                    sums.answer_number(question, answer_data)
+                    # _validate_unchanged_sum refuses what is not a number.
+                    cast("Decimal", sums.answer_number(question, answer_data))
                 )
             attrs["question"] = question
             return attrs
@@ -2641,10 +2655,11 @@ class AnswerSubmitSerializer(serializers.Serializer):
         E.164 form here, as rows sent again unchanged are not.
         """
         key = ("_rows_broken_by_shown_columns", completion.pk)
-        if key in self.context:
-            return self.context[key]
+        cache = cast("dict[Any, Any]", self.context)
+        if key in cache:
+            return cache[key]
         broken = {}
-        self.context[key] = broken
+        cache[key] = broken
         if not completion.pk:
             return broken
         sent_values = self._sent_answers()
@@ -2790,11 +2805,10 @@ class AnswerSubmitSerializer(serializers.Serializer):
     def _stored_answers(self, completion):
         """The latest stored answer to each question, read once per request."""
         key = ("_stored_answers", completion.pk)
-        if key not in self.context:
-            self.context[key] = (
-                dict(completion.get_latest_answers()) if completion.pk else {}
-            )
-        return self.context[key]
+        cache = cast("dict[Any, Any]", self.context)
+        if key not in cache:
+            cache[key] = dict(completion.get_latest_answers()) if completion.pk else {}
+        return cache[key]
 
     @staticmethod
     def _validate_unchanged_sum(question, completion, answer_data):
@@ -2823,8 +2837,9 @@ class AnswerSubmitSerializer(serializers.Serializer):
         their place. A question of a repeating group that an answer sent with
         the rows shows or hides is judged by that answer."""
         key = ("_answers_shown_with", completion.pk)
-        if key in self.context:
-            return self.context[key]
+        cache = cast("dict[Any, Any]", self.context)
+        if key in cache:
+            return cache[key]
         answers = dict(self._stored_answers(completion))
         sent_values = self._sent_answers()
         for question in completion.checklist.questions.filter(
@@ -2844,7 +2859,7 @@ class AnswerSubmitSerializer(serializers.Serializer):
                     answers[question.id] = other
             else:
                 answers[question.id] = SimpleNamespace(answer_data=value)
-        self.context[key] = answers
+        cache[key] = answers
         return answers
 
     @staticmethod
@@ -3150,7 +3165,7 @@ class QuestionPlacementSerializer(serializers.Serializer):
 
 class ChecklistDuplicateSerializer(serializers.Serializer):
     name = serializers.CharField(
-        max_length=models.Checklist._meta.get_field("name").max_length,
+        max_length=cast("Field", models.Checklist._meta.get_field("name")).max_length,
         required=False,
         allow_blank=True,
         help_text=(

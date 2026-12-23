@@ -2,13 +2,15 @@ import datetime
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from operator import attrgetter, itemgetter
+from typing import TYPE_CHECKING, Any, cast
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db.models import F, Prefetch, Q, Sum
+from django.db.models import F, Field, Prefetch, Q, Sum
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
+from rest_framework.request import Request
 
 from waldur_core.configuration import config
 from waldur_core.core import contributions
@@ -584,7 +586,7 @@ class InvoiceItemReportSerializer(serializers.ModelSerializer):
     def build_field(self, field_name, info, model_class, nested_depth):
         if field_name in self.Meta.decimal_fields:
             field_class = serializers.DecimalField
-            field_kwargs = dict(
+            field_kwargs: dict[str, Any] = dict(
                 max_digits=20,
                 decimal_places=2,
                 coerce_to_string=True,
@@ -1298,6 +1300,9 @@ class CreateCustomerCreditSerializer(CustomerCreditSerializer):
 
 
 class ProjectCreditSerializer(serializers.HyperlinkedModelSerializer):
+    if TYPE_CHECKING:
+        context: dict[str, Any]
+
     project_name = serializers.ReadOnlyField(source="project.name")
     project_uuid = serializers.UUIDField(read_only=True, source="project.uuid")
     project_slug = serializers.ReadOnlyField(source="project.slug")
@@ -1370,7 +1375,10 @@ class ProjectCreditSerializer(serializers.HyperlinkedModelSerializer):
                     and check_pat_binding(request, customer)
                 )
                 or has_permission(
-                    request, PermissionEnum.VIEW_CUSTOMER_ACCOUNTING, customer
+                    # The user above was read from it.
+                    cast(Request, request),
+                    PermissionEnum.VIEW_CUSTOMER_ACCOUNTING,
+                    customer,
                 )
             ),
         )
@@ -1403,7 +1411,9 @@ class ProjectCreditSerializer(serializers.HyperlinkedModelSerializer):
             != (
                 getattr(self.instance, field)
                 if self.instance
-                else models.ProjectCredit._meta.get_field(field).get_default()
+                else cast(
+                    Field, models.ProjectCredit._meta.get_field(field)
+                ).get_default()
             )
         }
         if changed:

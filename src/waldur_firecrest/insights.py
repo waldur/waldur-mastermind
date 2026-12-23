@@ -13,6 +13,7 @@ import datetime
 import math
 import statistics
 from collections import Counter, defaultdict
+from typing import Any
 
 from dateutil.relativedelta import relativedelta
 from django.db.models import Sum
@@ -407,7 +408,7 @@ def cluster_load(
         for name, counts in sorted(summary.items())
     ]
 
-    reservation_rows = []
+    reservation_rows: list[dict[str, Any]] = []
     for item in reservations:
         start, end = item.get("startTime"), item.get("endTime")
         if not start or not end or end < now:

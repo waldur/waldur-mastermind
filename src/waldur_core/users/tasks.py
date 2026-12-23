@@ -3,6 +3,7 @@ import re
 import traceback
 from datetime import timedelta
 from smtplib import SMTPException
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlparse
 
 from celery import shared_task
@@ -25,6 +26,9 @@ from waldur_core.structure import models as structure_models
 from waldur_core.users import models, utils
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.utils import generate_safe_username
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import UuidMixin
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +145,7 @@ def send_invitation_created(invitation_uuid, sender):
     context = utils.get_invitation_context(invitation, sender)
     context["link"] = utils.get_invitation_link(invitation_uuid)
     context["scope_link"] = utils.get_scope_link(
-        context["type"], invitation.scope.uuid.hex
+        context["type"], cast("UuidMixin", invitation.scope).uuid.hex
     )
     site_link = format_homeport_link()
     context["site_host"] = urlparse(site_link).hostname
@@ -319,7 +323,7 @@ def send_reminder_for_pending_invitations():
         context = utils.get_invitation_context(invitation, sender)
         context["link"] = utils.get_invitation_link(invitation.uuid)
         context["scope_link"] = utils.get_scope_link(
-            context["type"], invitation.scope.uuid.hex
+            context["type"], cast("UuidMixin", invitation.scope).uuid.hex
         )
         site_link = format_homeport_link()
         context["site_host"] = urlparse(site_link).hostname

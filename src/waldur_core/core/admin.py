@@ -2,6 +2,7 @@ import copy
 import functools
 import json
 from collections import defaultdict
+from typing import TYPE_CHECKING, cast
 from urllib.parse import quote
 
 import reversion
@@ -39,8 +40,16 @@ from waldur_core.logging.enums import EventType
 from waldur_core.passkeys import admin_auth
 from waldur_core.passkeys import policy as passkey_policy
 
+if TYPE_CHECKING:
+    from waldur_core.core.executors import BaseExecutor
 
-class ReadOnlyAdminMixin:
+    # What the mixins below are mixed into.
+    _ModelAdminHost = admin.ModelAdmin
+else:
+    _ModelAdminHost = object
+
+
+class ReadOnlyAdminMixin(_ModelAdminHost):
     """
     Disables all editing capabilities.
     Please ensure that readonly_fields is specified in derived class.
@@ -265,14 +274,15 @@ class UserAdmin(auth_admin.UserAdmin, VersionAdmin):
             return self.add_fieldsets
         return super().get_fieldsets(request, obj)
 
+    @admin.display(description=_("Details"))
     def format_details(self, obj):
         return format_json_field(obj.details)
 
-    format_details.allow_tags = True
-    format_details.short_description = _("Details")
-
     actions = ["pull_remote_user", "administratively_deactivate", "reactivate"]
 
+    @admin.action(
+        description=_("Deactivate selected users (block automatic reactivation)")
+    )
     def administratively_deactivate(self, request, queryset):
         reason = f"Administratively deactivated via admin by {request.user.username}"
         # Saved row by row rather than via queryset.update(), which issues raw
@@ -303,10 +313,7 @@ class UserAdmin(auth_admin.UserAdmin, VersionAdmin):
             % {"count": count},
         )
 
-    administratively_deactivate.short_description = _(
-        "Deactivate selected users (block automatic reactivation)"
-    )
-
+    @admin.action(description=_("Reactivate selected users"))
     def reactivate(self, request, queryset):
         # See administratively_deactivate for why this is not a queryset update.
         count = 0
@@ -330,8 +337,7 @@ class UserAdmin(auth_admin.UserAdmin, VersionAdmin):
             _("%(count)d user(s) have been reactivated.") % {"count": count},
         )
 
-    reactivate.short_description = _("Reactivate selected users")
-
+    @admin.action(description="Pull remote eduTEAMS users")
     def pull_remote_user(self, request, queryset):
         if not settings.WALDUR_AUTH_SOCIAL["REMOTE_EDUTEAMS_ENABLED"]:
             messages.error(
@@ -362,8 +368,6 @@ class UserAdmin(auth_admin.UserAdmin, VersionAdmin):
                         _("Unable to pull remote eduTEAMS account %s.")
                         % remote_user.username,
                     )
-
-    pull_remote_user.short_description = "Pull remote eduTEAMS users"
 
     def get_queryset(self, request):
         qs = self.model.all_objects.get_queryset()
@@ -632,7 +636,7 @@ class ExecutorAdminAction:
 
     """
 
-    executor = NotImplemented
+    executor = cast("type[BaseExecutor]", NotImplemented)
     short_description = ""
     confirmation_template = "admin/action_confirmation.html"
     confirmation_description = ""
@@ -726,7 +730,7 @@ class ExecutorAdminAction:
         return {}
 
 
-class ExtraActionsMixin:
+class ExtraActionsMixin(_ModelAdminHost):
     """
     Allows to add extra actions to admin list page.
     """
@@ -780,7 +784,7 @@ class ExtraActionsMixin:
         return getattr(action, "name", action.__name__.replace("_", " ").capitalize())
 
 
-class ExtraActionsObjectMixin:
+class ExtraActionsObjectMixin(_ModelAdminHost):
     """
     Allows to add extra actions to admin object edit page.
     """

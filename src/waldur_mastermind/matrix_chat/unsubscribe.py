@@ -13,6 +13,7 @@ import dataclasses
 import datetime
 import email.headerregistry
 import email.policy
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.core import signing
@@ -85,7 +86,16 @@ def load(token: str) -> User | None:
     return found.user if found else None
 
 
-class UnfoldedHeader(email.headerregistry.UnstructuredHeader):
+if TYPE_CHECKING:
+    # The header registry adds BaseHeader to the class it is given.
+    class HeaderBase(
+        email.headerregistry.UnstructuredHeader, email.headerregistry.BaseHeader
+    ): ...
+else:
+    HeaderBase = email.headerregistry.UnstructuredHeader
+
+
+class UnfoldedHeader(HeaderBase):
     """A header written on one line, however long.
 
     The email package folds a header longer than 78 characters, and a value
@@ -109,7 +119,10 @@ class UnfoldedHeader(email.headerregistry.UnstructuredHeader):
 def register_unfolded_headers():
     """Called once at start-up. Django writes mail with ``email.policy.SMTP``,
     a clone of ``email.policy.default`` that shares its header registry."""
-    email.policy.default.header_factory.map_to_type("list-unsubscribe", UnfoldedHeader)
+    registry = cast(
+        email.headerregistry.HeaderRegistry, email.policy.default.header_factory
+    )
+    registry.map_to_type("list-unsubscribe", UnfoldedHeader)
 
 
 def one_click_headers(token: str) -> dict[str, str]:

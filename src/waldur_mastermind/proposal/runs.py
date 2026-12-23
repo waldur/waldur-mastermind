@@ -10,7 +10,7 @@ what an extension asks for and grants, and what its approval changes.
 """
 
 import datetime
-from typing import cast
+from typing import Any, cast
 
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -231,7 +231,10 @@ def assessed_offering_ids(run):
     ).select_related("requested_offering", "contributor")
     accepted, rejected = set(), set()
     for contribution in contributions:
-        offering_id = contribution.requested_offering.offering_id
+        # The filter leaves out contributions without one.
+        offering_id = cast(
+            models.RequestedOffering, contribution.requested_offering
+        ).offering_id
         if contribution.outcome in ContributionOutcomes.NEGATIVE:
             rejected.add(offering_id)
             continue
@@ -298,7 +301,7 @@ def apply_extension(proposal, run, decided_by):
         # Checked when the grant was drafted, and again here against the
         # project as it stands now: its end may have moved since.
         _check_extends(project, granted_end)
-    applied = {
+    applied: dict[str, Any] = {
         "project_end_date": None,
         "resource_end_dates": [],
         "orders": [],

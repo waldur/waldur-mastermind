@@ -44,6 +44,7 @@ limit resets, and ``resource_api_keys.resume_keys_under_limit`` resumes it then.
 
 import datetime
 from decimal import ROUND_UP, Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 
 from dateutil.relativedelta import relativedelta
 from django.db import transaction
@@ -58,6 +59,10 @@ from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import models
 from .options import ApiKeysPluginOptions
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
 
 PERIODS = SpendingLimitPeriods.ORDER
 MONTH = SpendingLimitPeriods.MONTH
@@ -99,7 +104,7 @@ def offered_periods(resource) -> dict[str, set[str]]:
     return {component_type: periods(component_type) for component_type in types}
 
 
-def _not_offered(resource, component_type, period, offered) -> str:
+def _not_offered(resource, component_type, period, offered) -> "StrOrPromise":
     """Why a ``period`` limit is refused on ``component_type``."""
     if not limits_offered(resource.offering):
         return _("The offering does not offer limits on API keys.")
@@ -482,7 +487,8 @@ def rows_since(api_key: models.ResourceApiKey, day: datetime.date):
 class _HasLimitFor(Func):
     """Whether a key's ``spending_limits`` has a limit for ``period`` on any component."""
 
-    output_field = BooleanField()
+    # Django reads the class attribute; the stubs declare a property.
+    output_field = BooleanField()  # ty: ignore[incompatible-mutable-override]
 
     def __init__(self, expression, period):
         if period not in PERIODS:

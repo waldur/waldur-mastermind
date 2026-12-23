@@ -1,3 +1,4 @@
+import datetime
 from uuid import uuid4
 
 from django.utils import timezone
@@ -73,7 +74,7 @@ class InvitationEventsTest(BaseInvitationTest):
         self.assertEqual(event.context["invitation_state"], InvitationState.REQUESTED)
 
     def test_creating_invitation_for_future_project_is_logged(self):
-        self.project.start_date = timezone.now().date() + timezone.timedelta(days=5)
+        self.project.start_date = timezone.now().date() + datetime.timedelta(days=5)
         self.project.save()
 
         self.create_project_invitation(self.customer_owner)
@@ -96,7 +97,7 @@ class InvitationEventsTest(BaseInvitationTest):
         self.assertFalse(event.context["rescheduled"])
 
     def test_resending_invitation_for_future_project_is_logged_as_rescheduled(self):
-        self.project.start_date = timezone.now().date() + timezone.timedelta(days=5)
+        self.project.start_date = timezone.now().date() + datetime.timedelta(days=5)
         self.project.save()
         # A pending invitation was already sent, so resend repeats the mail.
         # Reviving an expired one is a new send and waits for the start date.

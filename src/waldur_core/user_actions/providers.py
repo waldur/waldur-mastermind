@@ -3,9 +3,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from django.contrib.auth import get_user_model
-
-User = get_user_model()
+from waldur_core.core.models import User
 
 # Every dashboard endpoint is hit on each page load, so none of them returns an
 # unbounded list: a reviewer carrying hundreds of assignments, or an owner with
@@ -63,7 +61,7 @@ class CorrectiveAction:
     metadata: dict[str, Any] = field(default_factory=dict)  # Additional semantic data
 
     # Frontend routing support
-    route_name: str = (
+    route_name: str | None = (
         None  # UI-Router state name (e.g., 'marketplace-resource-details')
     )
     route_params: dict[str, Any] = field(default_factory=dict)  # Route parameters
@@ -72,8 +70,8 @@ class CorrectiveAction:
 class BaseActionProvider(ABC):
     """Base class for action providers"""
 
-    action_type: str = None
-    display_name: str = None
+    action_type: str | None = None
+    display_name: str | None = None
 
     @abstractmethod
     def get_actions_for_user(self, user: User) -> list[dict[str, Any]]:
@@ -115,7 +113,7 @@ class BaseActionProvider(ABC):
         # Default implementation - can be overridden by specific providers
         return True
 
-    def get_urgency(self, obj, days_remaining: int = None) -> str:
+    def get_urgency(self, obj, days_remaining: int | None = None) -> str:
         """Determine urgency based on due date or other factors"""
         if days_remaining is not None:
             if days_remaining <= 7:
@@ -135,8 +133,8 @@ class BaseDashboardProvider(ABC):
     ``UserActionProvider`` rows.
     """
 
-    action_type: str = None
-    display_name: str = None
+    action_type: str | None = None
+    display_name: str | None = None
 
     @abstractmethod
     def get_dashboard_pending_actions(self, user: User) -> list[dict[str, Any]]:
@@ -164,7 +162,7 @@ class BaseDashboardProvider(ABC):
 _providers = {}
 
 
-def register_provider(provider_class: BaseActionProvider):
+def register_provider(provider_class: type[BaseActionProvider]):
     """Register an action provider"""
     if not hasattr(provider_class, "action_type") or not provider_class.action_type:
         raise ValueError(
@@ -189,7 +187,7 @@ def get_all_providers() -> dict[str, BaseActionProvider]:
 _dashboard_providers = {}
 
 
-def register_dashboard_provider(provider_class: BaseDashboardProvider):
+def register_dashboard_provider(provider_class: type[BaseDashboardProvider]):
     """Register a dashboard feed provider"""
     if not hasattr(provider_class, "action_type") or not provider_class.action_type:
         raise ValueError(

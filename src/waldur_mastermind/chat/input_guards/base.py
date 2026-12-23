@@ -1,10 +1,16 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from django.db import models
 
+if TYPE_CHECKING:
+    _ChoicesHost = models.TextChoices
+else:
+    _ChoicesHost = object
 
-class _OrderedByDeclaration:
+
+class _OrderedByDeclaration(_ChoicesHost):
     """Orders the members of a string enum as they are declared.
 
     Without it they would compare alphabetically, as the strings they are. A

@@ -2,11 +2,11 @@
 
 from datetime import timedelta
 
-from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count
 from django.utils import timezone
 
+from waldur_core.core.models import User
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
@@ -141,7 +141,6 @@ class GetUserOverviewTool(BaseTool):
                 "summary": "user_email is required.",
             }
 
-        User = get_user_model()
         target = User.objects.filter(email__iexact=email).first()
         if target is None:
             return {"type": "error", "summary": f"User not found: {email}."}

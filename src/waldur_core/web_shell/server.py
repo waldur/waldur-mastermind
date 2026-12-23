@@ -27,6 +27,7 @@ import termios
 import time
 import warnings
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
@@ -38,6 +39,9 @@ from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration import config
 from waldur_core.web_shell import assets, tickets
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
 
 # The child execs immediately after pty.fork(), so the usual hazard of forking
 # a multi-threaded process (inherited locks) does not apply here.
@@ -176,7 +180,7 @@ def check_access(user_pk: int, token_digest: str | None) -> str | None:
     """
     # all_objects: the active manager hides deactivated accounts, which are
     # exactly the ones this has to catch.
-    user = get_user_model().all_objects.filter(pk=user_pk).first()
+    user = cast("type[User]", get_user_model()).all_objects.filter(pk=user_pk).first()
     if user is None or not user.is_active:
         return "Account deactivated"
     if not user.is_staff:
@@ -243,7 +247,7 @@ def mint_link(username: str) -> str:
 TICKETS = web.AppKey("tickets", TicketStore)
 SESSIONS = web.AppKey("sessions", dict)
 ALLOWED_HOSTS = web.AppKey("allowed_hosts", set)
-PUBLIC_ORIGIN = web.AppKey("public_origin", str)
+PUBLIC_ORIGIN: web.AppKey[str | None] = web.AppKey("public_origin", str)
 
 
 def hostname_of(host_header: str | None) -> str | None:
@@ -305,7 +309,7 @@ class PtySession:
         self,
         ws: web.WebSocketResponse,
         user,
-        remote: str,
+        remote: str | None,
         cols,
         rows,
         token_digest: str | None = None,
@@ -344,17 +348,17 @@ class PtySession:
 
     def _resume_reading(self):
         if not self.reading and not self.eof:
-            asyncio.get_running_loop().add_reader(self.fd, self._on_readable)
+            asyncio.get_running_loop().add_reader(cast(int, self.fd), self._on_readable)
             self.reading = True
 
     def _pause_reading(self):
         if self.reading:
-            asyncio.get_running_loop().remove_reader(self.fd)
+            asyncio.get_running_loop().remove_reader(cast(int, self.fd))
             self.reading = False
 
     def _on_readable(self):
         try:
-            data = os.read(self.fd, 65536)
+            data = os.read(cast(int, self.fd), 65536)
         except BlockingIOError:
             return
         except OSError:  # EIO once the child exits and the slave side closes
@@ -422,7 +426,7 @@ class PtySession:
         view = memoryview(data)
         while view:
             try:
-                written = os.write(self.fd, view)
+                written = os.write(cast(int, self.fd), view)
             except BlockingIOError:
                 await asyncio.sleep(0.01)
                 continue
@@ -438,7 +442,7 @@ class PtySession:
         if isinstance(message, dict) and message.get("type") == "resize":
             self.cols = clamp(message.get("cols"), 2, 1000, self.cols)
             self.rows = clamp(message.get("rows"), 2, 1000, self.rows)
-            set_winsize(self.fd, self.rows, self.cols)
+            set_winsize(cast(int, self.fd), self.rows, self.cols)
 
     async def run(self):
         tasks: list[asyncio.Task] = []

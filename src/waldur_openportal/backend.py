@@ -406,7 +406,10 @@ class OpenPortalBackend(ServiceBackend):
         allocation = self._add_allocated_project(allocation)
 
         default_limits = django_settings.WALDUR_OPENPORTAL["DEFAULT_LIMITS"]
-        allocation.node_limit = decimal.Decimal(default_limits["NODE"])
+        # The field converts the value on save.
+        allocation.node_limit = decimal.Decimal(  # ty: ignore[invalid-assignment]
+            default_limits["NODE"]
+        )
         allocation.save()
 
         if allocation.has_project_identifier():
@@ -838,7 +841,8 @@ class OpenPortalBackend(ServiceBackend):
                 # Merge the new snapshot into the accumulated monthly report
                 accumulated = cached.get_report()
                 accumulated += new_report
-                cached.report = json.loads(accumulated.to_json())
+                # The stubs say += returns None; it returns the report.
+                cached.report = json.loads(accumulated.to_json())  # ty: ignore[missing-attribute]
                 cached.save(update_fields=["report"])
                 logger.debug(
                     f"Updated storage report for {project} [{report_date.year}-{report_date.month}]"

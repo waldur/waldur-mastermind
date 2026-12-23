@@ -152,7 +152,8 @@ class Command(BaseCommand):
             self.stdout.write(
                 "Creating tables from models for %d apps..." % len(migrated_apps)
             )
-            sync = MigrateCommand(stdout=self.stdout, stderr=self.stderr)
+            # A command accepts the OutputWrapper of another as its stream.
+            sync = MigrateCommand(stdout=self.stdout, stderr=self.stderr)  # ty: ignore[invalid-argument-type]
             sync.verbosity = 0
             sync.sync_apps(connection, migrated_apps)
 

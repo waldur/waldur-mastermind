@@ -7,6 +7,7 @@ computational load, and query performance.
 Run with: pytest -s -m slow test_slurm_policy_load.py (use -s for print output)
 """
 
+import datetime
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from decimal import Decimal
@@ -378,7 +379,7 @@ class TestSlurmPolicyLargeScale(TransactionTestCase):
         logs = []
         base_date = timezone.now().replace(day=1)
         for week in range(weeks):
-            period = (base_date - timezone.timedelta(weeks=week)).date().replace(day=1)
+            period = (base_date - datetime.timedelta(weeks=week)).date().replace(day=1)
             for resource in resources:
                 logs.append(
                     models.SlurmPolicyEvaluationLog(

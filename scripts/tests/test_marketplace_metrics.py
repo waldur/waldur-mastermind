@@ -1,5 +1,6 @@
 """The counters of the marketplace architecture metrics, on small sources and on the real docs."""
 
+import json
 import sys
 import textwrap
 from pathlib import Path
@@ -548,25 +549,16 @@ def test_the_watched_complexity_is_below_the_limit():
 # --- M11 ---------------------------------------------------------------------
 
 
-def test_type_checked_files_count_only_marketplace_paths():
-    ci = textwrap.dedent(
-        """
-        Run type checkings:
-          script:
-            - |
-              uv run ty check \\
-                src/waldur_mastermind/marketplace/plugins.py \\
-                src/waldur_mastermind/marketplace_openstack/apps.py \\
-                --outputjson
-            - uv run pytest src/waldur_mastermind/marketplace/apps.py
-        Other:
-          script:
-            - !reference [.anchors, script]
-        """
-    )
-    assert metrics.type_checked_files(ci) == [
-        "src/waldur_mastermind/marketplace/plugins.py"
+def test_files_with_type_errors_count_only_marketplace_production_files():
+    marketplace = "src/waldur_mastermind/marketplace"
+    recorded = [
+        f"{marketplace}/views.py",
+        f"{marketplace}/tests/test_views.py",
+        f"{marketplace}/migrations/0001_initial.py",
+        "src/waldur_mastermind/marketplace_openstack/apps.py",
     ]
+    baseline = json.dumps({"version": 0, "files": {path: [{}] for path in recorded}})
+    assert metrics.files_with_type_errors(baseline) == [f"{marketplace}/views.py"]
 
 
 # --- the ratchet ---------------------------------------------------------------

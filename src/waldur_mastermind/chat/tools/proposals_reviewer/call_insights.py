@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.core.exceptions import PermissionDenied
 from django.db.models import Avg, Count, Q, StdDev
 from django.utils import timezone
@@ -17,6 +19,9 @@ from waldur_mastermind.proposal.models import (
     Review,
 )
 from waldur_mastermind.proposal.permissions import calls_managed_by
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
 
 
 class CallInsightsTool(BaseTool):
@@ -71,7 +76,8 @@ class CallInsightsTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         if user.is_staff:
             call_qs = Call.objects.all()
         else:

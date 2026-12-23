@@ -1,6 +1,7 @@
 import calendar
 import datetime
 import re
+from typing import TYPE_CHECKING, cast
 
 import django_filters
 from django import forms
@@ -58,6 +59,9 @@ from waldur_core.structure.managers import (
 )
 from waldur_core.structure.registry import SupportedServices
 
+if TYPE_CHECKING:
+    from waldur_core.core.views import UserRequest
+
 
 class NameFilterSet(filter_contributions.ContributedFilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains", label="Name")
@@ -79,7 +83,7 @@ class PeriodField(forms.CharField):
         value = super().to_python(value)
         if value in self.empty_values:
             return None
-        match = self.period_re.match(value)
+        match = self.period_re.match(cast("str", value))
         try:
             if not match:
                 raise ValueError(value)
@@ -274,6 +278,9 @@ class GenericUserFilter(BaseFilterBackend):
 
 
 class CustomerFilter(NameFilterSet):
+    if TYPE_CHECKING:
+        request: UserRequest  # The views that use the filter require sign-in.
+
     query = django_filters.CharFilter(
         method="filter_query",
         label="Filter by name, native name, abbreviation, domain, UUID, registration code or agreement number",
@@ -454,6 +461,9 @@ class ProjectTypeFilter(NameFilterSet):
 
 
 class ProjectFilter(core_filters.CreatedModifiedFilter, NameFilterSet):
+    if TYPE_CHECKING:
+        request: UserRequest  # The views that use the filter require sign-in.
+
     customer = core_filters.RelatedUUIDInFilter(
         view_name="customer-detail",
         field_name="customer__uuid",
@@ -943,6 +953,9 @@ def active_grants(roles=None, scope_uuid=None):
 
 
 class UserFilter(BaseUserFilter):
+    if TYPE_CHECKING:
+        request: UserRequest  # The views that use the filter require sign-in.
+
     is_staff = django_filters.BooleanFilter(
         widget=BooleanWidget, method="filter_is_staff", label="Is staff"
     )
@@ -1214,6 +1227,9 @@ class ServiceSettingsScopeFilterBackend(core_filters.GenericKeyFilterBackend):
 
 
 class BaseResourceFilter(NameFilterSet):
+    if TYPE_CHECKING:
+        request: UserRequest  # The views that use the filter require sign-in.
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.filters["o"] = django_filters.OrderingFilter(

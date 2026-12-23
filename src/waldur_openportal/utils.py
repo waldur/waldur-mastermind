@@ -3,9 +3,9 @@ import decimal
 import json
 import logging
 import re
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, cast
 
-from django.db.models import Q
+from django.db.models import DecimalField, Q
 from django.utils import timezone
 
 from waldur_core.configuration import config as constance_config
@@ -38,6 +38,9 @@ from waldur_mastermind.invoices import ledger as invoice_ledger
 from waldur_mastermind.invoices import models as invoice_models
 
 from . import config, exceptions, models, utils
+
+if TYPE_CHECKING:
+    import openportal
 
 logger = logging.getLogger(__name__)
 
@@ -374,8 +377,8 @@ def get_last_day_of_month(date):
     """
     Return the last day of the month for the given date.
     """
-    next_month = date.replace(day=28) + timezone.timedelta(days=4)
-    return next_month - timezone.timedelta(days=next_month.day)
+    next_month = date.replace(day=28) + datetime.timedelta(days=4)
+    return next_month - datetime.timedelta(days=next_month.day)
 
 
 def get_association(user, allocation):
@@ -813,7 +816,8 @@ def set_project_credits(
     # top-up below came out smaller than the real increase, so the save could
     # fail validation. Rounded to the field's own precision: the balance is
     # computed to many more places than are stored.
-    places = invoice_models.ProjectCredit._meta.get_field("value").decimal_places
+    value_field = invoice_models.ProjectCredit._meta.get_field("value")
+    places = cast(DecimalField, value_field).decimal_places
     desired_credit_balance = desired_credit_balance.quantize(
         decimal.Decimal(1).scaleb(-places)
     )
@@ -1222,12 +1226,12 @@ class RemoteProjectWindow(NamedTuple):
     key: str | None  # None if the project has no identifier to read under
 
 
-class RemoteProjectReport(NamedTuple):
+class RemoteProjectReport[ReportT](NamedTuple):
     """An award's usage or storage report over [start, end], with its windows."""
 
     start: datetime.date | None
     end: datetime.date
-    report: object | None  # openportal.ProjectUsageReport / ProjectStorageReport
+    report: ReportT | None
     windows: list[RemoteProjectWindow]
 
 
@@ -1429,7 +1433,7 @@ def _drop_users_storage(snapshot):
 
 def get_remote_project_usage_report(
     remote_project, start=None, end=None, user=None
-) -> RemoteProjectReport:
+) -> "RemoteProjectReport[openportal.ProjectUsageReport]":
     """
     The usage of the award represented by remote_project over [start, end]
     (see _get_remote_project_report_range for the defaults), across every
@@ -1495,7 +1499,7 @@ def get_remote_project_usage_report(
 
 def get_remote_project_storage_report(
     remote_project, start=None, end=None, user=None
-) -> RemoteProjectReport:
+) -> "RemoteProjectReport[openportal.ProjectStorageReport]":
     """
     The storage of the award represented by remote_project over [start, end],
     across every project it has been attached to, as one
@@ -1940,10 +1944,7 @@ def resolve_emails(emails: list) -> dict:
     Returns dict of {email_string: {"uuid", "email", "full_name", "username"}}
     Emails that do not match any Waldur user map to None.
     """
-    from django.contrib.auth import get_user_model
-
-    User = get_user_model()
-    users = {u.email: u for u in User.objects.filter(email__in=emails)}
+    users = {u.email: u for u in core_models.User.objects.filter(email__in=emails)}
     return {
         email: (_user_info_dict(users[email]) if email in users else None)
         for email in emails

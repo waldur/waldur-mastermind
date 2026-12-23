@@ -528,6 +528,7 @@ Detailed guides are in `docs/guides/`:
 - **Architecture**: `waldur-architecture.md` - Django app structure and patterns
 - **Modularization & Contexts**: `modularization.md` - Module boundaries (`tach`), marketplace bounded contexts, glossary, and package anatomy
 - **Testing Guide**: `waldur-testing-guide.md` - Test writing best practices
+- **Type Checking**: `type-checking.md` - `uv run ty check`, its baseline of older errors, and typing Django models
 - **Code Style**: `waldur-code-style.md` - Formatting and conventions
 - **Permissions**: `waldur-permissions.md` - Permission system details
 - **Media Access**: `media-access.md` - Who may download an uploaded file

@@ -405,7 +405,7 @@ def review_queryset(
     )
 
 
-def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
+def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list]:
     yield [
         *PROPOSAL_HEADERS,
         *(header for _, _, header in schema.component_columns),
@@ -426,7 +426,7 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
     for proposal in queryset.iterator(chunk_size=100):
         # Amounts are summed: one proposal may hold several requests against
         # the same offering, and the panel reads the total it was asked for.
-        amounts: dict[tuple[int, str], Decimal] = {}
+        amounts: dict[tuple[int | None, str], Decimal] = {}
         for requested_resource in proposal.requestedresource_set.all():
             offering_id = schema.offering_of_requested_offering.get(
                 requested_resource.requested_offering_id

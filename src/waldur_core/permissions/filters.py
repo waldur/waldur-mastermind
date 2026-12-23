@@ -118,11 +118,11 @@ class RoleFilter(django_filters.FilterSet):
                         id__in=core_hooks.get_connected_projects(user)
                     ).values_list("customer_id", flat=True)
                 )
-            if customer.id not in connected:
+            if customer.pk not in connected:
                 return queryset.none()
         customer_ct = ContentType.objects.get_for_model(customer_model)
         available_role_ids = models.RoleAvailability.objects.filter(
-            content_type=customer_ct, object_id=customer.id
+            content_type=customer_ct, object_id=customer.pk
         ).values_list("role_id", flat=True)
         # Public roles (no availability records) plus roles made available to this
         # customer. A global role has no availability records either, but it is
@@ -141,7 +141,7 @@ class RoleFilter(django_filters.FilterSet):
         )
         if not include_concealed:
             concealed_role_ids = models.CustomerRoleConcealment.objects.filter(
-                content_type=customer_ct, object_id=customer.id
+                content_type=customer_ct, object_id=customer.pk
             ).values_list("role_id", flat=True)
             qs = qs.exclude(id__in=concealed_role_ids)
         return qs.distinct()
@@ -176,7 +176,7 @@ class CustomerRoleConcealmentFilter(django_filters.FilterSet):
         except customer_model.DoesNotExist:
             return queryset.none()
         customer_ct = ContentType.objects.get_for_model(customer_model)
-        return queryset.filter(content_type=customer_ct, object_id=customer.id)
+        return queryset.filter(content_type=customer_ct, object_id=customer.pk)
 
     class Meta:
         model = models.CustomerRoleConcealment
@@ -281,7 +281,7 @@ class UserPermissionFilter(CreatedModifiedFilter, django_filters.FilterSet):
         except customer_model.DoesNotExist:
             return queryset.none()
         customer_ct = ContentType.objects.get_for_model(customer_model)
-        scope_q = Q(content_type=customer_ct, object_id=customer.id)
+        scope_q = Q(content_type=customer_ct, object_id=customer.pk)
         if project_model is not None:
             project_ct = ContentType.objects.get_for_model(project_model)
             project_ids = project_model.objects.filter(customer=customer).values_list(

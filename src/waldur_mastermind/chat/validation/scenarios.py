@@ -78,7 +78,7 @@ class Scenario:
                 raise ValueError(
                     f"site_config {term!r} must be 'on' or 'off', not {wanted!r}"
                 )
-        converted_evaluations: list[EvaluationCriteria] = []
+        converted_evaluations: list[EvaluationCriteria | dict] = []
         for ev in self.evaluations:
             if isinstance(ev, dict):
                 converted_evaluations.append(
@@ -89,7 +89,7 @@ class Scenario:
                 )
             else:
                 converted_evaluations.append(ev)
-        self.evaluations = converted_evaluations  # type: ignore[assignment]
+        self.evaluations = converted_evaluations
 
 
 @dataclass

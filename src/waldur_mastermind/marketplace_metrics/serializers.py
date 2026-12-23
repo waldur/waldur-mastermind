@@ -1,3 +1,5 @@
+from typing import cast
+
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -199,8 +201,10 @@ class OfferingMetricSerializer(serializers.ModelSerializer):
             for field in ("offering", "definition"):
                 if field in attrs and attrs[field] != getattr(instance, field):
                     raise serializers.ValidationError({field: _("Cannot be changed.")})
-        offering = attrs.get("offering") or instance.offering
-        definition = attrs.get("definition") or instance.definition
+        # Both are required on create, so only an update lacks one.
+        saved = cast(models.OfferingMetric, instance)
+        offering = attrs.get("offering") or saved.offering
+        definition = attrs.get("definition") or saved.definition
         if instance is None:
             if definition.state != enums.DefinitionStates.ACTIVE:
                 raise serializers.ValidationError(

@@ -20,7 +20,6 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from uuid import UUID
 
-from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Exists, F, Max, OuterRef, Prefetch, Q
@@ -30,6 +29,7 @@ from django.utils.translation import gettext_lazy
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.enums import QuestionTypes
+from waldur_core.core.models import User
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
@@ -66,7 +66,6 @@ from waldur_mastermind.proposal.enums import (
 )
 
 Statuses = StepContributionStatuses
-User = get_user_model()
 
 # Sources whose contributors are the holders of a role: someone who no
 # longer holds it no longer fills its slots.

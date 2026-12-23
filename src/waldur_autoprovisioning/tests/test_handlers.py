@@ -316,6 +316,7 @@ class ProjectProvisionByOrganizationTest(TestCase):
         self.assertIsNotNone(
             project, "Project should be created for user's organization"
         )
+        assert project is not None
         self.assertTrue(
             project.has_user(user, ProjectRole.ADMIN),
             "User should have ADMIN role in the project",

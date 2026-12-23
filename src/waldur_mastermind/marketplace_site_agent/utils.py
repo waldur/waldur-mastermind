@@ -264,7 +264,8 @@ def push_user_role_sync_message(project: structure_models.Project) -> None:
     """
     logger.info("Sending user role sync message for project %s", project)
     offering_ids = set(
-        project.resource_set.filter(
+        # The relation belongs to marketplace, which structure may not import.
+        project.resource_set.filter(  # ty: ignore[missing-attribute]
             offering__type=SITE_AGENT_OFFERING,
         )
         .exclude(state=marketplace_enums.ResourceStates.TERMINATED)

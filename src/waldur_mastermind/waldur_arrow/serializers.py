@@ -345,7 +345,8 @@ class VendorNameChoiceSerializer(serializers.Serializer):
     """Serializer for vendor name dropdown choices."""
 
     value = serializers.CharField()
-    label = serializers.CharField()
+    # A field of the serializer, not the label of a field.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class SyncFromArrowRequestSerializer(serializers.Serializer):

@@ -1,3 +1,4 @@
+import datetime
 import os
 import subprocess
 import sys
@@ -54,7 +55,7 @@ class EventRetentionTest(test.APITestCase):
             factories.FeedFactory(event=event, scope=scope or self.project)
         # `created` is set on insert, so age the rows afterwards.
         Event.objects.filter(id__in=[event.id for event in events]).update(
-            created=timezone.now() - timezone.timedelta(days=age_days)
+            created=timezone.now() - datetime.timedelta(days=age_days)
         )
         return events
 

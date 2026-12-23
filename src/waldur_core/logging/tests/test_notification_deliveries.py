@@ -1,6 +1,7 @@
 """The per-recipient record of notifications (waldur/waldur-mastermind#1645):
 what ``broadcast_mail`` writes, the signed-in user's list, and its retention."""
 
+import datetime
 import os
 import subprocess
 import sys
@@ -303,7 +304,7 @@ class MyNotificationsTest(test.APITestCase):
         unseen = self.make(self.user, status=Status.DISABLED)
         old = self.make(self.user)
         NotificationDelivery.objects.filter(pk=old.pk).update(
-            created=timezone.now() - timezone.timedelta(days=10)
+            created=timezone.now() - datetime.timedelta(days=10)
         )
         self.client.force_authenticate(self.user)
 
@@ -316,7 +317,7 @@ class MyNotificationsTest(test.APITestCase):
         self.assertEqual(uuids(status="disabled"), {unseen.uuid.hex})
         self.assertEqual(uuids(unseen="true"), {unseen.uuid.hex, old.uuid.hex})
         self.assertEqual(uuids(unseen="false"), {seen.uuid.hex})
-        cutoff = int((timezone.now() - timezone.timedelta(days=1)).timestamp())
+        cutoff = int((timezone.now() - datetime.timedelta(days=1)).timestamp())
         self.assertEqual(uuids(created_from=cutoff), {seen.uuid.hex, unseen.uuid.hex})
         self.assertEqual(uuids(created_to=cutoff), {old.uuid.hex})
 
@@ -618,7 +619,7 @@ class NotificationRetentionTest(test.APITestCase):
             status=Status.SENT,
         )
         NotificationDelivery.objects.filter(pk=row.pk).update(
-            created=timezone.now() - timezone.timedelta(days=age_days)
+            created=timezone.now() - datetime.timedelta(days=age_days)
         )
         return row
 

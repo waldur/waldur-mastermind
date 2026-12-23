@@ -9,6 +9,7 @@ averaged.
 import collections
 import datetime
 import decimal
+from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
@@ -407,7 +408,9 @@ def breakdown(user, offering_metric, group_by, start, end, project=None, resourc
             groups[tuple(attributes.get(key) for key in group_by)].append(series_id)
     result = []
     for value, ids in groups.items():
-        item = {"figure": period_figure(offering_metric, ids, start, end)}
+        item: dict[str, Any] = {
+            "figure": period_figure(offering_metric, ids, start, end)
+        }
         if by_resource:
             item.update(
                 value=names[value], resource_uuid=value, resource_name=names[value]

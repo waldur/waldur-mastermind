@@ -31,7 +31,8 @@ class RemoteOpenPortalClient:
 
         self._runner = OpenPortalRunner()
         self._destination = openportal.Destination(instance_name)
-        self._project_template = openportal.ProjectTemplate(project_template)
+        # The stubs leave out the argument.
+        self._project_template = openportal.ProjectTemplate(project_template)  # ty: ignore[too-many-positional-arguments]
 
     def _to_project_identifier(self, project) -> openportal.ProjectIdentifier:
         """
@@ -81,9 +82,9 @@ class RemoteOpenPortalClient:
 
         return usage
 
-    def health(self) -> openportal.Health:
+    def health(self) -> None:
         """
-        Check the health of the OpenPortal system
+        Check the health of the OpenPortal system; raise if it is not healthy
         """
         self._runner.health()
 

@@ -1,7 +1,9 @@
 import base64
+import datetime
 import json
 import logging
 import uuid
+from typing import Any, cast
 
 from celery import shared_task
 from django.utils import timezone
@@ -12,6 +14,7 @@ from waldur_core.structure import models as structure_models
 from waldur_kubernetes import backend as kubernetes_backend
 from waldur_kubernetes.exceptions import KubernetesException
 from waldur_mastermind.marketplace.enums import SCRIPT_OFFERING, ResourceStates
+from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     serializers as resources_serializers,
@@ -106,7 +109,7 @@ def pull_resource(resource_id):
                     )
     except Exception as e:
         error_text = utils.redact(str(e), utils.environ_secrets(options))
-        values = {"state": ResourceStates.ERRED}
+        values: dict[str, Any] = {"state": ResourceStates.ERRED}
         if error_text:
             values["error_message"] = error_text.splitlines()[0]
             values["error_traceback"] = error_text
@@ -126,18 +129,19 @@ def dry_run_executor(dry_run_id):
     dry_run = marketplace_script_models.DryRun.objects.get(id=dry_run_id)
     dry_run.set_state_executing()
     dry_run.save()
-    order = dry_run.order
+    # Created with an order, which goes away only with the project deleted below.
+    order = cast(orders_models.Order, dry_run.order)
     executor = utils.ContainerExecutorMixin()
     executor.order = order
     executor.hook_type = dry_run.order_type
     try:
-        dry_run.output = executor.send_request(dry_run.order.created_by, dry_run=True)
+        dry_run.output = executor.send_request(order.created_by, dry_run=True)
     except Exception as exc:
         logger.error("An unexpected error occurred while executing dry run: %s", exc)
         raise
     finally:
         dry_run.save()
-        structure_models.Project.objects.filter(id=dry_run.order.project.id).delete()
+        structure_models.Project.objects.filter(id=order.project.id).delete()
 
 
 @shared_task(name="waldur_marketplace_script.remove_old_dry_runs")
@@ -145,7 +149,7 @@ def remove_old_dry_runs():
     """Remove old dry run records that are older than one day."""
     marketplace_script_models.DryRun.objects.filter(
         state=marketplace_script_models.DryRun.States.DONE,
-        created__lt=timezone.now() - timezone.timedelta(days=1),
+        created__lt=timezone.now() - datetime.timedelta(days=1),
     ).delete()
 
 
@@ -183,7 +187,7 @@ def resource_options_have_been_changed(resource_id, options_old):
         )
     except Exception as e:
         error_text = utils.redact(str(e), utils.environ_secrets(options))
-        values = {"state": ResourceStates.ERRED}
+        values: dict[str, Any] = {"state": ResourceStates.ERRED}
         if error_text:
             values["error_message"] = error_text.splitlines()[0]
             values["error_traceback"] = error_text
@@ -222,7 +226,7 @@ def cleanup_orphaned_k8s_resources():
         return
 
     namespace = config.K8S_NAMESPACE
-    cutoff = timezone.now() - timezone.timedelta(hours=1)
+    cutoff = timezone.now() - datetime.timedelta(hours=1)
 
     try:
         jobs = k8s_backend.list_k8s_jobs(

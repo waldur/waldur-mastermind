@@ -6,7 +6,7 @@ This module implements validation for Austrian companies using the WirtschaftsCo
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import requests
 
@@ -170,7 +170,7 @@ class AustriaRegisterBackend(CompanyRegistryBackend):
                 raise WiCoError(f"Company data not found for wico-id {wico_id}")
 
             is_authorized, verified_user_roles = self._check_authorization(
-                request.person_identifier, verified_company_data
+                cast("dict", request.person_identifier), verified_company_data
             )
 
             normalized_data = self._normalize_company_data(verified_company_data)
@@ -222,7 +222,7 @@ class AustriaRegisterBackend(CompanyRegistryBackend):
         response = self.get("v1/resolve", params)
         return response.json().get("data", {}).get("wicoId")
 
-    def _fetch_company_profile(self, wico_id: str) -> dict[str, Any] | None:
+    def _fetch_company_profile(self, wico_id: str) -> dict[str, Any]:
         params = {"load-option": "BODIES_INVESTMENTS"}
         response = self.get(f"v1/{wico_id}/company-report", params)
         return response.json()

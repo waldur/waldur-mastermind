@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+from typing import cast
 from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -181,7 +182,7 @@ class CachedProjectUsageReportViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
             return models.CachedProjectUsageReport.objects.none()
-        user = self.request.user
+        user = cast(core_models.User, self.request.user)
         qs = models.CachedProjectUsageReport.objects.all().order_by(
             "year", "month", "project_identifier", "resource"
         )
@@ -205,7 +206,7 @@ class CachedProjectStorageReportViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
             return models.CachedProjectStorageReport.objects.none()
-        user = self.request.user
+        user = cast(core_models.User, self.request.user)
         qs = models.CachedProjectStorageReport.objects.all().order_by(
             "year", "month", "project_identifier", "resource"
         )
@@ -921,7 +922,7 @@ class ManagedProjectViewSet(core_views.ActionsViewSet):
     disabled_actions = ["create", "update", "partial_update", "retrieve", "destroy"]
 
     # Remove single lookup configuration
-    lookup_field = None
+    lookup_field = None  # ty: ignore[invalid-assignment]
     lookup_url_kwarg = None
 
     def get_serializer_class(self):
@@ -1497,7 +1498,7 @@ class ProjectAccountingSummaryViewSet(viewsets.ReadOnlyModelViewSet):
             return structure_models.Project.objects.none()
         from waldur_core.structure.managers import get_visible_projects
 
-        user = self.request.user
+        user = cast(core_models.User, self.request.user)
         qs = structure_models.Project.objects.all().select_related("customer")
         if user.is_staff or user.is_support:
             return qs
@@ -2096,7 +2097,9 @@ class RemoteProjectViewSet(core_views.ActionsViewSet):
         data = {
             "start": result.start,
             "end": result.end,
-            "latest": report.generated_at if has_snapshot else None,
+            "latest": (
+                report.generated_at if report is not None and has_snapshot else None
+            ),
             "report": json.loads(report.to_json()) if report is not None else None,
             "windows": self._report_windows(result.windows),
         }

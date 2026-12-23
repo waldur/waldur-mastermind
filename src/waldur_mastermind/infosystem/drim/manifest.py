@@ -37,6 +37,7 @@ import math
 import re
 import unicodedata
 from collections import defaultdict
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.utils.translation import gettext as _
@@ -45,6 +46,9 @@ from waldur_openstack import models as openstack_models
 
 from .. import enums, models
 from . import durations, gates
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.resources.models import Resource
 
 MAX_NAME = 63
 GATE_TIMEOUT_SECONDS = 600
@@ -129,7 +133,8 @@ def _instances(environment) -> list[tuple[models.Component, openstack_models.Ins
         .select_related("component", "resource")
         .order_by("component__name", "resource__name")
     )
-    by_id = {b.resource.object_id: b.component for b in bindings}
+    # The filter leaves only bindings that have a resource.
+    by_id = {cast("Resource", b.resource).object_id: b.component for b in bindings}
     instances = {
         instance.pk: instance
         for instance in openstack_models.Instance.objects.filter(
@@ -531,9 +536,7 @@ def build(environment: models.InfosystemEnvironment) -> dict:
         "name": slug(environment.name, "infosystem"),
         "id": str(environment.uuid),
         "owner": f"org:{environment.customer.uuid.hex}"
-        + (
-            f"/project:{environment.project.uuid.hex}" if environment.project_id else ""
-        ),
+        + (f"/project:{environment.project.uuid.hex}" if environment.project else ""),
     }
     labels = {}
     if policy:

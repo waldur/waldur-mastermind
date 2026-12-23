@@ -2,6 +2,7 @@
 
 import ipaddress
 import re
+from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -58,7 +59,7 @@ IPSEC_DPD_ACTIONS = (
 )
 
 # Built-in phase policies: what applies where the provider sets nothing.
-IPSEC_PHASE_DEFAULTS = {
+IPSEC_PHASE_DEFAULTS: dict[str, dict[str, Any]] = {
     "phase1": {
         "group_key": "dh_group",
         "groups_key": "dh_groups",

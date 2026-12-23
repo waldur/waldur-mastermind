@@ -35,6 +35,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 from decimal import Decimal
+from typing import cast
 
 from django.db.models import Prefetch
 from django.utils.html import strip_tags
@@ -730,7 +731,11 @@ def suggest(
             break
         if not context.price(candidate):
             continue
-        if candidate.kind == CHEAPER_PLAN and candidate.monthly_difference >= 0:
+        if (
+            candidate.kind == CHEAPER_PLAN
+            # Set by pricing the candidate.
+            and cast(Decimal, candidate.monthly_difference) >= 0
+        ):
             continue
         priced.append(candidate)
     # Savings by how much they save, once the simulation has said.

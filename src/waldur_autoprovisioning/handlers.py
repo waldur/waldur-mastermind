@@ -33,17 +33,11 @@ def get_or_create_project(rule: Rule, user: User, customer: Customer) -> Project
     project_name = rule.resolve_project_name(user)
 
     try:
-        project = cast(
-            Project,
-            Project.available_objects.get(name=project_name, customer=customer),
-        )
+        project = Project.available_objects.get(name=project_name, customer=customer)
     except Project.MultipleObjectsReturned:
         logger.warning("Multiple projects with the same name %s exist.", project_name)
     except Project.DoesNotExist:
-        project = cast(
-            Project,
-            Project.available_objects.create(customer=customer, name=project_name),
-        )
+        project = Project.available_objects.create(customer=customer, name=project_name)
 
     return project
 

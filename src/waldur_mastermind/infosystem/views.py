@@ -1,4 +1,5 @@
 import uuid
+from typing import TYPE_CHECKING, Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch
@@ -50,11 +51,15 @@ class FeatureGatedMixin:
     # The action's name, and the feature of the module it belongs to.
     module_features: dict[str, str] = {}
 
+    if TYPE_CHECKING:
+        action: str
+
     def initial(self, request, *args, **kwargs):
         key = self.module_features.get(self.action) or enums.FEATURE
         if not gating.is_on(key, request.user):
             raise Http404
-        super().initial(request, *args, **kwargs)
+        # Mixed into view sets, which define it.
+        super().initial(request, *args, **kwargs)  # ty: ignore[missing-attribute]
 
 
 @access.describes(
@@ -307,16 +312,13 @@ class InfosystemEnvironmentViewSet(
         for index, change in enumerate(serializer.validated_data["changes"]):
             component = change.get("component")
             if component is not None and not _component_shown(details, component):
-                raise exceptions.ValidationError(
-                    {
-                        "changes": [
-                            _(
-                                "Only a planned component of this infosystem can be added."
-                            )
-                        ],
-                        "change_index": index,
-                    }
-                )
+                detail: dict[str, Any] = {
+                    "changes": [
+                        _("Only a planned component of this infosystem can be added.")
+                    ],
+                    "change_index": index,
+                }
+                raise exceptions.ValidationError(detail)
         projects, hidden = _narrowing(request.user, environment, details)
         try:
             result = estimate.estimate(

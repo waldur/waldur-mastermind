@@ -1,11 +1,12 @@
 import json
 from functools import cached_property
 from io import BytesIO
+from typing import cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from PIL import Image, UnidentifiedImageError
@@ -43,9 +44,11 @@ class NamedUuidField(serializers.RelatedField):
 
     def to_internal_value(self, data):
         value = data.get("uuid") if isinstance(data, dict) else data
+        # A field that is written to always has one.
+        queryset = cast(QuerySet, self.get_queryset())
         try:
-            return self.get_queryset().get(uuid=value)
-        except (self.get_queryset().model.DoesNotExist, ValueError, TypeError):
+            return queryset.get(uuid=value)
+        except (queryset.model.DoesNotExist, ValueError, TypeError):
             raise serializers.ValidationError(f"Unknown object: {value}.")
 
     def to_representation(self, value):
@@ -65,7 +68,10 @@ class NamedUuidListField(serializers.ManyRelatedField):
 
 def named_list(queryset, label_attr="name"):
     return NamedUuidListField(
-        child_relation=NamedUuidField(queryset=queryset, label_attr=label_attr),
+        # Without ``many`` the constructor makes a plain field.
+        child_relation=cast(
+            NamedUuidField, NamedUuidField(queryset=queryset, label_attr=label_attr)
+        ),
         required=False,
     )
 
@@ -318,7 +324,7 @@ class FeedbackRequestSerializer(serializers.ModelSerializer):
 
 class FeedbackDistributionItemSerializer(serializers.Serializer):
     value = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     count = serializers.IntegerField()
 
 
@@ -716,7 +722,8 @@ class FeedbackReportExportSerializer(serializers.Serializer):
     )
     triage_fields = serializers.MultipleChoiceField(
         choices=exports.OPTIONAL_TRIAGE_FIELDS,
-        default=list,
+        # The stubs want a set; DRF calls any default that can be called.
+        default=list,  # ty: ignore[invalid-argument-type]
         help_text="Triage fields to add to the state and tags.",
     )
     sentry_event_id = serializers.BooleanField(default=False)

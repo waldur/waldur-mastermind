@@ -1,6 +1,7 @@
 from drf_spectacular.utils import extend_schema
 from rest_framework import decorators, response, status
 from rest_framework import exceptions as rf_exceptions
+from rest_framework.request import Request
 
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import EmptySerializer
@@ -38,7 +39,7 @@ class OpenStackDiscoveryViewSet(ActionsViewSet):
         "destroy",
     ]
 
-    def is_authorized_for_discovery(request, view, obj=None):
+    def is_authorized_for_discovery(request: Request, view, obj=None):
         """Staff users or owners of a customer that is a service provider."""
         if has_staff_access(request):
             return

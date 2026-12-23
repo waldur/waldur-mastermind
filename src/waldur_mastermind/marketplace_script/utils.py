@@ -4,7 +4,7 @@ import logging
 import os
 import tarfile
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from docker.errors import ContainerError, DockerException, ImageNotFound
 from rest_framework import serializers as rf_serializers
@@ -18,6 +18,9 @@ from . import serializers
 from .enums import DeploymentOptions
 from .exceptions import JobFailedException
 from .options import ScriptSecretOptions
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.orders.models import Order
 
 logger = logging.getLogger(__name__)
 
@@ -310,7 +313,10 @@ def execute_script(image, command, src, dry_run=False, **kwargs):
 class ContainerExecutorMixin:
     """Mixin to execute scripts in containers for marketplace script processing."""
 
-    hook_type = NotImplemented
+    if TYPE_CHECKING:
+        order: Order  # Set by the processor, or by the caller of a dry run.
+
+    hook_type = cast(str, NotImplemented)
 
     def send_request(self, user, resource=None, dry_run=False):
         from kubernetes.client.rest import ApiException

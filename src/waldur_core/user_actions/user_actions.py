@@ -14,12 +14,12 @@ six hours stale, and neither has an object to hang the model's mandatory
 
 from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.db.models import Case, F, IntegerField, Value, When
 from django.utils import timezone
 
 from waldur_core.configuration import config
 from waldur_core.core.fields import StringUUID
+from waldur_core.core.models import User
 
 from . import models
 from .providers import (
@@ -28,8 +28,6 @@ from .providers import (
     BaseDashboardProvider,
     register_dashboard_provider,
 )
-
-User = get_user_model()
 
 # UserAction.urgency has choices, but the queue's own
 # ``ordering = ["-urgency", ...]`` sorts the stored values as text: "medium"

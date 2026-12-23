@@ -40,7 +40,12 @@ def compute_test_match(rule: Rule, user: User) -> dict[str, Any]:
             block_reason = resolution.block_reason
 
     project_action = None
-    if would_provision and rule.create_project:
+    if (
+        would_provision
+        and resolution is not None
+        and resolution.customer is not None
+        and rule.create_project
+    ):
         project_action = _get_project_action(rule, user, resolution.customer)
         if project_action == PROJECT_NOT_RECREATED and not rule.customer_role_id:
             # The project role is the only thing this rule grants, and there is

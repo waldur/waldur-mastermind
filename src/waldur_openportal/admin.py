@@ -12,14 +12,13 @@ from . import executors, models, tasks
 from .models import Allocation, AllocationUserUsage, Association
 
 
+@admin.display(description=_("Allocation count"))
 def get_allocation_count(self, scope):
     return scope.get_quota_usage("op_allocation_count")
 
 
-get_allocation_count.short_description = _("Allocation count")
-
 for cls in (structure_admin.CustomerAdmin, structure_admin.ProjectAdmin):
-    cls.get_allocation_count = get_allocation_count
+    cls.get_allocation_count = get_allocation_count  # ty: ignore[invalid-assignment]
     cls.list_display += ("get_allocation_count",)
 
 
@@ -34,6 +33,7 @@ class AllocationAdmin(structure_admin.ResourceAdmin):
 
     sync_allocations = SyncAllocations()
 
+    @admin.action(description=_("Synchronize allocation users"))
     def sync_users(self, request, queryset):
         valid_state = StateMixin.States.OK
         valid_allocations = queryset.filter(state=valid_state)
@@ -51,12 +51,12 @@ class AllocationAdmin(structure_admin.ResourceAdmin):
 
         self.message_user(request, message)
 
-    sync_users.short_description = _("Synchronize allocation users")
     actions = ["sync_allocations", "sync_users"]
 
 
 class AllocationUserUsageAdmin(admin.ModelAdmin):
-    list_display = admin.ModelAdmin.list_display + (
+    list_display = (
+        "__str__",
         "allocation",
         "user",
         "year",
@@ -65,7 +65,8 @@ class AllocationUserUsageAdmin(admin.ModelAdmin):
 
 
 class AssociationAdmin(admin.ModelAdmin):
-    list_display = admin.ModelAdmin.list_display + (
+    list_display = (
+        "__str__",
         "allocation",
         "username",
     )

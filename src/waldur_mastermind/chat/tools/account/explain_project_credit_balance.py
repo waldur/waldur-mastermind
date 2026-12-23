@@ -192,7 +192,7 @@ class ExplainProjectCreditBalanceTool(BaseTool):
                 "allocated_to_projects": str(customer_credit.allocated_to_projects),
             }
 
-        if standing is not None:
+        if project_credit is not None and standing is not None:
             summary = describe(project.name, standing, project_credit.end_date)
             if not standing.is_overdrawn:
                 summary += f"; spent {spent_this_month} this month."

@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, Any
+
 from django.apps import apps
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
@@ -322,6 +324,11 @@ class ProviderOfferingTemplatesMixin:
     it into ProviderOfferingViewSet, so the offering is looked up, and its
     visibility applied, as for every other action there.
     """
+
+    if TYPE_CHECKING:
+        # Of the view set it is mixed into.
+        def get_object(self) -> Any: ...
+        def get_serializer_context(self) -> dict[str, Any]: ...
 
     @extend_schema(
         summary="Save the offering as an offering template",

@@ -1,10 +1,12 @@
 from collections import OrderedDict
+from typing import cast
 
-from django.core.paginator import Paginator
+from django.core.paginator import Page, Paginator
 from django.db.models import QuerySet
 from django.db.models.query import ModelIterable
 from django.utils.functional import cached_property
 from rest_framework import pagination
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
@@ -96,8 +98,9 @@ class LinkHeaderPagination(pagination.PageNumberPagination):
             links.append(f'<{url}>; rel="{rel}"{attributes}')
         link = ", ".join(links)
 
+        # paginate_queryset has set the page and the request.
         headers = {
-            RESULT_COUNT_HEADER: self.page.paginator.count,
+            RESULT_COUNT_HEADER: str(cast(Page, self.page).paginator.count),
             "Link": link,
         }
 
@@ -113,12 +116,12 @@ class LinkHeaderPagination(pagination.PageNumberPagination):
         return {}
 
     def get_first_link(self):
-        url = self.request.build_absolute_uri()
+        url = cast(Request, self.request).build_absolute_uri()
         return remove_query_param(url, self.page_query_param)
 
     def get_last_link(self):
-        url = self.request.build_absolute_uri()
-        page_number = self.page.paginator.page_range[-1]
+        url = cast(Request, self.request).build_absolute_uri()
+        page_number = cast(Page, self.page).paginator.page_range[-1]
         if page_number == 1:
             return remove_query_param(url, self.page_query_param)
         return replace_query_param(url, self.page_query_param, page_number)

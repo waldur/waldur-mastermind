@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import httpx
@@ -127,7 +128,13 @@ class TokensManagedByDeployment(APIException):
     )
 
 
-class MatrixEnabledWriteGuardMixin:
+if TYPE_CHECKING:
+    _APIViewHost = views.APIView
+else:
+    _APIViewHost = object
+
+
+class MatrixEnabledWriteGuardMixin(_APIViewHost):
     """Reject mutating requests while the Matrix integration is disabled.
 
     Reads stay open so the rooms list remains viewable, but a write would only
@@ -1179,10 +1186,10 @@ class MatrixCryptoLeaseReleaseView(views.APIView):
         profile = models.MatrixUserProfile.objects.filter(user=request.user).first()
         lease = data.validated_data["lease"]
         kind = crypto_setup.release_lease(profile, lease) if profile else None
-        if kind == models.CryptoLeaseKinds.RESET:
+        if profile and kind == models.CryptoLeaseKinds.RESET:
             # A reset that ended, done or failed, needs its password no more.
             tasks.scrub_temporary_matrix_password.delay(profile.matrix_user_id, lease)
-        if kind:
+        if profile and kind:
             # Setting up or resetting encryption makes a new key backup, which
             # holds nothing yet, and a reset deletes the older ones. The pin is
             # left alone: only an escrowed key clears it.
@@ -1548,7 +1555,7 @@ class AppserviceThrottle(ScopedRateThrottle):
         return _holds_homeserver_token(request) or super().allow_request(request, view)
 
 
-class AppserviceErrorCountMixin:
+class AppserviceErrorCountMixin(_APIViewHost):
     """Counts the view's 4xx and 5xx answers for the webhook_errors diagnostic."""
 
     def dispatch(self, request, *args, **kwargs):

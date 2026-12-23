@@ -27,6 +27,7 @@ import logging
 import random
 import time
 import traceback
+from typing import TYPE_CHECKING, cast
 
 import aiohttp
 import httpx
@@ -65,6 +66,9 @@ from waldur_mastermind.matrix_chat import (
 )
 from waldur_mastermind.matrix_chat.crypto import cross_signing, nio_compat
 from waldur_mastermind.matrix_chat.crypto.store import PostgresStore
+
+if TYPE_CHECKING:
+    from nio.crypto import Olm
 
 logger = logging.getLogger(__name__)
 
@@ -260,8 +264,9 @@ class MatrixBot:
         self.localpart = settings.localpart
         self.user_id = settings.user_id
         self.display_name = settings.display_name
-        self.client = None
-        self.identity = None
+        # Set by start(), before anything else uses them.
+        self.client = cast("AsyncClient", None)
+        self.identity = cast("models.MatrixBotIdentity", None)
         # The first sync after a fresh store replays recent history; its
         # commands were answered by whoever ran then, or are too old to answer.
         self._answer_commands = False
@@ -500,10 +505,12 @@ class MatrixBot:
 
     def _own_device_keys(self):
         """The bot's device keys as nio uploads them, unsigned."""
-        identity_keys = self.client.olm.account.identity_keys
+        # start() refuses to run without it.
+        olm = cast("Olm", self.client.olm)
+        identity_keys = olm.account.identity_keys
         device_id = self.identity.device_id
         return {
-            "algorithms": list(self.client.olm._algorithms),
+            "algorithms": list(olm._algorithms),
             "device_id": device_id,
             "user_id": self.user_id,
             "keys": {
@@ -604,7 +611,8 @@ class MatrixBot:
                     # a judgement succeeds: blacklist their devices and ask nio
                     # to query them again.
                     self._distrust(users)
-                    self.client.olm.users_for_key_query.update(users)
+                    olm = cast("Olm", self.client.olm)
+                    olm.users_for_key_query.update(users)
                     raise
             return response
 
@@ -1284,7 +1292,7 @@ class MatrixBot:
         judged on signs, from the same ``/keys/query`` answer
         (see ``bot_export.event_identity``)."""
         if matrix_user_id == self.user_id:
-            own = self.client.olm.account.identity_keys
+            own = cast("Olm", self.client.olm).account.identity_keys
             return bot_export.SenderIdentity.BOT, {
                 self.client.device_id: (own["ed25519"], own["curve25519"])
             }

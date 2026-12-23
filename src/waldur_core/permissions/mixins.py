@@ -1,3 +1,5 @@
+from typing import cast
+
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -24,7 +26,9 @@ class PermissionMixin:
         if isinstance(role, str):
             return Role.objects.get_system_role(
                 name=role,
-                content_type=ContentType.objects.get_for_model(self._meta.model),
+                content_type=ContentType.objects.get_for_model(
+                    cast("Model", self)._meta.model
+                ),
             )
         return role
 

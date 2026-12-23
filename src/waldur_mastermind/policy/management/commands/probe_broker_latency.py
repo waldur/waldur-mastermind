@@ -105,7 +105,7 @@ class Command(BaseCommand):
             t0 = time.perf_counter()
             try:
                 tasks.evaluate_policies_async.apply_async(
-                    args=[policy_class, {"scope_id": -1}],
+                    args=(policy_class, {"scope_id": -1}),
                     countdown=countdown,
                 )
                 rtts_ms.append((time.perf_counter() - t0) * 1000.0)

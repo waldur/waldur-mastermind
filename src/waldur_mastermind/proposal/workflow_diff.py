@@ -26,6 +26,9 @@ import decimal
 import difflib
 import functools
 import json
+from typing import cast
+
+from django.db.models import Field
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import QuestionTypes
@@ -228,7 +231,9 @@ def _normalise_condition(dependency):
     its answers in a fixed order: no operator looks at theirs."""
     if not isinstance(dependency, dict):
         return dependency
-    operator = checklist_models.QuestionDependency._meta.get_field("operator")
+    operator = cast(
+        Field, checklist_models.QuestionDependency._meta.get_field("operator")
+    )
     dependency = {
         **dependency,
         "operator": dependency.get("operator") or operator.default,

@@ -1,7 +1,7 @@
+import datetime
 import decimal
 from calendar import monthrange
 
-from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
@@ -17,8 +17,8 @@ class InvoicePriceWorkflowTest(test.APITestCase):
         self.fixture = fixtures.MarketplaceSupportApprovedFixture()
 
     def test_invoice_item_with_daily_price(self):
-        start_date = timezone.datetime(2017, 7, 14)
-        end_date = timezone.datetime(2017, 7, 31, 23, 59, 59)
+        start_date = datetime.datetime(2017, 7, 14)
+        end_date = datetime.datetime(2017, 7, 31, 23, 59, 59)
         resource = self.fixture.resource
         self.fixture.plan.unit = common_mixins.UnitPriceMixin.Units.PER_DAY
         self.fixture.plan.save()
@@ -35,8 +35,8 @@ class InvoicePriceWorkflowTest(test.APITestCase):
         self.assertEqual(invoice_item.price, expected_price)
 
     def test_invoice_item_with_monthly_price(self):
-        start_date = timezone.datetime(2017, 7, 20)
-        end_date = timezone.datetime(2017, 7, 31)
+        start_date = datetime.datetime(2017, 7, 20)
+        end_date = datetime.datetime(2017, 7, 31)
         resource = self.fixture.resource
 
         with freeze_time(start_date):
@@ -52,7 +52,7 @@ class InvoicePriceWorkflowTest(test.APITestCase):
         self.assertEqual(invoice_item.price, expected_price)
 
     def test_invoice_item_with_half_monthly_price_with_start_in_first_half(self):
-        start_date = timezone.datetime(2017, 7, 14)
+        start_date = datetime.datetime(2017, 7, 14)
         resource = self.fixture.resource
         self.fixture.plan.unit = common_mixins.UnitPriceMixin.Units.PER_HALF_MONTH
         self.fixture.plan.save()
@@ -70,7 +70,7 @@ class InvoicePriceWorkflowTest(test.APITestCase):
         self.assertEqual(invoice_item.price, expected_price)
 
     def test_invoice_item_with_half_monthly_price_with_start_in_second_half(self):
-        start_date = timezone.datetime(2017, 7, 16)
+        start_date = datetime.datetime(2017, 7, 16)
         resource = self.fixture.resource
         self.fixture.plan.unit = common_mixins.UnitPriceMixin.Units.PER_HALF_MONTH
         self.fixture.plan.save()
@@ -84,33 +84,33 @@ class InvoicePriceWorkflowTest(test.APITestCase):
         self.assertEqual(invoice_item.price, expected_price)
 
     def test_invoice_item_with_half_monthly_price_with_end_in_first_half(self):
-        start_date = timezone.datetime(2017, 7, 10)
-        end_date = timezone.datetime(2017, 7, 14)
+        start_date = datetime.datetime(2017, 7, 10)
+        end_date = datetime.datetime(2017, 7, 14)
         resource, invoice_item, expected_price = self._start_end_offering(
             start_date, end_date
         )
         self.assertEqual(invoice_item.price, expected_price)
 
     def test_invoice_item_with_half_monthly_price_with_end_in_second_half(self):
-        start_date = timezone.datetime(2017, 7, 10)
-        end_date = timezone.datetime(2017, 7, 20)
+        start_date = datetime.datetime(2017, 7, 10)
+        end_date = datetime.datetime(2017, 7, 20)
         resource, invoice_item, expected_price = self._start_end_offering(
             start_date, end_date
         )
         self.assertEqual(invoice_item.price, expected_price)
 
     def test_invoice_item_with_both_halves(self):
-        start_date = timezone.datetime(2017, 7, 1)
+        start_date = datetime.datetime(2017, 7, 1)
         month_days = monthrange(2017, 7)[1]
-        end_date = timezone.datetime(2017, 7, month_days)
+        end_date = datetime.datetime(2017, 7, month_days)
         resource, invoice_item, expected_price = self._start_end_offering(
             start_date, end_date
         )
         self.assertEqual(invoice_item.price, expected_price)
 
     def test_invoice_item_with_start_in_first_day_and_end_in_second_half(self):
-        start_date = timezone.datetime(2017, 7, 1)
-        end_date = timezone.datetime(2017, 7, 20)
+        start_date = datetime.datetime(2017, 7, 1)
+        end_date = datetime.datetime(2017, 7, 20)
         resource, invoice_item, expected_price = self._start_end_offering(
             start_date, end_date
         )

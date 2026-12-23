@@ -267,8 +267,17 @@ section-order = [
   "local-folder",
 ]
 
+[tool.ty]
+# The errors that were there when ty began to check the whole source. ty reports
+# only what is not recorded here. See docs/guides/type-checking.md.
+baseline = "docs/architecture/ty-baseline.json"
+
 [tool.ty.src]
 include = ["src"]
+
+[tool.ty.environment]
+# As in CI, whatever the developer runs: the baseline is one for everybody.
+python-platform = "linux"
 
 [tool.ty.rules]
 # Django and DRF override attributes and methods incompatibly by design: every

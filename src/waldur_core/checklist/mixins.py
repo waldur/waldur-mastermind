@@ -25,6 +25,8 @@ class ReviewerDashboardViewSet(ReviewerChecklistMixin, ReadOnlyActionsViewSet):
 # - get_checklist_for_object(obj) -> Checklist or None
 """
 
+from typing import TYPE_CHECKING
+
 from django.db import transaction
 from drf_spectacular.plumbing import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -34,8 +36,16 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.core.permissions import PATScopeAwareIsAdminUser
 
+if TYPE_CHECKING:
+    from rest_framework.viewsets import GenericViewSet
 
-class BaseChecklistMixin:
+    # The viewsets the mixins are added to.
+    _ViewSetBase = GenericViewSet
+else:
+    _ViewSetBase = object
+
+
+class BaseChecklistMixin(_ViewSetBase):
     """Base mixin providing common checklist functionality.
 
     Provides shared helper methods used by both UserChecklistMixin and ReviewerChecklistMixin.

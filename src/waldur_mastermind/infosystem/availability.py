@@ -61,6 +61,7 @@ from __future__ import annotations
 import itertools
 from collections import deque
 from dataclasses import dataclass, field
+from typing import cast
 
 from . import enums
 
@@ -200,7 +201,7 @@ def _site_value(resources: list[Resource]) -> float | None:
     if any(value is None for value in values):
         return None
     # Offerings of one mapped site that promise differently: the lower one.
-    return min(values)
+    return min(cast(list[float], values))
 
 
 def _component_value(component: Component) -> tuple[float | None, list[dict]]:
@@ -236,7 +237,7 @@ def _component_value(component: Component) -> tuple[float | None, list[dict]]:
         pool = None
         value = None
         if all(v is not None for v in values):
-            pool = at_least(values, needed)
+            pool = at_least(cast(list[float], values), needed)
             if site_value is not None:
                 value = site_value * pool
         if value is None:
@@ -540,8 +541,8 @@ def calculate(
     meets_target = None
     if target is not None:
         if status == KNOWN:
-            meets_target = value >= target
-        elif status == PARTIAL and at_most < target:
+            meets_target = known >= target
+        elif status == PARTIAL and known < target:
             # Even the known part falls short.
             meets_target = False
 

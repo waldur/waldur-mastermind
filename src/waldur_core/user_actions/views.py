@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING, cast
 
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
@@ -14,6 +15,11 @@ from waldur_core.core.serializers import StatusSerializer
 from . import filters as user_action_filters
 from . import models, serializers, tasks
 
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
+    from waldur_core.core.views import UserRequest
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,6 +33,9 @@ ACTS_ON_ACTIONS = access.any_of(
 
 class UserActionViewSet(viewsets.ReadOnlyModelViewSet):
     """ViewSet for user actions"""
+
+    if TYPE_CHECKING:
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     queryset = models.UserAction.objects.select_related("content_type").all()
     serializer_class = serializers.UserActionSerializer
@@ -320,7 +329,9 @@ class UserActionViewSet(viewsets.ReadOnlyModelViewSet):
     def bulk_silence(self, request):
         """Bulk silence actions by filters"""
         # Get the queryset based on current filters
-        queryset = self.filter_queryset(self.get_queryset())
+        queryset = cast(
+            "QuerySet[models.UserAction]", self.filter_queryset(self.get_queryset())
+        )
 
         serializer = serializers.SilenceActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -408,6 +419,9 @@ class UserActionExecutionViewSet(viewsets.ReadOnlyModelViewSet):
 
 class UserActionProviderViewSet(viewsets.ReadOnlyModelViewSet):
     """ViewSet for viewing registered action providers (admin only)"""
+
+    if TYPE_CHECKING:
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     queryset = models.UserActionProvider.objects.all()
     serializer_class = serializers.UserActionProviderSerializer

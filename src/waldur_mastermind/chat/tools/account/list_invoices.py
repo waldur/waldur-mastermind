@@ -1,6 +1,7 @@
 """AI Assistant tool: list monthly invoices, filtered by organization and period."""
 
 from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, cast
 
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
@@ -28,6 +29,10 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import Invoice
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+
 
 _STATES = [value for value, _ in Invoice.States.CHOICES]
 _CENT = Decimal("0.01")
@@ -138,7 +143,8 @@ class ListInvoicesTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         error = unknown_arguments(arguments, self.definition)
         if error:
             return {"type": "validation_error", "summary": error}

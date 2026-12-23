@@ -3,7 +3,7 @@ import logging
 import socket
 import uuid
 from datetime import UTC
-from typing import cast
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import requests
@@ -382,7 +382,7 @@ def get_user_payload(
     identity_provider: IdentityProvider,
     backend_user: dict[str, str],
     id_token_claims: dict | None = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """The user fields and ``details`` an identity provider's claims set.
 
     ``attribute_mapping`` is applied to ``backend_user`` (UserInfo) overlaid on
@@ -399,7 +399,7 @@ def get_user_payload(
         else backend_user
     )
 
-    payload = {}
+    payload: dict[str, Any] = {}
     for user_field, claims in identity_provider.attribute_mapping.items():
         # Only sync if field is in WRITABLE_USER_FIELDS AND enabled in configuration
         if user_field in WRITABLE_USER_FIELDS and user_field in enabled_sync_fields:
@@ -726,7 +726,7 @@ def create_or_update_oauth_user(
         if "username" not in payload and "username" not in lookup_params:
             payload["username"] = uuid.uuid4().hex[:30]
 
-        merged_dict = {**lookup_params, **payload}
+        merged_dict: dict[str, Any] = {**lookup_params, **payload}
 
         if roles is not None:
             if "staff" in roles:
@@ -1204,7 +1204,7 @@ def get_identity_bridge_stats(stale_threshold_days: int = 7) -> dict:
                 if isd not in isd_oldest_sync or latest_ts < isd_oldest_sync[isd]:
                     isd_oldest_sync[isd] = latest_ts
 
-    users_per_isd = sorted(
+    users_per_isd: list[dict[str, Any]] = sorted(
         [
             {
                 "isd": isd,

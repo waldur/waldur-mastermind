@@ -286,8 +286,9 @@ class OctaviaClient:
             "protocol_port": listener.protocol_port,
             "name": listener.name,
         }
-        if listener.default_pool_id and listener.default_pool.backend_id:
-            kwargs["default_pool_id"] = listener.default_pool.backend_id
+        default_pool = listener.default_pool
+        if default_pool and default_pool.backend_id:
+            kwargs["default_pool_id"] = default_pool.backend_id
         backend_listener = self.connection.create_listener(**kwargs)
         listener.backend_id = backend_listener.id
         listener.save()
@@ -302,8 +303,9 @@ class OctaviaClient:
     def update_listener(self, listener: models.Listener):
         load_balancer_backend_id = listener.load_balancer.backend_id
         update_kwargs = {"name": listener.name}
-        if listener.default_pool_id and listener.default_pool.backend_id:
-            update_kwargs["default_pool_id"] = listener.default_pool.backend_id
+        default_pool = listener.default_pool
+        if default_pool and default_pool.backend_id:
+            update_kwargs["default_pool_id"] = default_pool.backend_id
         else:
             update_kwargs["default_pool_id"] = None
         self.connection.update_listener(listener.backend_id, **update_kwargs)

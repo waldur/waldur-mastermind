@@ -189,11 +189,12 @@ def select_projects(rule: models.SramProjectRule, context: GroupContext):
     except _FORMAT_ERRORS:
         logger.warning("SRAM rule %s has an invalid pattern.", rule.uuid.hex)
         return Project.objects.none()
-    lookup = {
+    lookups: dict[str, str] = {
         models.SramProjectRule.MatchType.EXACT: "exact",
         models.SramProjectRule.MatchType.PREFIX: "startswith",
         models.SramProjectRule.MatchType.REGEX: "regex",
-    }[match]
+    }
+    lookup = lookups[match]
     # Never outside the group's organization, whatever the pattern says.
     return Project.available_objects.filter(
         customer=customer, **{f"{rule.project_field}__{lookup}": pattern}

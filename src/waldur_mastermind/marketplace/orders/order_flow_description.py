@@ -18,6 +18,7 @@ import dataclasses
 import datetime
 import functools
 import statistics
+from typing import cast
 
 from django.db.models import Count
 from django.utils import timezone
@@ -377,7 +378,8 @@ class _Describer:
 
     def processor(self, kind: OrderKind):
         return plugins.manager.get_processor(
-            self.type, f"{kind.processor}_resource_processor"
+            self.type,
+            cast("plugins.ProcessorType", f"{kind.processor}_resource_processor"),
         )
 
     def kind_support(self, kind: OrderKind) -> tuple[bool, str, list[Source]]:

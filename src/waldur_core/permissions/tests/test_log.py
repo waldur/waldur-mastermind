@@ -1,3 +1,4 @@
+import datetime
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -239,7 +240,7 @@ class RoleLogReasonTest(TestCase):
             self.fixture.customer,
             self.fixture.user,
             CustomerRole.SUPPORT,
-            expiration_time=timezone.now() - timezone.timedelta(hours=1),
+            expiration_time=timezone.now() - datetime.timedelta(hours=1),
         )
 
         self.logger_mock.reset_mock()
@@ -313,8 +314,8 @@ class RoleLogReasonTest(TestCase):
         )
 
     def test_role_updated_names_the_old_and_the_new_expiration_time(self):
-        old_expiration = timezone.now() + timezone.timedelta(days=10)
-        new_expiration = timezone.now() + timezone.timedelta(days=30)
+        old_expiration = timezone.now() + datetime.timedelta(days=10)
+        new_expiration = timezone.now() + datetime.timedelta(days=30)
         user_role = utils.add_user(
             self.fixture.customer,
             self.fixture.user,
@@ -340,7 +341,7 @@ class RoleLogReasonTest(TestCase):
         self.logger_mock.reset_mock()
 
         # Update the role expiration time
-        new_expiration = timezone.now() + timezone.timedelta(days=30)
+        new_expiration = timezone.now() + datetime.timedelta(days=30)
         user_role.set_expiration_time(new_expiration, current_user=self.fixture.staff)
 
         # Check that the log was called with enhanced context

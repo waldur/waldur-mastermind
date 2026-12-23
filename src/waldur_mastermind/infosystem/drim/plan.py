@@ -20,6 +20,8 @@ not known in advance.
 
 from __future__ import annotations
 
+from typing import cast
+
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
@@ -392,7 +394,9 @@ def _boot(
             if step["level"] == level
             for name in step["components"]
         ]
-        level_slots[recovery.level_index(steps, level)].append((level, names))
+        # The level is one of the steps', so it has an index.
+        index = cast("int", recovery.level_index(steps, level))
+        level_slots[index].append((level, names))
     split = recovery.applications_index(steps)
     applications = [
         name

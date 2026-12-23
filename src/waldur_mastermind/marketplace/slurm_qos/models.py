@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
@@ -7,6 +9,9 @@ from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
 
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
 
 class OfferingPartition(core_models.UuidMixin, TimeStampedModel):
     """
@@ -15,6 +20,10 @@ class OfferingPartition(core_models.UuidMixin, TimeStampedModel):
     Stores SLURM partition information when an offering represents a SLURM cluster.
     Maps to SLURM partition_info_t struct fields.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        qos_options: RelatedManager["SlurmPartitionQoS"]
 
     offering = models.ForeignKey(
         "marketplace.Offering", on_delete=models.CASCADE, related_name="partitions"

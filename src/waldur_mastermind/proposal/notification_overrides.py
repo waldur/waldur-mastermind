@@ -33,6 +33,7 @@ import dataclasses
 import datetime
 import decimal
 import logging
+from typing import cast
 
 from django.template import (
     Context,
@@ -43,6 +44,7 @@ from django.template import (
     defaultfilters,
     defaulttags,
 )
+from django.template.backends.django import Template as DjangoTemplate
 from django.template.base import FilterExpression, Variable
 from django.template.defaulttags import (
     FilterNode,
@@ -1075,7 +1077,8 @@ def portal_sources(mail_type_def):
         ("body_html", "message.html"),
     ):
         try:
-            sources[field] = get_template(paths[suffix]).template.source.strip()
+            template = cast(DjangoTemplate, get_template(paths[suffix]))
+            sources[field] = template.template.source.strip()
         except Exception:  # noqa: BLE001 -- a mail type without a template
             sources[field] = ""
     return sources

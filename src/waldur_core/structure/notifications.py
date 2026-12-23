@@ -1,6 +1,9 @@
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import BaseModel, Field, model_validator
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
 
 
 class NotificationTemplate(BaseModel):
@@ -15,7 +18,7 @@ class NotificationTemplate(BaseModel):
 # uuid is that token, so that a template printing the uuid itself is covered. A notification with
 # such a field is sensitive: the mail goes out as written, but the copy the
 # email log keeps has these values replaced (see ``broadcast_mail``).
-SECRET = {"secret": True}
+SECRET: "dict[str, JsonValue]" = {"secret": True}
 
 
 def secret_fields(context_model: type[BaseModel]) -> list[str]:

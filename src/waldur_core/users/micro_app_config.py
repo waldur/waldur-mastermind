@@ -15,7 +15,7 @@ MAX_LIST_LENGTH = 200
 MAX_STRING_LENGTH = 500
 
 
-def _value_error(kind: str, value) -> str | None:
+def _value_error(kind: str | None, value) -> str | None:
     if kind == "boolean":
         return None if isinstance(value, bool) else _("Expected true or false.")
     if kind == "number":

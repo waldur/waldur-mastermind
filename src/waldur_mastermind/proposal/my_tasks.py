@@ -32,6 +32,7 @@ listed to plan by, never counted as work waiting.
 
 import dataclasses
 import datetime
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Exists, OuterRef, Q
@@ -401,7 +402,7 @@ class Standing:
         self.staffed_team_rounds: dict[str, set[int]] = {
             name: set() for name in call_team.TEAM_PERMISSIONS
         }
-        self._offerings: dict[int, catalog_models.Offering] = {}
+        self._offerings: dict[int, catalog_models.Offering | None] = {}
 
     def offering(self, offering_id):
         """The offering, with its provider, loaded once."""
@@ -1352,6 +1353,8 @@ def _round_report_tasks(standing):
     )
     tasks = []
     for report in reports:
+        # The filter on it leaves out reports without a step.
+        call_step = cast(models.CallWorkflowStep, report.call_step)
         round_step = models.RoundStep.objects.filter(
             round=report.round, call_step=report.call_step
         ).first()
@@ -1366,7 +1369,7 @@ def _round_report_tasks(standing):
                 call_round=report.round,
                 due_at=round_step.due_at,
                 target_uuid=report.uuid.hex,
-                detail=report.call_step.name or report.call_step.key,
+                detail=call_step.name or call_step.key,
             )
         )
     return tasks

@@ -21,6 +21,7 @@ import dataclasses
 import datetime
 from collections import defaultdict
 from decimal import Decimal
+from typing import TYPE_CHECKING, cast
 
 from dateutil.relativedelta import relativedelta
 
@@ -28,6 +29,10 @@ from waldur_mastermind.chat.tools.output_schemas import BOOLEAN, STRING, nullabl
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
 from waldur_mastermind.invoices.models import CustomerCredit, creditable_items
 from waldur_mastermind.invoices.settlement import live_balances
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.resources.models import Resource
+
 
 ZERO = Decimal(0)
 
@@ -120,15 +125,17 @@ class _Customer:
         items, reduction_by_item = creditable_items(invoice, self.credit)
         for item in items:
             cost = item.price + reduction_by_item.get(item.uuid.hex, ZERO)
-            self.eligible[item.resource.project_id] += max(cost, ZERO)
+            # creditable_items leaves out items without a resource.
+            resource = cast("Resource", item.resource)
+            self.eligible[resource.project_id] += max(cost, ZERO)
 
     def lasting(self) -> Decimal:
         """What of the organization credit survives its end date: only granted
         credit expires, prepaid and earned money stays."""
         if self._lasting is None:
-            self._lasting = Decimal(
-                self.credit.paid_balance + self.credit.withdrawable_balance
-            )
+            # Asked only of a customer with a simulation, hence with a credit.
+            credit = cast("CustomerCredit", self.credit)
+            self._lasting = Decimal(credit.paid_balance + credit.withdrawable_balance)
         return self._lasting
 
 

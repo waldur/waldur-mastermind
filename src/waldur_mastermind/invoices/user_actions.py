@@ -2,11 +2,11 @@ import datetime
 from typing import Any
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
+from waldur_core.core.models import User
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_connected_customers,
@@ -17,8 +17,6 @@ from waldur_core.user_actions.providers import (
 )
 
 from . import models
-
-User = get_user_model()
 
 
 def filter_overdue_invoices(queryset, user):

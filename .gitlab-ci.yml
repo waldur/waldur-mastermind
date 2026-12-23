@@ -107,6 +107,7 @@ include:
         - scripts/**/*
         - pyproject.toml
         - uv.lock
+        - docs/architecture/ty-baseline.json
 
 Run linters:
   extends: .Run linters template
@@ -402,7 +403,7 @@ Check database migrations:
 # when one is better but not recorded: `scripts/marketplace_metrics.py --write`
 # records it. The rules are .source_analysis_rules plus the files the metrics
 # read besides src/: tach.toml (contexts' modules), the context table in
-# modularization.md, the baseline itself, and this file (the ty paths).
+# modularization.md, and the baselines (its own and ty's).
 Check marketplace architecture metrics:
   extends: .Unit test runner
   stage: test
@@ -1071,125 +1072,16 @@ Run type checkings:
   extends: .Unit test runner
   <<: *source_analysis_rules
   script:
-    # The plugin registry and every AppConfig that registers an offering type:
-    # PluginSpec's annotations are the plugin contract, and only ty
-    # checks a registration against them.
+    # The whole of src/. Errors that predate the check are recorded in
+    # docs/architecture/ty-baseline.json; see docs/guides/type-checking.md.
+    - uv run ty check
+    # A merge request may not record more of them than it started from.
     - |
-      uv run ty check \
-        src/waldur_mastermind/marketplace/plugins.py \
-        src/waldur_mastermind/marketplace/apps.py \
-        src/waldur_mastermind/booking/apps.py \
-        src/waldur_mastermind/marketplace_openportal/apps.py \
-        src/waldur_mastermind/marketplace_openportal_remote/apps.py \
-        src/waldur_mastermind/marketplace_openstack/apps.py \
-        src/waldur_mastermind/marketplace_remote/apps.py \
-        src/waldur_mastermind/marketplace_script/apps.py \
-        src/waldur_mastermind/marketplace_site_agent/apps.py \
-        src/waldur_mastermind/marketplace_support/apps.py \
-        src/waldur_mastermind/marketplace_vmware/apps.py \
-        src/waldur_lexis/apps.py
-    # Typed plugin_options and secret_options Value Objects: static types on
-    # these dataclasses drive both callers and derived DRF serializers.
-    - |
-      uv run ty check \
-        src/waldur_mastermind/marketplace/plugin_options.py \
-        src/waldur_mastermind/marketplace/secret_options.py \
-        src/waldur_mastermind/marketplace/catalog/plugin_options.py \
-        src/waldur_mastermind/marketplace/catalog/secret_options.py \
-        src/waldur_mastermind/marketplace/accounts/options.py \
-        src/waldur_mastermind/marketplace/api_keys/options.py \
-        src/waldur_mastermind/marketplace/posix/options.py \
-        src/waldur_mastermind/marketplace/resource_projects/options.py \
-        src/waldur_mastermind/marketplace/s3_browser/options.py \
-        src/waldur_firecrest/options.py \
-        src/waldur_lexis/options.py \
-        src/waldur_mastermind/marketplace_openstack/options.py \
-        src/waldur_mastermind/marketplace_remote/options.py \
-        src/waldur_mastermind/marketplace_script/options.py \
-        src/waldur_mastermind/marketplace_site_agent/options.py \
-        src/waldur_mastermind/marketplace_support/options.py \
-        src/waldur_mastermind/marketplace/api_keys/handlers.py \
-        src/waldur_mastermind/marketplace/api_keys/key_models.py \
-        src/waldur_mastermind/marketplace/posix/project_groups.py \
-        src/waldur_mastermind/marketplace/resources/offering_dependents.py \
-        src/waldur_mastermind/proposal/allocation_names.py \
-        src/waldur_firecrest/chat_tools/helpers.py
-    # The marketplace and invoices hook slots and every module that fills one:
-    # the providers' Protocols name each callback's parameters, and only
-    # ty checks a registration against them. The domain event dispatcher
-    # sits beside the slots.
-    - |
-      uv run ty check \
-        src/waldur_core/core/slots.py \
-        src/waldur_core/core/events.py \
-        src/waldur_mastermind/marketplace/hooks.py \
-        src/waldur_mastermind/invoices/hooks.py \
-        src/waldur_mastermind/invoices/marketplace_hooks.py \
-        src/waldur_mastermind/marketplace/checks.py \
-        src/waldur_mastermind/invoices/checks.py \
-        src/waldur_core/users/checks.py \
-        src/waldur_mastermind/marketplace/option_registry/ \
-        src/waldur_mastermind/marketplace/option_types.py \
-        src/waldur_mastermind/marketplace_k8s/option_types.py \
-        src/waldur_mastermind/marketplace_openstack/option_types.py \
-        src/waldur_mastermind/analytics/apps.py \
-        src/waldur_mastermind/policy/apps.py \
-        src/waldur_mastermind/promotions/apps.py \
-        src/waldur_mastermind/support/apps.py \
-        src/waldur_openstack/apps.py \
-        src/waldur_pid/apps.py \
-        src/waldur_freeipa/apps.py
-    # The reports above the marketplace and the invoice figures they read. The
-    # statistics views and serializers moved here from the marketplace are not
-    # ty-clean yet and stay out until they are.
-    - |
-      uv run ty check \
-        src/waldur_mastermind/invoices/reports.py \
-        src/waldur_mastermind/reporting/apps.py \
-        src/waldur_mastermind/reporting/extension.py \
-        src/waldur_mastermind/reporting/permissions.py \
-        src/waldur_mastermind/reporting/provider_offering_stats.py \
-        src/waldur_mastermind/reporting/service_provider_stats.py \
-        src/waldur_mastermind/reporting/urls.py
-    # orders.services is the one way to place, edit, review, execute and settle
-    # orders; order_checks and order_approval back its validation and rules.
-    # resources.services owns changes to a resource and the requests filed
-    # against it. The resource lifecycle events are what billing and plan
-    # periods receive. catalog.services is what other apps call to keep the
-    # offerings they write consistent.
-    - |
-      uv run ty check \
-        src/waldur_mastermind/marketplace/orders/services/ \
-        src/waldur_mastermind/marketplace/orders/option_validation.py \
-        src/waldur_mastermind/marketplace/orders/order_checks.py \
-        src/waldur_mastermind/marketplace/orders/order_approval.py \
-        src/waldur_mastermind/marketplace/resources/services.py \
-        src/waldur_mastermind/marketplace/resources/backend_sync.py \
-        src/waldur_mastermind/marketplace/resources/events.py \
-        src/waldur_mastermind/marketplace/orders/events.py \
-        src/waldur_mastermind/marketplace/resources/lifecycle.py \
-        src/waldur_mastermind/marketplace/catalog/exporting.py \
-        src/waldur_mastermind/marketplace/catalog/services/ \
-        src/waldur_mastermind/marketplace/catalog/offering_checks.py \
-        src/waldur_mastermind/marketplace/resources/resource_checks.py \
-        src/waldur_mastermind/marketplace/offering_templates/services.py \
-        src/waldur_mastermind/marketplace/catalog/events.py \
-        src/waldur_mastermind/marketplace/accounts/services.py \
-        src/waldur_mastermind/marketplace/posix/services.py \
-        src/waldur_mastermind/marketplace/resource_projects/services.py \
-        src/waldur_mastermind/marketplace/usage/services.py
-    - |
-      uv run ty check \
-        src/waldur_core/structure/models.py \
-        src/waldur_mastermind/marketplace_remote/processors.py \
-        src/waldur_mastermind/marketplace_rancher/ \
-        src/waldur_mastermind/proposal/utils.py \
-        src/waldur_mastermind/proposal/tasks.py \
-        src/waldur_rancher/handlers.py \
-        src/waldur_rancher/utils.py \
-        src/waldur_rancher/tasks.py \
-        src/waldur_rancher/backend.py \
-        src/waldur_rancher/serializers.py
+      if [ -n "$CI_MERGE_REQUEST_DIFF_BASE_SHA" ]; then
+        git fetch --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+        uv run python scripts/check_ty_baseline.py --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+      fi
+    - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_ty_baseline.py
 
 Check API access coverage:
   extends: .Unit test runner

@@ -1,7 +1,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.apps import apps
 from django.core.exceptions import ValidationError
@@ -59,6 +59,9 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.secret_options import SecretOptionsField
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 def _order_target_models():
@@ -618,6 +621,10 @@ class OfferingProfile(
     plugin can share the same profile.
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        offerings: RelatedManager["Offering"]
+
     roles = models.ManyToManyField(
         "permissions.Role",
         related_name="offering_profiles",
@@ -656,6 +663,11 @@ class Offering(
     state management, pricing, attributes, and integration with external systems.
     Supports different offering types, billing models, and access control.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        releases: RelatedManager["OfferingRelease"]
+        user_attribute_config: "OfferingUserAttributeConfig"
 
     children: models.Manager["Offering"]
     components: models.Manager["OfferingComponent"]
@@ -937,7 +949,8 @@ class Offering(
         if self.customer_id is None:
             return None
         try:
-            return self.customer.serviceprovider
+            # A reverse relation, which ty does not infer.
+            return self.customer.serviceprovider  # ty: ignore[missing-attribute]
         except ServiceProvider.DoesNotExist:
             return None
 

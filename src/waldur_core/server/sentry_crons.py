@@ -159,6 +159,6 @@ def patch_monitor_config_defaults(defaults):
             original(celery_schedule, app, monitor_name), defaults
         )
 
-    _get_monitor_config_with_defaults._waldur_patched = True
-    sentry_beat._get_monitor_config = _get_monitor_config_with_defaults
+    _get_monitor_config_with_defaults._waldur_patched = True  # ty: ignore[missing-attribute]
+    sentry_beat._get_monitor_config = _get_monitor_config_with_defaults  # ty: ignore[invalid-assignment]
     return True

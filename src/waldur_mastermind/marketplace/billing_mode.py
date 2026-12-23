@@ -115,7 +115,8 @@ def _own_values(component: catalog_models.OfferingComponent) -> EffectiveCompone
 
 
 def resolve_component(
-    component: catalog_models.OfferingComponent, plan: catalog_models.Plan | None
+    component: catalog_models.OfferingComponent,
+    plan: catalog_models.Plan | PlanModeStub | None,
 ) -> EffectiveComponent:
     """Effective billing of ``component`` under ``plan``.
 
@@ -150,7 +151,9 @@ class ResolvedPlan:
     """All components of an offering resolved for one plan (or no plan)."""
 
     def __init__(
-        self, offering: catalog_models.Offering, plan: catalog_models.Plan | None
+        self,
+        offering: catalog_models.Offering,
+        plan: catalog_models.Plan | PlanModeStub | None,
     ):
         self.offering = offering
         self.plan = plan

@@ -1,10 +1,10 @@
 import datetime
 import hashlib
 import logging
+from typing import Any, cast
 
 import httpx
 import openportal
-from django.contrib import auth
 from django.core.cache import cache
 from django.http import JsonResponse
 from drf_spectacular.utils import (
@@ -27,6 +27,7 @@ from waldur_core.core import access
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.authentication import refresh_token, set_user_context
+from waldur_core.core.models import User
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_connected_projects, get_visible_projects
 from waldur_core.users.enums import InvitationState
@@ -36,8 +37,6 @@ from . import models, serializers, tasks, utils
 from .board import OpenPortalBoard
 
 logger = logging.getLogger(__name__)
-
-User = auth.get_user_model()
 
 
 def _get_project_spend_info_by_username(request, user, username):
@@ -100,7 +99,11 @@ def _get_project_spend_info_by_username(request, user, username):
         pass
 
     try:
-        end_date = project.end_date.strftime("%Y-%m-%d")
+        end_date = (
+            project.end_date.strftime("%Y-%m-%d")
+            if project.end_date is not None
+            else None
+        )
     except Exception:
         end_date = None
 
@@ -151,7 +154,7 @@ def _get_project_spend_info_by_project_id(request, user, project_id):
     return JsonResponse(None)
 
 
-@extend_schema(exclude=True)
+@extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication])
 @permission_classes([IsAuthenticated])
@@ -240,7 +243,7 @@ project_spend_info.cls.access_declarations = {
 }
 
 
-@extend_schema(exclude=True)
+@extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication])
 @permission_classes([IsAuthenticated])
@@ -389,7 +392,7 @@ def customer_spend_info(request):
         except Exception:
             project["num_members"] = 0
 
-        resources = {}
+        resources: dict[str, dict[str, Any]] = {}
 
         for invoice_item in invoice_items:
             usage = float(invoice_item.price)
@@ -403,7 +406,8 @@ def customer_spend_info(request):
 
             # get the name of the resource consumed
             try:
-                resource = invoice_item.resource.offering.name.strip()
+                # An item without a resource is skipped below.
+                resource = invoice_item.resource.offering.name.strip()  # ty: ignore[missing-union-attribute]
             except Exception:
                 logger.warning(
                     f"Invoice item {invoice_item} has no resource offering - skipping"
@@ -516,7 +520,7 @@ def customer_spend_info(request):
 customer_spend_info.cls.access_declarations = {"get": [access.staff_or_support()]}
 
 
-@extend_schema(exclude=True)
+@extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([])
@@ -626,7 +630,7 @@ fetch_job.cls.access_declarations = {
 }
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     parameters=[
         OpenApiParameter(
             name="q",
@@ -790,7 +794,7 @@ access_for_email.cls.access_declarations = {
 }
 
 
-@extend_schema(exclude=True)
+@extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication])
 @permission_classes([IsAuthenticated])
@@ -821,7 +825,7 @@ def whoami(request):
 whoami.cls.access_declarations = {"get": [access.owned("The caller's own profile.")]}
 
 
-@extend_schema(exclude=True)
+@extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([])
@@ -945,7 +949,7 @@ get_api_token.cls.access_declarations = {
 }
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     description=(
         "Map OpenPortal destination strings to Waldur Offering objects. "
         "Pass each destination as a repeated 'identifier' query parameter. "
@@ -1029,7 +1033,7 @@ def offering_mapping(request):
 offering_mapping.cls.access_declarations = {"get": [access.authenticated()]}
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     description=(
         "Map OpenPortal ProjectIdentifier strings to Waldur Project objects. "
         "Pass each identifier as a repeated 'identifier' query parameter. "
@@ -1137,7 +1141,7 @@ project_mapping.cls.access_declarations = {
 }
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     description=(
         "Map OpenPortal UserIdentifier strings (or email addresses) to Waldur User objects. "
         "Pass each value as a repeated 'identifier' query parameter. "
@@ -1632,7 +1636,8 @@ def _search_by_project_name(requesting_user, project_name, can_query_all):
             response.status_code = status.HTTP_404_NOT_FOUND
             return response
 
-    project = projects_qs.first()
+    # exists() above was true for this queryset.
+    project = cast(structure_models.Project, projects_qs.first())
     logger.info(f"Using project: {project.name} (ID: {project.id})")
 
     # Check permissions - non-staff can only query projects they're members of
@@ -1809,7 +1814,7 @@ def _search_by_project_id(requesting_user, project_id, can_query_all):
 
 def _get_user_projects(user):
     """Extract project information for a user - extracted from original code"""
-    projects = {}
+    projects: dict[str, dict[str, Any]] = {}
 
     for allocation in utils.get_project_allocations(user):
         if allocation.has_project_identifier():
@@ -1880,7 +1885,7 @@ def _get_user_projects(user):
     return projects
 
 
-@extend_schema(exclude=True)
+@extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([])
@@ -1990,7 +1995,7 @@ def _get_project_allowed_domains(project):
     return sorted(union)
 
 
-@extend_schema(
+@extend_schema(  # ty: ignore[invalid-argument-type]
     responses={200: serializers.ProjectEmailPolicyResponseSerializer},
     description=(
         "Return the allowed_domains list for a project derived from its AwardDetails. "

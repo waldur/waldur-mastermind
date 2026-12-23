@@ -58,17 +58,15 @@ class IssueAdmin(core_admin.ExtraActionsObjectMixin, structure_admin.BackendMode
     )
     readonly_fields = ("resource",)
 
+    @admin.display(description="Resource")
     def resource(self, obj):
         return obj.resource
 
-    resource.short_description = "Resource"
-
+    @admin.display(description="Caller name")
     def get_caller_full_name(self, obj):
         if obj.caller:
             return obj.caller.full_name
         return
-
-    get_caller_full_name.short_description = "Caller name"
 
     def resolve(self, request, pk=None):
         issue = get_object_or_404(models.Issue, pk=pk)
@@ -91,8 +89,8 @@ class IssueAdmin(core_admin.ExtraActionsObjectMixin, structure_admin.BackendMode
         ):
             return True
 
-    resolve.validator = buttons_validate
-    cancel.validator = buttons_validate
+    resolve.validator = buttons_validate  # ty: ignore[missing-attribute]
+    cancel.validator = buttons_validate  # ty: ignore[missing-attribute]
 
     def get_extra_object_actions(self):
         return [
@@ -151,10 +149,9 @@ class CommentAdmin(structure_admin.BackendModelAdmin):
     list_filter = ("is_public", "author")
     search_fields = ("description",)
 
+    @admin.display(description="Issue")
     def get_issue_key(self, obj):
         return f"{obj.issue.key}: {obj.issue.summary}"
-
-    get_issue_key.short_description = "Issue"
 
 
 class FeedbackAdmin(admin.ModelAdmin):

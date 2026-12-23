@@ -3,6 +3,7 @@ import logging
 from django.db.models import Q
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.request import Request
 
 from waldur_core.core import access
 from waldur_core.core import views as core_views
@@ -34,7 +35,7 @@ class LexisLinkViewSet(core_views.ActionsViewSet):
             PermissionEnum.CREATE_LEXIS_LINK, ["resource.offering.customer"]
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         serializer = view.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         resource = serializer.validated_data.get("resource")

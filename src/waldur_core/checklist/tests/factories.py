@@ -80,7 +80,9 @@ def make_form_with_group(checklist, columns=4):
     return group
 
 
-class QuestionOptionFactory(factory.django.DjangoModelFactory):
+class QuestionOptionFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.QuestionOption]
+):
     class Meta:
         model = models.QuestionOption
 
@@ -103,7 +105,10 @@ class QuestionOptionFactory(factory.django.DjangoModelFactory):
         return "http://testserver" + reverse("checklists-admin-question-options-list")
 
 
-class QuestionDependencyFactory(factory.django.DjangoModelFactory):
+class QuestionDependencyFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.QuestionDependency],
+):
     class Meta:
         model = models.QuestionDependency
 
@@ -129,7 +134,9 @@ class QuestionDependencyFactory(factory.django.DjangoModelFactory):
         )
 
 
-class AnswerFactory(factory.django.DjangoModelFactory):
+class AnswerFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.Answer]
+):
     class Meta:
         model = models.Answer
 

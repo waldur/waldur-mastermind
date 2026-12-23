@@ -134,7 +134,7 @@ class InfosystemEnvironmentVisibility:
             return False
         if user.is_staff or user.is_support:
             return True
-        if self._customer_ids is None:
+        if self._customer_ids is None or self._team_ids is None:
             self._customer_ids = set(
                 member_customer_ids(user).values_list("id", flat=True)
             )
@@ -354,7 +354,11 @@ def hidden_component_ids(user) -> set:
     return {
         component.pk
         for component in components
-        if not details.shown(component, component.live_binding_project_ids or [])
+        if not details.shown(
+            component,
+            # Annotated above.
+            component.live_binding_project_ids or [],  # ty: ignore[missing-attribute]
+        )
     }
 
 

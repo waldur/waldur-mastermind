@@ -1,5 +1,6 @@
 import html
 import re
+from typing import cast
 
 import nh3
 
@@ -61,7 +62,8 @@ _REFERENCE_NAME = re.compile(r"#?[A-Za-z0-9]{0,31};?")
 
 def _starts_reference(value, pos):
     """Whether ``&`` before ``value[pos:]`` would be read as a character reference."""
-    name = _REFERENCE_NAME.match(value, pos).group()
+    # Every part of the pattern is optional, so it always matches.
+    name = cast(re.Match[str], _REFERENCE_NAME.match(value, pos)).group()
     return bool(name) and html.unescape("&" + name) != "&" + name
 
 

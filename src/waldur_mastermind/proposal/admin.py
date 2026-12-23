@@ -66,7 +66,8 @@ class CallAdminForm(forms.ModelForm):
                         for message in ValidationError(messages).messages
                     )
             errors = ValidationError(shown)
-        super()._update_errors(errors)
+        # Private in Django, so the stubs leave it out.
+        super()._update_errors(errors)  # ty: ignore[missing-attribute]
 
 
 class CallAdmin(admin.ModelAdmin):

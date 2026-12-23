@@ -36,7 +36,7 @@ import contextlib
 import dataclasses
 import uuid
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.core.exceptions import EmptyResultSet
 from django.db import connection
@@ -144,7 +144,7 @@ class FacetValueSerializer(serializers.Serializer):
     value = serializers.CharField(
         help_text="Value to send back as the facet's query parameter."
     )
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     count = serializers.IntegerField(
         help_text="Rows matching this value under all other filters."
     )
@@ -179,8 +179,19 @@ FACETS_PARAMETERS = [
 ]
 
 
-class FacetsMixin:
+if TYPE_CHECKING:
+    from rest_framework.viewsets import GenericViewSet
+
+    _ViewSetHost = GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class FacetsMixin(_ViewSetHost):
     """Adds a ``facets`` collection action; see the module docstring."""
+
+    if TYPE_CHECKING:
+        filterset_class: ClassVar[type]
 
     facet_fields: tuple[Facet, ...] = ()
 

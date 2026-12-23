@@ -1,5 +1,7 @@
 """AI Assistant tool: list marketplace orders, filtered by project, resource or state."""
 
+from typing import TYPE_CHECKING, cast
+
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_orders,
@@ -27,6 +29,10 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+
 
 _STATE_LABELS = dict(OrderStates.CHOICES)
 _STATE_BY_LABEL = {label: value for value, label in OrderStates.CHOICES}
@@ -152,7 +158,8 @@ class ListOrdersTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         error = unknown_arguments(arguments, self.definition)
         if error:
             return {"type": "validation_error", "summary": error}

@@ -1,5 +1,7 @@
 from decimal import Decimal
+from typing import TYPE_CHECKING, Any, cast
 
+from django.db.models import Field
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
@@ -136,6 +138,9 @@ class InfosystemEnvironmentSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    if TYPE_CHECKING:
+        context: dict[str, Any]
+
     infosystem = serializers.SlugRelatedField(
         slug_field="uuid",
         queryset=models.Infosystem.objects.all(),
@@ -261,7 +266,11 @@ class InfosystemEnvironmentSerializer(
             )
         else:
             attrs["customer"] = infosystem.customer
-            name = attrs.get("name") or self.instance.name
+            # Required of a new row, so without it there is an instance.
+            name = (
+                attrs.get("name")
+                or cast(models.InfosystemEnvironment, self.instance).name
+            )
             taken = infosystem.environments.filter(name=name)
             if self.instance:
                 taken = taken.exclude(pk=self.instance.pk)
@@ -317,6 +326,9 @@ class ComponentSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    if TYPE_CHECKING:
+        context: dict[str, Any]
+
     environment = serializers.SlugRelatedField(
         slug_field="uuid", queryset=models.InfosystemEnvironment.objects.all()
     )
@@ -531,7 +543,11 @@ class ComponentSerializer(
         return validate_selector(selector)
 
     def validate(self, attrs):
-        environment = attrs.get("environment") or self.instance.environment
+        # Required of a new row, so without it there is an instance.
+        environment = (
+            attrs.get("environment")
+            or cast(models.Component, self.instance).environment
+        )
         if not self.instance and not environment_permissions.can(
             self.context["request"], PermissionEnum.UPDATE_INFOSYSTEM, environment
         ):
@@ -1457,12 +1473,12 @@ class EstimateSerializer(serializers.Serializer):
     monthly = EstimateTotalSerializer(
         allow_null=True,
         help_text=_("Recurring cost of the whole organization in the month. ")
-        + PROJECT_ONLY,
+        + str(PROJECT_ONLY),
     )
     yearly = EstimateTotalSerializer(
         allow_null=True,
         help_text=_("Recurring cost of the whole organization over a year. ")
-        + PROJECT_ONLY,
+        + str(PROJECT_ONLY),
     )
     one_off = serializers.DecimalField(
         max_digits=22,
@@ -1502,7 +1518,7 @@ class EstimateSerializer(serializers.Serializer):
             "How the changes move the monthly cost of the organization's "
             "other resources, through volume discounts they share. "
         )
-        + PROJECT_ONLY,
+        + str(PROJECT_ONLY),
     )
     resources = EstimateResourceSerializer(
         many=True,
@@ -2144,7 +2160,10 @@ class InfosystemSerializer(
         return InfosystemEnvironmentSummarySerializer(shown, many=True).data
 
     def validate(self, attrs):
-        customer = attrs.get("customer") or self.instance.customer
+        # Required of a new row, so without it there is an instance.
+        customer = (
+            attrs.get("customer") or cast(models.Infosystem, self.instance).customer
+        )
         if not has_permission(
             self.context["request"], PermissionEnum.CREATE_INFOSYSTEM, customer
         ) and not (
@@ -3034,9 +3053,9 @@ class DraftRequestMixin(serializers.Serializer):
             components=[
                 models.TemplateComponent(
                     # As saved components hold it, so that ``uuid.hex`` works.
-                    uuid=models.TemplateComponent._meta.get_field("uuid").to_python(
-                        item["uuid"]
-                    ),
+                    uuid=cast(
+                        Field, models.TemplateComponent._meta.get_field("uuid")
+                    ).to_python(item["uuid"]),
                     name=item["name"],
                     role=item["role"],
                     category=item["category"],

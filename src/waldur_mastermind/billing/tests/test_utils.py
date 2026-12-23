@@ -1,3 +1,4 @@
+import datetime
 import decimal
 
 from django.test import TransactionTestCase
@@ -91,8 +92,8 @@ class BillingUtilsTest(TransactionTestCase):
     @freeze_time("2024-01-15 12:00:00")
     def test_aggregate_invoice_items_sum_current_per_hour_exact(self):
         """Test current calculation for PER_HOUR items with exact hour duration."""
-        start_time = timezone.now() - timezone.timedelta(hours=2)
-        end_time = timezone.now() + timezone.timedelta(hours=2)
+        start_time = timezone.now() - datetime.timedelta(hours=2)
+        end_time = timezone.now() + datetime.timedelta(hours=2)
 
         InvoiceItemFactory(
             invoice=self.invoice,
@@ -111,8 +112,8 @@ class BillingUtilsTest(TransactionTestCase):
     @freeze_time("2024-01-15 12:30:00")
     def test_aggregate_invoice_items_sum_current_per_hour_partial(self):
         """Test current calculation for PER_HOUR items with partial hour duration."""
-        start_time = timezone.now() - timezone.timedelta(hours=1, minutes=30)
-        end_time = timezone.now() + timezone.timedelta(hours=1)
+        start_time = timezone.now() - datetime.timedelta(hours=1, minutes=30)
+        end_time = timezone.now() + datetime.timedelta(hours=1)
 
         InvoiceItemFactory(
             invoice=self.invoice,
@@ -131,8 +132,8 @@ class BillingUtilsTest(TransactionTestCase):
     @freeze_time("2024-01-15 12:00:00")
     def test_aggregate_invoice_items_sum_current_per_day_exact(self):
         """Test current calculation for PER_DAY items with exact day duration."""
-        start_time = timezone.now() - timezone.timedelta(days=1)
-        end_time = timezone.now() + timezone.timedelta(days=1)
+        start_time = timezone.now() - datetime.timedelta(days=1)
+        end_time = timezone.now() + datetime.timedelta(days=1)
 
         InvoiceItemFactory(
             invoice=self.invoice,
@@ -151,8 +152,8 @@ class BillingUtilsTest(TransactionTestCase):
     @freeze_time("2024-01-15 12:30:00")
     def test_aggregate_invoice_items_sum_current_per_day_partial(self):
         """Test current calculation for PER_DAY items with partial day duration."""
-        start_time = timezone.now() - timezone.timedelta(hours=18)  # 0.75 days
-        end_time = timezone.now() + timezone.timedelta(days=1)
+        start_time = timezone.now() - datetime.timedelta(hours=18)  # 0.75 days
+        end_time = timezone.now() + datetime.timedelta(days=1)
 
         InvoiceItemFactory(
             invoice=self.invoice,
@@ -171,8 +172,8 @@ class BillingUtilsTest(TransactionTestCase):
     @freeze_time("2024-01-15 12:00:00")
     def test_aggregate_invoice_items_sum_current_past_end_date(self):
         """Test current calculation when current time is past the item's end date."""
-        start_time = timezone.now() - timezone.timedelta(hours=3)
-        end_time = timezone.now() - timezone.timedelta(hours=1)  # End is in the past
+        start_time = timezone.now() - datetime.timedelta(hours=3)
+        end_time = timezone.now() - datetime.timedelta(hours=1)  # End is in the past
 
         InvoiceItemFactory(
             invoice=self.invoice,
@@ -191,12 +192,12 @@ class BillingUtilsTest(TransactionTestCase):
     @freeze_time("2024-01-15 12:00:00")
     def test_aggregate_invoice_items_sum_current_with_tax(self):
         """Test current calculation combined with tax calculation."""
-        start_time = timezone.now() - timezone.timedelta(hours=1)
+        start_time = timezone.now() - datetime.timedelta(hours=1)
 
         InvoiceItemFactory(
             invoice=self.invoice,
             start=start_time,
-            end=timezone.now() + timezone.timedelta(hours=1),
+            end=timezone.now() + datetime.timedelta(hours=1),
             unit=invoice_models.InvoiceItem.Units.PER_HOUR,
             unit_price=decimal.Decimal("50.00"),
         )
@@ -245,12 +246,12 @@ class BillingUtilsTest(TransactionTestCase):
 
         with freeze_time("2024-01-15 12:00:00"):
             # Test with very short duration (should round up to 1)
-            start_time = timezone.now() - timezone.timedelta(minutes=1)
+            start_time = timezone.now() - datetime.timedelta(minutes=1)
 
             InvoiceItemFactory(
                 invoice=self.invoice,
                 start=start_time,
-                end=timezone.now() + timezone.timedelta(hours=1),
+                end=timezone.now() + datetime.timedelta(hours=1),
                 unit=invoice_models.InvoiceItem.Units.PER_HOUR,
                 unit_price=decimal.Decimal("60.00"),
             )

@@ -1,4 +1,5 @@
 import json
+from typing import cast
 
 from django import forms
 from django.contrib import admin
@@ -47,9 +48,8 @@ class SystemNotificationForm(BaseHookForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields[
-            "hook_content_type"
-        ].queryset = models.BaseHook.get_all_content_types()
+        field = cast("forms.ModelChoiceField", self.fields["hook_content_type"])
+        field.queryset = models.BaseHook.get_all_content_types()
 
 
 class SystemNotificationAdmin(admin.ModelAdmin):
@@ -65,11 +65,11 @@ class EventAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     search_fields = ("message",)
     ordering = ("-created",)
 
+    @admin.display(description=_("Details"))
     def format_context(self, obj):
         return format_json_field(obj.context)
 
     format_context.allow_tags = True
-    format_context.short_description = _("Details")
 
 
 class BaseHookAdmin(admin.ModelAdmin):
@@ -78,11 +78,13 @@ class BaseHookAdmin(admin.ModelAdmin):
 
 
 class WebHookAdmin(BaseHookAdmin):
-    list_display = BaseHookAdmin.list_display + ("destination_url",)
+    list_display = cast("tuple[str, ...]", BaseHookAdmin.list_display) + (
+        "destination_url",
+    )
 
 
 class EmailHookAdmin(BaseHookAdmin):
-    list_display = BaseHookAdmin.list_display + ("email",)
+    list_display = cast("tuple[str, ...]", BaseHookAdmin.list_display) + ("email",)
 
 
 class EmailLogAdmin(admin.ModelAdmin):
@@ -117,18 +119,17 @@ class SystemLogAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     )
     exclude = ("context",)
 
+    @admin.display(description=_("Message"))
     def message_preview(self, obj):
         if len(obj.message) > 100:
             return obj.message[:100] + "..."
         return obj.message
 
-    message_preview.short_description = _("Message")
-
+    @admin.display(description=_("Context"))
     def format_context(self, obj):
         return format_json_field(obj.context)
 
     format_context.allow_tags = True
-    format_context.short_description = _("Context")
 
 
 # This hack is needed because core admin is imported several times.

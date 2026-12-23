@@ -1,5 +1,3 @@
-import copy
-
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -56,10 +54,10 @@ class BookingResourceSerializer(resources_serializers.ResourceSerializer):
             "description",
             "slots",
         )
-        extra_kwargs = copy.copy(
-            resources_serializers.ResourceSerializer.Meta.extra_kwargs
-        )
-        extra_kwargs["url"] = {"lookup_field": "uuid", "read_only": True}
+        extra_kwargs = {
+            **resources_serializers.ResourceSerializer.Meta.extra_kwargs,
+            "url": {"lookup_field": "uuid", "read_only": True},
+        }
 
     def get_description(self, resource) -> str:
         return resource.attributes.get("description", "")

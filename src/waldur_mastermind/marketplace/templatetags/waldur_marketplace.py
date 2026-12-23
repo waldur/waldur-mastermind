@@ -1,4 +1,7 @@
+from typing import cast
+
 from django import template
+from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
 from django.utils.translation import gettext_lazy as _
 
@@ -59,5 +62,7 @@ def plan_details(plan):
             }
         )
 
-    plan_template = get_template("marketplace/marketplace_plan_template.txt").template
+    plan_template = cast(
+        DjangoTemplate, get_template("marketplace/marketplace_plan_template.txt")
+    ).template
     return plan_template.render(template.Context(context, autoescape=False))

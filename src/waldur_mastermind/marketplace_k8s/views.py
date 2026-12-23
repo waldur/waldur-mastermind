@@ -5,6 +5,8 @@ Served on the public offerings prefix, where clients have always found it:
 this action, so the prefix's own routes stay catalog's.
 """
 
+from typing import cast
+
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -31,7 +33,8 @@ class K8sSitesViewSet(rf_viewsets.GenericViewSet):
 
     @access.shows(OfferingQuerySet.ORDERING_AVAILABILITY)
     def get_queryset(self):
-        return self.queryset.filter_by_ordering_availability_for_user(self.request.user)
+        queryset = cast(OfferingQuerySet, self.queryset)
+        return queryset.filter_by_ordering_availability_for_user(self.request.user)
 
     @extend_schema(
         summary="List the sites and common flavors of a Kubernetes option",

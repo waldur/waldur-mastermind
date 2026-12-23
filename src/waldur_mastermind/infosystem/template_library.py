@@ -8,6 +8,8 @@ to them through its components' links to the category's components, or by
 the same type.
 """
 
+from typing import Any
+
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
@@ -23,7 +25,7 @@ CONTAINERS = ("Kubernetes", "Secure Container Orchestration", "Containers")
 R = enums.ComponentRoles
 D = enums.DependencyTypes
 
-LIBRARY = [
+LIBRARY: list[dict[str, Any]] = [
     {
         "key": "three-tier-web",
         "name": "Three-tier web application",

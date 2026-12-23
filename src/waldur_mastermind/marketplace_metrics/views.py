@@ -11,6 +11,7 @@ from drf_spectacular.utils import (
     extend_schema,
 )
 from rest_framework import decorators, exceptions, permissions, status, views
+from rest_framework.request import Request
 from rest_framework.response import Response
 
 from waldur_core.configuration import config
@@ -93,7 +94,7 @@ class MetricDefinitionViewSet(core_views.ActionsViewSet):
             "service provider."
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         owner_uuid = request.data.get("owner_customer")
         owner = None
         if owner_uuid:
@@ -178,7 +179,7 @@ class OfferingMetricViewSet(core_views.ActionsViewSet):
             "names, on its organization or on its service provider."
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         if has_staff_access(request):
             return
         offering = catalog_models.Offering.objects.filter(
@@ -471,7 +472,7 @@ class MetricGoalViewSet(core_views.ActionsViewSet):
             "metrics show them, and not archived; any other answers as a missing one."
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         # Resolve only what the permission needs: validating the rest first
         # would tell an outsider whether the project uses the offering.
         offering_metric = (

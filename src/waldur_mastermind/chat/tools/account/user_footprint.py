@@ -23,6 +23,7 @@ Nothing here counts or summarises a row the caller can't see.
 import re
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
@@ -245,7 +246,8 @@ def _prepare(view: Viewpoint) -> None:
 
 def for_target(view: Viewpoint, target: User) -> Viewpoint:
     """The caller's view of ``target``."""
-    is_self = view.access.user.pk == target.pk
+    # The tool answers signed-in callers only.
+    is_self = cast(User, view.access.user).pk == target.pk
     if view.sees_all:
         return replace(view, is_self=is_self)
     if is_self:
@@ -409,14 +411,14 @@ def _scopes(view: Viewpoint, rows) -> dict[tuple[int, int], ScopeInfo]:
                 listed = _listed_ids(view, model, ids)
         for obj in objects:
             uuid = getattr(obj, "uuid", None)
-            scopes[(ct_id, obj.id)] = ScopeInfo(
+            scopes[(ct_id, obj.pk)] = ScopeInfo(
                 type=type_key,
                 uuid=uuid.hex if uuid else "",
                 name=str(getattr(obj, "name", "") or obj),
-                customer_id=customers.get(obj.id),
-                project_id=projects.get(obj.id),
+                customer_id=customers.get(obj.pk),
+                project_id=projects.get(obj.pk),
                 created_by_id=getattr(obj, "created_by_id", None),
-                listed=obj.id in listed,
+                listed=obj.pk in listed,
             )
     return scopes
 
@@ -463,15 +465,18 @@ def _can_see_grant(view: Viewpoint, row: UserRole, scope: ScopeInfo) -> bool:
     object is listed to them, and they see its team."""
     if view.unrestricted:
         return True
+    # None only for a caller who sees everything; ``for_target`` sets both.
+    team_customer_ids = cast(set[int], view.team_customer_ids)
+    project_ids = cast(set[int], view.project_ids)
     if scope.type == "customer":
-        return row.object_id in view.team_customer_ids
+        return row.object_id in team_customer_ids
     if scope.type == "project":
-        return row.object_id in view.project_ids
+        return row.object_id in project_ids
     if scope.type in _RESOURCE_SCOPES:
         return (
             scope.listed
             and scope.project_id is not None
-            and scope.project_id in view.project_ids
+            and scope.project_id in project_ids
         )
     if scope.type == "global":
         return False
@@ -480,7 +485,7 @@ def _can_see_grant(view: Viewpoint, row: UserRole, scope: ScopeInfo) -> bool:
     return (
         scope.listed
         and scope.customer_id is not None
-        and scope.customer_id in view.team_customer_ids
+        and scope.customer_id in team_customer_ids
     )
 
 
@@ -522,7 +527,7 @@ def reached_projects(
         and lists in roles.permissions.get(g.row.role_id, ())
     ]
     ids = {g.row.object_id for g in project_grants}
-    by_customer: dict[int, list[Grant]] = {}
+    by_customer: dict[int | None, list[Grant]] = {}
     if include_inherited:
         for grant in customer_grants:
             by_customer.setdefault(grant.row.object_id, []).append(grant)
@@ -683,7 +688,10 @@ def identity(view: Viewpoint, target: User) -> dict:
     """Mirrors what UserSerializer shows the caller."""
     flags_visible = view.sees_all
     if passkey_policy.is_enabled():
-        passkeys = target.passkey_credentials.filter(is_active=True).count()
+        # A reverse relation of the passkeys app, which User cannot declare.
+        passkeys = target.passkey_credentials.filter(  # ty: ignore[missing-attribute]
+            is_active=True
+        ).count()
     else:
         passkeys = 0
     return {
@@ -951,7 +959,8 @@ def _held_authority(view, target, roles: TargetRoles, grant: Grant) -> bool:
     if target.is_staff:
         return True
     rows = roles.rows if view.unrestricted else [g.row for g in roles.grants]
-    model = grant.row.content_type.model_class()
+    # A grant's scope was found by its content type.
+    model = cast(ContentType, grant.row.content_type).model_class()
     permission = CREATE_PERMISSIONS.get(model._meta.model_name) if model else None
     if permission is None:
         return False

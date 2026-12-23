@@ -1,9 +1,14 @@
 import logging
+from typing import TYPE_CHECKING, cast
 
 from waldur_core.core.utils import broadcast_mail
 from waldur_mastermind.support.utils import get_issue_thread_headers
 
 from . import SupportBackend, build_backend_id
+
+if TYPE_CHECKING:
+    from waldur_mastermind.support.models import ProviderHelpdesk
+
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +68,9 @@ class EmailSupportBackend(SupportBackend):
         user_id = comment.author.user_id
         if not user_id:
             return False
-        return self.provider_helpdesk.support_users.filter(
-            user_id=user_id, is_active=True
-        ).exists()
+        # The caller checks that there is one.
+        helpdesk = cast("ProviderHelpdesk", self.provider_helpdesk)
+        return helpdesk.support_users.filter(user_id=user_id, is_active=True).exists()
 
     def create_comment(self, comment):
         comment.backend_id = build_backend_id(comment.uuid, "EC")

@@ -1,10 +1,10 @@
+import datetime
 import uuid
 from random import randint
 from zoneinfo import ZoneInfo
 
 import factory
 from django.urls import reverse
-from django.utils import timezone
 from factory import fuzzy
 
 from waldur_core.core import utils as core_utils
@@ -781,7 +781,7 @@ class BackupFactory(
     instance = factory.SubFactory(InstanceFactory)
     state = CoreStates.OK
     kept_until = fuzzy.FuzzyDateTime(
-        timezone.datetime(2017, 6, 6, tzinfo=ZoneInfo("UTC"))
+        datetime.datetime(2017, 6, 6, tzinfo=ZoneInfo("UTC"))
     )
 
     @classmethod

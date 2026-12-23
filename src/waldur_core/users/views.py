@@ -1,5 +1,5 @@
 from dataclasses import asdict
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from uuid import UUID
 
 from django.conf import settings
@@ -12,6 +12,7 @@ from rest_framework import permissions as rf_permissions
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.request import Request
 from rest_framework.response import Response
 
 from waldur_core.configuration import config
@@ -47,6 +48,9 @@ from waldur_core.users.utils import (
     parse_invitation_token,
     project_invitation_is_held_for_start,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class AcceptRequest(NamedTuple):
@@ -171,7 +175,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         log.log_invitation_deleted(
             instance,
-            self.request.user,
+            cast("User", self.request.user),
             **_invitee_context(instance, instance.email),
         )
         super().perform_destroy(instance)
@@ -202,7 +206,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
         if changes:
             log.log_invitation_updated(
                 invitation,
-                self.request.user,
+                cast("User", self.request.user),
                 ", ".join(changes),
                 invitation_email=old_email,
                 **({} if moved else _invitee_context(invitation, old_email)),
@@ -214,28 +218,29 @@ class InvitationViewSet(viewsets.ModelViewSet):
             # Raise NotFound instead of PermissionDenied to hide invitation existence
             raise NotFound()
 
+        user = cast("User", self.request.user)
         invitation: models.Invitation = serializer.save()
         project = invitation.scope if isinstance(invitation.scope, Project) else None
         if project is not None and project_invitation_is_held_for_start(project):
             invitation.state = InvitationState.PENDING_PROJECT
             invitation.save()
-            log.log_invitation_created(invitation, self.request.user)
+            log.log_invitation_created(invitation, user)
             return
 
-        sender = self.request.user.full_name or self.request.user.username
+        sender = user.full_name or user.username
         if settings.WALDUR_CORE["ONLY_STAFF_CAN_INVITE_USERS"] and not has_staff_access(
             self.request
         ):
             invitation.state = InvitationState.REQUESTED
             invitation.save()
-            log.log_invitation_created(invitation, self.request.user)
+            log.log_invitation_created(invitation, user)
             transaction.on_commit(
                 lambda: tasks.send_invitation_requested.delay(
                     invitation.uuid.hex, sender
                 )
             )
         else:
-            log.log_invitation_created(invitation, self.request.user)
+            log.log_invitation_created(invitation, user)
             transaction.on_commit(
                 lambda: tasks.process_invitation.delay(invitation.uuid.hex, sender)
             )
@@ -507,7 +512,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
                         _("User’s email and email of the invitation are not equal.")
                     )
                 if target is not None and allow_email_mismatch:
-                    reason += " (email check bypassed)"
+                    reason = f"{reason} (email check bypassed)"
                     audit_context = {
                         "email_check_bypassed": True,
                         "invitation_uuid": invitation.uuid.hex,
@@ -545,15 +550,16 @@ class InvitationViewSet(viewsets.ModelViewSet):
         An absent, empty or null user, or the caller's own uuid, is an
         ordinary acceptance.
         """
-        data = self.request.data
-        if not hasattr(data, "get"):
-            data = {}
+        body = self.request.data
+        data = cast("Mapping[str, Any]", body if hasattr(body, "get") else {})
         value = data.get("user")
         if value in (None, ""):
             for_caller = True
         else:
             try:
-                for_caller = UUID(str(value)) == UUID(str(self.request.user.uuid))
+                for_caller = UUID(str(value)) == UUID(
+                    str(cast("User", self.request.user).uuid)
+                )
             except ValueError:
                 for_caller = False
 
@@ -668,6 +674,9 @@ class InvitationViewSet(viewsets.ModelViewSet):
     ),
 )
 class GroupInvitationViewSet(ActionsViewSet):
+    if TYPE_CHECKING:
+        request: Request  # Anonymous callers may read.
+
     queryset = models.GroupInvitation.objects.all().order_by("-created")
     serializer_class = serializers.GroupInvitationSerializer
     filter_backends = (
@@ -724,7 +733,7 @@ class GroupInvitationViewSet(ActionsViewSet):
             event_type=EventType.USER_GROUP_INVITATION_UPDATED,
             event_context={
                 "scope_name": invitation.scope.name,
-                "user_username": self.request.user.username,
+                "user_username": cast("User", self.request.user).username,
                 "invitation": invitation,
                 "user": self.request.user,
                 "scope": invitation.scope,

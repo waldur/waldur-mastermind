@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import datetime_re, parse_datetime
@@ -12,6 +14,9 @@ from waldur_mastermind.booking.utils import (
 from waldur_mastermind.marketplace import processors
 
 from .utils import TimePeriod, is_interval_in_schedules
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 
 class BookingCreateProcessor(processors.BaseOrderProcessor):
@@ -62,7 +67,8 @@ class BookingCreateProcessor(processors.BaseOrderProcessor):
                         _("The value %s does not match the format.") % value
                     )
 
-            if parse_datetime(start) < timezone.now():
+            # Checked above to be a complete date and time.
+            if cast("datetime", parse_datetime(start)) < timezone.now():
                 raise ValidationError(_("Past slots are not available for selection."))
 
         # Check that the schedule is available for the offering.

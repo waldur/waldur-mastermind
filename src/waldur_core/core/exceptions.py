@@ -1,4 +1,5 @@
 import pickle  # noqa: S403
+from typing import TYPE_CHECKING, Any, cast
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status
@@ -63,9 +64,15 @@ class ThrottledWithRetryAfter(Throttled):
     response header from it unless the API exposes that header.
     """
 
+    if TYPE_CHECKING:
+        wait: int | None
+
     def __init__(self, wait, detail=None):
         super().__init__(wait=wait, detail=detail)
-        self.detail = {"detail": self.detail, "retry_after": self.wait}
+        # The stubs allow only text, but DRF renders the number as it is.
+        self.detail = cast(
+            dict[str, Any], {"detail": self.detail, "retry_after": self.wait}
+        )
 
 
 class IncorrectStateException(APIException):

@@ -123,9 +123,9 @@ class OpenPortalClient:
 
         return usage
 
-    def health(self) -> openportal.Health:
+    def health(self) -> None:
         """
-        Check the health of the OpenPortal system
+        Check the health of the OpenPortal system; raise if it is not healthy
         """
         self._runner.health()
 

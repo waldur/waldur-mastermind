@@ -3,12 +3,14 @@ import logging
 import os
 from datetime import timedelta
 from functools import cached_property
+from typing import TYPE_CHECKING, Any, cast
 
 from django.conf import settings
 from django.core import signing
 from django.db import transaction
 from django.template import Context, Template
 from django.template import exceptions as template_exceptions
+from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
 from django.utils.encoding import smart_str
 from django.utils.translation import gettext_lazy as _
@@ -44,12 +46,20 @@ from waldur_mastermind.support.enums import (
 from . import backend, filters, models
 from . import permissions as support_permissions
 
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _ModelSerializerHost = serializers.ModelSerializer
+else:
+    _ModelSerializerHost = object
+
 logger = logging.getLogger(__name__)
 
 
 def render_issue_template(config_name, template_name, issue):
     try:
-        template = get_template("support/" + template_name + ".txt").template
+        template = cast(
+            DjangoTemplate, get_template("support/" + template_name + ".txt")
+        ).template
     except template_exceptions.TemplateDoesNotExist:
         raw = getattr(config, config_name)
         template = Template(raw)
@@ -961,7 +971,7 @@ class CommentSerializer(
     def _issue_is_routed(self, issue) -> bool:
         # A comment list is nearly always one ticket, and both availability
         # fields ask this for every comment the user wrote on it.
-        return contributions.RenderContext(self.context).memo(
+        return contributions.RenderContext(cast(dict[str, Any], self.context)).memo(
             ("support.routed_issue", issue.pk),
             lambda: backend.issue_is_routed(issue),
         )
@@ -1498,7 +1508,7 @@ class RouteToProviderSerializer(serializers.Serializer):
     )
 
 
-class StaffWritableFieldsMixin:
+class StaffWritableFieldsMixin(_ModelSerializerHost):
     """Lets staff alone change the fields in ``Meta.staff_writable_fields``.
 
     Only staff may create the provider helpdesk objects, but an owner of the
@@ -1509,6 +1519,11 @@ class StaffWritableFieldsMixin:
     or none at all, is held to that.
     """
 
+    if TYPE_CHECKING:
+
+        class Meta:
+            staff_writable_fields: tuple[str, ...]
+
     def validate(self, attrs):
         request = self.context.get("request")
         if request is None or not has_staff_access(request):
@@ -1517,8 +1532,10 @@ class StaffWritableFieldsMixin:
                 field = self.fields.get(name)
                 if field is None or field.source not in attrs:
                     continue
-                if self.instance is None or attrs[field.source] != getattr(
-                    self.instance, field.source
+                # A field of a serializer always has a source.
+                source = cast(str, field.source)
+                if self.instance is None or attrs[source] != getattr(
+                    self.instance, source
                 ):
                     errors[name] = [_("Only staff can change this field.")]
             if errors:
@@ -1865,7 +1882,7 @@ class IssueTagSerializer(
 class IssueLinkSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
-    source = serializers.SlugRelatedField(
+    source = serializers.SlugRelatedField(  # ty: ignore[invalid-assignment]
         slug_field="uuid", queryset=models.Issue.objects.all()
     )
     target = serializers.SlugRelatedField(
@@ -2214,7 +2231,7 @@ class AtlassianCustomFieldResponseSerializer(serializers.Serializer):
     name = serializers.CharField()
     clause_names = serializers.ListField(child=serializers.CharField(), required=False)
     field_type = serializers.CharField(required=False)
-    required = serializers.BooleanField(default=False)
+    required = serializers.BooleanField(default=False)  # ty: ignore[invalid-assignment]
 
 
 class AtlassianPriorityResponseSerializer(serializers.Serializer):

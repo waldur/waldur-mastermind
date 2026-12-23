@@ -1,8 +1,12 @@
 import datetime
 import decimal
 import uuid
+from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ObjectDoesNotExist
+
+if TYPE_CHECKING:
+    from django.db.models import Model
 
 
 class LoggableMixin:
@@ -47,4 +51,4 @@ class LoggableMixin:
 
     @classmethod
     def get_permitted_objects(cls, user):
-        return cls.objects.none()
+        return cast("type[Model]", cls).objects.none()

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from django.db import models
 from django.utils import timezone
@@ -17,6 +18,9 @@ from waldur_mastermind.marketplace.enums import (
     MaintenanceType,
 )
 
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
 
 class MaintenanceAnnouncement(
     core_models.UuidMixin,
@@ -25,6 +29,10 @@ class MaintenanceAnnouncement(
     LoggableMixin,
     core_models.BackendMixin,
 ):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        affected_offerings: RelatedManager["MaintenanceAnnouncementOffering"]
+
     message = models.CharField(_("message"), max_length=2000, blank=True)
     internal_notes = models.CharField(_("internal notes"), max_length=2000, blank=True)
     maintenance_type = models.PositiveSmallIntegerField(

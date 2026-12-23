@@ -1,4 +1,5 @@
 import logging
+from typing import cast
 
 from waldur_mastermind.marketplace import processors
 from waldur_openportal import models as openportal_models
@@ -43,7 +44,7 @@ class DeleteRemoteAllocationProcessor(processors.DeleteScopedResourceProcessor):
 
 class UpdateRemoteAllocationLimitsProcessor(processors.BasicUpdateResourceProcessor):
     def update_limits_process(self, user):
-        allocation: openportal_models.RemoteAllocation = self.order.resource.scope
+        allocation = cast(openportal_models.RemoteAllocation, self.order.resource.scope)
         allocation.schedule_updating()
         allocation.save(update_fields=["state"])
 

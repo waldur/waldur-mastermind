@@ -7,6 +7,7 @@ And we use SUM function when we read quota usage.
 """
 
 import inspect
+from collections.abc import Collection
 from typing import cast
 
 from django.contrib.contenttypes import fields as ct_fields
@@ -86,7 +87,7 @@ class QuotaModelMixin(models.Model):
 
     def set_quota_limit(self, quota_name, limit):
         QuotaLimit.objects.update_or_create(
-            object_id=self.id,
+            object_id=self.pk,
             content_type=ct_models.ContentType.objects.get_for_model(self),
             name=quota_name,
             defaults={"value": limit},
@@ -142,7 +143,7 @@ class QuotaModelMixin(models.Model):
             )
 
     @classmethod
-    def get_quotas_fields(cls, field_class=None) -> list[fields.QuotaField]:
+    def get_quotas_fields(cls, field_class=None) -> Collection[fields.QuotaField]:
         if not hasattr(cls, "_quota_fields") or not cls.Quotas.enable_fields_caching:
             cls._quota_fields = dict(
                 inspect.getmembers(

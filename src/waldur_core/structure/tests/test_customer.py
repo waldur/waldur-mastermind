@@ -1085,7 +1085,7 @@ class CustomerUsersListTest(test.APITestCase):
 class AccountingIsRunningFilterTest(test.APITestCase):
     def setUp(self):
         self.enabled_customers = factories.CustomerFactory.create_batch(2)
-        future_date = timezone.now() + timezone.timedelta(days=1)
+        future_date = timezone.now() + datetime.timedelta(days=1)
         self.disabled_customers = factories.CustomerFactory.create_batch(
             3, accounting_start_date=future_date
         )

@@ -1,3 +1,4 @@
+import datetime
 import importlib
 from io import BytesIO
 from types import SimpleNamespace
@@ -189,7 +190,7 @@ class CollectorApiTest(test.APITestCase):
         best = factories.FeedbackCollectorFactory(priority=5)
         factories.FeedbackCollectorFactory(priority=9, is_active=False)
         factories.FeedbackCollectorFactory(
-            priority=9, ends_at=timezone.now() - timezone.timedelta(days=1)
+            priority=9, ends_at=timezone.now() - datetime.timedelta(days=1)
         )
         factories.FeedbackCollectorFactory(priority=9, audience_rules=[])
         self.client.force_authenticate(self.fixture.admin)
@@ -597,7 +598,7 @@ class RetentionTest(TestCase):
     def report(self, state, closed_days_ago):
         report = factories.FeedbackReportFactory(
             state=state,
-            closed_at=timezone.now() - timezone.timedelta(days=closed_days_ago),
+            closed_at=timezone.now() - datetime.timedelta(days=closed_days_ago),
         )
         report.screenshot.save("a.webp", image_file("WEBP", name="a.webp"))
         return report

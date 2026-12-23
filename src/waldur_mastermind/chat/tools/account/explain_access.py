@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from typing import Any
 
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
@@ -615,7 +616,7 @@ class ExplainAccessTool(BaseTool):
             include_site=sight.is_staff,
             limit=MAX_HOLDERS,
         )
-        entries = [
+        entries: list[dict[str, Any]] = [
             {"user": _person(person), "paths": [p.as_dict() for p in paths]}
             for person, paths in found
         ]

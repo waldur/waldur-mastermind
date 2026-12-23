@@ -4,7 +4,7 @@ import re
 from datetime import timedelta
 from decimal import Decimal
 from functools import lru_cache
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.apps import apps
 from django.conf import settings
@@ -69,6 +69,9 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.mixins import CoordinatesMixin, IPCoordinatesMixin
 from waldur_core.structure.registry import SupportedServices, get_resource_type
 from waldur_core.structure.vies import normalize_vat_code
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 def validate_service_type(service_type):
@@ -292,6 +295,10 @@ class AffiliatedOrganization(
     which affiliations are surfaced as defaults to project creators.
     """
 
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        projects: RelatedManager["Project"]
+
     code = models.CharField(
         max_length=20,
         unique=True,
@@ -330,6 +337,10 @@ class ScienceDomain(
     the domain covers (for an ERC panel, its scope line), and searching
     sub-domains matches it too.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        subdomains: RelatedManager["ScienceSubDomain"]
 
     code = models.CharField(
         max_length=20,
@@ -1175,7 +1186,9 @@ class Project(
     tracker = cast(FieldInstanceTracker, FieldTracker())
     # Entities returned in manager available_objects are limited to not-deleted instances.
     # Entities returned in manager objects include deleted objects.
-    available_objects = SoftDeletableManager()
+    available_objects: models.Manager["Project"] = cast(
+        models.Manager["Project"], SoftDeletableManager()
+    )
     objects: "models.Manager[Project]" = models.Manager["Project"]()
     id: int
 

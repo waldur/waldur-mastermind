@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 import django_filters
 from django.contrib.contenttypes.models import ContentType
 
@@ -7,8 +9,14 @@ from waldur_core.structure.models import Project
 
 from . import models, scopes
 
+if TYPE_CHECKING:
+    from rest_framework.request import Request
+
 
 class MatrixRoomFilter(django_filters.FilterSet):
+    if TYPE_CHECKING:
+        request: Request  # Only views build it, and they pass theirs.
+
     project_uuid = core_filters.RelatedUUIDFilter(
         view_name="project-detail",
         method="filter_by_project_uuid",

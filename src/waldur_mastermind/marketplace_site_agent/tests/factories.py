@@ -1,12 +1,15 @@
 import factory
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.types import BaseMetaFactory
 from waldur_core.logging.tests.factories import EventConsumerFactory
 from waldur_mastermind.marketplace.tests.factories import OfferingFactory
 from waldur_mastermind.marketplace_site_agent import models
 
 
-class AgentIdentityFactory(factory.django.DjangoModelFactory):
+class AgentIdentityFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.AgentIdentity]
+):
     offering = factory.SubFactory(OfferingFactory)
     name = factory.Sequence(lambda n: f"Agent {n}")
 
@@ -59,7 +62,9 @@ def make_agent_with_consumer(
     return identity
 
 
-class AgentServiceFactory(factory.django.DjangoModelFactory):
+class AgentServiceFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.AgentService]
+):
     identity = factory.SubFactory(AgentIdentityFactory)
     name = factory.Sequence(lambda n: f"Service {n}")
     mode = "event_processing"
@@ -82,7 +87,9 @@ class AgentServiceFactory(factory.django.DjangoModelFactory):
         return url if action is None else url + action + "/"
 
 
-class AgentProcessorFactory(factory.django.DjangoModelFactory):
+class AgentProcessorFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.AgentProcessor]
+):
     service = factory.SubFactory(AgentServiceFactory)
     name = factory.Sequence(lambda n: f"Processor {n}")
     backend_type = "SLURM"
@@ -96,7 +103,9 @@ class AgentProcessorFactory(factory.django.DjangoModelFactory):
         return url if action is None else url + action + "/"
 
 
-class SiteAgentLogFactory(factory.django.DjangoModelFactory):
+class SiteAgentLogFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.SiteAgentLog]
+):
     agent_identity = factory.SubFactory(AgentIdentityFactory)
     timestamp = factory.LazyFunction(lambda: 1_746_355_200.0)
     level = "INFO"

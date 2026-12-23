@@ -1,4 +1,5 @@
 import logging
+from typing import cast
 
 import django_filters
 from django.contrib.postgres.search import SearchQuery
@@ -29,6 +30,7 @@ from rest_framework import decorators, status, viewsets
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.request import Request
 from rest_framework.response import Response
 
 from waldur_core.configuration import config
@@ -412,7 +414,9 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
                         replaces=last_assistant,
                     )
             else:
-                # Normal mode: new assistant slot at next index
+                # Normal mode, where the user message was created above: new
+                # assistant slot at next index
+                user_msg = cast(models.Message, user_msg)
                 assistant_placeholder = models.Message.objects.create(
                     thread=locked_thread,
                     role=models.Message.Role.ASSISTANT,
@@ -858,7 +862,9 @@ class ThreadSessionFilter(django_filters.FilterSet):
 
     def filter_scope(self, queryset, name, value):
         if value == "own":
-            return queryset.filter(chat_session__user=self.request.user)
+            # The filter backend always passes the request.
+            request = cast(Request, self.request)
+            return queryset.filter(chat_session__user=request.user)
         return queryset
 
 
@@ -1135,7 +1141,8 @@ class ThreadSessionViewSet(LLMConfigurationMixin, ActionsViewSet):
         would collide with the aggregates below. Visibility comes from
         ``get_queryset`` — staff/support see all, other users only their own.
         """
-        matched = self.filterset_class(
+        filterset_class = cast(type[ThreadSessionFilter], self.filterset_class)
+        matched = filterset_class(
             request.GET, queryset=self.get_queryset(), request=request
         ).qs
         # Ordering is cleared because the annotated queryset groups by thread,

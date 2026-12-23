@@ -1,5 +1,6 @@
 import re
 from datetime import timedelta
+from typing import Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.validators import RegexValidator
@@ -96,7 +97,7 @@ class MatrixCryptoLeaseSerializer(serializers.Serializer):
     )
 
 
-LEASE_FIELD = dict(
+LEASE_FIELD: dict[str, Any] = dict(
     max_length=64,
     validators=[RegexValidator(r"^[A-Za-z0-9_-]+$", "Not a lease.")],
 )
@@ -355,7 +356,8 @@ class MatrixRoomCreateSerializer(serializers.Serializer):
         # A project the caller cannot create for gets the same "does not
         # exist" as a made-up UUID, so the endpoint reveals neither whether it
         # exists nor whether it already has a room.
-        fields["project"].queryset = room_provisioning.creatable_projects(request.user)
+        project = cast(serializers.SlugRelatedField, fields["project"])
+        project.queryset = room_provisioning.creatable_projects(request.user)
         return fields
 
     def validate_project(self, project):
@@ -558,7 +560,7 @@ class MatrixAppserviceStatusSerializer(serializers.Serializer):
 
 class MatrixDiagnosticCheckSerializer(serializers.Serializer):
     name = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     ok = serializers.BooleanField()
     detail = serializers.CharField()
     metrics = serializers.DictField(
@@ -588,7 +590,7 @@ class LiveKitTrackSerializer(serializers.Serializer):
     muted = serializers.BooleanField()
     width = serializers.IntegerField()
     height = serializers.IntegerField()
-    source = serializers.CharField(
+    source = serializers.CharField(  # ty: ignore[invalid-assignment]
         help_text="What the track carries, as LiveKit names it: CAMERA, "
         "MICROPHONE, SCREEN_SHARE, SCREEN_SHARE_AUDIO or UNKNOWN."
     )

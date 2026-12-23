@@ -8,7 +8,7 @@ different types of software catalogs (EESSI, Spack, conda-forge, etc.).
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date
 from typing import Any
 
 import psutil
@@ -54,7 +54,7 @@ class VersionData:
 
     version: str
     module_version: str = ""
-    release_date: datetime | None = None
+    release_date: date | None = None
     dependencies: list[str] = None
     metadata: dict[str, Any] = None
 

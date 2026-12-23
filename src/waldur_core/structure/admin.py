@@ -2,6 +2,7 @@ import collections
 import json
 import logging
 from functools import lru_cache
+from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.conf import settings
@@ -34,6 +35,12 @@ from waldur_core.core.validators import BackendURLValidator
 from waldur_core.structure import executors, models
 from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure.registry import SupportedServices
+
+if TYPE_CHECKING:
+    # The admin classes the mixins are added to.
+    _ModelAdminBase = admin.ModelAdmin
+else:
+    _ModelAdminBase = object
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +117,7 @@ class BackendModelAdmin(admin.ModelAdmin):
         return fields
 
 
-class FormRequestAdminMixin:
+class FormRequestAdminMixin(_ModelAdminBase):
     """
     This mixin allows you to get current request user in the model admin form,
     which then passed to add_user method, so that user which granted role,
@@ -119,11 +126,12 @@ class FormRequestAdminMixin:
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj=obj, **kwargs)
-        form.request = request
+        # The form class is built anew for every request.
+        form.request = request  # ty: ignore[missing-attribute]
         return form
 
 
-class ChangeReadonlyMixin:
+class ChangeReadonlyMixin(_ModelAdminBase):
     """Mixin to set different readonly fields for add and change views in Django admin."""
 
     add_readonly_fields = ()
@@ -141,14 +149,15 @@ class ChangeReadonlyMixin:
         return super().add_view(request, *args, **kwargs)
 
 
-class ProtectedModelMixin:
+class ProtectedModelMixin(_ModelAdminBase):
     """Mixin to handle protected model deletion errors gracefully in Django admin."""
 
     def delete_view(self, request, *args, **kwargs):
         try:
             response = super().delete_view(request, *args, **kwargs)
         except django_models.ProtectedError as e:
-            self.message_user(request, e, messages.ERROR)
+            # Django shows str() of the message.
+            self.message_user(request, e, messages.ERROR)  # ty: ignore[invalid-argument-type]
             return HttpResponseRedirect(".")
         else:
             return response
@@ -236,7 +245,8 @@ class CustomerAdmin(
     search_fields = ("name", "uuid", "abbreviation")
     date_hierarchy = "created"
     readonly_fields = ("uuid",)
-    inlines = []
+    # Other apps add theirs.
+    inlines: list[type[admin.options.InlineModelAdmin]] = []
 
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
@@ -299,6 +309,7 @@ class ProjectAdmin(
 
     cleanup = Cleanup()
 
+    @admin.action(description=_("Sync project in remote offerings"))
     def sync_remote(self, request, queryset):
         scheduled = structure_hooks.schedule_remote_project_sync(
             [core_utils.serialize_instance(project) for project in queryset]
@@ -320,13 +331,9 @@ class ProjectAdmin(
 
         self.message_user(request, message)
 
-    sync_remote.short_description = _("Sync project in remote offerings")
-
+    @admin.display(description=_("Type"), ordering="type__name")
     def get_type_name(self, project):
         return project.type and project.type.name or ""
-
-    get_type_name.short_description = _("Type")
-    get_type_name.admin_order_field = "type__name"
 
     def get_extra_actions(self):
         return [
@@ -348,6 +355,7 @@ class ProjectAdmin(
         return redirect(reverse("admin:structure_project_changelist"))
 
     @transaction.atomic
+    @admin.action(description=_("Hard delete selected soft-deleted projects"))
     def hard_delete_soft_deleted(self, request, queryset):
         soft_deleted = queryset.filter(is_removed=True)
         count = soft_deleted.count()
@@ -367,10 +375,6 @@ class ProjectAdmin(
         )
         self.message_user(request, message % {"count": count}, messages.SUCCESS)
 
-    hard_delete_soft_deleted.short_description = _(
-        "Hard delete selected soft-deleted projects"
-    )
-
     def get_queryset(self, request):
         return models.Project.objects.all()
 
@@ -381,7 +385,7 @@ class ServiceSettingsAdminForm(ModelForm):
     )
 
     def clean(self):
-        cleaned_data = super().clean()
+        cleaned_data = cast("dict[str, Any]", super().clean())
         service_type = cleaned_data.get("type")
         if not service_type:
             return
@@ -512,13 +516,13 @@ class PrivateServiceSettingsAdmin(ChangeReadonlyMixin, admin.ModelAdmin):
     # must be specified explicitly not to be constructed from model name by default.
     change_form_template = "admin/structure/servicesettings/change_form.html"
 
+    @admin.display(description="Type")
     def get_type_display(self, obj):
         return obj.get_type_display()
 
-    get_type_display.short_description = "Type"
-
     def add_view(self, *args, **kwargs):
-        self.exclude = getattr(self, "add_exclude", ())
+        # Django reads it off the instance, though the stubs make it a class variable.
+        self.exclude = getattr(self, "add_exclude", ())  # ty: ignore[invalid-attribute-access]
         return super().add_view(*args, **kwargs)
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
@@ -611,7 +615,7 @@ class DerivedFromSharedSettingsResourceFilter(SimpleListFilter):
 
 
 class ResourceAdmin(BackendModelAdmin):
-    readonly_fields = ("error_message",)
+    readonly_fields: tuple[str, ...] = ("error_message",)
     list_display = (
         "uuid",
         "name",
@@ -624,7 +628,7 @@ class ResourceAdmin(BackendModelAdmin):
         "get_settings_shared",
     )
 
-    list_filter = BackendModelAdmin.list_filter + (
+    list_filter = cast("tuple[Any, ...]", BackendModelAdmin.list_filter) + (
         "state",
         ("project", RelatedOnlyDropdownFilter),
         ("project__customer", RelatedOnlyDropdownFilter),
@@ -632,10 +636,9 @@ class ResourceAdmin(BackendModelAdmin):
     )
     search_fields = ("name",)
 
+    @admin.display(description=_("Are service settings shared"))
     def get_settings_shared(self, obj):
         return obj.service_settings.shared
-
-    get_settings_shared.short_description = _("Are service settings shared")
 
 
 class VirtualMachineAdmin(ResourceAdmin):

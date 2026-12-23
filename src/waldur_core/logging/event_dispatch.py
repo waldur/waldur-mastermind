@@ -673,7 +673,10 @@ def role_snapshot_batches(consumer):
         yield batch
 
 
-@shared_task(name="waldur_core.logging.resync_event_consumer", is_background=True)
+# The stubs do not know task options of our own such as is_background.
+@shared_task(  # ty: ignore[no-matching-overload]
+    name="waldur_core.logging.resync_event_consumer", is_background=True
+)
 def resync_event_consumer(consumer_uuid: str) -> dict:
     """Send the current role state to a global consumer as snapshot messages."""
     consumer = (

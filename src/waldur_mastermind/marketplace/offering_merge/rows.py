@@ -23,7 +23,7 @@ writes.
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models as django_models
@@ -36,6 +36,10 @@ from .engine import (
     planned_rows,
     resolve_relation,
 )
+
+if TYPE_CHECKING:
+    from django.db.models import Field
+
 
 # A rendered value is a label for a human, not a document; a long JSON diff is
 # truncated rather than pushed at the UI in full.
@@ -716,7 +720,9 @@ def _written_model(entry: coverage.CoverageEntry) -> tuple[Any, str]:
     if entry.kind == coverage.UUID:
         return entry.model, entry.field_name
     model = entry.model
-    return model, model._meta.get_field(entry.field_name).attname
+    # The registry names fields of the model, not reverse relations.
+    field = cast("Field", model._meta.get_field(entry.field_name))
+    return model, field.attname
 
 
 def journalled_rows(merge, model, attname: str):

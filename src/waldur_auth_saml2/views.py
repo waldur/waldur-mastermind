@@ -9,6 +9,7 @@ import base64
 import hashlib
 import logging
 import re
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -22,6 +23,7 @@ from djangosaml2.cache import IdentityCache, OutstandingQueriesCache, StateCache
 from djangosaml2.signals import post_authenticated
 from rest_framework.authtoken.models import Token
 from rest_framework.generics import GenericAPIView, ListAPIView
+from rest_framework.serializers import BaseSerializer
 from saml2 import BINDING_HTTP_POST, BINDING_HTTP_REDIRECT, md
 from saml2.xmldsig import DIGEST_SHA1, SIG_RSA_SHA1
 
@@ -32,6 +34,7 @@ from waldur_core.core.authentication import (
     set_authentication_method,
 )
 from waldur_core.core.enums import LoginFailureCode, LogoutFailureCode
+from waldur_core.core.models import User
 from waldur_core.core.serializers import EmptySerializer
 from waldur_core.core.views import (
     login_completed,
@@ -44,6 +47,9 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 
 from . import filters, models, serializers
+
+if TYPE_CHECKING:
+    from saml2.population import Population
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +139,10 @@ def post_binding_policy(http_info):
 
 
 class BaseSaml2View(GenericAPIView):
+    if TYPE_CHECKING:
+        # Every view here sets one; the stubs also allow None.
+        serializer_class: type[BaseSerializer]  # ty: ignore[incompatible-mutable-override]
+
     throttle_classes = ()
     permission_classes = ()
     authentication_classes = ()
@@ -341,11 +351,14 @@ class Saml2LoginCompleteView(BaseSaml2View):
             create_unknown_user = create_unknown_user()
 
         try:
-            user = auth.authenticate(
-                request=request,  # AxesBackend requires request for authentication
-                session_info=session_info,
-                attribute_mapping=attribute_mapping,
-                create_unknown_user=create_unknown_user,
+            user = cast(
+                "User | None",
+                auth.authenticate(
+                    request=request,  # AxesBackend requires request for authentication
+                    session_info=session_info,
+                    attribute_mapping=attribute_mapping,
+                    create_unknown_user=create_unknown_user,
+                ),
             )
         except ValidationError as e:
             # A ValidationError built from a list or dict has no .message.
@@ -519,7 +532,7 @@ class Saml2LogoutCompleteView(BaseSaml2View):
                 confirmed = (
                     logout_request.message.name_id == subject_id
                     and logout_request.sender()
-                    in client.users.issuers_of_info(subject_id)
+                    in cast("Population", client.users).issuers_of_info(subject_id)
                     # A request travels in a URL or a form, so it may be seen
                     # by others; it is accepted only once.
                     and cache.add(

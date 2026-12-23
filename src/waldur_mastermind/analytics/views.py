@@ -1,6 +1,7 @@
 import collections
 import uuid
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -28,6 +29,9 @@ from waldur_mastermind.billing.models import PriceEstimate
 
 from . import models as analytics_models
 from . import serializers
+
+if TYPE_CHECKING:
+    from waldur_core.core.views import UserRequest
 
 
 class QuotaName(models.TextChoices):
@@ -92,7 +96,9 @@ class DailyQuotaHistoryViewSet(generics.GenericAPIView):
             OpenApiParameter(
                 name="quota_names",
                 description="List of quota names",
-                type=build_array_type(build_basic_type(OpenApiTypes.STR)),
+                type=build_array_type(
+                    cast("dict[str, Any]", build_basic_type(OpenApiTypes.STR))
+                ),
                 location=OpenApiParameter.QUERY,
             ),
             OpenApiParameter(
@@ -154,22 +160,25 @@ class DailyQuotaHistoryViewSet(generics.GenericAPIView):
 
 class BaseQuotasViewSet(viewsets.GenericViewSet):
     # Fix for schema generation
-    queryset = []
+    queryset = []  # ty: ignore[invalid-assignment]
     permission_classes = (permissions.IsAuthenticated,)
 
-    model = None
-    customer_lookup = None
+    if TYPE_CHECKING:
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
+        # Every subclass sets both.
+        model: type[Customer] | type[Project]
+        customer_lookup: str
+    else:
+        model = None
+        customer_lookup = None
 
     @access.shows(
         "Projects or organizations, as the route names, that the caller's "
         "roles reach; staff and support see all."
     )
     def get_queryset(self) -> QuerySet:
-        qs = self.model
-        if hasattr(qs, "available_objects"):
-            qs = filter_queryset_for_user(qs.available_objects, self.request.user)
-        else:
-            qs = filter_queryset_for_user(qs.objects, self.request.user)
+        manager = getattr(self.model, "available_objects", self.model.objects)
+        qs = filter_queryset_for_user(manager.all(), self.request.user)
         customer_uuid = self.request.query_params.get("customer_uuid")
         if customer_uuid:
             try:

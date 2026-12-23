@@ -5,6 +5,7 @@ the transitions here are the call manager's round actions.
 """
 
 import logging
+from typing import cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -659,13 +660,15 @@ def plan_submission_order(call_round, user, on_depleted=OnDepletedBudget.DECLINE
     }
     plan = []
     for order, proposal in enumerate(candidates, start=1):
-        instance = (
+        instance = cast(
+            # The candidates are at the decision, so there is one.
+            models.ProposalWorkflowStepInstance,
             proposal.workflow_step_instances.select_related("call_step")
             .filter(
                 is_allocation_decision=True,
                 status=WorkflowStepInstanceStatuses.ACTIVE,
             )
-            .first()
+            .first(),
         )
         amounts = budgets.award_amounts(proposal)
         gate = workflow_service.score_gate(instance)

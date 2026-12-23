@@ -7,8 +7,9 @@ Part of the marketplace kernel: it imports no domain. Component limits are in
 import datetime
 import logging
 from functools import lru_cache
+from typing import cast
 
-from django.urls import get_resolver
+from django.urls import URLResolver, get_resolver
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -46,14 +47,15 @@ def get_viewset_from_basename(basename):
     # Get the URL pattern
     for pattern in resolver.url_patterns:
         if hasattr(pattern, "name") and pattern.name == url_name:
-            return pattern.callback.cls
+            # DRF sets the class on the view function.
+            return pattern.callback.cls  # ty: ignore[missing-attribute]
 
     # If not found directly, search in included patterns
     for pattern in resolver.url_patterns:
         if hasattr(pattern, "url_patterns"):
-            for sub_pattern in pattern.url_patterns:
+            for sub_pattern in cast(URLResolver, pattern).url_patterns:
                 if hasattr(sub_pattern, "name") and sub_pattern.name == url_name:
-                    return sub_pattern.callback.cls
+                    return sub_pattern.callback.cls  # ty: ignore[missing-attribute]
 
     return None
 
@@ -90,7 +92,8 @@ def get_model_serializer(model: type):
     """
 
     try:
-        base_url = model.get_url_name()
+        # A model without one is caught below.
+        base_url = model.get_url_name()  # ty: ignore[missing-attribute]
         view = get_viewset_from_basename(base_url)
         return getattr(view, "serializer_class", None)
     except (AttributeError, KeyError, TypeError):

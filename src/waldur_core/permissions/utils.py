@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
@@ -21,6 +21,7 @@ from . import enums, global_scope, models, signals
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from django.contrib.auth.models import AnonymousUser
     from django.db.models import Model
     from django.http import HttpRequest
 
@@ -370,7 +371,7 @@ def has_permission(
     if isinstance(request, User):
         user = request
     else:
-        user = request.user
+        user = cast("User | AnonymousUser", request.user)
 
         # PAT ceiling — checked before is_staff bypass so a scoped PAT
         # narrows even staff users.
@@ -391,7 +392,7 @@ def has_permission(
 
     if role_index is not None:
         ct_id = ContentType.objects.get_for_model(type(scope)).id
-        cached = role_index.get((permission, ct_id, scope.id))
+        cached = role_index.get((permission, ct_id, scope.pk))
         if cached is not None:
             return cached
 
@@ -452,7 +453,7 @@ def has_any_permission(
     if isinstance(request, User):
         user = request
     else:
-        user = request.user
+        user = cast("User | AnonymousUser", request.user)
 
         # PAT ceiling — narrow the permission set to what the PAT carries
         # and reject if the scope falls outside the PAT's entity bindings.
@@ -571,7 +572,13 @@ def has_permission_on_any_source(
     # token's scope and binding, and the token's binding must not be checked
     # again on the source itself.
     return any(
-        has_permission(request.user, permission, path[-1], role_index) for path in paths
+        has_permission(
+            cast("User", cast("HttpRequest", request).user),
+            permission,
+            path[-1],
+            role_index,
+        )
+        for path in paths
     )
 
 
@@ -640,7 +647,9 @@ def get_users_with_permission(scope, permission):
     return User.objects.filter(id__in=roles.values_list("user_id", flat=True))
 
 
-def get_scope_ids(user, content_type, role=None, permission=None) -> QuerySet[int]:
+def get_scope_ids(
+    user, content_type, role=None, permission=None
+) -> "QuerySet[Model, int]":
     """Ids — not objects — of the scopes the user holds a role on.
 
     Callers routinely feed this to ``filter(scope__in=...)``, which works with
@@ -765,7 +774,9 @@ def exclude_removed_project_roles(queryset):
     ).first()
     if project_ct is None:
         return queryset
-    removed_project_ids = project_ct.model_class().objects.filter(is_removed=True)
+    removed_project_ids = cast("type[Model]", project_ct.model_class()).objects.filter(
+        is_removed=True
+    )
     return queryset.exclude(
         content_type=project_ct, object_id__in=removed_project_ids.values("pk")
     )
@@ -1332,7 +1343,11 @@ def get_role_customers(role) -> list:
     )
     if not customer_ids:
         return []
-    return list(customer_ct.model_class().objects.filter(id__in=customer_ids))
+    return list(
+        cast("type[Model]", customer_ct.model_class()).objects.filter(
+            id__in=customer_ids
+        )
+    )
 
 
 def get_valid_content_types():
@@ -1620,11 +1635,14 @@ def readable_by_support(permission_function):
     for attribute in ("permission", "sources"):
         if hasattr(permission_function, attribute):
             setattr(check, attribute, getattr(permission_function, attribute))
-    check.access_entries = [
+    # Read by access.py off the check itself.
+    check.access_entries = [  # ty: ignore[missing-attribute]
         access.any_of(
             access.staff_or_support(), *access.describe_check(permission_function)
         )
     ]
-    check.needs_object = access.needs_object(permission_function)
+    check.needs_object = access.needs_object(  # ty: ignore[missing-attribute]
+        permission_function
+    )
 
     return check

@@ -3,6 +3,7 @@
 import ipaddress
 import logging
 import re
+from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -211,7 +212,7 @@ def validate_cidr_policy(attrs, ip_version_key="ip_version"):
 
     Returns the policy; raises a ValidationError keyed by the policy's keys.
     """
-    errors = {}
+    errors: dict[str, Any] = {}
     version = _IP_VERSION_NUMBERS.get(attrs.get(ip_version_key) or IP_VERSION_ANY)
     highest = _MAX_PREFIX_LENGTH[version] if version else _MAX_PREFIX_LENGTH[6]
     for key in ("prefix_length_min", "prefix_length_max"):

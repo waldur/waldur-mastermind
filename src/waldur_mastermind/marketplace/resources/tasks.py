@@ -261,7 +261,8 @@ def terminate_resources_if_project_end_date_has_been_reached():
             project.delete()
             continue
 
-        if project.end_date < today:
+        # The query above leaves only projects with an end date.
+        if cast(datetime.date, project.end_date) < today:
             for resource in active:
                 _follow_grace_window(resource, today, open_grace_ids)
 

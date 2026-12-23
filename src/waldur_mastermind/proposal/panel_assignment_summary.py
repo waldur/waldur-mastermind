@@ -22,6 +22,7 @@ Who may read it, and which panels, is the caller's to decide.
 """
 
 from collections import defaultdict
+from typing import cast
 
 from django.db.models import Q
 from django.db.models.functions import Coalesce
@@ -310,8 +311,9 @@ def build(call, call_round, call_panels, hidden_proposal_ids=frozenset()):
     pending_conflicts = [
         {
             "uuid": coi.uuid,
-            "proposal_uuid": coi.proposal.uuid,
-            "proposal_name": coi.proposal.name,
+            # The filter leaves out conflicts without a proposal.
+            "proposal_uuid": cast(models.Proposal, coi.proposal).uuid,
+            "proposal_name": cast(models.Proposal, coi.proposal).name,
             "user_uuid": coi.user.uuid,
             "user_full_name": coi.user.full_name or coi.user.username,
             "coi_type": coi.coi_type,

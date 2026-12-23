@@ -1,3 +1,5 @@
+from typing import cast
+
 from celery import chain
 
 from waldur_core.core.enums import CoreStates
@@ -86,13 +88,15 @@ class MigrationExecutor(CreateExecutor):
     def get_task_signature(
         cls, migration: models.Migration, serialized_migration, **kwargs
     ):
+        # The migration is created together with the destination tenant.
+        dst_tenant = cast(openstack_models.Tenant, migration.dst_resource.scope)
         creation_tasks = [
             StateTransitionTask().si(
                 serialized_migration,
                 state_transition="begin_creating",
             ),
             get_tenant_create_tasks(
-                migration.dst_resource.scope,
+                dst_tenant,
                 migration.mappings.get("skip_connection_extnet", False),
             ),
         ]
@@ -105,8 +109,8 @@ class MigrationExecutor(CreateExecutor):
             ]
             creation_tasks.append(
                 get_create_ports_tasks(
-                    migration.src_resource.scope,
-                    migration.dst_resource.scope,
+                    cast(openstack_models.Tenant, migration.src_resource.scope),
+                    dst_tenant,
                     network_uuids,
                 )
             )

@@ -1,4 +1,4 @@
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urljoin
 
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -23,6 +23,9 @@ from waldur_rancher.enums import (
     KeycloakUserGroupMembershipState,
     RoleScopeType,
 )
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class SettingsMixin(models.Model):
@@ -585,6 +588,10 @@ class ClusterSecurityGroup(
     core_models.NameMixin,
     core_models.DescribableMixin,
 ):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        rules: RelatedManager["ClusterSecurityGroupRule"]
+
     class Permissions:
         customer_path = "cluster__project__customer"
         project_path = "cluster__project"

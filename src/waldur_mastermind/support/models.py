@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -24,6 +24,9 @@ from waldur_core.structure import models as structure_models
 
 from . import managers
 from .enums import ISSUE_STATUS_TYPE_CHOICES, IssueStatusTypes
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,10 @@ class Issue(
     core_models.StateMixin,
     core_models.AvailableMixin,
 ):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        child_issues: RelatedManager["Issue"]
+
     comments: models.Manager["Comment"]
     attachments: models.Manager["Attachment"]
 
@@ -225,7 +232,8 @@ class Issue(
         help_text=_("Whether SLA has been breached for this issue."),
     )
 
-    objects = managers.IssueManager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast("managers.IssueQuerySet", managers.IssueManager())
 
     tracker = cast(FieldInstanceTracker, FieldTracker())
 
@@ -240,7 +248,7 @@ class Issue(
         """
         if self.resource_content_type_id is None:
             return None
-        if self.resource_content_type.model_class() is None:
+        if cast(ContentType, self.resource_content_type).model_class() is None:
             return None
         try:
             return self.resource
@@ -409,7 +417,8 @@ class SupportUser(
             "active. Unselect this instead of deleting accounts."
         ),
     )
-    objects = managers.SupportUserManager()
+    # A manager with the methods of its queryset, which ty does not infer.
+    objects = cast("managers.SupportUserQuerySet", managers.SupportUserManager())
 
     @classmethod
     def get_url_name(cls):
@@ -494,6 +503,9 @@ class Comment(
 
 class FileMixin:
     """Mixin to provide file-related functionality and properties."""
+
+    if TYPE_CHECKING:
+        file: models.FileField
 
     @property
     def file_size(self) -> int:
@@ -628,8 +640,10 @@ def public_attachments_q(user) -> Q:
 
 
 class Template(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
+    if TYPE_CHECKING:
+        attachments: RelatedManager["TemplateAttachment"]
+
     issues: models.Manager["Issue"]
-    attachments: models.Manager["TemplateAttachment"]
 
     class IssueTypes:
         INFORMATIONAL = "INFORMATIONAL"
@@ -871,6 +885,10 @@ class ProviderHelpdesk(
     core_models.UuidMixin,
     TimeStampedModel,
 ):
+    if TYPE_CHECKING:
+        # A reverse relation, which ty does not infer.
+        support_users: RelatedManager["ProviderSupportUser"]
+
     class BackendTypes:
         BASIC = "basic"
         EMAIL = "email"

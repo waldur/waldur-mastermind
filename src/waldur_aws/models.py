@@ -1,4 +1,4 @@
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -9,8 +9,15 @@ from waldur_core.core.fields import JSONField
 from waldur_core.core.models import RuntimeStateMixin
 from waldur_core.structure import models as structure_models
 
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
+
 
 class Region(structure_models.GeneralServiceProperty):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        image_set: RelatedManager["Image"]
+
     class Meta:
         ordering = ["name", "id"]
 
@@ -65,6 +72,10 @@ class Size(structure_models.GeneralServiceProperty):
 
 
 class Instance(structure_models.VirtualMachine):
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        volume_set: RelatedManager["Volume"]
+
     tracker = cast(FieldInstanceTracker, FieldTracker())
 
     region = models.ForeignKey(on_delete=models.CASCADE, to=Region)

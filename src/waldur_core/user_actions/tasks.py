@@ -1,18 +1,21 @@
 import logging
 from datetime import timedelta
+from typing import TYPE_CHECKING, cast
 
 from celery import shared_task
-from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import InterfaceError, OperationalError
 from django.utils import timezone
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_core.core.models import User
 
 from . import models, providers
 
-User = get_user_model()
+if TYPE_CHECKING:
+    from django.db.models import Field
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,9 +31,10 @@ class UserActionsTaskError(Exception):
 def _set_execution_status(provider_record, status):
     # last_execution_status is a short CharField; an exception message can be
     # longer, and a DataError here would hide the error being recorded.
-    max_length = models.UserActionProvider._meta.get_field(
-        "last_execution_status"
-    ).max_length
+    field = cast(
+        "Field", models.UserActionProvider._meta.get_field("last_execution_status")
+    )
+    max_length = field.max_length
     provider_record.update_execution_status(status[:max_length])
 
 

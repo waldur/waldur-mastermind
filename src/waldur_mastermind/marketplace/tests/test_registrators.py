@@ -1,3 +1,4 @@
+import datetime
 from decimal import Decimal
 
 from django.utils import timezone
@@ -115,7 +116,7 @@ class TestPrepaidCreationBilling(PrepaidBillingTestBase):
 class TestPrepaidTotalUsageBilling(PrepaidBillingTestBase):
     def setUp(self):
         super().setUp()
-        self.resource.created = timezone.make_aware(timezone.datetime(2024, 1, 1))
+        self.resource.created = timezone.make_aware(datetime.datetime(2024, 1, 1))
         self.resource.save()
         self.plan_period.start = self.resource.created
         self.plan_period.save()
@@ -124,14 +125,14 @@ class TestPrepaidTotalUsageBilling(PrepaidBillingTestBase):
         self._create_or_update_usage(
             self.prepaid_component,
             70,
-            date=timezone.make_aware(timezone.datetime(2024, 5, 1)),
+            date=timezone.make_aware(datetime.datetime(2024, 5, 1)),
         )
 
     def test_usage_within_balance_creates_no_invoice_item(self):
         self._create_or_update_usage(
             self.prepaid_component,
             20,
-            date=timezone.make_aware(timezone.datetime(2024, 6, 1)),
+            date=timezone.make_aware(datetime.datetime(2024, 6, 1)),
         )
         self.assertFalse(invoice_models.InvoiceItem.objects.exists())
 
@@ -139,7 +140,7 @@ class TestPrepaidTotalUsageBilling(PrepaidBillingTestBase):
         self._create_or_update_usage(
             self.prepaid_component,
             50,
-            date=timezone.make_aware(timezone.datetime(2024, 6, 1)),
+            date=timezone.make_aware(datetime.datetime(2024, 6, 1)),
         )
 
         self.assertEqual(invoice_models.InvoiceItem.objects.count(), 1)
@@ -158,7 +159,7 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         # Arrange
         self.prepaid_component.limit_period = models.LimitPeriods.MONTH
         self.prepaid_component.save()
-        self.resource.created = timezone.make_aware(timezone.datetime(2024, 1, 10))
+        self.resource.created = timezone.make_aware(datetime.datetime(2024, 1, 10))
         self.resource.save()
         self.plan_period.start = self.resource.created
         self.plan_period.save()
@@ -167,7 +168,7 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         self._create_or_update_usage(
             self.prepaid_component,
             80,
-            date=timezone.make_aware(timezone.datetime(2024, 5, 20)),
+            date=timezone.make_aware(datetime.datetime(2024, 5, 20)),
         )
 
         # Act: Report usage in the *current* subscription month (June 10 - July 9)
@@ -175,7 +176,7 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         self._create_or_update_usage(
             self.prepaid_component,
             120,
-            date=timezone.make_aware(timezone.datetime(2024, 6, 15)),
+            date=timezone.make_aware(datetime.datetime(2024, 6, 15)),
         )
 
         # Assert
@@ -191,7 +192,7 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         # Arrange
         self.prepaid_component.limit_period = models.LimitPeriods.QUARTERLY
         self.prepaid_component.save()
-        self.resource.created = timezone.make_aware(timezone.datetime(2024, 1, 10))
+        self.resource.created = timezone.make_aware(datetime.datetime(2024, 1, 10))
         self.resource.save()
         self.plan_period.start = self.resource.created
         self.plan_period.save()
@@ -200,14 +201,14 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         self._create_or_update_usage(
             self.prepaid_component,
             80,
-            date=timezone.make_aware(timezone.datetime(2024, 3, 20)),
+            date=timezone.make_aware(datetime.datetime(2024, 3, 20)),
         )
 
         # Act: Report usage in the *current* subscription quarter (Apr 10 - Jul 9)
         self._create_or_update_usage(
             self.prepaid_component,
             120,
-            date=timezone.make_aware(timezone.datetime(2024, 6, 15)),
+            date=timezone.make_aware(datetime.datetime(2024, 6, 15)),
         )
 
         # Assert
@@ -220,7 +221,7 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         # Arrange
         self.prepaid_component.limit_period = models.LimitPeriods.ANNUAL
         self.prepaid_component.save()
-        self.resource.created = timezone.make_aware(timezone.datetime(2023, 1, 10))
+        self.resource.created = timezone.make_aware(datetime.datetime(2023, 1, 10))
         self.resource.save()
         self.plan_period.start = self.resource.created
         self.plan_period.save()
@@ -229,14 +230,14 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         self._create_or_update_usage(
             self.prepaid_component,
             80,
-            date=timezone.make_aware(timezone.datetime(2023, 12, 20)),
+            date=timezone.make_aware(datetime.datetime(2023, 12, 20)),
         )
 
         # Act: Report usage in the *current* subscription year (2024-01-10 to 2025-01-09)
         self._create_or_update_usage(
             self.prepaid_component,
             120,
-            date=timezone.make_aware(timezone.datetime(2024, 6, 15)),
+            date=timezone.make_aware(datetime.datetime(2024, 6, 15)),
         )
 
         # Assert

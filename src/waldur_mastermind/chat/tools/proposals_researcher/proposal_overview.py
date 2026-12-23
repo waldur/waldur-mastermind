@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.db.models import Avg, Count, Q
 
 from waldur_core.checklist.models import ChecklistCompletion
@@ -19,6 +21,9 @@ from waldur_mastermind.proposal.permissions import (
     user_can_view_review_scores,
 )
 from waldur_mastermind.proposal.utils import get_proposal_duration_months
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
 
 
 class ProposalOverviewTool(BaseTool):
@@ -83,7 +88,8 @@ class ProposalOverviewTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         proposal_uuid = (arguments.get("uuid") or "").strip()
         proposal_slug = (arguments.get("slug") or "").strip()
         proposal_name = (arguments.get("name") or "").strip()

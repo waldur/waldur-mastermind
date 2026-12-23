@@ -1,5 +1,6 @@
 import argparse
 import datetime
+from typing import cast
 
 import requests
 from django.core.management.base import BaseCommand
@@ -258,6 +259,8 @@ class Command(BaseCommand):
                 )
             )
         else:
+            # Created above when there was none.
+            component_usage = cast(usage_models.ComponentUsage, component_usage)
             self.stdout.write(
                 self.style.SUCCESS(
                     f"Setting {resource} {component_type} component usage from {component_usage.usage} to {new_usage}"

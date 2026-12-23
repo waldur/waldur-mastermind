@@ -11,6 +11,8 @@ will be added alongside the User/Group adapters.
 
 from __future__ import annotations
 
+from typing import cast
+
 from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -60,7 +62,7 @@ class _ScimBaseView(APIView):
 class _ScimDiscoveryView(_ScimBaseView):
     """Discovery endpoints don't require authentication, only the feature flag."""
 
-    authentication_classes: list = []
+    authentication_classes = []
     permission_classes = [ScimFeatureEnabled]
     access_declarations = {"get": [access.public()]}
 
@@ -296,7 +298,11 @@ _SUPPORTED_USER_ATTRIBUTES = {
 
 def trimmed_user_schema(attributes=_SUPPORTED_USER_ATTRIBUTES) -> ScimSchema:
     schema = User.to_schema()
-    schema.attributes = [attr for attr in schema.attributes if attr.name in attributes]
+    schema.attributes = [
+        attr
+        for attr in cast("list[Attribute]", schema.attributes)
+        if attr.name in attributes
+    ]
     for attr in schema.attributes:
         if attr.name == "userName":
             # Immutable post-creation; changes are rejected with 400 mutability.
@@ -310,7 +316,9 @@ def trimmed_user_schema(attributes=_SUPPORTED_USER_ATTRIBUTES) -> ScimSchema:
 def trimmed_enterprise_schema() -> ScimSchema:
     schema = EnterpriseUser.to_schema()
     schema.attributes = [
-        attr for attr in schema.attributes if attr.name == "organization"
+        attr
+        for attr in cast("list[Attribute]", schema.attributes)
+        if attr.name == "organization"
     ]
     return schema
 

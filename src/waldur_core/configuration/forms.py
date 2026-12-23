@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 from django import forms
 from django.core.exceptions import ImproperlyConfigured
@@ -24,7 +25,7 @@ from waldur_core.media.validators import validate_notification_emails
 
 NUMERIC_WIDGET = {"widget": forms.TextInput(attrs={"size": 10})}
 
-PYTHON_TYPE_FIELDS = {
+PYTHON_TYPE_FIELDS: dict[type, tuple[type[forms.Field], dict[str, Any]]] = {
     bool: (forms.BooleanField, {"required": False}),
     int: (forms.IntegerField, NUMERIC_WIDGET),
     float: (forms.FloatField, NUMERIC_WIDGET),
@@ -35,7 +36,7 @@ PYTHON_TYPE_FIELDS = {
 }
 
 
-def _additional_field(field_type):
+def _additional_field(field_type) -> tuple[type[forms.Field], dict[str, Any]]:
     path, *rest = registry.additional_fields()[field_type]
     kwargs = dict(rest[0]) if rest else {}
     if "widget" in kwargs:

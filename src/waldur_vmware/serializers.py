@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -860,6 +862,15 @@ class VmwareDiskSerializer(structure_serializers.BaseResourceSerializer):
         return super().validate(attrs)
 
 
+if TYPE_CHECKING:
+
+    class _SizeField(serializers.IntegerField):
+        """The size field with the display hints ``get_fields`` sets on it."""
+
+        factor: int
+        units: str
+
+
 class VmwareDiskExtendSerializer(serializers.ModelSerializer):
     class Meta(structure_serializers.BaseResourceSerializer.Meta):
         model = models.Disk
@@ -867,15 +878,16 @@ class VmwareDiskExtendSerializer(serializers.ModelSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        fields["size"].factor = 1024
-        fields["size"].units = "GB"
+        size_field = cast("_SizeField", fields["size"])
+        size_field.factor = 1024
+        size_field.units = "GB"
 
         if isinstance(self.instance, models.Disk):
-            fields["size"].min_value = self.instance.size + 1024
+            size_field.min_value = self.instance.size + 1024
             options = self.instance.service_settings.options
             max_disk = get_int_or_none(options, "max_disk")
             if max_disk:
-                fields["size"].max_value = max_disk
+                size_field.max_value = max_disk
 
             max_disk_total = get_int_or_none(options, "max_disk_total")
             if max_disk_total:
@@ -883,19 +895,21 @@ class VmwareDiskExtendSerializer(serializers.ModelSerializer):
                     max_disk_total - self.instance.vm.total_disk + self.instance.size
                 )
                 if max_disk:
-                    fields["size"].max_value = min(max_disk, remaining_quota)
+                    size_field.max_value = min(max_disk, remaining_quota)
                 else:
-                    fields["size"].max_value = remaining_quota
+                    size_field.max_value = remaining_quota
 
         return fields
 
     def validate_size(self, value):
-        if value <= self.instance.size:
+        # The extend action passes the disk; only the schema has none.
+        disk = cast(models.Disk, self.instance)
+        if value <= disk.size:
             raise serializers.ValidationError(
-                _("Disk size should be greater than %s") % self.instance.size
+                _("Disk size should be greater than %s") % disk.size
             )
 
-        options = self.instance.service_settings.options
+        options = disk.service_settings.options
         max_disk = get_int_or_none(options, "max_disk")
         if max_disk and value > max_disk:
             raise serializers.ValidationError(
@@ -904,9 +918,7 @@ class VmwareDiskExtendSerializer(serializers.ModelSerializer):
 
         max_disk_total = get_int_or_none(options, "max_disk_total")
         if max_disk_total:
-            remaining_quota = (
-                max_disk_total - self.instance.vm.total_disk + self.instance.size
-            )
+            remaining_quota = max_disk_total - disk.vm.total_disk + disk.size
             if value > remaining_quota:
                 raise serializers.ValidationError(
                     "Requested amount of disk exceeds offering limit."

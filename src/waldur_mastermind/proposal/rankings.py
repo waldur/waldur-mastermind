@@ -24,6 +24,7 @@ the report is free text about all of them.
 import csv
 import io
 import math
+from typing import Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, connection, transaction
@@ -821,10 +822,11 @@ def _parse_rows(call_round, reader, meeting_note, user):
         try:
             recommended = validate_recommended_resources(proposal, recommended)
         except exceptions.ValidationError as e:
+            detail = cast(dict[str, Any], e.detail)
             raise exceptions.ValidationError(
                 {
                     "file": _("Line %(line)s: %(error)s")
-                    % {"line": line, "error": e.detail["recommended_resources"]}
+                    % {"line": line, "error": detail["recommended_resources"]}
                 }
             )
         rows.append(

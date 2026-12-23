@@ -8,9 +8,16 @@ import datetime
 
 from django.utils import timezone
 
-from waldur_core.core.chart_spec import chart, series
+from waldur_core.core.chart_spec import (
+    ChartAnnotation,
+    ChartSeries,
+    ChartSpec,
+    Tone,
+    chart,
+    series,
+)
 
-OUTCOME_SERIES = (
+OUTCOME_SERIES: tuple[tuple[str, str, Tone], ...] = (
     ("completed", "Completed", "success"),
     ("failed", "Failed", "danger"),
     ("timeout", "Timed out", "warning"),
@@ -39,7 +46,7 @@ def _today_ms() -> int:
 # Allocation
 
 
-def allocation_burn(component: dict, link: str | None = None) -> dict:
+def allocation_burn(component: dict, link: str | None = None) -> ChartSpec:
     unit = component["unit"] or component["name"]
     used = [[_ms(p["date"]), p["value"]] for p in component["cumulative"]]
     items = [
@@ -54,7 +61,7 @@ def allocation_burn(component: dict, link: str | None = None) -> dict:
         )
     ]
     limit, end = component["limit"], component["period_end"]
-    annotations = []
+    annotations: list[ChartAnnotation] = []
     if limit:
         annotations.append(
             {
@@ -125,7 +132,7 @@ def allocation_burn(component: dict, link: str | None = None) -> dict:
     )
 
 
-def usage_by_user(component: dict, top: int = 6) -> dict:
+def usage_by_user(component: dict, top: int = 6) -> ChartSpec:
     months = sorted(
         {m["month"] for user in component["users"] for m in user["monthly"]}
     )
@@ -169,7 +176,7 @@ def usage_by_user(component: dict, top: int = 6) -> dict:
 # Jobs
 
 
-def outcomes(stats: dict) -> dict:
+def outcomes(stats: dict) -> ChartSpec:
     days = stats["outcomes_per_day"]
     return chart(
         "stacked_bar",
@@ -185,7 +192,7 @@ def outcomes(stats: dict) -> dict:
     )
 
 
-def walltime_fit(stats: dict) -> dict:
+def walltime_fit(stats: dict) -> ChartSpec:
     points = stats["walltime"]
     items = []
     for key, label, tone in OUTCOME_SERIES:
@@ -232,7 +239,7 @@ def walltime_fit(stats: dict) -> dict:
     )
 
 
-def efficiency(stats: dict) -> dict:
+def efficiency(stats: dict) -> ChartSpec:
     points = stats["efficiency"]
     with_memory = [p for p in points if p["memory_efficiency"] is not None]
     return chart(
@@ -284,7 +291,7 @@ def efficiency(stats: dict) -> dict:
     )
 
 
-def queue_wait(stats: dict) -> dict:
+def queue_wait(stats: dict) -> ChartSpec:
     rows = stats["wait_by_partition"]
     return chart(
         "bar",
@@ -311,7 +318,7 @@ def queue_wait(stats: dict) -> dict:
     )
 
 
-def job_timeline(stats: dict) -> dict:
+def job_timeline(stats: dict) -> ChartSpec:
     rows = stats["timeline"]
     categories = [f"{r['job_id']} {r['name']}" for r in rows]
     items = []
@@ -353,7 +360,7 @@ def job_timeline(stats: dict) -> dict:
 # Cluster
 
 
-def node_map(cluster: dict, partition: str = "") -> dict:
+def node_map(cluster: dict, partition: str = "") -> ChartSpec:
     partitions = (
         [partition] if partition else [p["name"] for p in cluster["partitions"]]
     )
@@ -398,7 +405,7 @@ def node_map(cluster: dict, partition: str = "") -> dict:
     )
 
 
-def reservations(cluster: dict) -> dict:
+def reservations(cluster: dict) -> ChartSpec:
     """Announced maintenance (Waldur) next to the cluster's reservations (Slurm)."""
     every = sorted(p["name"] for p in cluster["partitions"])
 
@@ -415,7 +422,7 @@ def reservations(cluster: dict) -> dict:
         return categories.index(label)
 
     announced = cluster.get("announcements", [])
-    groups = [
+    groups: list[tuple[str, Tone, list[tuple[int, dict, str]]]] = [
         (
             "Announced (Waldur)",
             "warning",
@@ -488,8 +495,8 @@ def reservations(cluster: dict) -> dict:
 # Output files
 
 
-def output_series(data: dict) -> dict:
-    annotations = []
+def output_series(data: dict) -> ChartSpec:
+    annotations: list[ChartAnnotation] = []
     forecast = (
         data["summary"].get("forecast_hours") if data["kind"] == "wrf_rsl" else None
     )
@@ -524,7 +531,7 @@ def _magnitude(points) -> float:
     return max(values) if values else 0
 
 
-def _split_by_magnitude(raw: list[dict]) -> tuple[list[dict], str]:
+def _split_by_magnitude(raw: list[dict]) -> tuple[list[ChartSeries], str]:
     """Series far from the first one's scale (e.g. K next to kJ/mol) go right.
 
     Returns the series and the secondary axis label ("" when one axis fits).

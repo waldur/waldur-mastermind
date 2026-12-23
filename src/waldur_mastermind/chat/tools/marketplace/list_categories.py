@@ -135,7 +135,8 @@ The funnel is a shape, not a script.\
             {
                 "uuid": str(c.uuid),
                 "title": c.title,
-                "offering_count": c.public_offering_count,
+                # Annotated above.
+                "offering_count": c.public_offering_count,  # ty: ignore[missing-attribute]
             }
             for c in categories
         ]

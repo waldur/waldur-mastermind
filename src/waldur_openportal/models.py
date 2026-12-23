@@ -2,6 +2,7 @@ import decimal
 import json
 import logging
 import re
+from typing import TYPE_CHECKING, cast
 
 import openportal
 from django.conf import settings
@@ -31,6 +32,9 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_openportal import exceptions, utils
 
 from . import config
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +197,7 @@ class Allocation(UsageMixin, structure_models.BaseResource, core_models.Availabl
     def has_local_group(self) -> bool:
         return bool(self.groupname)
 
-    def get_local_group(self) -> str:
+    def get_local_group(self) -> str | None:
         return self.groupname
 
     def has_project_identifier(self) -> bool:
@@ -446,6 +450,8 @@ class RemoteAllocation(
                 # make sure that the used allocation is reflected in
                 # the resource options
                 try:
+                    # None only if the option is not a number, which raises first.
+                    allocation = cast(float, allocation)
                     if float(resource.options["allocation"]) != float(allocation):
                         logger.debug(
                             f"Updating allocation for resource {resource} to {allocation} {allocation_unit}"
@@ -631,13 +637,13 @@ class RemoteAllocation(
         if not self.has_remote_project_identifier():
             raise ValueError("RemoteProjectIdentifier is not set!")
 
-        return openportal.ProjectIdentifier(self.remote_project_identifier)
+        return openportal.ProjectIdentifier(cast(str, self.remote_project_identifier))
 
     def has_remote_project_identifier(self) -> bool:
         return self.remote_project_identifier is not None
 
     def set_remote_project_identifier(
-        self, remote_project: openportal.ProjectIdentifier
+        self, remote_project: openportal.ProjectIdentifier | str
     ):
         if not isinstance(remote_project, openportal.ProjectIdentifier):
             remote_project = openportal.ProjectIdentifier(remote_project)
@@ -840,18 +846,19 @@ class Association(core_models.UuidMixin):
             self.useridentifier = str(user)
 
     def get_user_identifier(self) -> openportal.UserIdentifier:
-        return openportal.UserIdentifier(self.useridentifier)
+        # Callers check has_user_identifier() first.
+        return openportal.UserIdentifier(cast(str, self.useridentifier))
 
     def has_local_group(self) -> bool:
         return bool(self.groupname)
 
-    def get_local_group(self) -> str:
+    def get_local_group(self) -> str | None:
         return self.groupname
 
     def has_local_user(self) -> bool:
         return bool(self.username)
 
-    def get_local_user(self) -> str:
+    def get_local_user(self) -> str | None:
         return self.username
 
     def has_mapping(self) -> bool:
@@ -1748,11 +1755,11 @@ class Job(models.Model):
         Get the job object from the job data.
         If the job data is not set, return None.
         """
-        return openportal.Job.from_json(self.job_data)
+        return openportal.Job.from_json(cast(str, self.job_data))
 
     def __str__(self) -> str:
         try:
-            j = openportal.Job.from_json(self.job_data)
+            j = openportal.Job.from_json(cast(str, self.job_data))
             return str(j)
         except Exception as e:
             logger.error(f"Failed to parse job data for job {self.job_id}: {e}")
@@ -2191,7 +2198,7 @@ class ProjectTemplate(core_models.UuidMixin, models.Model):
 
         return generator
 
-    def assert_matching_key(self, key: str):
+    def assert_matching_key(self, key: str | None):
         """
         Assert that the given key matches the key for this project class.
         If the keys do not match, raise an error.
@@ -2210,6 +2217,10 @@ class ManagedProject(ReviewMixin, models.Model):
     managed by OpenPortal. This is used to track the progress of projects
     and to ensure that we don't create the same project multiple times.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        attachments: RelatedManager["ManagedProjectAttachment"]
 
     class Permissions:
         @staticmethod
@@ -2381,7 +2392,7 @@ class ManagedProject(ReviewMixin, models.Model):
 
             self.save(update_fields=["project_template"])
 
-        return self.project_template
+        return cast(ProjectTemplate, self.project_template)
 
     def set_project_template(self, project_template: ProjectTemplate):
         """

@@ -73,7 +73,7 @@ for: orders built outside `orders.services`, transactions and model writes in
 views and serializers, model-signal handlers on `Resource`, `Order` and
 `Offering`, extension mechanisms, imports of marketplace internals from other
 apps, writes to the core models from other apps, cycles between contexts,
-upward ORM reaches, file size, complexity, ty coverage, `CONTEXT.md`
+upward ORM reaches, file size, complexity, files with type errors, `CONTEXT.md`
 files, and views, serializers and filters their own context never uses. Each
 counter's docstring says exactly what it counts.
 
@@ -187,7 +187,7 @@ flowchart TD
   under `TYPE_CHECKING`), and give callbacks whose arguments are easy to swap
   (two dates, a year and a month) a `Protocol` with named parameters, called by
   keyword. ty checks each registration against it: keep the hook modules
-  and the modules that fill them in the `Run type checkings` CI job.
+  and the modules that fill them out of ty's baseline.
 
 ## Public interfaces
 

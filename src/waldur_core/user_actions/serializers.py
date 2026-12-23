@@ -8,7 +8,7 @@ from . import models, providers
 class CorrectiveActionSerializer(serializers.Serializer):
     """Serializer for corrective actions"""
 
-    label = serializers.CharField()
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     category = serializers.ChoiceField(
         choices=[(c.value, c.value) for c in providers.ActionCategory]
     )

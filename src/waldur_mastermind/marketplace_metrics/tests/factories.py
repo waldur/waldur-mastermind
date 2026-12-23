@@ -1,11 +1,15 @@
 import factory
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.types import BaseMetaFactory
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_metrics import enums, models
 
 
-class MetricDefinitionFactory(factory.django.DjangoModelFactory):
+class MetricDefinitionFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.MetricDefinition],
+):
     class Meta:
         model = models.MetricDefinition
 
@@ -27,7 +31,9 @@ class MetricDefinitionFactory(factory.django.DjangoModelFactory):
         return reverse("marketplace-metric-definition-list")
 
 
-class OfferingMetricFactory(factory.django.DjangoModelFactory):
+class OfferingMetricFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.OfferingMetric]
+):
     class Meta:
         model = models.OfferingMetric
 
@@ -48,7 +54,9 @@ class OfferingMetricFactory(factory.django.DjangoModelFactory):
         return reverse("marketplace-offering-metric-list")
 
 
-class MetricSeriesFactory(factory.django.DjangoModelFactory):
+class MetricSeriesFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.MetricSeries]
+):
     class Meta:
         model = models.MetricSeries
 

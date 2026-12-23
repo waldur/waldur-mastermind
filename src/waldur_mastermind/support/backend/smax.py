@@ -1,6 +1,7 @@
 import logging
 import mimetypes
 import os
+from typing import cast
 
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
@@ -104,9 +105,11 @@ class SmaxServiceBackend(SupportBackend):
             issue.reporter = support_user
             issue.save()
 
+        # A reporter is always connected to a Waldur user.
+        waldur_user = cast(WaldurUser, support_user.user)
         user = User(
-            support_user.user.email,
-            support_user.user.full_name,
+            waldur_user.email,
+            waldur_user.full_name,
         )
 
         # check issue type to category mapping
@@ -427,9 +430,12 @@ class SmaxServiceBackend(SupportBackend):
     def create_smax_user_for_support_user(
         self, support_user: models.SupportUser
     ) -> User:
+        # Only a support user pulled from a desk may have no Waldur user, and that
+        # one has a backend id already.
+        waldur_user = cast(WaldurUser, support_user.user)
         smax_user = User(
-            email=support_user.user.email,
-            name=support_user.user.full_name,
+            email=waldur_user.email,
+            name=waldur_user.full_name,
         )
         self.manager.add_user(smax_user)
         support_user.backend_id = smax_user.id
@@ -496,7 +502,8 @@ class SmaxServiceBackend(SupportBackend):
 
         smax_comment = Comment(
             description=comment.description,
-            backend_user_id=comment.author.backend_id,
+            # Set when the comment was pushed or pulled.
+            backend_user_id=cast(str, comment.author.backend_id),
             is_public=comment.is_public,
             id=comment.backend_id,
         )
@@ -536,7 +543,7 @@ class SmaxServiceBackend(SupportBackend):
 
         backend_user_id = self.get_smax_user_id_for_support_user(uploader)
 
-        file_name = os.path.basename(attachment.file.name)
+        file_name = os.path.basename(cast(str, attachment.file.name))
         mime_type = attachment.mime_type
 
         if not mime_type:
@@ -623,13 +630,16 @@ class SmaxServiceBackend(SupportBackend):
         return self.issue_is_active(issue)
 
     def comment_update_is_available(self, comment=None):
-        return self.issue_is_active(comment.issue)
+        # Callers always pass one.
+        return self.issue_is_active(cast(models.Comment, comment).issue)
 
     def comment_destroy_is_available(self, comment=None):
-        return self.issue_is_active(comment.issue)
+        # Callers always pass one.
+        return self.issue_is_active(cast(models.Comment, comment).issue)
 
     def attachment_destroy_is_available(self, attachment=None):
-        return self.issue_is_active(attachment.issue)
+        # Callers always pass one.
+        return self.issue_is_active(cast(models.Attachment, attachment).issue)
 
     def attachment_create_is_available(self, issue=None):
         return self.issue_is_active(issue)

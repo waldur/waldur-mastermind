@@ -1,3 +1,4 @@
+import datetime
 import secrets
 
 from django.conf import settings
@@ -14,7 +15,7 @@ from waldur_core.passkeys.enums import AuthenticatorAttachment, CeremonyKind
 # browser carry a 60s timeout; this is deliberately more generous so that a
 # user who is slow to reach for a security key gets a clean "expired" error
 # rather than a verification failure.
-CEREMONY_LIFETIME = timezone.timedelta(minutes=5)
+CEREMONY_LIFETIME = datetime.timedelta(minutes=5)
 
 # A ceremony is single-use, but a browser may legitimately retry once or twice
 # against the same challenge (wrong key inserted first, user cancelled the

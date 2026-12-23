@@ -11,7 +11,8 @@ class ResourceOptionSecretStatusSerializer(serializers.Serializer):
     """Whether an option's secret is set. Never the secret itself."""
 
     is_set = serializers.BooleanField()
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=SECRET_SOURCES,
         allow_null=True,
         help_text=_("Who set it: the customer or the provider. Null when not set."),

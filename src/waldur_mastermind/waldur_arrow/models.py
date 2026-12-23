@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
@@ -13,6 +13,9 @@ from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import models as invoices_models
+
+if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class PriceSources:
@@ -191,6 +194,10 @@ class ArrowBillingSync(core_models.UuidMixin, TimeStampedModel):
     """
     Tracks billing sync state per Arrow statement.
     """
+
+    if TYPE_CHECKING:
+        # Reverse relations, which ty does not infer.
+        items: RelatedManager["ArrowBillingSyncItem"]
 
     class States:
         PENDING = 1

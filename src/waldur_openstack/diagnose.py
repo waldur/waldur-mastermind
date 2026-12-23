@@ -19,7 +19,9 @@ from typing import Literal
 from waldur_openstack import models
 
 try:  # pragma: no cover - integration tested in the T4 MR
-    from waldur_openstack import external_network_usage  # type: ignore[attr-defined]
+    from waldur_openstack import (
+        external_network_usage,  # ty: ignore[missing-module-member]
+    )
 except ImportError:  # T4 (WAL-9974) is a sibling MR — the diagnose check
     # for pool capacity gracefully degrades if the helper isn't available.
     external_network_usage = None  # type: ignore[assignment]
@@ -376,7 +378,7 @@ def _check_internal_target(
     # Walk subnets reachable from the instance; same-subnet → ok, same router
     # network → ok (router will route), otherwise → fail.
     instance_subnets = {
-        port.subnet for port in instance.ports.all() if port.subnet_id is not None
+        port.subnet for port in instance.ports.all() if port.subnet is not None
     }
     for subnet in instance_subnets:
         if not subnet.cidr:

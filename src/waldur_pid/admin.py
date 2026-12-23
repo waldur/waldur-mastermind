@@ -1,3 +1,6 @@
+from collections.abc import Callable, Sequence
+from typing import cast
+
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
@@ -107,11 +110,8 @@ def add_offering_actions() -> None:
     import the marketplace admin (and its serializers) ahead of its turn.
     """
     offering_admin = admin.site.get_model_admin(catalog_models.Offering)
+    actions = cast(Sequence[Callable | str], offering_admin.actions)
     offering_admin.actions = [
-        *offering_admin.actions,
-        *(
-            action
-            for action in OFFERING_ACTIONS
-            if action not in offering_admin.actions
-        ),
+        *actions,
+        *(action for action in OFFERING_ACTIONS if action not in actions),
     ]

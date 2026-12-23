@@ -858,7 +858,8 @@ class ServiceDeskBackend(SupportBackend):
         # in case usernames are shared, skip lookups and create SupportCustomer if it is missing
         if self._get_config("ATLASSIAN_SHARED_USERNAME"):
             try:
-                user.supportcustomer
+                # A reverse relation, which ty does not infer.
+                user.supportcustomer  # ty: ignore[missing-attribute]
                 logger.info(
                     "Support customer already exists for user %s", user.username
                 )

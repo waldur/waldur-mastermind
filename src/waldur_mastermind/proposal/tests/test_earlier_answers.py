@@ -563,15 +563,14 @@ class SourceRulesTest(EarlierAnswersBase):
 
     def test_a_step_run_once_per_round_has_no_answer(self):
         self.report.round_scoped = True
-        self.assertIn(
-            "runs once per round",
-            earlier_answers.source_error(
-                self.call,
-                [self.call_step, self.report, self.final, self.decision],
-                self.decision,
-                self.score,
-            ),
+        error = earlier_answers.source_error(
+            self.call,
+            [self.call_step, self.report, self.final, self.decision],
+            self.decision,
+            self.score,
         )
+        assert error is not None
+        self.assertIn("runs once per round", error)
 
     def test_the_applicant_starts_from_nothing_they_do_not_read(self):
         self.final.input_steps.set([self.report])

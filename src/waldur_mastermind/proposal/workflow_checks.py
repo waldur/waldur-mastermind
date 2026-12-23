@@ -2199,7 +2199,7 @@ def _on_scale(question, scale, takes_call_scale):
         return False
     try:
         # A rating without a step takes whole points.
-        return review_scale.ReviewScale(low, high, step or 1) == scale
+        return review_scale.ReviewScale(low, high, step or Decimal(1)) == scale
     except ArithmeticError:
         return False
 

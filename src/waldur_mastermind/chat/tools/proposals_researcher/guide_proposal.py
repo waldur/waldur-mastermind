@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 from django.utils import timezone
 
 from waldur_core.checklist.models import Question
@@ -16,6 +18,9 @@ from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     Proposal,
 )
+
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
 
 
 class GuideProposalTool(BaseTool):
@@ -73,7 +78,8 @@ class GuideProposalTool(BaseTool):
         )
 
     def execute(self, access: AccessContext, arguments: dict) -> dict:
-        user = access.user
+        # Anonymous callers do not get this tool (ANONYMOUS_TOOLS).
+        user = cast("User", access.user)
         call_uuid = (arguments.get("uuid") or "").strip()
         call_name = (arguments.get("name") or "").strip()
 

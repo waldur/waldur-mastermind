@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 from django.contrib.contenttypes.models import ContentType
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
@@ -80,6 +82,10 @@ from waldur_mastermind.marketplace_remote.utils import (
     get_resource_sync_status,
     get_resource_team,
 )
+
+if TYPE_CHECKING:
+    from celery import Task
+
 
 # Who check_remote_resource_access lets through. Change the two together.
 REMOTE_RESOURCE_ACCESS = access.custom(
@@ -522,6 +528,9 @@ class CancelTerminationOrderView(GenericAPIView):
 
 
 class OfferingActionView(GenericAPIView):
+    if TYPE_CHECKING:
+        task: Task  # Each subclass names its own.
+
     serializer_class = EmptySerializer
     filter_backends = []
     # Checked in post, after the offering is looked up.

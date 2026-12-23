@@ -59,6 +59,7 @@ import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 import yaml
 
@@ -784,7 +785,7 @@ def check_agent_compatibility():
         .exclude(version="")
     ):
         try:
-            agent_version = Version(agent.version)
+            agent_version = Version(cast(str, agent.version))
         except InvalidVersion:
             warnings.append(
                 {

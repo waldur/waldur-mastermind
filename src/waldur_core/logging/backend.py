@@ -1,5 +1,6 @@
 import logging
 from datetime import UTC
+from uuid import UUID
 
 import requests
 from django.conf import settings
@@ -327,7 +328,7 @@ class RabbitMQManagementBackend:
             )
             return False
 
-    def delete_rabbitmq_user(self, username: str) -> bool:
+    def delete_rabbitmq_user(self, username: str | UUID) -> bool:
         """Delete a RabbitMQ user.
 
         Args:

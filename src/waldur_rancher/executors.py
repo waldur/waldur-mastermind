@@ -1,3 +1,5 @@
+from typing import cast
+
 from celery import chain
 from django.db.models import QuerySet
 
@@ -81,7 +83,8 @@ class ClusterCreateExecutor(core_executors.CreateExecutor):
             )
 
         # Create one agent node
-        first_agent_node = agent_nodes.first()
+        # The cluster serializer asks for at least one.
+        first_agent_node = cast(models.Node, agent_nodes.first())
         serialized_first_node = core_utils.serialize_instance(first_agent_node)
         _tasks.append(
             tasks.CreateNodeTask().si(

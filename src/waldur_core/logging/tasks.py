@@ -2,6 +2,7 @@ import logging
 import time
 from collections import defaultdict
 from datetime import timedelta
+from typing import TYPE_CHECKING, cast
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
@@ -25,6 +26,9 @@ from waldur_core.logging.models import BaseHook, Event, Feed, UserDataAccessLog
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 
+if TYPE_CHECKING:
+    from django.db.models import Model
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,7 +51,7 @@ def get_hooks(
     for hook in models.SystemNotification.objects.filter(
         Q(event_types__contains=event_type) | Q(event_groups__has_any_keys=groups)
     ):
-        hook_class = hook.hook_content_type.model_class()
+        hook_class = cast("type[Model]", hook.hook_content_type.model_class())
         users_qs: list[QuerySet[User]] = []
 
         if project:
@@ -214,7 +218,8 @@ WEBHOOK_MAX_RETRIES = 8
 WEBHOOK_RETRY_BACKOFF_MAX = 600
 
 
-@shared_task(
+# The stubs do not know task options of our own such as is_background.
+@shared_task(  # ty: ignore[no-matching-overload]
     name="waldur_core.logging.deliver_webhook_messages",
     bind=True,
     max_retries=WEBHOOK_MAX_RETRIES,

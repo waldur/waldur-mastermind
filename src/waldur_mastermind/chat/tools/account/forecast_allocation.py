@@ -18,6 +18,7 @@ import decimal
 import math
 from collections import defaultdict
 from decimal import Decimal
+from typing import cast
 
 from dateutil.relativedelta import relativedelta
 from django.db.models import Q, Sum, prefetch_related_objects
@@ -66,6 +67,7 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace.resources.utils import (
     is_resource_project_only_viewer,
 )
@@ -192,7 +194,7 @@ def project_exhaustion(
     # Days of use left, today and the end date included.
     days_left = (end - today).days + 1
 
-    if soft_end:
+    if expiring is not None and soft_end:
         # Usage draws the expiring part first. What is left of it on the end
         # date is lost, and the rest runs on at the same rate.
         result["status"] = Status.OPEN_ENDED
@@ -564,7 +566,9 @@ class _ToDateShares:
         for item in items:
             price = Decimal(item.price)
             to_date = _price_to_date(item, now, month_end)
-            for key in (None, item.resource.project_id):
+            # An item without a resource is not creditable.
+            resource = cast(Resource, item.resource)
+            for key in (None, resource.project_id):
                 self._full[key] += price
                 self._to_date[key] += to_date
 
@@ -817,7 +821,9 @@ def _credit_forecast(
 
     def to_date_shares() -> _ToDateShares:
         if not shares:
-            shares.append(_ToDateShares(simulation.invoice, customer_credit))
+            # Asked only for a simulated month.
+            simulated = cast(MonthlyCompensation, simulation)
+            shares.append(_ToDateShares(simulated.invoice, customer_credit))
         return shares[0]
 
     def balance_and_draw(credit, ledger_rows, restored, usage_draw, project=None):
@@ -861,12 +867,14 @@ def _credit_forecast(
         balance = Decimal(credit.value) + Decimal(restored) - floor_written - drawn_now
         return balance, closed + recurring_now + floor_written, mix.next_charge
 
+    # Set without a project credit: the function has returned otherwise.
+    organization_credit = cast(CustomerCredit, customer_credit)
     limited = False
     if project_credit is not None:
         credit = project_credit
         source = "project"
     else:
-        credit = customer_credit
+        credit = organization_credit
         source = "organization"
 
     created = timezone.localtime(credit.created).date() if credit.created else None
@@ -904,8 +912,10 @@ def _credit_forecast(
             if customer_credit is not None
             else None
         )
-        if organization_end is not None and (
-            end_date is None or organization_end < end_date
+        if (
+            customer_credit is not None
+            and organization_end is not None
+            and (end_date is None or organization_end < end_date)
         ):
             # The allocation draws on the organization credit, whose granted
             # part expires first: past that date it can draw only what the
@@ -917,20 +927,21 @@ def _credit_forecast(
             end_date = organization_end
             expiring = max(ZERO, balance - lasting)
     else:
+        simulated = cast(MonthlyCompensation, simulation)
         balance, drawn, next_charge = balance_and_draw(
-            customer_credit,
-            CreditTransaction.objects.filter(credit=customer_credit),
-            simulation.customer_restored_draw,
-            simulation.customer_usage_draw,
+            organization_credit,
+            CreditTransaction.objects.filter(credit=organization_credit),
+            simulated.customer_restored_draw,
+            simulated.customer_usage_draw,
         )
-        end_date = credit_last_covered_day(customer_credit.end_date)
+        end_date = credit_last_covered_day(organization_credit.end_date)
         if end_date is not None:
             # Only granted credit expires; prepaid and earned money stays.
             # Usage draws granted credit first, so whatever has been drawn
             # since the stored value came out of it.
-            consumed = max(ZERO, Decimal(customer_credit.value) - balance)
+            consumed = max(ZERO, Decimal(organization_credit.value) - balance)
             expiring = max(
-                ZERO, min(balance, customer_credit.granted_balance - consumed)
+                ZERO, min(balance, organization_credit.granted_balance - consumed)
             )
 
     # Recurring cost at its average over the window; up-front charges are

@@ -178,7 +178,8 @@ class Command(BaseCommand):
         # For custom signals, try to find their name by searching through apps
         for app_config in apps.get_app_configs():
             try:
-                signals_module = app_config.module.signals
+                # An app without a module raises the AttributeError caught below.
+                signals_module = app_config.module.signals  # ty: ignore[missing-union-attribute]
                 for attr_name in dir(signals_module):
                     if getattr(signals_module, attr_name) is signal_obj:
                         return f"Custom Signal ({attr_name})"

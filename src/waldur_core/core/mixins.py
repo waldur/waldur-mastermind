@@ -1,5 +1,6 @@
 import logging
 from functools import lru_cache, wraps
+from typing import TYPE_CHECKING, cast
 
 from django.apps import apps
 from django.conf import settings
@@ -15,6 +16,23 @@ from rest_framework import response, status
 
 from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.models import User
+
+if TYPE_CHECKING:
+    from rest_framework.mixins import UpdateModelMixin
+    from rest_framework.serializers import Serializer
+    from rest_framework.viewsets import GenericViewSet
+
+    from waldur_core.core.executors import BaseExecutor
+
+    # What the mixins below are mixed into.
+    _SerializerHost = Serializer
+    _ViewSetHost = GenericViewSet
+
+    class _UpdateViewSetHost(UpdateModelMixin, GenericViewSet): ...
+else:
+    _SerializerHost = object
+    _ViewSetHost = object
+    _UpdateViewSetHost = object
 
 
 def ensure_atomic_transaction(func):
@@ -47,11 +65,13 @@ class CreateExecutorMixin(AsyncExecutor):
         # the executor now runs outside the transaction, so it would no longer
         # reflect any state changes made by the executor.
         transaction.on_commit(
-            lambda: self.create_executor.execute(instance, is_async=self.async_executor)
+            lambda: cast("type[BaseExecutor]", self.create_executor).execute(
+                instance, is_async=self.async_executor
+            )
         )
 
 
-class UpdateExecutorMixin(AsyncExecutor):
+class UpdateExecutorMixin(AsyncExecutor, _UpdateViewSetHost):
     """Mixin to execute update operations using background executors."""
 
     update_executor = NotImplemented
@@ -78,7 +98,7 @@ class UpdateExecutorMixin(AsyncExecutor):
         kwargs = self.get_update_executor_kwargs(serializer)
 
         transaction.on_commit(
-            lambda: self.update_executor.execute(
+            lambda: cast("type[BaseExecutor]", self.update_executor).execute(
                 instance,
                 is_async=self.async_executor,
                 updated_fields=updated_fields,
@@ -87,7 +107,7 @@ class UpdateExecutorMixin(AsyncExecutor):
         )
 
 
-class DeleteExecutorMixin(AsyncExecutor):
+class DeleteExecutorMixin(AsyncExecutor, _ViewSetHost):
     """Mixin to execute delete operations using background executors."""
 
     delete_executor = NotImplemented
@@ -95,7 +115,7 @@ class DeleteExecutorMixin(AsyncExecutor):
     @ensure_atomic_transaction
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        self.delete_executor.execute(
+        cast("type[BaseExecutor]", self.delete_executor).execute(
             instance,
             is_async=self.async_executor,
             force=instance.state == CoreStates.ERRED,
@@ -111,7 +131,7 @@ class ExecutorMixin(CreateExecutorMixin, UpdateExecutorMixin, DeleteExecutorMixi
     pass
 
 
-class EagerLoadMixin:
+class EagerLoadMixin(_ViewSetHost):
     """Reduce number of requests to DB.
 
     Serializer should implement static method "eager_load", that selects
@@ -124,7 +144,7 @@ class EagerLoadMixin:
         if self.action in ("list", "retrieve") and hasattr(
             serializer_class, "eager_load"
         ):
-            queryset = serializer_class.eager_load(queryset, self.request)
+            queryset = serializer_class.eager_load(queryset, self.request)  # ty: ignore[not-callable]
         return queryset
 
 
@@ -209,7 +229,7 @@ class ReviewMixin(ReviewStateMixin, TimeStampedModel):
         return self.state == ReviewStates.REJECTED
 
 
-class GetValueMixin:
+class GetValueMixin(_SerializerHost):
     """Mixin to provide helper method for getting values from attrs or instance."""
 
     def get_from_attrs_or_instance(self, attrs, field_name, default=None):

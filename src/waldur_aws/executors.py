@@ -1,3 +1,5 @@
+from typing import cast
+
 from celery import chain
 
 from waldur_core.core import executors
@@ -87,9 +89,10 @@ class InstanceCreateExecutor(executors.CreateExecutor):
         ssh_key=None,
         volume=None,
     ):
+        # The serializer requires both.
         kwargs = {
-            "backend_image_id": image.backend_id,
-            "backend_size_id": size.backend_id,
+            "backend_image_id": cast("models.Image", image).backend_id,
+            "backend_size_id": cast("models.Size", size).backend_id,
         }
         if ssh_key is not None:
             kwargs["ssh_key_uuid"] = ssh_key.uuid.hex

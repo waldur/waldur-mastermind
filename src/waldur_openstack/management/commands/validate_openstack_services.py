@@ -1,6 +1,7 @@
 import logging
 import uuid
 import warnings
+from typing import cast
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -635,7 +636,7 @@ class Command(BaseCommand):
                     if hasattr(created_tenant, "refresh_from_db"):
                         try:
                             # Force delete from Waldur database regardless of state
-                            created_tenant.delete()
+                            cast(models.Tenant, created_tenant).delete()
                             if verbose:
                                 self.stdout.write(
                                     f"   ✓ Removed tenant from Waldur database: {created_tenant.uuid}"
@@ -1069,7 +1070,7 @@ class Command(BaseCommand):
                             name=test_instance_name,
                             tenant=waldur_tenant,
                             service_settings=service_settings,
-                            project=waldur_tenant.project,
+                            project=cast(models.Tenant, waldur_tenant).project,
                             flavor_name=flavor.name,
                             ram=flavor.ram,
                             disk=flavor.disk,

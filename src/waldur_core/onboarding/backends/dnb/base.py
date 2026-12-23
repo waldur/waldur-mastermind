@@ -1,6 +1,7 @@
 """Shared base class for the D&B Nordic country backends."""
 
 import logging
+from typing import cast
 
 from waldur_core.onboarding.backends.base import (
     CompanyRegistryBackend,
@@ -122,7 +123,7 @@ class DnbBaseBackend(CompanyRegistryBackend):
                 # signatory lists locally by `_match_signatory`.
                 raw = get_dnb_rts_client().check_company_rts(
                     self.COUNTRY_CODE,
-                    request.legal_person_identifier,
+                    cast("str", request.legal_person_identifier),
                     authority_type=self.RTS_AUTHORITY_TYPE,
                 )
             else:
@@ -131,7 +132,7 @@ class DnbBaseBackend(CompanyRegistryBackend):
                 ]
                 raw = get_dnb_rts_client().check_rts(
                     self.COUNTRY_CODE,
-                    request.legal_person_identifier,
+                    cast("str", request.legal_person_identifier),
                     signatories=signatories_payload,
                     sign_together="ANY",
                     authority_type=self.RTS_AUTHORITY_TYPE,
@@ -166,7 +167,7 @@ class DnbBaseBackend(CompanyRegistryBackend):
         # missing credit-data record can't flip a verified result to escalation.
         if status == "authorized":
             enrichment_raw = self._fetch_credit_data_raw(
-                request.legal_person_identifier
+                cast("str", request.legal_person_identifier)
             )
             enrichment = (
                 _extract_credit_data_details(enrichment_raw) if enrichment_raw else {}

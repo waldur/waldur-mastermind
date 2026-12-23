@@ -7,7 +7,6 @@ of the credential and being a property of the login page.
 
 import json
 
-from django.contrib.auth import get_user_model
 from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 
@@ -22,8 +21,6 @@ from waldur_core.passkeys.tests.authenticator import SoftwareAuthenticator
 from waldur_core.passkeys.tests.factories import PasskeyCredentialFactory
 from waldur_core.passkeys.tests.helpers import ORIGIN, RP_ID
 from waldur_core.structure.tests import factories as structure_factories
-
-User = get_user_model()
 
 
 def _enrol_admin(user):

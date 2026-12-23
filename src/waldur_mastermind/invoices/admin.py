@@ -28,11 +28,9 @@ class InvoiceItemInline(core_admin.UpdateOnlyModelAdmin, admin.StackedInline):
     )
     exclude = ("project",)
 
+    @admin.display(description=_("Details"))
     def format_details(self, obj):
         return core_admin.format_json_field(obj.details)
-
-    format_details.allow_tags = True
-    format_details.short_description = _("Details")
 
 
 class PaymentTypeFilter(admin.SimpleListFilter):
@@ -77,6 +75,7 @@ class InvoiceAdmin(
     search_fields = ("customer__name", "uuid")
     date_hierarchy = "invoice_date"
 
+    @admin.display(description=_("Payment type"))
     def payment_type(self, obj):
         if obj.customer.paymentprofile_set.filter(is_active=True).exists():
             return obj.customer.paymentprofile_set.get(
@@ -84,8 +83,6 @@ class InvoiceAdmin(
             ).get_payment_type_display()
 
         return ""
-
-    payment_type.short_description = _("Payment type")
 
     def get_extra_actions(self):
         return [

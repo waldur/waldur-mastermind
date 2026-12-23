@@ -15,6 +15,7 @@ import io
 import os
 import tarfile
 from pathlib import Path
+from typing import IO, cast
 
 import httpx
 
@@ -68,5 +69,7 @@ def fetch(path: Path | None = None) -> Path:
             if not target.is_relative_to(path):
                 raise ValueError(f"Refusing to extract outside {path}: {member.name}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.extractfile(member).read())
+            # Not None for a regular file, checked above.
+            content = cast(IO[bytes], archive.extractfile(member))
+            target.write_bytes(content.read())
     return path

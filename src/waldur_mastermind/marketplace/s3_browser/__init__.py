@@ -22,7 +22,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import IO
+from typing import IO, TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 
 from django.core.cache import cache
@@ -39,6 +39,10 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 
 from .client import S3Client, S3ClientError, S3ConnectionError, S3TimeoutError
 from .options import S3BrowserPluginOptions
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
+
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +128,7 @@ class S3GatewayError(rf_exceptions.APIException):
     status_code = status.HTTP_400_BAD_REQUEST
     default_code = "s3_error"
 
-    def __init__(self, code: str, message: str, http_status: int):
+    def __init__(self, code: str, message: StrOrPromise, http_status: int):
         super().__init__(detail={"code": code, "detail": message})
         self.code = code
         self.status_code = http_status
@@ -176,7 +180,7 @@ def is_enabled(offering: catalog_models.Offering) -> bool:
     return S3BrowserPluginOptions.of(offering).enable_s3_browser
 
 
-def flavor_name(offering: catalog_models.Offering) -> str:
+def flavor_name(offering: catalog_models.Offering) -> S3BrowserFlavors:
     return S3BrowserPluginOptions.of(offering).s3_browser_flavor
 
 
