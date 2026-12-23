@@ -20,9 +20,3 @@ class VMwareError(Exception):
 
 class BadRequest(VMwareError):
     """General purpose exception class."""
-
-
-class Unauthorized(BadRequest):
-    """Raised when invalid credentials are provided."""
-
-    message = "Unauthorized: bad credentials."

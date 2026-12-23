@@ -20,9 +20,9 @@ How marketplace calls a slot:
 
 Every provider is registered by an app shipped in the same package, so an
 empty slot whose app is installed means a broken ``ready()``, not an optional
-feature: ``missing_providers()`` names them, and the ``waldur.marketplace.E001``
-system check fails on it. The fallbacks only keep a partially configured
-process (a test settings module without the app) working.
+feature: ``checks.missing_providers()`` names them, and the
+``waldur.marketplace.E001`` system check fails on it. The fallbacks only keep a
+partially configured process (a test settings module without the app) working.
 
 Callbacks whose arguments are easy to swap (two dates, a year and a month, two
 projects) are typed as ``Protocol`` with named parameters and called by
@@ -37,7 +37,7 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol, TypedDict
 
-from waldur_core.core.slots import Slot, missing
+from waldur_core.core.slots import Slot
 
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
@@ -241,11 +241,6 @@ SLOTS: tuple[Slot, ...] = (
     invoices_billing,
     invoices_reporting,
 )
-
-
-def missing_providers() -> list[tuple[str, str]]:
-    """``(slot, app)`` for each slot whose app is installed but never filled it."""
-    return [(slot.name, slot.providing_app) for slot in missing(SLOTS)]
 
 
 # --- Calls with a fallback ---------------------------------------------------
