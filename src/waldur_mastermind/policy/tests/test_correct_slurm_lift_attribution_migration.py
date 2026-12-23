@@ -172,6 +172,51 @@ class CorrectSlurmLiftAttributionTest(TestCase):
         with mock.patch.object(migration, "_last_change_was_lift", grace_period_ends):
             self.assertEqual(self._migrate(resource), self._entry())
 
+    def test_a_malformed_entry_of_the_other_flag_does_not_fail_it(self):
+        resource = self._resource(
+            [True, False],
+            downscaled=True,
+            attributes={
+                "other": 1,
+                "_policy_attribution": {"paused": self._entry(), "downscaled": "x"},
+            },
+        )
+        self._log(resource, -1, True, True)
+        self.assertEqual(self._migrate(resource), self._entry("reset_pausing"))
+
+    def test_a_timestamp_without_an_offset_is_unreadable(self):
+        entry = self._entry(timestamp="2026-01-01T00:00:00")
+        resource = self._resource(
+            [True, False],
+            attributes={"other": 1, "_policy_attribution": {"paused": entry}},
+        )
+        self._log(resource, -1, True, True)
+        self.assertEqual(self._migrate(resource), entry)
+
+    def test_an_offset_the_database_rejects_does_not_fail_it(self):
+        for offset in ("+23:59", "-20:00", "+05:30:15.123456"):
+            with self.subTest(offset=offset):
+                entry = self._entry(timestamp=f"2026-01-01T00:00:00{offset}")
+                resource = self._resource(
+                    [True, False],
+                    attributes={"other": 1, "_policy_attribution": {"paused": entry}},
+                )
+                self._log(resource, -10000, True, True)
+                self.assertEqual(
+                    self._migrate(resource), {**entry, "action": "reset_pausing"}
+                )
+
+    def test_a_timestamp_out_of_range_in_utc_is_unreadable(self):
+        for timestamp in ("0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-05:00"):
+            with self.subTest(timestamp=timestamp):
+                entry = self._entry(timestamp=timestamp)
+                resource = self._resource(
+                    [True, False],
+                    attributes={"other": 1, "_policy_attribution": {"paused": entry}},
+                )
+                self._log(resource, -10000, True, True)
+                self.assertEqual(self._migrate(resource), entry)
+
     def test_other_entries_are_left(self):
         cost = {"policy_class": "ProjectEstimatedCostPolicy", "action": PAUSE}
         for entry in (cost, {"source": "staff"}):

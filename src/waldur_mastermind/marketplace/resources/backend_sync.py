@@ -17,6 +17,7 @@ from waldur_core.core.models import User
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import flag_attribution
 from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -81,9 +82,9 @@ def apply_policy_flags(
     with transaction.atomic():
         locked = _lock_any(resource)
         attributes = dict(locked.attributes or {})
-        policy_attribution = dict(attributes.get("_policy_attribution") or {})
+        policy_attribution = flag_attribution.get_entries(attributes)
         policy_attribution.update(attribution)
-        attributes["_policy_attribution"] = policy_attribution
+        attributes[flag_attribution.ATTRIBUTION_KEY] = policy_attribution
         locked.attributes = attributes
 
         update_fields: list[str] = ["attributes"]
@@ -133,9 +134,9 @@ def record_flag_attribution(
     with transaction.atomic():
         locked = _lock_any(resource)
         attributes = dict(locked.attributes or {})
-        policy_attribution = dict(attributes.get("_policy_attribution") or {})
+        policy_attribution = flag_attribution.get_entries(attributes)
         policy_attribution.update(attribution)
-        attributes["_policy_attribution"] = policy_attribution
+        attributes[flag_attribution.ATTRIBUTION_KEY] = policy_attribution
         locked.attributes = attributes
         setattr(locked, "is_mocked", True)
         try:
@@ -246,6 +247,8 @@ def create_resource(
 
     Initializes estimated cost from ``plan`` when ``init_cost`` is True.
     ``is_mocked`` skips post-save policy checks for throwaway dry-run rows.
+    ``attributes`` may come from a request (a dry run), so they cannot say who
+    holds the resource's flags.
     """
     kwargs: dict[str, Any] = {
         "project": project,
@@ -260,7 +263,7 @@ def create_resource(
     if limits is not None:
         kwargs["limits"] = limits
     if attributes is not None:
-        kwargs["attributes"] = attributes
+        kwargs["attributes"] = flag_attribution.without_entries(attributes)
     if options is not None:
         kwargs["options"] = options
     if report is not None:

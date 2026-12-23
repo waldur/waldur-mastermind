@@ -63,8 +63,8 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
 from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
+from waldur_mastermind.marketplace.resources import flag_attribution, option_references
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.usage import spending_limits as usage_spending_limits
 
@@ -133,6 +133,7 @@ def clean_new_order(
 ) -> CheckedNewOrder:
     """The order form values and spending limits of a new resource, checked
     against its project, offering and plan, with its release settled."""
+    attributes = flag_attribution.without_entries(attributes)
     if not skip & OrderCheckSkip.ORDER_FORM:
         attributes = option_validation.check_order_project_options(
             offering,
@@ -550,6 +551,7 @@ def clean_pending_order_edit(
         raise serializers.ValidationError({"start_date": _("Start date is required.")})
     options = OptionSchema.of_order(order.offering).options
     if "attributes" in changes:
+        changes["attributes"] = flag_attribution.without_entries(changes["attributes"])
         if options:
             changes["attributes"], secrets = _clean_edited_attributes(
                 order, actor, options, changes["attributes"]
@@ -766,7 +768,7 @@ def clean_submitted_provider_attributes(
     Caller must hold an active ``transaction.atomic()`` so option locks are
     held until the order and resource are saved.
     """
-    attributes = dict(attributes)
+    attributes = flag_attribution.without_entries(dict(attributes))
     new_options = attributes.get("new_options")
     if new_options:
         attributes["new_options"] = clean_option_change(order, new_options)

@@ -37,6 +37,8 @@ from waldur_mastermind.marketplace.option_registry import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.resources import flag_attribution
+from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +187,26 @@ def copy_order_options_to_resource(order):
     resource.save(update_fields=["options"])
 
 
+def resource_attributes_from_order(order):
+    """What a create order's resource holds as ``attributes``: the order form values.
+
+    Who holds the resource's flags is not an order form value: the resource
+    keeps what is recorded on it. That is read from the database, because
+    ``order.resource`` may have been loaded before a policy or the grace period
+    recorded it. Call it with the resource's row locked, or an entry recorded
+    before the caller saves the result is lost.
+    """
+    attributes = flag_attribution.without_entries(dict(order.attributes or {}))
+    entries = flag_attribution.get_entries(
+        resources_models.Resource.objects.filter(pk=order.resource.pk)
+        .values_list("attributes", flat=True)
+        .first()
+    )
+    if entries:
+        attributes[flag_attribution.ATTRIBUTION_KEY] = entries
+    return attributes
+
+
 def copy_order_attributes_to_resource(order):
     """Set a created resource's attributes from its create order's current values.
 
@@ -198,7 +220,7 @@ def copy_order_attributes_to_resource(order):
     resource = order.resource
     if not resource:
         return
-    resource.attributes = dict(order.attributes or {})
+    resource.attributes = resource_attributes_from_order(order)
     resource.save(update_fields=["attributes"])
 
 

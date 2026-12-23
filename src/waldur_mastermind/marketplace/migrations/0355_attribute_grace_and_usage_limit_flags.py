@@ -14,6 +14,10 @@ hold now.
 - a flag ``usage_limit_restriction`` names: the usage limit's, unless a policy's
   request or staff came first. The usage limit only marks a flag someone else
   already holds, and that holder's entry stays.
+
+Orders could write the key too, so a value that is not an object of objects is
+read as no entry rather than failing the upgrade. A resource whose
+``attributes`` are not an object at all is left alone.
 """
 
 from django.db import migrations
@@ -23,6 +27,13 @@ ATTRIBUTION_KEY = "_policy_attribution"
 STAFF_SOURCE = "staff"
 GRACE_PERIOD_SOURCE = "grace_period"
 USAGE_LIMIT_SOURCE = "usage_limit"
+
+
+def _entries(attributes) -> dict:
+    entries = attributes.get(ATTRIBUTION_KEY)
+    if not isinstance(entries, dict):
+        return {}
+    return {field: entry for field, entry in entries.items() if isinstance(entry, dict)}
 
 
 def _holds_it(entry) -> bool:
@@ -51,8 +62,10 @@ def attribute_flags(apps, schema_editor):
 
     changed = []
     for resource in candidates.iterator(chunk_size=500):
+        if not isinstance(resource.attributes or {}, dict):
+            continue
         attributes = dict(resource.attributes or {})
-        attribution = dict(attributes.get(ATTRIBUTION_KEY) or {})
+        attribution = _entries(attributes)
         updated = False
 
         if resource.paused and resource.paused_by_grace_period:
