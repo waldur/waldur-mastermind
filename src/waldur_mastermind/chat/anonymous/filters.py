@@ -21,7 +21,7 @@ class AnonymousChatInteractionFilter(django_filters.FilterSet):
     is_flagged = django_filters.BooleanFilter(field_name="is_flagged")
 
     severity = django_filters.ChoiceFilter(
-        choices=[(s.value, s.value.title()) for s in SeverityLevel],
+        choices=SeverityLevel.choices,
         field_name="severity",
     )
     session_id = django_filters.CharFilter(field_name="session_id")

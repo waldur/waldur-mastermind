@@ -710,9 +710,9 @@ class ThreadSessionSerializer(
     def get_is_flagged(self, obj) -> bool:
         return obj.flags.get("is_flagged", False)
 
-    @extend_schema_field(serializers.ChoiceField(choices=SeverityLevel.choices()))
+    @extend_schema_field(serializers.ChoiceField(choices=SeverityLevel.choices))
     def get_max_severity(self, obj) -> str:
-        return obj.flags.get("max_severity", SeverityLevel.NONE.value)
+        return obj.flags.get("max_severity", SeverityLevel.NONE)
 
 
 class ChatThreadStatsResponseSerializer(serializers.Serializer):

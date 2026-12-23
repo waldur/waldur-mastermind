@@ -1018,7 +1018,7 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
                 "to all organizations or choose organization groups."
             )
         if not utils.offering_has_site_agent_queue(
-            instance.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
+            instance.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS
         ):
             warnings += [
                 "No site agent has registered a queue for periodic limits updates on "

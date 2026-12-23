@@ -1847,7 +1847,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         # The marker then makes the agent's first real sync skip the period's
         # RawUsage reset (reset_raw_usage=False).
         if not utils.offering_has_site_agent_queue(
-            resource.offering, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
+            resource.offering, ObservableObjectType.RESOURCE_PERIODIC_LIMITS
         ):
             logger.info(
                 "Not sending periodic settings for resource %s: no site agent has "
@@ -1883,7 +1883,7 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             # while a non-agent consumer still gets one. Record nothing then.
             if messages and not utils.messages_reach_site_agent(
                 resource.offering,
-                ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value,
+                ObservableObjectType.RESOURCE_PERIODIC_LIMITS,
                 messages,
             ):
                 logger.warning(

@@ -113,10 +113,10 @@ def user_aggregates(qs):
 # Ordinal for reducing a conversation's per-interaction severities to the single
 # highest level; kept here so the SQL rank and the label lookup can't drift.
 _SEVERITY_RANK = {
-    SeverityLevel.CRITICAL.value: 4,
-    SeverityLevel.HIGH.value: 3,
-    SeverityLevel.MEDIUM.value: 2,
-    SeverityLevel.LOW.value: 1,
+    SeverityLevel.CRITICAL: 4,
+    SeverityLevel.HIGH: 3,
+    SeverityLevel.MEDIUM: 2,
+    SeverityLevel.LOW: 1,
 }
 _RANK_TO_SEVERITY = {rank: value for value, rank in _SEVERITY_RANK.items()}
 
@@ -219,7 +219,7 @@ def session_aggregates(qs, grouped=None):
                 "message_count": row["message_count"],
                 "is_flagged": row["flagged_count"] > 0,
                 "max_severity": _RANK_TO_SEVERITY.get(
-                    row["severity_rank"], SeverityLevel.NONE.value
+                    row["severity_rank"], SeverityLevel.NONE
                 ),
                 # Numeric companion so tables can sort by actual severity
                 # instead of alphabetically ("low" above "medium").

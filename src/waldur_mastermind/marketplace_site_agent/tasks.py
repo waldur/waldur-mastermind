@@ -165,7 +165,7 @@ def sync_offering_users():
         offering
         for offering in candidates
         if offering.resolve_account_setting("username_generation_policy")
-        != marketplace_utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
+        != marketplace_utils.UsernameGenerationPolicy.SERVICE_PROVIDER
     ]
 
     accounts_utils.user_offerings_mapping(offerings)
@@ -208,7 +208,7 @@ def sync_resources():
     point is to resend what the agent may have missed.
     """
     offering_ids = get_offering_ids_for_active_subscriptions(
-        logging_enums.ObservableObjectType.RESOURCE.value
+        logging_enums.ObservableObjectType.RESOURCE
     )
 
     now = timezone.now()
@@ -260,7 +260,7 @@ def send_messages_about_pending_orders():
     per the tracker's cache lifetime, not on every hourly run.
     """
     offering_ids = get_offering_ids_for_active_subscriptions(
-        logging_enums.ObservableObjectType.ORDER.value
+        logging_enums.ObservableObjectType.ORDER
     )
 
     now = timezone.now()
@@ -284,7 +284,7 @@ def send_messages_about_pending_orders():
         # Check if content has changed since last send (idempotency)
         if not logging_utils.MessageStateTracker.should_send_message(
             order.uuid.hex,
-            logging_enums.ObservableObjectType.ORDER.value,
+            logging_enums.ObservableObjectType.ORDER,
             payload,
         ):
             logger.debug(
@@ -294,7 +294,7 @@ def send_messages_about_pending_orders():
 
         # Add sequence number for consumer-side ordering
         payload["sequence_number"] = logging_utils.get_next_sequence_number(
-            order.uuid.hex, logging_enums.ObservableObjectType.ORDER.value
+            order.uuid.hex, logging_enums.ObservableObjectType.ORDER
         )
 
         offering = order.offering

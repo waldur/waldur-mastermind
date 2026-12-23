@@ -411,11 +411,11 @@ SPECTACULAR_SETTINGS = {
         "ContributionOutcomeEnum": ContributionOutcomes.CHOICES,
         "AssignmentSource": AssignmentSources.CHOICES,
         "IssueStatusType": ISSUE_STATUS_TYPE_CHOICES,
-        "ObservableObjectTypeEnum": ObservableObjectType.choices(),
+        "ObservableObjectTypeEnum": ObservableObjectType,
         # RmqQueueStats.queue_kind and AgentQueueInfo.kind classify a queue the
         # same way; name the set once so drf-spectacular does not emit a
         # collision-suffixed Kind<n>Enum for the second one.
-        "QueueKindEnum": QueueKind.choices(),
+        "QueueKindEnum": QueueKind,
         "GlauthGroupKind": (
             "waldur_mastermind.marketplace.posix.serializers.GLAUTH_GROUP_KIND_CHOICES"
         ),
@@ -429,7 +429,7 @@ SPECTACULAR_SETTINGS = {
         "OfferingMergeAreaEnum": offering_merge_coverage.AREAS,
         "OfferingMergeEffectEnum": offering_merge_coverage.EFFECTS,
         "GenderEnum": GENDER_CHOICES,
-        "InjectionSeverityEnum": SeverityLevel.choices(),
+        "InjectionSeverityEnum": SeverityLevel,
         "FeedbackCategoryEnum": FeedbackCategory.choices,
         "GrowthPeriodEnum": TableGrowthPeriods,
         # The term a prepaid line of a renewal estimate covers.

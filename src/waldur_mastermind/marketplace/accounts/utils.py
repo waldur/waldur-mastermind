@@ -280,25 +280,25 @@ def generate_username(user, offering, account=None):
     reads the POSIX identity already recorded on it.
     """
     username_generation_policy = offering.resolve_account_setting(
-        "username_generation_policy", UsernameGenerationPolicy.SERVICE_PROVIDER.value
+        "username_generation_policy", UsernameGenerationPolicy.SERVICE_PROVIDER
     )
 
-    if username_generation_policy == UsernameGenerationPolicy.SERVICE_PROVIDER.value:
+    if username_generation_policy == UsernameGenerationPolicy.SERVICE_PROVIDER:
         return ""
 
-    if username_generation_policy == UsernameGenerationPolicy.ANONYMIZED.value:
+    if username_generation_policy == UsernameGenerationPolicy.ANONYMIZED:
         return create_anonymized_username(user, offering, account)
 
-    if username_generation_policy == UsernameGenerationPolicy.FULL_NAME.value:
+    if username_generation_policy == UsernameGenerationPolicy.FULL_NAME:
         return create_username_from_full_name(user, offering)
 
-    if username_generation_policy == UsernameGenerationPolicy.WALDUR_USERNAME.value:
+    if username_generation_policy == UsernameGenerationPolicy.WALDUR_USERNAME:
         return user.username
 
-    if username_generation_policy == UsernameGenerationPolicy.FREEIPA.value:
+    if username_generation_policy == UsernameGenerationPolicy.FREEIPA:
         return create_username_from_freeipa_profile(user)
 
-    if username_generation_policy == UsernameGenerationPolicy.IDENTITY_CLAIM.value:
+    if username_generation_policy == UsernameGenerationPolicy.IDENTITY_CLAIM:
         return user.details.get("site_username", "")
 
     return ""
@@ -477,9 +477,9 @@ def restore_offering_user(offering_user) -> bool:
         offering_user.pull_from_provider_account()
 
     policy = offering.resolve_account_setting(
-        "username_generation_policy", UsernameGenerationPolicy.SERVICE_PROVIDER.value
+        "username_generation_policy", UsernameGenerationPolicy.SERVICE_PROVIDER
     )
-    waldur_named = policy != UsernameGenerationPolicy.SERVICE_PROVIDER.value
+    waldur_named = policy != UsernameGenerationPolicy.SERVICE_PROVIDER
     if waldur_named and not offering_user.username:
         offering_user.username = generate_username(
             offering_user.user, offering, offering_user

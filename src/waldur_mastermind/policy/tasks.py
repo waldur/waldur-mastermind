@@ -854,7 +854,7 @@ def sync_slurm_periodic_settings():
     for policy in models.SlurmPeriodicUsagePolicy.objects.all():
         # Skip offerings without a connected site-agent (legacy or unified queue)
         if not utils.offering_has_site_agent_queue(
-            policy.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS.value
+            policy.scope, ObservableObjectType.RESOURCE_PERIODIC_LIMITS
         ):
             continue
 

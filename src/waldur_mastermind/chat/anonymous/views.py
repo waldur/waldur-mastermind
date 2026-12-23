@@ -881,7 +881,7 @@ class AnonymousChatInteractionViewSet(ReadOnlyActionsViewSet):
                 "uuid",
                 filter=Q(
                     assistant_blocks__contains=[
-                        {"key": "tool", "tool": {"name": ToolName.ASK_USER.value}}
+                        {"key": "tool", "tool": {"name": ToolName.ASK_USER}}
                     ]
                 ),
             ),

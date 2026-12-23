@@ -86,6 +86,23 @@ class SeverityLevelTest(unittest.TestCase):
             max(SeverityLevel.NONE, SeverityLevel.MEDIUM), SeverityLevel.MEDIUM
         )
 
+    def test_a_stored_value_is_ordered_by_severity_not_by_spelling(self):
+        # Alphabetically "critical" comes before "low".
+        self.assertGreater(SeverityLevel.CRITICAL, "low")
+        self.assertLess("low", SeverityLevel.CRITICAL)
+        self.assertGreaterEqual(DetectionAction.BLOCK, "allow")
+        self.assertLessEqual("allow", DetectionAction.BLOCK)
+
+    def test_comparison_with_an_unknown_value_is_an_error(self):
+        with self.assertRaises(ValueError):
+            SeverityLevel.HIGH > "urgent"  # noqa: B015
+        with self.assertRaises(ValueError):
+            SeverityLevel.HIGH > DetectionAction.BLOCK  # noqa: B015
+
+    def test_member_equals_its_value(self):
+        self.assertEqual(SeverityLevel.HIGH, "high")
+        self.assertEqual(DetectionAction.BLOCK, "block")
+
 
 class DetectionActionTest(unittest.TestCase):
     """Tests for the DetectionAction enum."""

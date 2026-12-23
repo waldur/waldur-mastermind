@@ -226,7 +226,7 @@ def check_offering_username_generation_policy(
 ) -> None:
     """Refuse refreshing generated usernames when the provider assigns them."""
     service_provider_policy = (
-        marketplace_utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
+        marketplace_utils.UsernameGenerationPolicy.SERVICE_PROVIDER
     )
     if (
         offering.resolve_account_setting("username_generation_policy")

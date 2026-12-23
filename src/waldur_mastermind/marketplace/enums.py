@@ -1,5 +1,4 @@
 from collections.abc import Iterable
-from enum import Enum
 from typing import Literal, get_args
 
 from django.db import models
@@ -941,15 +940,18 @@ RELEASE_STABILITY_ORDER = (
 )
 
 
-class UsernameGenerationPolicy(Enum):
-    SERVICE_PROVIDER = (
-        "service_provider"  # SP should manually submit username for the offering users
-    )
+class UsernameGenerationPolicy(models.TextChoices):
+    # The provider submits the usernames of the offering users.
+    SERVICE_PROVIDER = "service_provider"
     # Usernames are <prefix><posix uid>, e.g. "anonym_9001", or a per-offering
     # counter ("anonym_00001") when no POSIX UID resolves. The prefix comes from
     # the "username_anonymized_prefix" account setting (offering, else provider).
     ANONYMIZED = "anonymized"
-    FULL_NAME = "full_name"  # Usernames are constructed using first and last name of users with numerical suffix, e.g. "john_doe_01"
-    WALDUR_USERNAME = "waldur_username"  # Using username field of User model
-    FREEIPA = "freeipa"  # Using username field of waldur_freeipa.Profile model
-    IDENTITY_CLAIM = "identity_claim"  # Using username from external IDP system
+    # First and last name with a numerical suffix, e.g. "john_doe_01".
+    FULL_NAME = "full_name"
+    # The username field of the User model.
+    WALDUR_USERNAME = "waldur_username"
+    # The username field of the waldur_freeipa.Profile model.
+    FREEIPA = "freeipa"
+    # The username from an external identity provider.
+    IDENTITY_CLAIM = "identity_claim"

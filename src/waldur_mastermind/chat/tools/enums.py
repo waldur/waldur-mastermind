@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ToolName(Enum):
+class ToolName(StrEnum):
     """Canonical chat tool identifiers.
 
     Used as the type for ``ToolDefinition.name`` and for tool set lists in
@@ -87,7 +87,7 @@ class ToolName(Enum):
             return None
 
 
-class ToolCategory(str, Enum):
+class ToolCategory(StrEnum):
     """Functional grouping used by ``search_tools`` for batched fetches.
 
     The LLM sees these literal values as the JSON-Schema ``enum`` on

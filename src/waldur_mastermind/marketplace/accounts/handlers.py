@@ -580,7 +580,7 @@ def _username_settings_from(values: dict) -> tuple:
     other policy it is not part of the name.
     """
     policy = values["username_generation_policy"]
-    if policy == utils.UsernameGenerationPolicy.ANONYMIZED.value:
+    if policy == utils.UsernameGenerationPolicy.ANONYMIZED:
         return policy, values["username_anonymized_prefix"]
     return policy, None
 
@@ -655,7 +655,7 @@ def update_offering_user_username_after_user_change(sender, instance: User, **kw
     # -- either names it -- and the loop confirms per row. A plain filter on
     # plugin_options would miss every offering that inherits the policy from
     # its provider, which is the gap provider account options introduced.
-    policy = utils.UsernameGenerationPolicy.IDENTITY_CLAIM.value
+    policy = utils.UsernameGenerationPolicy.IDENTITY_CLAIM
     offering_users = accounts_models.OfferingUser.objects.filter(
         Q(offering__plugin_options__username_generation_policy=policy)
         | Q(

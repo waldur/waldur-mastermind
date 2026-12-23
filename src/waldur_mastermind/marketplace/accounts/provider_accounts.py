@@ -37,11 +37,11 @@ RENAMED_STATES = (
 #: What a new person's username looks like under a policy that does not derive
 #: it from the POSIX identity.
 USERNAME_PLACEHOLDERS = {
-    POLICY.SERVICE_PROVIDER.value: "",
-    POLICY.FULL_NAME.value: "<first name>_<last name>_00",
-    POLICY.WALDUR_USERNAME.value: "<Waldur username>",
-    POLICY.FREEIPA.value: "<FreeIPA username>",
-    POLICY.IDENTITY_CLAIM.value: "<site username claim>",
+    POLICY.SERVICE_PROVIDER: "",
+    POLICY.FULL_NAME: "<first name>_<last name>_00",
+    POLICY.WALDUR_USERNAME: "<Waldur username>",
+    POLICY.FREEIPA: "<FreeIPA username>",
+    POLICY.IDENTITY_CLAIM: "<site username claim>",
 }
 
 
@@ -70,7 +70,7 @@ def _resolved(offering, provider_options) -> dict:
 def _username_settings(settings) -> tuple:
     """The part of the settings a generated username depends on."""
     policy = settings["username_generation_policy"][0]
-    if policy == POLICY.ANONYMIZED.value:
+    if policy == POLICY.ANONYMIZED:
         return policy, settings["username_anonymized_prefix"][0]
     return policy, None
 
@@ -109,16 +109,16 @@ def _preview_username(offering, account, policy, prefix) -> str | None:
     allocating one is what a real rename does; ``None`` means it would.
     """
     user = account.user
-    if policy == POLICY.ANONYMIZED.value:
+    if policy == POLICY.ANONYMIZED:
         uid = _known_uid(offering, account)
         return f"{prefix}{uid}" if uid is not None else None
-    if policy == POLICY.FULL_NAME.value:
+    if policy == POLICY.FULL_NAME:
         return accounts_utils.create_username_from_full_name(user, offering)
-    if policy == POLICY.WALDUR_USERNAME.value:
+    if policy == POLICY.WALDUR_USERNAME:
         return user.username
-    if policy == POLICY.FREEIPA.value:
+    if policy == POLICY.FREEIPA:
         return accounts_utils.create_username_from_freeipa_profile(user)
-    if policy == POLICY.IDENTITY_CLAIM.value:
+    if policy == POLICY.IDENTITY_CLAIM:
         return (user.details or {}).get("site_username", "")
     return ""
 
@@ -126,7 +126,7 @@ def _preview_username(offering, account, policy, prefix) -> str | None:
 def _example(offering, settings) -> dict:
     """What a person new to the offering would get under ``settings``."""
     policy = settings["username_generation_policy"][0]
-    if policy == POLICY.ANONYMIZED.value:
+    if policy == POLICY.ANONYMIZED:
         prefix = settings["username_anonymized_prefix"][0]
         posix_options = GLAuthPluginOptions.of(offering)
         uid = None

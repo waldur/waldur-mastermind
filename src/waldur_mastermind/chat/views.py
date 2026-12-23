@@ -772,7 +772,7 @@ class ThreadSessionFilter(django_filters.FilterSet):
     is_flagged = django_filters.BooleanFilter(method="filter_is_flagged")
     has_feedback = django_filters.BooleanFilter(method="filter_has_feedback")
     max_severity = django_filters.ChoiceFilter(
-        choices=[(s.value, s.value.title()) for s in SeverityLevel],
+        choices=SeverityLevel.choices,
         method="filter_max_severity",
     )
     input_tokens_min = django_filters.NumberFilter(

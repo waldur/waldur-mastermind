@@ -1645,7 +1645,7 @@ class EventConsumerViewSet(
         ephemeral = input_serializer.validated_data["ephemeral"]
         # Already resolved + permission-checked by the serializer.
         resolved_scopes = input_serializer.validated_data.get("scopes", [])
-        all_object_types = [m.value for m in enums.ObservableObjectType]
+        all_object_types = enums.ObservableObjectType.values
         vhost = request.user.uuid.hex
 
         # Empty bindings == global == the all-user PII firehose. Same guard as
@@ -1950,7 +1950,7 @@ class EventConsumerViewSet(
         object_types = [
             object_type.value
             for object_type in event_dispatch.RESYNC_OBJECT_TYPES
-            if not consumer.object_types or object_type.value in consumer.object_types
+            if not consumer.object_types or object_type in consumer.object_types
         ]
         if not object_types:
             raise rest_framework.exceptions.ValidationError(

@@ -1,4 +1,6 @@
-from enum import Enum, StrEnum
+from enum import StrEnum
+
+from django.db import models
 
 
 class EventType(StrEnum):
@@ -1441,7 +1443,7 @@ RESOURCE_CHANGE_EVENTS = (
 )
 
 
-class ObservableObjectType(Enum):
+class ObservableObjectType(models.TextChoices):
     ORDER = "order"
     USER_ROLE = "user_role"
     RESOURCE = "resource"
@@ -1474,12 +1476,8 @@ class ObservableObjectType(Enum):
     CALL = "call"
     PROPOSAL = "proposal"
 
-    @classmethod
-    def choices(cls):
-        return [(t.value, t.value) for t in cls]
 
-
-class QueueKind(StrEnum):
+class QueueKind(models.TextChoices):
     """How Waldur uses a RabbitMQ queue, as opposed to RabbitMQ's own queue type.
 
     Derived from the queue name: ``consumer_{uuid}`` is a unified consumer
@@ -1491,12 +1489,8 @@ class QueueKind(StrEnum):
     LEGACY = "legacy"
     UNKNOWN = "unknown"
 
-    @classmethod
-    def choices(cls):
-        return [(k.value, k.value) for k in cls]
 
-
-class ConsumerAuthorization(StrEnum):
+class ConsumerAuthorization(models.TextChoices):
     """Which permission branch let a caller register an event consumer.
 
     Recorded on ``EventConsumer.authorized_via`` at every registration, so an
@@ -1516,12 +1510,8 @@ class ConsumerAuthorization(StrEnum):
     SCOPE_ROLE = "scope_role"
     SELF = "self"
 
-    @classmethod
-    def choices(cls, include_blank=False):
-        """``include_blank`` adds the empty string a row registered before the
-        branch was recorded holds; a read-only serializer field must declare it
-        or the generated SDK enum rejects those rows."""
-        choices = [(a.value, a.value) for a in cls]
-        if include_blank:
-            choices.insert(0, ("", ""))
-        return choices
+
+# A row registered before the branch was recorded holds an empty string. A
+# read-only serializer field must declare it, or the generated SDK enum rejects
+# those rows.
+CONSUMER_AUTHORIZATION_CHOICES_WITH_BLANK = [("", ""), *ConsumerAuthorization.choices]

@@ -306,9 +306,7 @@ def holds_role_on_event_chain(user, scope) -> bool:
     )
 
 
-_OBSERVABLE_OBJECT_TYPE_VALUES = frozenset(
-    member.value for member in ObservableObjectType
-)
+_OBSERVABLE_OBJECT_TYPE_VALUES = frozenset(ObservableObjectType.values)
 
 
 def delivery_blocked_reason(consumer) -> str | None:
