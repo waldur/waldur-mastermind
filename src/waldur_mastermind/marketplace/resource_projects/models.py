@@ -34,8 +34,7 @@ class ResourceProject(
     ``enable_resource_projects`` plugin option.
     """
 
-    class States(ResourceStates):
-        pass
+    States = ResourceStates
 
     resource = models.ForeignKey(
         "marketplace.Resource",
@@ -46,7 +45,7 @@ class ResourceProject(
     backend_id = models.CharField(max_length=255, blank=True, default="")
     state = FSMIntegerField(
         default=States.CREATING,
-        choices=States.CHOICES,
+        choices=States.choices,
     )
     limits = models.JSONField(
         default=dict,

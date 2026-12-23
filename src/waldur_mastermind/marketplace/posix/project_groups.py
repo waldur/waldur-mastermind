@@ -42,8 +42,8 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
+    LIVE_OFFERING_USER_STATES,
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
-    OfferingUserStates,
     OrderStates,
     OrderTypes,
     ResourceStates,
@@ -615,7 +615,7 @@ def describe(groups) -> dict:
         accounts_models.OfferingUser.objects.filter(
             user_id__in=user_ids,
             offering__customer_id__in=customer_ids,
-            state__in=OfferingUserStates.LIVE_STATES,
+            state__in=LIVE_OFFERING_USER_STATES,
             is_restricted=False,
         )
         .exclude(username__isnull=True)

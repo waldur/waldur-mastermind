@@ -210,44 +210,30 @@ class DiscountAggregations(models.TextChoices):
     PER_CUSTOMER = "customer", "Aggregated per customer"
 
 
-class OfferingStates:
-    DRAFT = 1
-    ACTIVE = 2
-    PAUSED = 3
-    ARCHIVED = 4
-    UNAVAILABLE = 5
-
-    CHOICES = (
-        (DRAFT, "Draft"),
-        (ACTIVE, "Active"),
-        (PAUSED, "Paused"),
-        (ARCHIVED, "Archived"),
-        (UNAVAILABLE, "Unavailable"),
-    )
-
-    ISD_ALLOWED_STATES = (ACTIVE, PAUSED, UNAVAILABLE)
-
-    VALUES = [val for (_, val) in CHOICES]
+class OfferingStates(models.IntegerChoices):
+    DRAFT = 1, "Draft"
+    ACTIVE = 2, "Active"
+    PAUSED = 3, "Paused"
+    ARCHIVED = 4, "Archived"
+    UNAVAILABLE = 5, "Unavailable"
 
 
-class RobotAccountStates:
-    REQUESTED = 1
-    CREATING = 2
-    OK = 3
-    REQUESTED_DELETION = 4
-    DELETED = 5
-    ERROR = 6
+ISD_ALLOWED_OFFERING_STATES = frozenset(
+    {
+        OfferingStates.ACTIVE,
+        OfferingStates.PAUSED,
+        OfferingStates.UNAVAILABLE,
+    }
+)
 
-    CHOICES = (
-        (REQUESTED, "Requested"),
-        (CREATING, "Creating"),
-        (OK, "OK"),
-        (REQUESTED_DELETION, "Requested deletion"),
-        (DELETED, "Deleted"),
-        (ERROR, "Error"),
-    )
 
-    VALUES = [val for (_, val) in CHOICES]
+class RobotAccountStates(models.IntegerChoices):
+    REQUESTED = 1, "Requested"
+    CREATING = 2, "Creating"
+    OK = 3, "OK"
+    REQUESTED_DELETION = 4, "Requested deletion"
+    DELETED = 5, "Deleted"
+    ERROR = 6, "Error"
 
 
 class AccountScopes(models.TextChoices):
@@ -277,48 +263,43 @@ class AccountSettingSources(models.TextChoices):
     DEFAULT = "default", "Built-in default"
 
 
-class OfferingUserStates:
+class OfferingUserStates(models.IntegerChoices):
     # creation flow
-    CREATION_REQUESTED = 1
-    CREATING = 2
-    PENDING_ACCOUNT_LINKING = 3
-    PENDING_ADDITIONAL_VALIDATION = 4
-    OK = 5
+    CREATION_REQUESTED = 1, "Requested"
+    CREATING = 2, "Creating"
+    PENDING_ACCOUNT_LINKING = 3, "Pending account linking"
+    PENDING_ADDITIONAL_VALIDATION = 4, "Pending additional validation"
+    OK = 5, "OK"
     # removal flow
-    DELETION_REQUESTED = 6
-    DELETING = 7
-    DELETED = 8
+    DELETION_REQUESTED = 6, "Requested deletion"
+    DELETING = 7, "Deleting"
+    DELETED = 8, "Deleted"
     # error states
-    ERROR_CREATING = 9
-    ERROR_DELETING = 10
+    ERROR_CREATING = 9, "Error creating"
+    ERROR_DELETING = 10, "Error deleting"
 
-    CHOICES = (
-        (CREATION_REQUESTED, "Requested"),
-        (CREATING, "Creating"),
-        (PENDING_ACCOUNT_LINKING, "Pending account linking"),
-        (PENDING_ADDITIONAL_VALIDATION, "Pending additional validation"),
-        (OK, "OK"),
-        (DELETION_REQUESTED, "Requested deletion"),
-        (DELETING, "Deleting"),
-        (DELETED, "Deleted"),
-        (ERROR_CREATING, "Error creating"),
-        (ERROR_DELETING, "Error deleting"),
-    )
 
-    VALUES = [val for (_, val) in CHOICES]
-
-    # States in which the account is (or is about to be) present at the provider.
-    LIVE_STATES = (
-        CREATION_REQUESTED,
-        CREATING,
-        PENDING_ACCOUNT_LINKING,
-        PENDING_ADDITIONAL_VALIDATION,
-        OK,
-        ERROR_CREATING,
-    )
-    # States an account passes through on its way out; a returning member is
-    # restored from any of them.
-    DELETION_FLOW_STATES = (DELETION_REQUESTED, DELETING, ERROR_DELETING, DELETED)
+# States in which the account is (or is about to be) present at the provider.
+LIVE_OFFERING_USER_STATES = frozenset(
+    {
+        OfferingUserStates.CREATION_REQUESTED,
+        OfferingUserStates.CREATING,
+        OfferingUserStates.PENDING_ACCOUNT_LINKING,
+        OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
+        OfferingUserStates.OK,
+        OfferingUserStates.ERROR_CREATING,
+    }
+)
+# States an account passes through on its way out; a returning member is
+# restored from any of them.
+DELETION_FLOW_OFFERING_USER_STATES = frozenset(
+    {
+        OfferingUserStates.DELETION_REQUESTED,
+        OfferingUserStates.DELETING,
+        OfferingUserStates.ERROR_DELETING,
+        OfferingUserStates.DELETED,
+    }
+)
 
 
 OfferingUserStatesType = Literal[
@@ -355,20 +336,11 @@ class OfferingUserRuntimeStates(models.TextChoices):
     )
 
 
-class OrderTypes:
-    CREATE = 1
-    UPDATE = 2
-    TERMINATE = 3
-    RESTORE = 4
-
-    CHOICES = (
-        (CREATE, "Create"),
-        (UPDATE, "Update"),
-        (TERMINATE, "Terminate"),
-        (RESTORE, "Restore"),
-    )
-
-    VALUES = [val for (_, val) in CHOICES]
+class OrderTypes(models.IntegerChoices):
+    CREATE = 1, "Create"
+    UPDATE = 2, "Update"
+    TERMINATE = 3, "Terminate"
+    RESTORE = 4, "Restore"
 
 
 class CategoryColumnWidget(models.TextChoices):
@@ -377,42 +349,45 @@ class CategoryColumnWidget(models.TextChoices):
     ATTACHED_INSTANCE = "attached_instance", "attached_instance"
 
 
-class OrderStates:
-    PENDING_START_DATE = 9
-    PENDING_PROJECT = 8
-    PENDING_CONSUMER = 1
-    PENDING_PROVIDER = 7
-    EXECUTING = 2
-    DONE = 3
-    ERRED = 4
-    CANCELED = 5
-    REJECTED = 6
+class OrderStates(models.IntegerChoices):
+    PENDING_CONSUMER = 1, "pending-consumer"
+    PENDING_PROVIDER = 7, "pending-provider"
+    PENDING_PROJECT = 8, "pending-project"
+    PENDING_START_DATE = 9, "pending-start-date"
+    EXECUTING = 2, "executing"
+    DONE = 3, "done"
+    ERRED = 4, "erred"
+    CANCELED = 5, "canceled"
+    REJECTED = 6, "rejected"
 
-    CHOICES = (
-        (PENDING_CONSUMER, "pending-consumer"),
-        (PENDING_PROVIDER, "pending-provider"),
-        (PENDING_PROJECT, "pending-project"),
-        (PENDING_START_DATE, "pending-start-date"),
-        (EXECUTING, "executing"),
-        (DONE, "done"),
-        (ERRED, "erred"),
-        (CANCELED, "canceled"),
-        (REJECTED, "rejected"),
-    )
 
-    TERMINAL_STATES = {DONE, ERRED, CANCELED, REJECTED}
-    PENDING_STATES = {
-        PENDING_CONSUMER,
-        PENDING_PROVIDER,
-        PENDING_PROJECT,
-        PENDING_START_DATE,
-        EXECUTING,
+TERMINAL_ORDER_STATES = frozenset(
+    {
+        OrderStates.DONE,
+        OrderStates.ERRED,
+        OrderStates.CANCELED,
+        OrderStates.REJECTED,
     }
-    # Past review the purchase order and the rest of the order can no longer
-    # change, so reaching one of these first counts as the order's approval.
-    # ERRED is left out: an order can also fail while still pending.
-    APPROVED_STATES = {PENDING_START_DATE, EXECUTING, DONE}
-    VALUES = [val for (_, val) in CHOICES]
+)
+PENDING_ORDER_STATES = frozenset(
+    {
+        OrderStates.PENDING_CONSUMER,
+        OrderStates.PENDING_PROVIDER,
+        OrderStates.PENDING_PROJECT,
+        OrderStates.PENDING_START_DATE,
+        OrderStates.EXECUTING,
+    }
+)
+# Past review the purchase order and the rest of the order can no longer
+# change, so reaching one of these first counts as the order's approval.
+# ERRED is left out: an order can also fail while still pending.
+APPROVED_ORDER_STATES = frozenset(
+    {
+        OrderStates.PENDING_START_DATE,
+        OrderStates.EXECUTING,
+        OrderStates.DONE,
+    }
+)
 
 
 OrderStatesType = Literal[
@@ -428,23 +403,13 @@ OrderStatesType = Literal[
 ]
 
 
-class ResourceStates:
-    CREATING = 1
-    OK = 2
-    ERRED = 3
-    UPDATING = 4
-    TERMINATING = 5
-    TERMINATED = 6
-
-    CHOICES = (
-        (CREATING, "Creating"),
-        (OK, "OK"),
-        (ERRED, "Erred"),
-        (UPDATING, "Updating"),
-        (TERMINATING, "Terminating"),
-        (TERMINATED, "Terminated"),
-    )
-    VALUES = [val for (_, val) in CHOICES]
+class ResourceStates(models.IntegerChoices):
+    CREATING = 1, "Creating"
+    OK = 2, "OK"
+    ERRED = 3, "Erred"
+    UPDATING = 4, "Updating"
+    TERMINATING = 5, "Terminating"
+    TERMINATED = 6, "Terminated"
 
 
 ResourceStatesType = Literal[
@@ -457,50 +422,27 @@ ResourceStatesType = Literal[
 ]
 
 
-class MaintenanceState:
-    DRAFT = 1
-    SCHEDULED = 2
-    IN_PROGRESS = 3
-    COMPLETED = 4
-    CANCELLED = 5
-
-    CHOICES = (
-        (DRAFT, "Draft"),
-        (SCHEDULED, "Scheduled"),
-        (IN_PROGRESS, "In progress"),
-        (COMPLETED, "Completed"),
-        (CANCELLED, "Cancelled"),
-    )
+class MaintenanceState(models.IntegerChoices):
+    DRAFT = 1, "Draft"
+    SCHEDULED = 2, "Scheduled"
+    IN_PROGRESS = 3, "In progress"
+    COMPLETED = 4, "Completed"
+    CANCELLED = 5, "Cancelled"
 
 
-class MaintenanceType:
-    SCHEDULED = 1
-    EMERGENCY = 2
-    SECURITY = 3
-    UPGRADE = 4
-    PATCH = 5
-
-    CHOICES = (
-        (SCHEDULED, "Scheduled maintenance"),
-        (EMERGENCY, "Emergency maintenance"),
-        (SECURITY, "Security maintenance"),
-        (UPGRADE, "System upgrade"),
-        (PATCH, "Patch deployment"),
-    )
+class MaintenanceType(models.IntegerChoices):
+    SCHEDULED = 1, "Scheduled maintenance"
+    EMERGENCY = 2, "Emergency maintenance"
+    SECURITY = 3, "Security maintenance"
+    UPGRADE = 4, "System upgrade"
+    PATCH = 5, "Patch deployment"
 
 
-class ImpactLevel:
-    NO_IMPACT = 1
-    DEGRADED_PERFORMANCE = 2
-    PARTIAL_OUTAGE = 3
-    FULL_OUTAGE = 4
-
-    CHOICES = (
-        (NO_IMPACT, "No impact"),
-        (DEGRADED_PERFORMANCE, "Degraded performance"),
-        (PARTIAL_OUTAGE, "Partial outage"),
-        (FULL_OUTAGE, "Full outage"),
-    )
+class ImpactLevel(models.IntegerChoices):
+    NO_IMPACT = 1, "No impact"
+    DEGRADED_PERFORMANCE = 2, "Degraded performance"
+    PARTIAL_OUTAGE = 3, "Partial outage"
+    FULL_OUTAGE = 4, "Full outage"
 
 
 class MaintenanceTimingBucket(models.TextChoices):
@@ -520,17 +462,10 @@ class RemoteResourceSyncStatus(models.TextChoices):
     SYNC_FAILED = "sync_failed", "Sync failed"
 
 
-class ServiceAccountState:
-    OK = 1
-    CLOSED = 2
-    ERRED = 3
-    CHOICES = (
-        (OK, "OK"),
-        (CLOSED, "Closed"),
-        (ERRED, "Erred"),
-    )
-
-    VALUES = [val for (_, val) in CHOICES]
+class ServiceAccountState(models.IntegerChoices):
+    OK = 1, "OK"
+    CLOSED = 2, "Closed"
+    ERRED = 3, "Erred"
 
 
 class ResourceApiKeyStates(models.TextChoices):

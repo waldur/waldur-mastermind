@@ -47,7 +47,7 @@ BOOKING_OFFERING = "Marketplace.Booking"
 
 STATS_WINDOW_DAYS = 90
 STATS_SAMPLE = 500
-ORDER_STATE_NAMES = dict(OrderStates.CHOICES)
+ORDER_STATE_NAMES = dict(OrderStates.choices)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -335,7 +335,7 @@ DEFAULT_EXECUTION = Execution(
     "callback",
 )
 
-SCRIPT_HOOKS = {
+SCRIPT_HOOKS: dict[int, str] = {
     OrderTypes.CREATE: "create",
     OrderTypes.RESTORE: "create",
     OrderTypes.UPDATE: "update",

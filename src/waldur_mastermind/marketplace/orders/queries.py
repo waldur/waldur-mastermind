@@ -30,7 +30,11 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates, OrderTypes
+from waldur_mastermind.marketplace.enums import (
+    OfferingStates,
+    OrderStates,
+    OrderTypes,
+)
 from waldur_mastermind.marketplace.orders import models as orders_models
 
 # The offering states an order may still be placed in, as the marketplace's
@@ -211,7 +215,7 @@ def has_pending_order(resource) -> bool:
         OrderStates.PENDING_PROVIDER,
         OrderStates.EXECUTING,
     )
-    # A subset of OrderStates.PENDING_STATES, so the page-wide prefetch of
+    # A subset of PENDING_ORDER_STATES, so the page-wide prefetch of
     # pending orders made by list views answers it without a query.
     prefetched = getattr(resource, "prefetched_pending_orders", None)
     if prefetched is not None:

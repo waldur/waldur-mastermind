@@ -45,7 +45,7 @@ class PulledTerminationBillingTest(test.APITestCase):
     def pull(self, state):
         remote = mock.Mock(backend_id="remote-backend")
         remote.to_dict.return_value = {}
-        remote.state.value = dict(ResourceStates.CHOICES)[state]
+        remote.state.value = dict(ResourceStates.choices)[state]
         with (
             mock.patch.object(tasks, "get_client_for_offering"),
             mock.patch.object(tasks.utils, "import_resource_orders"),

@@ -1,3 +1,4 @@
+from django.db import models
 from rest_framework import serializers
 
 from waldur_core.core.fields import NaturalChoiceField
@@ -61,17 +62,18 @@ class ResourceSerializer(CommonSerializer):
     resource_backend_metadata = serializers.ReadOnlyField(source="backend_metadata")
 
 
-class DryRunTypes(OrderTypes):
-    PULL = 5
-    CHOICES = OrderTypes.CHOICES + ((PULL, "Pull"),)
+class DryRunTypes(models.IntegerChoices):
+    """The order types a script handles, and the pull it also runs."""
+
+    CREATE = OrderTypes.CREATE.value, OrderTypes.CREATE.label
+    UPDATE = OrderTypes.UPDATE.value, OrderTypes.UPDATE.label
+    TERMINATE = OrderTypes.TERMINATE.value, OrderTypes.TERMINATE.label
+    RESTORE = OrderTypes.RESTORE.value, OrderTypes.RESTORE.label
+    PULL = 5, "Pull"
 
     @classmethod
     def get_type_display(cls, index):
-        for choice in cls.CHOICES:
-            if index == choice[0]:
-                return choice[1].lower()
-
-        return index
+        return cls(index).label.lower() if index in cls.values else index
 
 
 class DryRunSerializer(
@@ -86,7 +88,7 @@ class DryRunSerializer(
         required=False,
     )
     type = NaturalChoiceField(
-        choices=DryRunTypes.CHOICES,
+        choices=DryRunTypes.choices,
         required=False,
         default=DryRunTypes.CREATE,
         write_only=True,

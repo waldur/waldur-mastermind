@@ -53,6 +53,7 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
+    DELETION_FLOW_OFFERING_USER_STATES,
     CourseAccountState,
     OfferingStates,
     OfferingUserRuntimeStates,
@@ -205,7 +206,7 @@ def check_offering_user_state_transition(
     if refuse_live_deletion_ack:
         refuse_deletion_ack_on_live_account(offering_user)
     if offering_user.state not in valid_states:
-        states_names = dict(OfferingUserStates.CHOICES)
+        states_names = dict(OfferingUserStates.choices)
         current_state_name = str(
             states_names.get(offering_user.state, offering_user.state)
         )
@@ -317,7 +318,7 @@ def _transition_offering_user(
         try:
             transition_fn(locked)
         except TransitionNotAllowed as exc:
-            states_names = dict(OfferingUserStates.CHOICES)
+            states_names = dict(OfferingUserStates.choices)
             current_state_name = str(states_names.get(locked.state, locked.state))
             raise rf_exceptions.ValidationError(
                 {
@@ -1344,7 +1345,7 @@ def refresh_offering_usernames(*, offering: catalog_models.Offering) -> int:
             # refreshed by propagation; writing it here is refused.
             service_provider_account__isnull=True,
         )
-        .exclude(state__in=OfferingUserStates.DELETION_FLOW_STATES)
+        .exclude(state__in=DELETION_FLOW_OFFERING_USER_STATES)
         .order_by("pk")
         .values_list("pk", flat=True)
     )
@@ -1362,7 +1363,7 @@ def refresh_offering_usernames(*, offering: catalog_models.Offering) -> int:
                     is_restricted=False,
                     service_provider_account__isnull=True,
                 )
-                .exclude(state__in=OfferingUserStates.DELETION_FLOW_STATES)
+                .exclude(state__in=DELETION_FLOW_OFFERING_USER_STATES)
                 .first()
             )
             if offering_user is None:

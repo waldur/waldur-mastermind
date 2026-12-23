@@ -123,7 +123,7 @@ OFFERING_USER_FACETS = (
     PARENT_OFFERING_OF_ROW_FACET,
     PROVIDER_OF_ROW_FACET,
     Facet(
-        "state", field="state", params=("state",), choices=OfferingUserStates.CHOICES
+        "state", field="state", params=("state",), choices=OfferingUserStates.choices
     ),
     Facet(
         "runtime_state",

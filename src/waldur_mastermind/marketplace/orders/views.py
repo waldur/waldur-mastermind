@@ -55,6 +55,7 @@ from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePlugin
 from waldur_mastermind.marketplace.catalog.views import BaseMarketplaceView
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
+    PENDING_ORDER_STATES,
     SITE_AGENT_OFFERING,
     SUPPORT_OFFERING,
     OrderStates,
@@ -215,7 +216,7 @@ class OrderViewSet(
             orders_filters.filter_orders_by_resource_visibility(
                 orders_models.Order.objects.filter(
                     created_by=request.user,
-                    state__in=OrderStates.PENDING_STATES,
+                    state__in=PENDING_ORDER_STATES,
                 ),
                 request,
             )

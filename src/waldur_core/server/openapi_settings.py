@@ -330,9 +330,9 @@ SPECTACULAR_SETTINGS = {
         # Would otherwise be the generic ActionEnum and MethodsEnum.
         "ReauthenticationActionEnum": ReauthenticationAction.choices,
         "ReauthenticationMethodEnum": ReauthenticationMethod.choices,
-        "OfferingState": OfferingStates.VALUES,
-        "OrderState": OrderStates.VALUES,
-        "ResourceState": ResourceStates.VALUES,
+        "OfferingState": OfferingStates.labels,
+        "OrderState": OrderStates.labels,
+        "ResourceState": ResourceStates.labels,
         "CallStates": CallStates.CHOICES,
         "ProposalStates": ProposalStates.CHOICES,
         "WorkflowChangeKind": WorkflowChangeKinds,
@@ -348,14 +348,14 @@ SPECTACULAR_SETTINGS = {
         "ReviewScoreAggregationEnum": ReviewScoreAggregations,
         "RequestedOfferingStates": RequestedOfferingStates.CHOICES,
         "RoundStatus": RoundStatuses.VALUES,
-        "RequestTypes": OrderTypes.VALUES,
+        "RequestTypes": OrderTypes.labels,
         "RancherTemplateQuestionType": RANCHER_TEMPLATE_QUESTION_TYPE,
         "RancherRoleScopeType": RoleScopeType.CHOICES,
         "KeycloakUserGroupMembershipState": KeycloakUserGroupMembershipState.CHOICES,
         "RancherCatalogScopeType": CatalogScopeTypeChoices,
         "ResourceApiKeyState": ResourceApiKeyStates.values,
         "ResourceApiKeyAction": ResourceApiKeyActions.choices,
-        "RobotAccountStates": RobotAccountStates.VALUES,
+        "RobotAccountStates": RobotAccountStates.labels,
         "ChecklistOperators": checklist_enums.ConditionOperators.choices,
         # A survey question takes every type but the file ones; naming both
         # sets keeps the full one from losing its name to a hash-suffixed one.
@@ -368,8 +368,8 @@ SPECTACULAR_SETTINGS = {
         "FeedbackExportScreenshotsEnum": "waldur_mastermind.feedback.exports.SCREENSHOT_CHOICES",
         "FeedbackExportTimestampsEnum": "waldur_mastermind.feedback.exports.TIMESTAMP_CHOICES",
         "FeedbackExportTriageFieldEnum": "waldur_mastermind.feedback.exports.OPTIONAL_TRIAGE_FIELDS",
-        "ServiceAccountState": ServiceAccountState.VALUES,
-        "OfferingUserState": OfferingUserStates.VALUES,
+        "ServiceAccountState": ServiceAccountState.labels,
+        "OfferingUserState": OfferingUserStates.labels,
         # Where a user's account lives: the ServiceProvider column and the
         # offering plugin option override it carry the same two values, so
         # name the set once instead of letting the collision resolver mint a

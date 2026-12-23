@@ -894,7 +894,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         # For "in progress count", we usually want current snapshot.
         in_progress_orders = orders_models.Order.objects.filter(
             type=OrderTypes.CREATE,
-            state__in=marketplace_enums.OrderStates.PENDING_STATES,
+            state__in=marketplace_enums.PENDING_ORDER_STATES,
         ).select_related("offering", "offering__customer")
 
         stats = {}
@@ -1677,13 +1677,13 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             .values_list("state", "count")
         )
         # Convert integer state keys to string labels
-        state_int_to_label = dict(OrderStates.CHOICES)
+        state_int_to_label = dict(OrderStates.choices)
         state_counts = {
             state_int_to_label.get(state, state): count
             for state, count in state_counts_raw.items()
         }
         # Convert integer type keys to string labels
-        type_int_to_label = dict(OrderTypes.CHOICES)
+        type_int_to_label = dict(OrderTypes.choices)
         type_counts_raw = dict(
             queryset.values("type")
             .annotate(count=Count("id"))
@@ -1693,22 +1693,22 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             type_int_to_label.get(t, t): count for t, count in type_counts_raw.items()
         }
 
-        # Summary breakdown - use string labels since state_counts keys are converted to labels
+        # Summary breakdown
         summary = {
             "total": total,
             "total_cost": total_cost,
             "total_revenue": total_revenue,
             "pending": (
-                state_counts.get("pending-consumer", 0)
-                + state_counts.get("pending-provider", 0)
-                + state_counts.get("pending-project", 0)
-                + state_counts.get("pending-start-date", 0)
+                state_counts_raw.get(OrderStates.PENDING_CONSUMER, 0)
+                + state_counts_raw.get(OrderStates.PENDING_PROVIDER, 0)
+                + state_counts_raw.get(OrderStates.PENDING_PROJECT, 0)
+                + state_counts_raw.get(OrderStates.PENDING_START_DATE, 0)
             ),
-            "executing": state_counts.get("executing", 0),
-            "done": state_counts.get("done", 0),
-            "erred": state_counts.get("erred", 0),
-            "canceled": state_counts.get("canceled", 0),
-            "rejected": state_counts.get("rejected", 0),
+            "executing": state_counts_raw.get(OrderStates.EXECUTING, 0),
+            "done": state_counts_raw.get(OrderStates.DONE, 0),
+            "erred": state_counts_raw.get(OrderStates.ERRED, 0),
+            "canceled": state_counts_raw.get(OrderStates.CANCELED, 0),
+            "rejected": state_counts_raw.get(OrderStates.REJECTED, 0),
         }
 
         # Daily breakdown using ORM aggregation
@@ -1816,7 +1816,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
 
         # Total and by state
         total = queryset.exclude(state=ResourceStates.TERMINATED).count()
-        state_names = dict(resources_models.Resource.States.CHOICES)
+        state_names = dict(resources_models.Resource.States.choices)
         state_counts = {
             state_names[state]: count
             for state, count in queryset.values("state")

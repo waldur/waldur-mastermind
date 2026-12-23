@@ -26,7 +26,9 @@ from waldur_mastermind.marketplace.catalog.secret_options import (
     OrderNotificationSecretOptions,
 )
 from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
     SUPPORT_OFFERING,
+    TERMINAL_ORDER_STATES,
     OrderStates,
     OrderTypes,
 )
@@ -67,7 +69,7 @@ def process_order(order: orders_models.Order, user):
     # Only the state: a full refresh would drop the relations the caller has
     # loaded and any values it has not saved.
     order.refresh_from_db(fields=["state"])
-    if order.state in OrderStates.TERMINAL_STATES:
+    if order.state in TERMINAL_ORDER_STATES:
         logger.info(
             "Skipping order %s (ID: %s) because it is already %s.",
             order,
@@ -76,10 +78,7 @@ def process_order(order: orders_models.Order, user):
         )
         return
 
-    if (
-        order.state != OrderStates.EXECUTING
-        and order.state in OrderStates.PENDING_STATES
-    ):
+    if order.state != OrderStates.EXECUTING and order.state in PENDING_ORDER_STATES:
         orders_services.start_order_execution(order=order, actor=user)
 
     processor = get_order_processor(order)
@@ -108,7 +107,7 @@ def process_order(order: orders_models.Order, user):
             f"Error processing order {order}. Order ID: {order.id}. Exception: {e}.",
             exc_info=True,
         )
-        if order.state in OrderStates.PENDING_STATES:
+        if order.state in PENDING_ORDER_STATES:
             orders_services.fail_order(
                 order_or_resource=order,
                 error_message=str(e),

@@ -6359,7 +6359,7 @@ class ArticleCodeUpdatePreviewSerializer(serializers.Serializer):
         help_text="Filter by service provider (customer) UUID.",
     )
     offering_state = NaturalChoiceField(
-        choices=OfferingStates.CHOICES,
+        choices=OfferingStates.choices,
         required=False,
         help_text="Filter by offering state.",
     )

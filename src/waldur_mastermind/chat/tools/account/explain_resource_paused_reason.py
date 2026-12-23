@@ -192,7 +192,7 @@ class ExplainResourcePausedReasonTool(BaseTool):
             return {"type": "error", "summary": "Resource not found."}
 
         project = resource.project
-        state_labels = dict(ResourceStates.CHOICES)
+        state_labels = dict(ResourceStates.choices)
         grace_context = _project_grace_context(project)
 
         # Mechanism C — end-date expiry. Surfaced regardless of paused

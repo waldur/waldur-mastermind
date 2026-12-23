@@ -119,7 +119,7 @@ class IntegrationStatusSerializer(serializers.ModelSerializer):
     ) -> AgentTypeName:
         agent_type_map = cast(
             dict[int, AgentTypeName],
-            {k: v for k, v in site_agent_models.IntegrationStatus.AgentTypes.CHOICES},
+            {k: v for k, v in site_agent_models.IntegrationStatus.AgentTypes.choices},
         )
         return agent_type_map.get(int(integration_status.agent_type), "unknown")
 

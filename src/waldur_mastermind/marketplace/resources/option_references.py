@@ -22,7 +22,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-STATE_VALUES = {label: value for value, label in ResourceStates.CHOICES}
+STATE_VALUES = {label: value for value, label in ResourceStates.choices}
 
 
 def is_resource_reference_option(option):

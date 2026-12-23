@@ -73,8 +73,8 @@ class ProviderOfferingStatsViewSet(viewsets.GenericViewSet):
             .order_by("state")
         )
 
-        resource_state_map = dict(ResourceStates.CHOICES)
-        user_state_map = dict(OfferingUserStates.CHOICES)
+        resource_state_map = dict(ResourceStates.choices)
+        user_state_map = dict(OfferingUserStates.choices)
 
         data = {
             "resources": [

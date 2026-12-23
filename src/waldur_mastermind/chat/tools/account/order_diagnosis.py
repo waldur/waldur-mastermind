@@ -63,8 +63,8 @@ MIN_UNRELATED_ORGANIZATIONS = 2
 MAX_TRACEBACK_CHARS = 2000
 MAX_APPROVER_NAMES = 10
 
-ORDER_STATE_NAMES = dict(OrderStates.CHOICES)
-OFFERING_STATE_NAMES = dict(OfferingStates.CHOICES)
+ORDER_STATE_NAMES = dict(OrderStates.choices)
+OFFERING_STATE_NAMES = dict(OfferingStates.choices)
 
 DIAGNOSES = [
     "awaiting_consumer_approval",

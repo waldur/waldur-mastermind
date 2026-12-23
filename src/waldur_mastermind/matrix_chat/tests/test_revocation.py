@@ -46,8 +46,8 @@ class SyncRevocationTest(TestCase):
 
     def _sync(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_client.ensure_user_exists.side_effect = (
-            lambda user: f"@{user.username}:matrix.example.com"
+        mock_client.ensure_user_exists.side_effect = lambda user: (
+            f"@{user.username}:matrix.example.com"
         )
         mock_client.get_power_level_for_scope.return_value = 0
         tasks.sync_project_members_to_room(str(self.room.uuid))

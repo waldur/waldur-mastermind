@@ -21,6 +21,7 @@ from waldur_core.logging.mixins import LoggableMixin
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.marketplace.enums import (
+    DELETION_FLOW_OFFERING_USER_STATES,
     CourseAccountState,
     OfferingUserRuntimeStates,
     OfferingUserStates,
@@ -57,7 +58,7 @@ class BaseAccount(
     )
     state = FSMIntegerField(
         default=OfferingUserStates.CREATION_REQUESTED,
-        choices=OfferingUserStates.CHOICES,
+        choices=OfferingUserStates.choices,
     )
     runtime_state = models.CharField(
         max_length=50,
@@ -203,7 +204,7 @@ class BaseAccount(
 
     @transition(
         field=state,
-        source=list(OfferingUserStates.DELETION_FLOW_STATES),
+        source=list(DELETION_FLOW_OFFERING_USER_STATES),
         target=OfferingUserStates.OK,
     )
     def restore(self):
@@ -650,7 +651,7 @@ class BaseServiceAccount(
     description = models.TextField(blank=True)
     state = FSMIntegerField(
         default=ServiceAccountState.OK,
-        choices=ServiceAccountState.CHOICES,
+        choices=ServiceAccountState.choices,
     )
     get_state_display: Callable[[], Literal["OK", "Closed", "Erred"]]
 
@@ -797,7 +798,7 @@ class RobotAccount(
     type = models.CharField(max_length=5, help_text=_("Type of the robot account."))
 
     state = FSMIntegerField(
-        default=RobotAccountStates.REQUESTED, choices=RobotAccountStates.CHOICES
+        default=RobotAccountStates.REQUESTED, choices=RobotAccountStates.choices
     )
 
     @transition(

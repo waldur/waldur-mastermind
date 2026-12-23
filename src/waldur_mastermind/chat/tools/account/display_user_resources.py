@@ -9,7 +9,7 @@ from waldur_mastermind.marketplace.enums import ResourceStates
 
 logger = logging.getLogger(__name__)
 
-_STATE_MAP = {display: db for db, display in ResourceStates.CHOICES}
+_STATE_MAP = {display: db for db, display in ResourceStates.choices}
 
 
 def _validate_uuid(value: str) -> bool:

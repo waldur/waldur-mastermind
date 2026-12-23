@@ -156,7 +156,7 @@ class OfferingFilter(
         method="filter_attributes", label="Offering attributes (JSON)"
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        OfferingStates.CHOICES, label="Offering state", distinct=False
+        OfferingStates.choices, label="Offering state", distinct=False
     )
     organization_group_uuid = core_filters.RelatedUUIDFilter(
         view_name="organization-group-detail",
@@ -489,7 +489,7 @@ OFFERING_FACETS = (
     # The legacy site-agent name is stored on old rows but filters as, and is
     # counted under, the current one.
     Facet("type", field="type", params=("type",), normalize=normalize_offering_type),
-    Facet("state", field="state", params=("state",), choices=OfferingStates.CHOICES),
+    Facet("state", field="state", params=("state",), choices=OfferingStates.choices),
     Facet("shared", field="shared", params=("shared",)),
 )
 
@@ -761,7 +761,7 @@ class CategoryFilter(filter_contributions.ContributedFilterSet):
     title = django_filters.CharFilter(lookup_expr="icontains", label="Title contains")
 
     customers_offerings_state = django_filters.MultipleChoiceFilter(
-        choices=OfferingStates.CHOICES,
+        choices=OfferingStates.choices,
         label="Customers offerings state",
         method="filter_customers_offerings_state",
     )

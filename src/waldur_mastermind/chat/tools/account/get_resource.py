@@ -189,7 +189,7 @@ class GetResourceTool(BaseTool):
             "project",
             "project__customer",
         )
-        state_labels = dict(ResourceStates.CHOICES)
+        state_labels = dict(ResourceStates.choices)
 
         if resource_uuid:
             qs = qs.filter(uuid=resource_uuid)

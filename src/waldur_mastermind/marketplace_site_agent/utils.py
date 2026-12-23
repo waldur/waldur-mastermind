@@ -349,7 +349,7 @@ def resolve_offering_agent_authorization(request, offering, agent_identity=None)
     ):
         return logging_enums.ConsumerAuthorization.CUSTOMER_OWNER
     if user.is_identity_manager and user.managed_isds:
-        if offering.state not in marketplace_enums.OfferingStates.ISD_ALLOWED_STATES:
+        if offering.state not in marketplace_enums.ISD_ALLOWED_OFFERING_STATES:
             return None
         if agent_identity is not None and agent_identity.created_by != user:
             return None
@@ -429,5 +429,5 @@ def can_see_agent_config(request, agent_identity) -> bool:
         user.is_identity_manager
         and user.managed_isds
         and agent_identity.created_by_id == user.id
-        and offering.state in marketplace_enums.OfferingStates.ISD_ALLOWED_STATES
+        and offering.state in marketplace_enums.ISD_ALLOWED_OFFERING_STATES
     )

@@ -77,7 +77,7 @@ def _ready_for_scheduled_termination_filter() -> Q:
 
 
 # A creation still waiting for somebody: nothing exists at the provider yet.
-# OrderStates.PENDING_STATES is not used because it includes EXECUTING, which
+# PENDING_ORDER_STATES is not used because it includes EXECUTING, which
 # is left out here: the provider is building the resource, and once it is OK
 # the sweep terminates it like any other.
 _UNPROVISIONED_ORDER_STATES = (

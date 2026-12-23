@@ -134,8 +134,8 @@ class GetOrderTool(BaseTool):
                 "summary": "Order not found or not visible to you.",
             }
 
-        state = dict(OrderStates.CHOICES).get(order.state, str(order.state))
-        order_type = dict(OrderTypes.CHOICES).get(order.type, str(order.type))
+        state = dict(OrderStates.choices).get(order.state, str(order.state))
+        order_type = dict(OrderTypes.choices).get(order.type, str(order.type))
         data = {
             "order": {
                 "uuid": str(order.uuid),

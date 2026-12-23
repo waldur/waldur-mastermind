@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.catalog.models import (
 )
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
     RESOURCE_SLUG_MAX_LENGTH,
     BillingTypes,
     DiscountAggregations,
@@ -332,8 +333,7 @@ class Resource(
     endpoints: models.Manager["ResourceAccessEndpoint"]
     get_state_display: Callable[[], str]
 
-    class States(ResourceStates):
-        pass
+    States = ResourceStates
 
     class Permissions:
         customer_path = "project__customer"
@@ -362,7 +362,7 @@ class Resource(
         """Whether this resource bills anything on limits under its plan."""
         return billing_mode.resolve_for_resource(self).is_limit_based
 
-    state = FSMIntegerField(default=States.CREATING, choices=States.CHOICES)
+    state = FSMIntegerField(default=States.CREATING, choices=States.choices)
     project = models.ForeignKey(structure_models.Project, on_delete=models.CASCADE)
     parent = models.ForeignKey["Resource | None"](
         on_delete=models.SET_NULL,
@@ -922,7 +922,7 @@ class Resource(
         prefetched = getattr(self, "prefetched_pending_orders", None)
         if prefetched is not None:
             return prefetched[0] if prefetched else None
-        return self.order_set.filter(state__in=OrderStates.PENDING_STATES).first()
+        return self.order_set.filter(state__in=PENDING_ORDER_STATES).first()
 
     def get_prepaid_balance(
         self, offering_component: "OfferingComponent", excluded_ids: list | None = None

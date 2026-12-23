@@ -28,6 +28,7 @@ from waldur_mastermind.marketplace.catalog.models import (
     Plan,
 )
 from waldur_mastermind.marketplace.enums import (
+    APPROVED_ORDER_STATES,
     OrderStates,
     OrderTypes,
 )
@@ -94,7 +95,7 @@ class Order(
     """
 
     type = models.PositiveSmallIntegerField(
-        choices=OrderTypes.CHOICES, default=OrderTypes.CREATE
+        choices=OrderTypes.choices, default=OrderTypes.CREATE
     )
 
     old_plan = models.ForeignKey(
@@ -110,7 +111,7 @@ class Order(
     project = models.ForeignKey(on_delete=models.CASCADE, to=structure_models.Project)
     resource = models.ForeignKey(on_delete=models.CASCADE, to=Resource)
     state = FSMIntegerField(
-        default=OrderStates.PENDING_CONSUMER, choices=OrderStates.CHOICES
+        default=OrderStates.PENDING_CONSUMER, choices=OrderStates.choices
     )
     output = models.TextField(blank=True)
     output_updated_at = models.DateTimeField(editable=False, null=True, blank=True)
@@ -596,7 +597,7 @@ class Order(
         # existed must not be stamped whenever it is saved again.
         if (
             self.approved_at is None
-            and self.state in OrderStates.APPROVED_STATES
+            and self.state in APPROVED_ORDER_STATES
             and (not self.pk or self.tracker.has_changed("state"))
         ):
             self.approved_at = timezone.now()

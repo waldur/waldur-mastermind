@@ -167,7 +167,7 @@ class GetProjectResourcesTool(BaseTool):
         total = qs.count()
         rows = list(qs[:MAX_LIST_RESULTS])
         truncated = total > MAX_LIST_RESULTS
-        state_labels = dict(ResourceStates.CHOICES)
+        state_labels = dict(ResourceStates.choices)
 
         resources = [
             {

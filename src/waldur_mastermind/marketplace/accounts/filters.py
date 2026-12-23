@@ -26,7 +26,7 @@ class BaseScopedServiceAccountFilter(django_filters.FilterSet):
     username = django_filters.CharFilter(field_name="username", label="Username")
     email = django_filters.CharFilter(lookup_expr="icontains", label="Email contains")
     state = core_filters.MappedMultipleChoiceFilter(
-        ServiceAccountState.CHOICES, label="Service account state", distinct=False
+        ServiceAccountState.choices, label="Service account state", distinct=False
     )
 
     class Meta:
@@ -91,7 +91,7 @@ class RobotAccountFilter(core_filters.CreatedModifiedFilter, django_filters.Filt
         label="Provider UUID",
     )
     state = django_filters.ChoiceFilter(
-        choices=RobotAccountStates.CHOICES, label="Robot account state"
+        choices=RobotAccountStates.choices, label="Robot account state"
     )
     username = django_filters.CharFilter(
         lookup_expr="icontains", label="Username contains"
@@ -149,7 +149,7 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
         widget=BooleanWidget,
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserStates.CHOICES, label="Offering user state", distinct=False
+        OfferingUserStates.choices, label="Offering user state", distinct=False
     )
     runtime_state = core_filters.MappedMultipleChoiceFilter(
         OfferingUserRuntimeStates.choices,
@@ -283,7 +283,7 @@ class ServiceProviderAccountFilter(core_filters.CreatedModifiedFilter):
         field_name="is_restricted", label="Is restricted"
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserStates.CHOICES, label="Account state", distinct=False
+        OfferingUserStates.choices, label="Account state", distinct=False
     )
     runtime_state = core_filters.MappedMultipleChoiceFilter(
         OfferingUserRuntimeStates.choices, label="Account runtime state", distinct=False

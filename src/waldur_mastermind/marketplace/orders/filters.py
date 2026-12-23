@@ -161,10 +161,10 @@ class OrderFilter(
     # A column: no row can repeat, and a DISTINCT over the order list only
     # costs.
     state = core_filters.MappedMultipleChoiceFilter(
-        OrderStates.CHOICES, label="Order state", distinct=False
+        OrderStates.choices, label="Order state", distinct=False
     )
     type = core_filters.MappedMultipleChoiceFilter(
-        OrderTypes.CHOICES, label="Order type", distinct=False
+        OrderTypes.choices, label="Order type", distinct=False
     )
     resource = core_filters.URLFilter(
         view_name="marketplace-resource-detail",
@@ -280,6 +280,6 @@ ORDER_FACETS = (
         label="project__customer__name",
         params=("customer_uuid",),
     ),
-    Facet("state", field="state", params=("state",), choices=OrderStates.CHOICES),
-    Facet("type", field="type", params=("type",), choices=OrderTypes.CHOICES),
+    Facet("state", field="state", params=("state",), choices=OrderStates.choices),
+    Facet("type", field="type", params=("type",), choices=OrderTypes.choices),
 )

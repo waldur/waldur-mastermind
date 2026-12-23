@@ -22,40 +22,26 @@ class IntegrationStatus(core_models.UuidMixin):
     connectivity status.
     """
 
-    class States:
-        UNKNOWN = 1
-        ACTIVE = 2
-        DISCONNECTED = 3
+    class States(models.IntegerChoices):
+        UNKNOWN = 1, "Unknown"
+        ACTIVE = 2, "Active"
+        DISCONNECTED = 3, "Disconnected"
 
-        CHOICES = (
-            (UNKNOWN, "Unknown"),
-            (ACTIVE, "Active"),
-            (DISCONNECTED, "Disconnected"),
-        )
-
-    class AgentTypes:
-        ORDER_PROCESSING = 1
-        USAGE_REPORTING = 2
-        GLAUTH_SYNC = 3
-        RESOURCE_SYNC = 4
-        EVENT_PROCESSING = 5
-
-        CHOICES = (
-            (ORDER_PROCESSING, "Order processing"),
-            (USAGE_REPORTING, "Usage reporting"),
-            (GLAUTH_SYNC, "Glauth sync"),
-            (RESOURCE_SYNC, "Resource sync"),
-            (EVENT_PROCESSING, "Event processing"),
-        )
+    class AgentTypes(models.IntegerChoices):
+        ORDER_PROCESSING = 1, "Order processing"
+        USAGE_REPORTING = 2, "Usage reporting"
+        GLAUTH_SYNC = 3, "Glauth sync"
+        RESOURCE_SYNC = 4, "Resource sync"
+        EVENT_PROCESSING = 5, "Event processing"
 
     agent_type = models.CharField(
-        max_length=20, choices=AgentTypes.CHOICES, default=AgentTypes.ORDER_PROCESSING
+        max_length=20, choices=AgentTypes.choices, default=AgentTypes.ORDER_PROCESSING
     )
     offering = models.ForeignKey(
         "marketplace.Offering",
         on_delete=models.CASCADE,
     )
-    status = FSMIntegerField(default=States.UNKNOWN, choices=States.CHOICES)
+    status = FSMIntegerField(default=States.UNKNOWN, choices=States.choices)
     last_request_timestamp = models.DateTimeField(
         _("time of latest backend request"), null=True, blank=True, editable=False
     )

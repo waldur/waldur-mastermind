@@ -16,6 +16,7 @@ from waldur_core.core import events as domain_events
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import User
 from waldur_mastermind.marketplace.enums import (
+    TERMINAL_ORDER_STATES,
     OrderStates,
     OrderTypes,
 )
@@ -374,7 +375,7 @@ def cancel_order(
     del actor
     with transaction.atomic():
         locked, _resource = order_checks.lock_resource_then_order(order)
-        if locked.state in OrderStates.TERMINAL_STATES:
+        if locked.state in TERMINAL_ORDER_STATES:
             raise IncorrectStateException(_("Order is already finished."))
         locked.cancel(termination_comment=termination_comment)
         update_fields = ["state"]

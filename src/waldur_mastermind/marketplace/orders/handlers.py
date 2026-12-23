@@ -12,6 +12,7 @@ from waldur_core.users import models as users_models
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.tasks import queue_pending_project_invitations
 from waldur_mastermind.marketplace.enums import (
+    TERMINAL_ORDER_STATES,
     OrderStates,
     OrderTypes,
     ResourceStates,
@@ -53,7 +54,7 @@ ORDER_STATE_HANDLERS = {
     ),
 }
 
-RESOURCE_TYPE_HANDLERS = {
+RESOURCE_TYPE_HANDLERS: dict[int, tuple[EventType, str]] = {
     OrderTypes.TERMINATE: (
         EventType.MARKETPLACE_RESOURCE_TERMINATE_REQUESTED,
         "Resource {resource_name} deletion has been requested.",
@@ -145,7 +146,7 @@ def notify_recipients_when_order_needs_no_consumer_approval(
     if not created:
         return
 
-    if instance.state in OrderStates.TERMINAL_STATES:
+    if instance.state in TERMINAL_ORDER_STATES:
         return
 
     # Rule out offerings without recipients before the consumer-review check
@@ -221,7 +222,7 @@ def update_resource_state_on_order_creation(
         return
 
     order = instance
-    if order.state in OrderStates.TERMINAL_STATES:
+    if order.state in TERMINAL_ORDER_STATES:
         return
 
     if order.resource.state == ResourceStates.ERRED:
@@ -305,10 +306,7 @@ def notify_user_about_rejected_order(sender, instance: Order, created=False, **k
     if order.completed_at is not None:
         return
 
-    if (
-        order.tracker.has_changed("state")
-        and order.state in OrderStates.TERMINAL_STATES
-    ):
+    if order.tracker.has_changed("state") and order.state in TERMINAL_ORDER_STATES:
         if order.state == OrderStates.REJECTED:
             orders_tasks.notify_user_that_order_been_rejected.delay(order.uuid.hex)
 

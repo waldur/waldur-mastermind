@@ -27,7 +27,11 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import is_tool_permitted
-from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.enums import (
+    PENDING_ORDER_STATES,
+    OrderStates,
+    ResourceStates,
+)
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.resources.models import Resource
 
@@ -170,7 +174,7 @@ class GetUserOverviewTool(BaseTool):
 
         resources_qs = Resource.objects.all().filter_for_service_consumer(target)
         total_resources = resources_qs.count()
-        state_labels = dict(ResourceStates.CHOICES)
+        state_labels = dict(ResourceStates.choices)
         by_state_raw = resources_qs.values("state").annotate(count=Count("id"))
         by_state = {
             state_labels.get(row["state"], str(row["state"])): row["count"]
@@ -192,9 +196,7 @@ class GetUserOverviewTool(BaseTool):
         ]
 
         pending_qs = (
-            Order.objects.filter(
-                created_by=target, state__in=OrderStates.PENDING_STATES
-            )
+            Order.objects.filter(created_by=target, state__in=PENDING_ORDER_STATES)
             .select_related("offering", "project")
             .order_by("-created")[:_ERROR_CAP]
         )
