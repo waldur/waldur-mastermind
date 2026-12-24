@@ -4305,14 +4305,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/structure/admin.py": [
-      {
-        "rule": "missing-argument",
-        "startColumn": 15,
-        "endColumn": 52,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/structure/migrations/0001_squashed_0036.py": [
       {
         "rule": "possibly-missing-submodule",

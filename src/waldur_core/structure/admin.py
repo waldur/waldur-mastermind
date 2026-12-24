@@ -94,10 +94,10 @@ class BackendModelAdmin(admin.ModelAdmin):
         except FieldDoesNotExist:
             return self.list_filter
 
-    def lookup_allowed(self, lookup, value):
+    def lookup_allowed(self, lookup, value, request):
         if lookup == "settings__shared__exact":
             return True
-        return super().lookup_allowed(lookup, value)
+        return super().lookup_allowed(lookup, value, request)
 
     def has_add_permission(self, request):
         return False
