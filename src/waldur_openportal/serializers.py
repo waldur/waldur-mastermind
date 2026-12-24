@@ -713,7 +713,7 @@ class AwardDetailsSerializer(rf_serializers.Serializer):
         help_text="Earliest UTC time at which this award may be approved",
     )
     membership_control = rf_serializers.ChoiceField(
-        choices=models.MembershipControlChoices.CHOICES,
+        choices=models.MembershipControlChoices.choices,
         required=False,
         help_text="Whether the receiving portal may independently modify membership or roles. Absent means 'open'.",
     )
@@ -973,7 +973,7 @@ class SetEarliestApproveSerializer(rf_serializers.Serializer):
 
 class SetMembershipControlSerializer(rf_serializers.Serializer):
     membership_control = rf_serializers.ChoiceField(
-        choices=models.MembershipControlChoices.CHOICES,
+        choices=models.MembershipControlChoices.choices,
         allow_null=True,
     )
 

@@ -50,44 +50,23 @@ class VirtualMachine(
 
     disks: models.Manager["Disk"]
 
-    class RuntimeStates:
-        POWERED_OFF = "POWERED_OFF"
-        POWERED_ON = "POWERED_ON"
-        SUSPENDED = "SUSPENDED"
+    class RuntimeStates(models.TextChoices):
+        POWERED_OFF = "POWERED_OFF", "Powered off"
+        POWERED_ON = "POWERED_ON", "Powered on"
+        SUSPENDED = "SUSPENDED", "Suspended"
 
-        CHOICES = (
-            (POWERED_OFF, "Powered off"),
-            (POWERED_ON, "Powered on"),
-            (SUSPENDED, "Suspended"),
-        )
+    class GuestPowerStates(models.TextChoices):
+        RUNNING = "RUNNING", "Running"
+        SHUTTING_DOWN = "SHUTTING_DOWN", "Shutting down"
+        RESETTING = "RESETTING", "Resetting"
+        STANDBY = "STANDBY", "Standby"
+        NOT_RUNNING = "NOT_RUNNING", "Not running"
+        UNAVAILABLE = "UNAVAILABLE", "Unavailable"
 
-    class GuestPowerStates:
-        RUNNING = "RUNNING"
-        SHUTTING_DOWN = "SHUTTING_DOWN"
-        RESETTING = "RESETTING"
-        STANDBY = "STANDBY"
-        NOT_RUNNING = "NOT_RUNNING"
-        UNAVAILABLE = "UNAVAILABLE"
-
-        CHOICES = (
-            (RUNNING, "Running"),
-            (SHUTTING_DOWN, "Shutting down"),
-            (RESETTING, "Resetting"),
-            (STANDBY, "Standby"),
-            (NOT_RUNNING, "Not running"),
-            (UNAVAILABLE, "Unavailable"),
-        )
-
-    class ToolsStates:
-        STARTING = "STARTING"
-        RUNNING = "RUNNING"
-        NOT_RUNNING = "NOT_RUNNING"
-
-        CHOICES = (
-            (STARTING, "Starting"),
-            (RUNNING, "Running"),
-            (NOT_RUNNING, "Not running"),
-        )
+    class ToolsStates(models.TextChoices):
+        STARTING = "STARTING", "Starting"
+        RUNNING = "RUNNING", "Running"
+        NOT_RUNNING = "NOT_RUNNING", "Not running"
 
     template = models.ForeignKey["Template | None"](
         "Template", null=True, on_delete=models.SET_NULL
@@ -110,14 +89,14 @@ class VirtualMachine(
         "The power state of the guest operating system.",
         max_length=150,
         blank=True,
-        choices=GuestPowerStates.CHOICES,
+        choices=GuestPowerStates.choices,
     )
     tools_installed = models.BooleanField(default=False)
     tools_state = models.CharField(
         "Current running status of VMware Tools running in the guest operating system.",
         max_length=50,
         blank=True,
-        choices=ToolsStates.CHOICES,
+        choices=ToolsStates.choices,
     )
     tracker = cast(FieldInstanceTracker, FieldTracker())
 

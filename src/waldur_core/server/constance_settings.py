@@ -133,7 +133,7 @@ MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES = ExternalLoginMethods.choices
 
 AI_ASSISTANT_ENABLED_ROLES_CHOICES = AssistantEnabledRoles.choices
 
-ONBOARDING_VALIDATION_CHOICES = [(value, value) for value in ValidationMethod.VALUES]
+ONBOARDING_VALIDATION_CHOICES = [(value, value) for value in ValidationMethod.values]
 
 DEACTIVATION_POLICY_CHOICES = IdentityDeactivationPolicies.choices
 
@@ -147,11 +147,13 @@ SSH_KEY_TYPE_CHOICES = [
     ("sk-ecdsa-sha2-nistp256@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"),
 ]
 
+# Plain values, not enum members: the settings API stores what the choice field
+# returns, and takes anything with a ``name`` for an uploaded file.
 PROVIDER_CHOICES = [
     ("", "Not configured"),
-    (ProviderChoices.TARA, "TARA"),
-    (ProviderChoices.EDUTEAMS, "eduTEAMS"),
-    (ProviderChoices.KEYCLOAK, "Keycloak"),
+    (ProviderChoices.TARA.value, "TARA"),
+    (ProviderChoices.EDUTEAMS.value, "eduTEAMS"),
+    (ProviderChoices.KEYCLOAK.value, "Keycloak"),
 ]
 
 # Every offering type a plugin registers: one missing here cannot be disabled.

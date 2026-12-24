@@ -15,6 +15,13 @@ class ConstanceDefaultsTest(SimpleTestCase):
             with self.subTest(key=key):
                 self.assertLessEqual(set(values), {value for value, _ in choices})
 
+    def test_every_choice_is_a_plain_value(self):
+        # A choice field returns the key as it is listed here, and the settings
+        # API takes an enum member, which has a ``name``, for an uploaded file.
+        for key, choices in settings.CONSTANCE_CONFIG_CHOICES.items():
+            with self.subTest(key=key):
+                self.assertEqual({type(value) for value, _ in choices}, {str})
+
 
 class ConstanceAdminFormChoicesTest(TestCase):
     """Verify admin form injects CONSTANCE_CONFIG_CHOICES into dropdown fields."""

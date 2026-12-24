@@ -2,6 +2,7 @@
 Serializers for user data access visibility endpoints.
 """
 
+from django.db import models
 from rest_framework import serializers
 
 from waldur_core.logging.serializers_data_access import (
@@ -12,18 +13,12 @@ from waldur_core.logging.serializers_data_access import (
 )
 
 
-class AccessTypeEnum:
+class AccessTypeEnum(models.TextChoices):
     """Access type for administrative users (staff/support)."""
 
-    STAFF = "staff"
-    SUPPORT = "support"
-    STAFF_AND_SUPPORT = "staff_and_support"
-
-    CHOICES = (
-        (STAFF, "Staff"),
-        (SUPPORT, "Support"),
-        (STAFF_AND_SUPPORT, "Staff and Support"),
-    )
+    STAFF = "staff", "Staff"
+    SUPPORT = "support", "Support"
+    STAFF_AND_SUPPORT = "staff_and_support", "Staff and Support"
 
 
 class AdminUserSerializer(serializers.Serializer):
@@ -32,7 +27,7 @@ class AdminUserSerializer(serializers.Serializer):
     user_uuid = serializers.UUIDField()
     username = serializers.CharField()
     full_name = serializers.CharField()
-    access_type = serializers.ChoiceField(choices=AccessTypeEnum.CHOICES)
+    access_type = serializers.ChoiceField(choices=AccessTypeEnum.choices)
 
 
 class AdministrativeAccessSerializer(serializers.Serializer):
@@ -113,7 +108,7 @@ class UserDataAccessLogSerializer(serializers.Serializer):
 
     uuid = serializers.UUIDField()
     timestamp = serializers.DateTimeField()
-    accessor_type = serializers.ChoiceField(choices=AccessorTypeEnum.CHOICES)
+    accessor_type = serializers.ChoiceField(choices=AccessorTypeEnum.choices)
     accessed_fields = serializers.ListField(child=serializers.CharField())
 
     # Regular users see anonymized category

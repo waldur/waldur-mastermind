@@ -337,7 +337,7 @@ class OnboardingCompanyValidationRequestSerializer(serializers.Serializer):
     """Serializer for company validation requests."""
 
     validation_method = serializers.ChoiceField(
-        choices=enums.ValidationMethod.CHOICES,
+        choices=enums.ValidationMethod.choices,
         required=False,
         allow_blank=True,
         help_text="Automatic validation method (e.g., 'ariregister', 'wirtschaftscompass', 'bolagsverket'). Leave empty for manual validation.",

@@ -50,6 +50,7 @@ from waldur_mastermind.marketplace_openstack import (
 )
 from waldur_openstack import routes, topology
 from waldur_openstack.backend import OpenStackBackend
+from waldur_openstack.enums import PREFIX_BASED_IPV6_MODES
 from waldur_openstack.exceptions import (
     OpenStackBackendError,
     OpenStackRBACPolicyDuplicate,
@@ -1615,7 +1616,7 @@ class RouterViewSet(core_mixins.ExecutorMixin, core_views.ActionsViewSet):
                 # the operation may fail with an IP address conflict.
                 # To avoid this, we first find a free IP in the subnet, create a port with this IP,
                 # and then pass the port to the router interface addition.
-                from_prefix = models.SubNet.Ipv6Modes.FROM_PREFIX
+                from_prefix = PREFIX_BASED_IPV6_MODES
                 if (
                     subnet.ipv6_ra_mode in from_prefix
                     or subnet.ipv6_address_mode in from_prefix

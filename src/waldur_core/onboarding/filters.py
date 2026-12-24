@@ -18,12 +18,12 @@ class OnboardingVerificationFilter(django_filters.FilterSet):
         field_name="legal_person_identifier", lookup_expr="icontains"
     )
     status = core_filters.MappedMultipleChoiceFilter(
-        enums.VerificationStatus.CHOICES,
+        enums.VerificationStatus.choices,
         label="Verification status",
         distinct=False,
     )
     validation_method = core_filters.MappedMultipleChoiceFilter(
-        enums.ValidationMethod.CHOICES,
+        enums.ValidationMethod.choices,
         label="Validation method",
         distinct=False,
     )
@@ -74,7 +74,7 @@ class OnboardingJustificationFilter(django_filters.FilterSet):
         label="Filter by legal name, legal person identifier",
     )
     validation_decision = core_filters.MappedMultipleChoiceFilter(
-        enums.ReviewDecision.CHOICES,
+        enums.ReviewDecision.choices,
         label="Review decision",
         distinct=False,
     )

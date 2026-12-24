@@ -251,7 +251,7 @@ class RemoteProjectFilter(django_filters.FilterSet):
     )
     state = django_filters.MultipleChoiceFilter(
         field_name="state",
-        choices=models.RemoteProjectState.CHOICES,
+        choices=models.RemoteProjectState.choices,
         distinct=False,
     )
     identifier = django_filters.CharFilter(lookup_expr="icontains")

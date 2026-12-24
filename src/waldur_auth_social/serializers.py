@@ -13,7 +13,7 @@ from waldur_auth_social.const import (
     ProviderChoices,
 )
 from waldur_auth_social.utils import validate_safe_remote_url
-from waldur_core.core.enums import GENDER_CHOICES
+from waldur_core.core.enums import GENDER_CHOICES, LOGIN_PROVIDERS
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.user_attributes import get_federated_identity_sync_allowed_fields
 
@@ -56,7 +56,7 @@ class IdentityProviderSerializer(serializers.ModelSerializer):
         }
 
     def validate_provider(self, provider):
-        if provider not in ProviderChoices.CHOICES:
+        if provider not in LOGIN_PROVIDERS:
             raise ValidationError("Invalid provider.")
         return provider
 

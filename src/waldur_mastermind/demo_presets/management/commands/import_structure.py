@@ -12061,9 +12061,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     continue
 
                 # Validate agreement_type
-                valid_types = [
-                    choice[0] for choice in UserAgreement.UserAgreements.CHOICES
-                ]
+                valid_types = UserAgreement.UserAgreements.values
                 if agreement_type not in valid_types:
                     self.stdout.write(
                         self.style.WARNING(

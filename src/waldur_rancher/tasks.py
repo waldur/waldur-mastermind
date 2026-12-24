@@ -524,7 +524,7 @@ def sync_rancher_roles():
 
     def sync_roles(
         remote_roles_all: list[dict],
-        scope_type: enums.CatalogScopeType,
+        scope_type: enums.RoleScopeType,
         settings: structure_models.ServiceSettings,
     ):
         # Collecting roles

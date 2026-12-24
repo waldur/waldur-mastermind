@@ -1011,7 +1011,7 @@ class PersonIdentifierFieldsView(APIView):
                 type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
                 required=True,
-                enum=[choice[0] for choice in enums.ValidationMethod.CHOICES],
+                enum=enums.ValidationMethod.values,
                 description="Validation method identifier",
             )
         ],

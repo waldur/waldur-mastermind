@@ -1842,19 +1842,14 @@ class UserAgreement(core_models.UuidMixin, LoggableMixin, TimeStampedModel):
     If language is empty, it's the default/fallback version.
     """
 
-    class UserAgreements:
-        TOS = "TOS"
-        PP = "PP"
-
-        CHOICES = (
-            (TOS, "Terms of services"),
-            (PP, "Privacy policy"),
-        )
+    class UserAgreements(models.TextChoices):
+        TOS = "TOS", "Terms of services"
+        PP = "PP", "Privacy policy"
 
     content = models.TextField(blank=True)
     agreement_type = models.CharField(
         max_length=5,
-        choices=UserAgreements.CHOICES,
+        choices=UserAgreements.choices,
     )
     language = models.CharField(
         max_length=10,

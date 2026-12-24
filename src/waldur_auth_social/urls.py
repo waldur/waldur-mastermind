@@ -1,6 +1,8 @@
 from django.urls import path
 
-from . import const, views
+from waldur_core.core.enums import LOGIN_PROVIDERS
+
+from . import views
 
 urlpatterns = [
     path(
@@ -38,7 +40,7 @@ urlpatterns.append(
     )
 )
 
-for provider in const.ProviderChoices.CHOICES:
+for provider in LOGIN_PROVIDERS:
     urlpatterns.append(
         path(
             f"api-auth/{provider}/init/",

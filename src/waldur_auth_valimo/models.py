@@ -15,20 +15,12 @@ def _default_message():
 class AuthResult(
     core_models.UuidMixin, core_models.ErrorMessageMixin, TimeStampedModel
 ):
-    class States:
-        SCHEDULED = "Scheduled"
-        PROCESSING = "Processing"
-        OK = "OK"
-        CANCELED = "Canceled"
-        ERRED = "Erred"
-
-        CHOICES = (
-            (SCHEDULED, SCHEDULED),
-            (PROCESSING, PROCESSING),
-            (OK, OK),
-            (CANCELED, CANCELED),
-            (ERRED, ERRED),
-        )
+    class States(models.TextChoices):
+        SCHEDULED = "Scheduled", "Scheduled"
+        PROCESSING = "Processing", "Processing"
+        OK = "OK", "OK"
+        CANCELED = "Canceled", "Canceled"
+        ERRED = "Erred", "Erred"
 
     user = models.ForeignKey["core_models.User | None"](
         on_delete=models.CASCADE,
@@ -42,7 +34,7 @@ class AuthResult(
         default=_default_message,
         help_text="This message will be shown to user.",
     )
-    state = FSMField(choices=States.CHOICES, default=States.SCHEDULED)
+    state = FSMField(choices=States.choices, default=States.SCHEDULED)
     details = models.CharField(
         max_length=255, blank=True, help_text="Cancellation details."
     )

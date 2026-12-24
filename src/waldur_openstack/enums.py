@@ -10,7 +10,7 @@ VALID_ROUTER_INTERFACE_OWNERS = (
 )
 
 
-class Ipv6Modes:
+class Ipv6Modes(models.TextChoices):
     """Neutron's IPv6 address modes, for a subnet's ``ipv6_ra_mode`` and
     ``ipv6_address_mode``.
 
@@ -18,17 +18,14 @@ class Ipv6Modes:
     without importing models.
     """
 
-    SLAAC = "slaac"
-    DHCPV6_STATEFUL = "dhcpv6-stateful"
-    DHCPV6_STATELESS = "dhcpv6-stateless"
-    # The instance builds its address from the prefix itself, which Neutron
-    # only allows on a /64.
-    FROM_PREFIX = (SLAAC, DHCPV6_STATELESS)
-    CHOICES = (
-        (SLAAC, "SLAAC"),
-        (DHCPV6_STATEFUL, "DHCPv6 stateful"),
-        (DHCPV6_STATELESS, "DHCPv6 stateless"),
-    )
+    SLAAC = "slaac", "SLAAC"
+    DHCPV6_STATEFUL = "dhcpv6-stateful", "DHCPv6 stateful"
+    DHCPV6_STATELESS = "dhcpv6-stateless", "DHCPv6 stateless"
+
+
+# The instance builds its address from the prefix itself, which Neutron only
+# allows on a /64.
+PREFIX_BASED_IPV6_MODES = frozenset({Ipv6Modes.SLAAC, Ipv6Modes.DHCPV6_STATELESS})
 
 
 class RbacPolicyDirections(models.TextChoices):

@@ -349,8 +349,8 @@ SPECTACULAR_SETTINGS = {
         "RoundStatus": RoundStatuses.values,
         "RequestTypes": OrderTypes.labels,
         "RancherTemplateQuestionType": RANCHER_TEMPLATE_QUESTION_TYPE,
-        "RancherRoleScopeType": RoleScopeType.CHOICES,
-        "KeycloakUserGroupMembershipState": KeycloakUserGroupMembershipState.CHOICES,
+        "RancherRoleScopeType": RoleScopeType,
+        "KeycloakUserGroupMembershipState": KeycloakUserGroupMembershipState,
         "RancherCatalogScopeType": CatalogScopeTypeChoices,
         "ResourceApiKeyState": ResourceApiKeyStates.values,
         "ResourceApiKeyAction": ResourceApiKeyActions.choices,
@@ -376,11 +376,11 @@ SPECTACULAR_SETTINGS = {
         "AccountScope": AccountScopes.choices,
         # SubNet.ipv6_ra_mode and ipv6_address_mode take the same three
         # Neutron modes; name the set once.
-        "Ipv6Mode": Ipv6Modes.CHOICES,
+        "Ipv6Mode": Ipv6Modes,
         # A field named "source" appears on several serializers; give the
         # account-setting one a stable name of its own.
         "AccountSettingSource": AccountSettingSources.choices,
-        "OnboardingVerificationStatus": VerificationStatus.VALUES,
+        "OnboardingVerificationStatus": VerificationStatus.values,
         "AgentServiceState": AgentServiceState.labels,
         # Rename Rancher role enum to avoid conflict with permissions RoleEnum
         "RancherNodeRoleEnum": ROLE_CHOICES,

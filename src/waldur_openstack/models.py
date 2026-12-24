@@ -1384,7 +1384,7 @@ class SubNet(structure_models.BaseResource):
     )
     ipv6_ra_mode = models.CharField(
         max_length=20,
-        choices=Ipv6Modes.CHOICES,
+        choices=Ipv6Modes.choices,
         null=True,
         blank=True,
         default=None,
@@ -1395,7 +1395,7 @@ class SubNet(structure_models.BaseResource):
     )
     ipv6_address_mode = models.CharField(
         max_length=20,
-        choices=Ipv6Modes.CHOICES,
+        choices=Ipv6Modes.choices,
         null=True,
         blank=True,
         default=None,
@@ -2289,14 +2289,9 @@ class NetworkRBACPolicy(
         customer_path = "network__tenant__project__customer"
         project_path = "network__tenant__project"
 
-    class NetworkShareType:
-        SHARED = "access_as_shared"
-        EXTERNAL = "access_as_external"
-
-        CHOICES = (
-            (SHARED, "Shared"),
-            (EXTERNAL, "External"),
-        )
+    class NetworkShareType(models.TextChoices):
+        SHARED = "access_as_shared", "Shared"
+        EXTERNAL = "access_as_external", "External"
 
     network = models.ForeignKey(
         Network,
@@ -2315,7 +2310,7 @@ class NetworkRBACPolicy(
     policy_type = models.CharField(
         max_length=255,
         default=NetworkShareType.SHARED,
-        choices=NetworkShareType.CHOICES,
+        choices=NetworkShareType.choices,
         help_text=_(
             "Type of access granted - either shared access or external network access"
         ),
