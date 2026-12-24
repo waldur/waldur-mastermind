@@ -1573,6 +1573,33 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
         )
     ]
 
+    def _rotate_api_key(self):
+        """Rotate the key of the account in the URL, and log it.
+
+        A rotation does not save the account, so the signal handlers that log
+        its other changes do not see it.
+        """
+        service_account = self.get_object()
+        try:
+            response_data = accounts_service_accounts.rotate_service_account_api_key(
+                service_account
+            )
+        except (httpx.HTTPError, accounts_service_accounts.AccountApiRefusal) as exc:
+            error_details = (
+                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
+            )
+            raise ValidationError({"detail": error_details})
+        api_key = (response_data or {}).get("apiKey")
+        if not api_key or not api_key.get("apiKey"):
+            raise ValidationError(
+                {"detail": "API key rotation failed - no token returned"}
+            )
+        accounts_log.log_service_account_api_key_rotated(service_account)
+        service_account._token = api_key["apiKey"]
+        service_account._expires_at = api_key["expiresAt"]
+        serializer = self.get_serializer(service_account)
+        return Response(serializer.data)
+
     def perform_destroy(self, instance):
         try:
             accounts_service_accounts.close_service_account(instance)
@@ -1677,25 +1704,7 @@ class ProjectServiceAccountViewSet(BaseServiceAccountViewSet):
     )
     @action(detail=True, methods=["post"])
     def rotate_api_key(self, request, uuid=None):
-        service_account = self.get_object()
-        try:
-            response_data = accounts_service_accounts.rotate_service_account_api_key(
-                service_account
-            )
-            if response_data and "apiKey" in response_data:
-                service_account._token = response_data["apiKey"]["apiKey"]
-                service_account._expires_at = response_data["apiKey"]["expiresAt"]
-                serializer = self.get_serializer(service_account)
-                return Response(serializer.data)
-            else:
-                raise ValidationError(
-                    {"detail": "API key rotation failed - no token returned"}
-                )
-        except (httpx.HTTPError, accounts_service_accounts.AccountApiRefusal) as exc:
-            error_details = (
-                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
-            )
-            raise ValidationError({"detail": error_details})
+        return self._rotate_api_key()
 
     rotate_api_key_permissions = [
         permission_factory(
@@ -1789,25 +1798,7 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
     )
     @action(detail=True, methods=["post"])
     def rotate_api_key(self, request, uuid=None):
-        service_account = self.get_object()
-        try:
-            response_data = accounts_service_accounts.rotate_service_account_api_key(
-                service_account
-            )
-            if response_data and "apiKey" in response_data:
-                service_account._token = response_data["apiKey"]["apiKey"]
-                service_account._expires_at = response_data["apiKey"]["expiresAt"]
-                serializer = self.get_serializer(service_account)
-                return Response(serializer.data)
-            else:
-                raise ValidationError(
-                    {"detail": "API key rotation failed - no token returned"}
-                )
-        except (httpx.HTTPError, accounts_service_accounts.AccountApiRefusal) as exc:
-            error_details = (
-                accounts_service_accounts.extract_error_details_from_httpx_error(exc)
-            )
-            raise ValidationError({"detail": error_details})
+        return self._rotate_api_key()
 
     rotate_api_key_permissions = [
         permission_factory(

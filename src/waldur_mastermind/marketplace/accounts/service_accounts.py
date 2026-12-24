@@ -618,7 +618,7 @@ def post_service_account_to_url(
         raise
 
 
-def extract_error_details_from_httpx_error(exc: httpx.HTTPError) -> str:
+def extract_error_details_from_httpx_error(exc: httpx.HTTPError | ValueError) -> str:
     """Extract error details from an HTTPx error depending on the error type.
 
     Always includes the HTTP status code so a stored error_message is

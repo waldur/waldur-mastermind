@@ -517,6 +517,7 @@ class EventType(StrEnum):
     ROLE_UPDATED = "role_updated"
     ROLL_BACK_CUSTOMER_CREDIT = "roll_back_customer_credit"
     ROLL_BACK_PROJECT_CREDIT = "roll_back_project_credit"
+    SERVICE_ACCOUNT_API_KEY_ROTATED = "service_account_api_key_rotated"
     SERVICE_ACCOUNT_CREATED = "service_account_created"
     SERVICE_ACCOUNT_DELETED = "service_account_deleted"
     SERVICE_ACCOUNT_UPDATED = "service_account_updated"
@@ -875,6 +876,7 @@ EVENT_GROUP_MAPPING = {
         EventType.CUSTOMER_PERMISSION_REVIEW_CREATED,
         EventType.CUSTOMER_PERMISSION_REVIEW_CLOSED,
         EventType.DR_OPERATION_TIMED_OUT,
+        EventType.SERVICE_ACCOUNT_API_KEY_ROTATED,
         EventType.SERVICE_ACCOUNT_CREATED,
         EventType.SERVICE_ACCOUNT_DELETED,
         EventType.SERVICE_ACCOUNT_UPDATED,
@@ -955,6 +957,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PROJECT_UPDATE_SUCCEEDED,
         EventType.PROJECT_PERMISSION_REVIEW_CREATED,
         EventType.PROJECT_PERMISSION_REVIEW_CLOSED,
+        EventType.SERVICE_ACCOUNT_API_KEY_ROTATED,
         EventType.SERVICE_ACCOUNT_CREATED,
         EventType.SERVICE_ACCOUNT_DELETED,
         EventType.SERVICE_ACCOUNT_UPDATED,
