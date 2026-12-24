@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import AnonymousUser
@@ -20,6 +20,8 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.policy.resource_flags import save_flag_changes
+from waldur_mastermind.policy.tests import factories as policy_factories
 
 
 def _attribution_blob(policy_class, policy_uuid, scope_name, limit_cost):
@@ -251,6 +253,137 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         self.assertIsNone(result["data"]["attribution"])
         self.assertNotIn("SLURM", result["summary"])
         assert_matches_output_schema(self.tool, result)
+
+    def _explain(self, resource, user=None):
+        result = self.tool.execute(
+            AccessContext(user or self.fixture.staff),
+            {"resource_uuid": str(resource.uuid)},
+        )
+        self.assertEqual(result["type"], "success")
+        assert_matches_output_schema(self.tool, result)
+        return result
+
+    def _usage_limit_resource(self, entry=None, **kwargs):
+        return self._make_resource(
+            name="Capped VM",
+            paused=True,
+            usage_limit_restriction="paused",
+            attributes={
+                "_policy_attribution": {"paused": entry or {"source": "usage_limit"}}
+            },
+            **kwargs,
+        )
+
+    def test_usage_limit_pause(self):
+        result = self._explain(self._usage_limit_resource())
+        self.assertEqual(result["data"]["primary_cause"], "usage_limit")
+        self.assertIsNone(result["data"]["policy_details"])
+        self.assertNotIn("usage_limit_resumes_at", result["data"])
+        self.assertIn("usage limit", result["summary"])
+        self.assertNotIn("manual", result["summary"])
+
+    def test_usage_limit_pause_says_when_the_limit_resets(self):
+        resumes_at = datetime(2027, 1, 1, tzinfo=UTC)
+        result = self._explain(
+            self._usage_limit_resource(usage_limit_resumes_at=resumes_at)
+        )
+        self.assertEqual(
+            result["data"]["usage_limit_resumes_at"], resumes_at.isoformat()
+        )
+        self.assertIn("resets at 2027-01-01 00:00 UTC", result["summary"])
+
+    def test_usage_limit_that_only_downscales_does_not_explain_a_pause(self):
+        resource = self._make_resource(
+            paused=True, downscaled=True, usage_limit_restriction="downscaled"
+        )
+        self.assertEqual(self._explain(resource)["data"]["primary_cause"], "manual")
+
+    def test_usage_limit_comes_before_the_grace_period_and_staff(self):
+        for entry, by_grace_period, also in (
+            ({"source": "grace_period"}, True, "end date of the resource"),
+            ({"source": "staff"}, False, "Staff also paused it"),
+        ):
+            with self.subTest(entry=entry):
+                resource = self._usage_limit_resource(
+                    entry, paused_by_grace_period=by_grace_period
+                )
+                result = self._explain(resource)
+                self.assertEqual(result["data"]["primary_cause"], "usage_limit")
+                self.assertIn(also, result["summary"])
+
+    def test_policy_that_paused_first_comes_before_the_usage_limit(self):
+        entry = _attribution_blob(
+            "SlurmPeriodicUsagePolicy",
+            "93000000000000000000000000000006",
+            self.fixture.project.name,
+            limit_cost="0",
+        )
+        result = self._explain(self._usage_limit_resource(entry))
+        self.assertEqual(result["data"]["primary_cause"], "slurm_grace")
+        self.assertIn("usage limit is also recorded", result["summary"])
+
+    def test_pause_a_policy_handed_to_the_grace_period_can_be_the_usage_limits(self):
+        entry = _attribution_blob(
+            "CustomerEstimatedCostPolicy",
+            "93000000000000000000000000000007",
+            self.fixture.customer.name,
+            limit_cost="100",
+        )
+        result = self._explain(
+            self._usage_limit_resource(entry, paused_by_grace_period=True)
+        )
+        self.assertEqual(result["data"]["primary_cause"], "usage_limit")
+        self.assertIsNone(result["data"]["policy_details"])
+
+    def test_organization_cost_policy_pause(self):
+        policy = policy_factories.CustomerEstimatedCostPolicyFactory(
+            scope=self.fixture.customer, limit_cost=100, actions="request_pausing"
+        )
+        invoices_factories.InvoiceItemFactory(
+            invoice=invoices_factories.InvoiceFactory(customer=self.fixture.customer),
+            project=self.fixture.project,
+            quantity=1,
+            unit_price=Decimal("4321"),
+        )
+        resource = self._make_resource(name="Org Capped VM", paused=False)
+        save_flag_changes(resource, policy, [("request_pausing", "paused", True)])
+        self.fixture.customer.project_billing_visibility = "none"
+        self.fixture.customer.save(update_fields=["project_billing_visibility"])
+
+        for user in (self.fixture.staff, self.fixture.admin):
+            with self.subTest(user=user):
+                result = self._explain(resource, user)
+                self.assertEqual(result["data"]["primary_cause"], "policy")
+                self.assertEqual(
+                    result["data"]["policy_details"],
+                    {"policy_kind": "CustomerEstimatedCostPolicy"},
+                )
+                self.assertIn("organization cost policy", result["summary"])
+                self.assertNotIn("manual", result["summary"])
+                self.assertNotIn("4321", str(result))
+
+    def test_organization_usage_policy_pause(self):
+        policy = policy_factories.CustomerComponentUsagePolicyFactory(
+            scope=self.fixture.customer, actions="request_pausing"
+        )
+        resource = self._make_resource(name="Org Usage VM", paused=False)
+        save_flag_changes(resource, policy, [("request_pausing", "paused", True)])
+
+        result = self._explain(resource)
+        self.assertEqual(result["data"]["primary_cause"], "policy")
+        self.assertIn("organization usage policy", result["summary"])
+        self.assertNotIn("usage limit", result["summary"])
+
+    def test_policy_without_a_name_is_named_by_its_class(self):
+        entry = _attribution_blob(
+            "SomeNewPolicy", "93000000000000000000000000000008", "Scope", "1"
+        )
+        resource = self._make_resource(
+            paused=True, attributes={"_policy_attribution": {"paused": entry}}
+        )
+        result = self._explain(resource)
+        self.assertEqual(result["data"]["primary_cause"], "policy")
+        self.assertIn("SomeNewPolicy", result["summary"])
 
     def test_project_end_date_grace_period_compounds(self):
         # Project past end_date but within grace.

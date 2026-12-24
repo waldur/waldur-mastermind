@@ -1,24 +1,34 @@
 """AI Assistant tool: explain why a resource is in paused state.
 
-Combines three independent mechanisms that can leave a resource
-unavailable, in priority order:
+Combines independent mechanisms that can leave a resource unavailable, in
+the order Homeport explains them on the resource page:
 
-  1. Cost-policy pausing (ProjectEstimatedCostPolicy fired,
-     limit_cost exceeded by project spend).
-  2. SLURM grace-ratio pausing (SlurmPeriodicUsagePolicy: usage% over
-     (1+grace_ratio)*100).
-  3. Project end-date / grace-period expiry (independent of policy
-     machinery — included as compounding context even when 1 or 2 is
-     the primary cause).
+  1. A policy: ProjectEstimatedCostPolicy (limit_cost exceeded by project
+     spend), SlurmPeriodicUsagePolicy (usage% over (1+grace_ratio)*100), or
+     any other, named by its type.
+  2. The usage limit (``Resource.usage_limit_restriction``).
+  3. Project end-date / grace-period expiry (included as compounding context
+     even when 1 or 2 is the primary cause).
+  4. Staff, or nobody on record.
+
+Unlike Homeport, a policy is passed over while the grace period holds the
+pause (``paused_by_grace_period``): a cost policy that stops requiring its
+pause hands it over and leaves its entry
+(``marketplace/resources/backend_sync.py::hand_over_pause_to_grace_period``).
+
+None of these records proves that its holder still needs the pause: each may
+stay while another one holds it. So the summary also names the other holders
+on record next to a policy or the usage limit.
 
 Reads the structured ``Resource.attributes._policy_attribution.paused``
 entry. Policies write one naming the policy
-(``policy/resource_flags.py::save_flag_changes``); staff write one with
-``source == "staff"`` (``marketplace/resources/services.py::set_paused``).
+(``policy/resource_flags.py::save_flag_changes``); every other writer names a
+``source`` (``marketplace/resources/flag_attribution.py``).
 """
 
 from __future__ import annotations
 
+from datetime import UTC
 from decimal import Decimal, InvalidOperation
 
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -32,13 +42,20 @@ from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.output_schemas import BOOLEAN, STRING, nullable, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import InvoiceItem
-from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.enums import ResourceStates, UsageLimitAction
 from waldur_mastermind.marketplace.resources.services import (
     STAFF_ATTRIBUTION_SOURCE,
     AttributedLimitReader,
     attribution_records_lift,
     get_flag_attributions,
 )
+
+# Policies without a branch of their own, as the summary names them. A type not
+# listed here is named by its class.
+POLICY_NAMES = {
+    "CustomerEstimatedCostPolicy": "organization cost policy",
+    "CustomerComponentUsagePolicy": "organization usage policy",
+}
 
 
 def _project_grace_context(project) -> dict | None:
@@ -88,6 +105,8 @@ OUTPUT_SCHEMA = obj(
                 "project_grace_period",
                 "cost_policy",
                 "slurm_grace",
+                "policy",
+                "usage_limit",
                 "manual",
             ],
         },
@@ -103,12 +122,13 @@ OUTPUT_SCHEMA = obj(
                 },
             )
         ),
-    }
+    },
+    optional={"usage_limit_resumes_at": STRING},
 )
 
 
 class ExplainResourcePausedReasonTool(BaseTool):
-    """Explain why a resource is paused (cost policy, SLURM grace, end-date)."""
+    """Explain why a resource is paused (policy, usage limit, end date, staff)."""
 
     @property
     def definition(self) -> ToolDefinition:
@@ -118,7 +138,8 @@ class ExplainResourcePausedReasonTool(BaseTool):
             description=(
                 "Authoritative tool for any question about a resource's "
                 "paused state — reports the primary cause (cost policy "
-                "fired, SLURM grace ratio exceeded, manual pause, or "
+                "fired, SLURM grace ratio exceeded, another policy, usage "
+                "limit reached, project grace period, manual pause, or "
                 "'not paused') along with supporting numbers (limit cost "
                 "vs spend; usage % vs grace limit) and the project's "
                 "end-date / grace-period context. ALWAYS use this for "
@@ -255,15 +276,14 @@ class ExplainResourcePausedReasonTool(BaseTool):
             attribution and attribution.get("source") == STAFF_ATTRIBUTION_SOURCE
         )
 
-        if resource.paused_by_grace_period:
-            # Set only by the grace-period lifecycle; any attribution blob is
-            # left over from an earlier policy write.
-            primary_cause = "project_grace_period"
-        elif set_by_staff:
-            # Staff set it with set_paused; that entry replaced any policy one.
-            primary_cause = "manual"
-        elif attribution and attribution.get("policy_class"):
-            klass = attribution.get("policy_class", "")
+        klass = attribution.get("policy_class") if attribution else None
+
+        limit_holds = (
+            resource.usage_limit_restriction
+            == UsageLimitAction.FLAG[UsageLimitAction.PAUSE]
+        )
+
+        if attribution and klass and not resource.paused_by_grace_period:
             if klass == "ProjectEstimatedCostPolicy":
                 primary_cause = "cost_policy"
                 policy_details["policy_kind"] = klass
@@ -295,7 +315,20 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 # lightweight. The attribution timestamp is enough for
                 # the chat-flow narrative.
             else:
+                # No spend here: an organization's or an offering's total goes
+                # beyond this project.
+                primary_cause = "policy"
                 policy_details["policy_kind"] = klass
+        elif limit_holds:
+            primary_cause = "usage_limit"
+        elif resource.paused_by_grace_period:
+            # Set only by the grace-period lifecycle; any policy entry is left
+            # over from a policy that handed its pause over.
+            primary_cause = "project_grace_period"
+
+        resumes_at = None
+        if primary_cause == "usage_limit" and resource.usage_limit_resumes_at:
+            resumes_at = resource.usage_limit_resumes_at.astimezone(UTC)
 
         # Build summary + return
         timestamp_part = ""
@@ -316,6 +349,21 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 f"{resource.name} is paused{timestamp_part} by SLURM grace-ratio "
                 f"policy (grace_ratio={policy_details.get('grace_ratio')})."
             )
+        elif primary_cause == "policy":
+            summary = (
+                f"{resource.name} is paused{timestamp_part} by the "
+                f"{POLICY_NAMES.get(klass, klass)}."
+            )
+        elif primary_cause == "usage_limit":
+            summary = (
+                f"{resource.name} is paused automatically because its reported "
+                "usage reached the usage limit."
+            )
+            if resumes_at:
+                summary += (
+                    f" The limit resets at {resumes_at:%Y-%m-%d %H:%M} UTC; the "
+                    "pause lifts then, unless something else still requires it."
+                )
         elif primary_cause == "project_grace_period":
             summary = (
                 f"{resource.name} is paused because project '{project.name}' "
@@ -332,6 +380,18 @@ class ExplainResourcePausedReasonTool(BaseTool):
             )
         else:
             summary = f"{resource.name} is paused (cause={primary_cause})."
+
+        if limit_holds and primary_cause != "usage_limit":
+            summary += (
+                " The usage limit is also recorded as holding this pause, so the "
+                "resource may stay paused after the policy lets go."
+            )
+        elif limit_holds and resource.paused_by_grace_period:
+            summary += (
+                " The end date of the resource or its project also holds this pause."
+            )
+        elif limit_holds and set_by_staff:
+            summary += f" Staff also paused it{timestamp_part}."
 
         if grace_context:
             if grace_context["is_in_grace_period"]:
@@ -367,6 +427,11 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 "primary_cause": primary_cause,
                 "attribution": attribution,
                 "policy_details": policy_details or None,
+                **(
+                    {"usage_limit_resumes_at": resumes_at.isoformat()}
+                    if resumes_at
+                    else {}
+                ),
             },
             "summary": summary,
         }
