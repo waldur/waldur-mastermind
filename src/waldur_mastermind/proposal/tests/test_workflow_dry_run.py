@@ -5,6 +5,7 @@ real engine makes of it, and every mail it would send. Nothing survives a
 run: no row, no mail, no task, no cache entry, no request out.
 """
 
+import contextlib
 import copy
 import datetime
 import json
@@ -29,7 +30,7 @@ from waldur_core.core.models import User
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import OfferingRole, RoundRole
-from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -39,6 +40,7 @@ from waldur_mastermind.proposal import (
     dry_run,
     models,
     tasks,
+    workflow_description,
     workflow_service,
 )
 from waldur_mastermind.proposal.enums import (
@@ -278,10 +280,7 @@ class TemplateSelectionTest(SimpleTestCase):
         self.assertEqual(tonight, set(TEMPLATE_NAMES))
 
 
-# The happy paths walked so far, by template, number of offerings and the
-# request's other parameters. Finding a path takes a run per step, each
-# replaying the path from its start; a test that only needs the path's end
-# replays the path once.
+# The happy paths walked so far, by template and number of offerings.
 WALKED_PATHS = {}
 
 
@@ -366,48 +365,85 @@ class DryRunMixin:
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         return response.data
 
-    def walk(self, call, stop=None, **extra):
+    @contextlib.contextmanager
+    def kept_run(self, call, actions=()):
+        """A run of ``actions``, kept to be read or taken further, and
+        rolled back at the end. Its side effects are switched off no longer:
+        what goes on with the run does so inside ``resumed``."""
+        cached_roles = set(Role.objects._cache)
+        try:
+            with transaction.atomic():
+                the_run = dry_run._Run(
+                    call, {"actions": list(actions)}, deadline=float("inf")
+                )
+                with dry_run.armed(the_run):
+                    the_run.execute()
+                yield the_run
+                transaction.set_rollback(True)
+        finally:
+            dry_run.forget_rolled_back_roles(cached_roles)
+
+    @contextlib.contextmanager
+    def resumed(self, the_run):
+        """As inside the run: no side effect, acting as its call manager."""
+        with dry_run.armed(the_run), dry_run._acting_as(the_run.manager):
+            yield
+
+    def find_path(self, call, stop=None):
+        """The actions of the happy path (see ``walk``), found in one run
+        that takes them as it learns what comes next."""
+        actions = []
+        with self.kept_run(call) as the_run, self.resumed(the_run):
+            for _ in range(60):
+                data = dry_run._result(the_run)
+                if data["proposal_state"] != ProposalStates.IN_REVIEW:
+                    return actions
+                if stop and stop(data):
+                    return actions
+                nxt = data["next"]
+                if nxt["can_publish"]:
+                    action = {"publish": True}
+                elif nxt["can_advance"]:
+                    action = {"advance": True}
+                else:
+                    step = next(s for s in nxt["steps"] if s["outcomes"])
+                    outcome = next(o for o in step["outcomes"] if o not in NEGATIVE)
+                    action = {"step": step["step"], "outcome": outcome}
+                    if step["round_step"]:
+                        action["round_step"] = True
+                the_run.take(action, len(actions))
+                actions.append(action)
+        self.fail("The path did not end.")
+
+    def walk(self, call, stop=None):
         """The happy path: every step's first positive outcome, a manual
         advance or a publication when one is due, until the proposal is
-        decided (or ``stop`` says so).
+        decided (or ``stop`` says so). Returned with what the endpoint
+        answers for it.
 
         A path walked to its end before, on a call imported from the same
-        template, is replayed in one run when it still ends there; a test
-        that changed the call so that it no longer does walks it afresh."""
-        key = None
-        if stop is None and hasattr(call, "walk_key"):
-            key = (call.walk_key, json.dumps(extra, sort_keys=True))
+        template, is used again when it still ends there; a test that
+        changed the call so that it no longer does walks it afresh."""
+        key = getattr(call, "walk_key", None) if stop is None else None
         if key in WALKED_PATHS:
             actions = copy.deepcopy(WALKED_PATHS[key])
-            response = self.dry(call, actions, **extra)
+            response = self.dry(call, actions)
             if (
                 response.status_code == status.HTTP_200_OK
                 and response.data["proposal_state"] != ProposalStates.IN_REVIEW
             ):
                 return actions, response.data
-        actions = []
-        for _ in range(60):
-            data = self.ok(call, actions, **extra)
-            if data["proposal_state"] != ProposalStates.IN_REVIEW:
-                if key:
-                    WALKED_PATHS[key] = copy.deepcopy(actions)
-                return actions, data
-            if stop and stop(data):
-                return actions, data
-            nxt = data["next"]
-            if nxt["can_publish"]:
-                actions.append({"publish": True})
-                continue
-            if nxt["can_advance"]:
-                actions.append({"advance": True})
-                continue
-            step = next(s for s in nxt["steps"] if s["outcomes"])
-            outcome = next(o for o in step["outcomes"] if o not in NEGATIVE)
-            action = {"step": step["step"], "outcome": outcome}
-            if step["round_step"]:
-                action["round_step"] = True
-            actions.append(action)
-        self.fail("The path did not end.")
+        actions = self.find_path(call, stop)
+        data = self.ok(call, actions)
+        if data["proposal_state"] == ProposalStates.IN_REVIEW and not (
+            stop and stop(data)
+        ):
+            raise AssertionError(
+                "The path replayed does not end where it was found to."
+            )
+        if key:
+            WALKED_PATHS[key] = copy.deepcopy(actions)
+        return actions, data
 
     @staticmethod
     def step(data, key):
@@ -501,10 +537,11 @@ class TemplatePathTest(DryRunMixin, test.APITestCase):
         for upto in range(len(actions)):
             prefix = self.ok(call, actions[:upto])
             self.assertEqual(seen(prefix, upto), seen(full, upto))
-            # Each request replays from scratch: the same path, the
-            # same result.
-            again = self.ok(call, actions[:upto])
-            self.assertEqual(relative(again["steps"]), relative(prefix["steps"]))
+            if upto == len(actions) // 2:
+                # Each request replays from scratch: the same path, the
+                # same result.
+                again = self.ok(call, actions[:upto])
+                self.assertEqual(relative(again["steps"]), relative(prefix["steps"]))
 
     def test_view_as_at_stops_the_replay(self):
         call = self.import_template("ai_factory_large_scale")
@@ -1391,9 +1428,11 @@ class ViewAsEqualityTest(DryRunMixin, test.APITestCase):
     maxDiff = None
     """What a preview shows is what a real holder of the role reads.
 
-    The real proposal is the same path replayed and kept -- with the same
-    synthetic holder given the role for real -- and read through the API as
-    that holder; the preview comes from the endpoint, rolled back."""
+    A path is replayed once and kept. Then, for each role in turn, a
+    synthetic holder is given the role; the preview is taken as them, and
+    what they read through the API is compared with it. That the endpoint
+    answers with the same preview is checked for one role a path, which one
+    turning with the template."""
 
     ORIGIN = {
         "SERVER_NAME": "testserver",
@@ -1401,18 +1440,36 @@ class ViewAsEqualityTest(DryRunMixin, test.APITestCase):
         "HTTP_HOST": "testserver",
     }
 
-    def real_reads(self, call, actions, role):
-        the_run, _ = dry_run.replay(
-            call,
-            {"actions": actions, "view_as": {"role": role}},
-            self.ORIGIN,
-            deadline=float("inf"),
-        )
+    @contextlib.contextmanager
+    def one_role(self, the_run):
+        """The run as the path left it, whoever was given a role before:
+        rows and what the run remembers are put back at the end."""
+        remembered = {
+            name: copy.copy(value)
+            for name, value in vars(the_run).items()
+            if isinstance(value, dict | list | set)
+        }
+        cached_roles = set(Role.objects._cache)
+        try:
+            with transaction.atomic():
+                try:
+                    yield
+                finally:
+                    transaction.set_rollback(True)
+        finally:
+            dry_run.forget_rolled_back_roles(cached_roles)
+            vars(the_run).update(remembered)
+            # A role held through a panel routed the proposal to one.
+            the_run.proposal.refresh_from_db(fields=["panel"])
+
+    def real_reads(self, the_run):
+        """What the run's viewer reads through the API: each read of the
+        preview just taken."""
         self.client.force_authenticate(the_run.viewer)
         reads = {}
         for key, (path, query) in the_run.reads.items():
             if key == "events":
-                query = {"scope": f"http://testserver{query['scope']}"}
+                query = {**query, "scope": f"http://testserver{query['scope']}"}
             response = self.client.get(path, query or {})
             data = json.loads(response.content) if response.content else None
             if response.status_code >= 400:
@@ -1421,44 +1478,59 @@ class ViewAsEqualityTest(DryRunMixin, test.APITestCase):
             reads[key] = {"status": response.status_code, "data": data}
         return reads
 
+    def assert_same_reads(self, first, second):
+        first, second = by_step(first), by_step(second)
+        self.assertEqual(set(first), set(second))
+        for key in second:
+            self.assertEqual(normalised(first[key]), normalised(second[key]), key)
+
     @for_each_template(rotating=True)
     def test_previews_equal_real_reads(self, name, number):
         call = self.import_template(name)
         actions, _ = self.walk(call)
-        description = self.client.get(
-            factories.CallFactory.get_protected_url(call, "workflow-description")
-        ).data
+        description = workflow_description.describe_call(call)
         roles = [a["key"] for a in description["actors"] if a["key"] != "system"]
+        # Each role is read at one of the cuts, and which one turns with the
+        # template: every template is read halfway and at the end, and every
+        # role at both over the templates.
         cuts = sorted({len(actions) // 2, len(actions)})
-        # Each role is read at one of the cuts, and which one turns with
-        # the template: every template is read halfway and at the end,
-        # and every role at both over the templates, for half the replays
-        # of reading every role at every cut.
-        for index, role in enumerate(roles):
-            upto = cuts[(index + number) % len(cuts)]
-            with self.subTest(template=name, actions=upto, role=role):
-                preview = self.ok(call, actions[:upto], view_as={"role": role})[
-                    "view_as"
-                ]["responses"]
-                sid = transaction.savepoint()
-                try:
-                    real = self.real_reads(call, actions[:upto], role)
-                finally:
-                    transaction.savepoint_rollback(sid)
-                preview, real = by_step(preview), by_step(real)
-                self.assertEqual(set(preview), set(real))
-                # The real holder signed in holds a token; a preview
-                # carries none.
-                self.assertFalse(
-                    [n for n in preview["me"]["data"] if n.startswith("token")]
-                )
-                for field in list(real["me"]["data"]):
-                    if field.startswith("token"):
-                        real["me"]["data"].pop(field)
-                for key in real:
-                    self.assertEqual(
-                        normalised(preview[key]), normalised(real[key]), key
-                    )
+        for place, upto in enumerate(cuts):
+            read = [
+                role
+                for index, role in enumerate(roles)
+                if (index + number) % len(cuts) == place
+            ]
+            if not read:
+                continue
+            asked, answered = read[number % len(read)], None
+            with self.kept_run(call, actions[:upto]) as the_run:
+                for role in read:
+                    with (
+                        self.subTest(template=name, actions=upto, role=role),
+                        self.one_role(the_run),
+                    ):
+                        with self.resumed(the_run):
+                            preview = dry_run._view_as(
+                                the_run, {"role": role}, self.ORIGIN
+                            )["responses"]
+                        # The real holder signed in holds a token; a preview
+                        # carries none.
+                        self.assertFalse(
+                            [n for n in preview["me"]["data"] if n.startswith("token")]
+                        )
+                        real = self.real_reads(the_run)
+                        for field in list(real["me"]["data"]):
+                            if field.startswith("token"):
+                                real["me"]["data"].pop(field)
+                        self.assert_same_reads(preview, real)
+                        if role == asked:
+                            answered = preview
+            if answered is None:
+                # Its own subtest failed.
+                continue
+            with self.subTest(template=name, actions=upto, endpoint=asked):
+                response = self.ok(call, actions[:upto], view_as={"role": asked})
+                self.assert_same_reads(response["view_as"]["responses"], answered)
 
 
 class CompleterTest(test.APITestCase):

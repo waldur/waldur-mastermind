@@ -1089,29 +1089,33 @@ class _Run:
         if at is not None:
             actions = actions[:at]
         for index, action in enumerate(actions):
-            if time.monotonic() > self.deadline:
-                raise DryRunTimeout()
-            self.action_index = index
-            self.action_started = timezone.now()
-            kind = action_kind(action)
-            handler = ACTION_HANDLERS[kind]
-            previous_state = self.proposal.state
-            try:
-                handler(self, action, index)
-            except DryRunError as error:
-                error.action = index
-                raise
-            except (
-                ValueError,
-                contributions.ContributionError,
-                workflow_service.ChangeRequestError,
-                step_inputs.ReleaseError,
-            ) as error:
-                raise DryRunError(str(error), index, action.get("step"))
-            self.settle()
-            self.announce_decision(kind, previous_state)
-            self.collector.flush()
+            self.take(action, index)
         self.action_index = None
+
+    def take(self, action, index):
+        """The path's action number ``index``, and all that follows from it."""
+        if time.monotonic() > self.deadline:
+            raise DryRunTimeout()
+        self.action_index = index
+        self.action_started = timezone.now()
+        kind = action_kind(action)
+        handler = ACTION_HANDLERS[kind]
+        previous_state = self.proposal.state
+        try:
+            handler(self, action, index)
+        except DryRunError as error:
+            error.action = index
+            raise
+        except (
+            ValueError,
+            contributions.ContributionError,
+            workflow_service.ChangeRequestError,
+            step_inputs.ReleaseError,
+        ) as error:
+            raise DryRunError(str(error), index, action.get("step"))
+        self.settle()
+        self.announce_decision(kind, previous_state)
+        self.collector.flush()
 
     def announce_decision(self, kind, previous_state):
         """The decision mail the endpoints send once the workflow ended,
@@ -2931,12 +2935,7 @@ def with_sample_proposal(call, build, data=None):
         with transaction.atomic():
             _lock(call)
             the_run = _Run(call, {**(data or {}), "actions": []}, deadline)
-            with (
-                core_middleware.skip_side_effects(),
-                dry_run_context.collecting(the_run.collector),
-                tripwires(),
-                _acting_as_nobody(),
-            ):
+            with armed(the_run):
                 the_run.execute()
                 result = build(the_run)
             raise _Rollback()
@@ -3069,17 +3068,25 @@ def replay(call, data, origin, deadline):
     view_as = data.get("view_as")
     at = view_as.get("at") if view_as else None
     the_run = _Run(call, data, deadline)
+    with armed(the_run):
+        the_run.execute(at)
+        result = _result(the_run)
+        if view_as:
+            result["view_as"] = _view_as(the_run, view_as, origin)
+    return the_run, result
+
+
+@contextlib.contextmanager
+def armed(the_run):
+    """Every side effect switched off while ``the_run`` runs, and its mail
+    collected."""
     with (
         core_middleware.skip_side_effects(),
         dry_run_context.collecting(the_run.collector),
         tripwires(),
         _acting_as_nobody(),
     ):
-        the_run.execute(at)
-        result = _result(the_run)
-        if view_as:
-            result["view_as"] = _view_as(the_run, view_as, origin)
-    return the_run, result
+        yield
 
 
 @contextlib.contextmanager
