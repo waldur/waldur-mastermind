@@ -1675,7 +1675,30 @@ class ResourceReleaseTargetsSerializer(serializers.Serializer):
     )
 
 
-class ResourceSwitchReleaseSerializer(serializers.Serializer):
+class TermsOfServiceAcceptanceSerializer(serializers.Serializer):
+    """The consent a caller may give with an action that places an order.
+
+    A ModelSerializer that inherits it has to name the field in Meta.fields.
+    """
+
+    accepting_terms_of_service = serializers.BooleanField(
+        required=False,
+        default=False,
+        write_only=True,
+        help_text=(
+            "Records the caller's consent to the offering's active Terms of "
+            "Service. Send true only when the user has seen and accepted "
+            "them, never as a default of a client or integration: the action "
+            "does not need it."
+        ),
+    )
+
+
+class ResourceRestoreSerializer(TermsOfServiceAcceptanceSerializer):
+    pass
+
+
+class ResourceSwitchReleaseSerializer(TermsOfServiceAcceptanceSerializer):
     release_version = serializers.CharField(
         max_length=100, help_text="Version of the release to move the resource to."
     )
@@ -1684,10 +1707,12 @@ class ResourceSwitchReleaseSerializer(serializers.Serializer):
     )
 
 
-class ResourceSwitchPlanSerializer(serializers.HyperlinkedModelSerializer):
+class ResourceSwitchPlanSerializer(
+    TermsOfServiceAcceptanceSerializer, serializers.HyperlinkedModelSerializer
+):
     class Meta:
         model = resources_models.Resource
-        fields = ("plan",)
+        fields = ("plan", "accepting_terms_of_service")
 
     plan = PublicPlanField(
         lookup_field="uuid",
@@ -1859,7 +1884,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
         return resource
 
 
-class ResourceRenewSerializer(serializers.Serializer):
+class ResourceRenewSerializer(TermsOfServiceAcceptanceSerializer):
     """
     Serializer for validating the payload of a prepaid resource renewal action.
     """
@@ -1983,10 +2008,17 @@ class ResourceEndpointsSerializer(serializers.Serializer):
     )
 
 
-class ResourceUpdateLimitsSerializer(serializers.ModelSerializer):
+class ResourceUpdateLimitsSerializer(
+    TermsOfServiceAcceptanceSerializer, serializers.ModelSerializer
+):
     class Meta:
         model = orders_models.Order
-        fields = ("limits", "request_comment", "attachment")
+        fields = (
+            "limits",
+            "request_comment",
+            "attachment",
+            "accepting_terms_of_service",
+        )
 
     limits = LimitsField(required=True)
     attachment = serializers.FileField(
@@ -2433,7 +2465,7 @@ class ResourceReallocateTargetSerializer(serializers.Serializer):
     )
 
 
-class ResourceReallocateLimitsSerializer(serializers.Serializer):
+class ResourceReallocateLimitsSerializer(TermsOfServiceAcceptanceSerializer):
     limits = serializers.DictField(
         child=LimitValueField(min_value=0),
         required=True,
@@ -2600,6 +2632,16 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         )
 
 
+class ResourceUpdateOptionsSerializer(
+    TermsOfServiceAcceptanceSerializer, ResourceOptionsSerializer
+):
+    class Meta(ResourceOptionsSerializer.Meta):
+        fields = (
+            *ResourceOptionsSerializer.Meta.fields,
+            "accepting_terms_of_service",
+        )
+
+
 class ResourceOfferingSerializer(serializers.ModelSerializer):
     class Meta:
         model = catalog_models.Offering
@@ -2759,7 +2801,7 @@ class ResourceTeamMemberSerializer(
         ).data
 
 
-class ResourceTerminateSerializer(serializers.Serializer):
+class ResourceTerminateSerializer(TermsOfServiceAcceptanceSerializer):
     attributes = serializers.JSONField(
         label=_("Termination attributes"),
         required=False,

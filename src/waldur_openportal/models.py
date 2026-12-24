@@ -1642,7 +1642,7 @@ class ProjectInfo(models.Model):
                     f"Failed to generate shortname {shortname} for project {self.project}."
                 )
 
-    def set_allowed_destinations(self, destinations: str):
+    def set_allowed_destinations(self, destinations: str | None):
         """
         Set the allowed destinations of instances that can be attached to this project.
         This should be a comma-separated list of destinations.

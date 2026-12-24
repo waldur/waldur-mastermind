@@ -2,7 +2,7 @@ import json
 import logging
 import uuid as uuid_module
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
 from django.core.cache import cache
@@ -21,7 +21,7 @@ from django.db.models import (
     Subquery,
 )
 from django.db.models.functions import Coalesce
-from django.http import Http404, HttpResponse, QueryDict
+from django.http import Http404, HttpResponse, RawPostDataException
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone as timezone
@@ -4264,6 +4264,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     @extend_schema(
         methods=["post"],
         operation_id="proposal_protected_calls_rounds_set",
+        parameters=[serializers.RoundRepeatQuerySerializer],
         request=serializers.ProtectedRoundSerializer,
         responses=serializers.ProtectedRoundSerializer,
         description="Create a round for a call.",
@@ -4277,45 +4278,15 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         if method == "POST":
             if call.state == CallStates.ARCHIVED:
                 raise IncorrectStateException()
-            repeat = request.query_params.get("repeat", "false")
-            count = request.query_params.get("count", "1")
+            query = serializers.RoundRepeatQuerySerializer(data=request.query_params)
+            query.is_valid(raise_exception=True)
+            count = query.validated_data["count"]
 
-            if repeat in ["true", "True"] and int(count) > 1:
-                data = core_utils.request_object(request).copy()
-                cutoff_time_str = data.get("cutoff_time")
-                start_time_str = data.get("start_time")
-                if not cutoff_time_str or not start_time_str:
-                    raise exceptions.ValidationError(
-                        {"cutoff_time": _("Repeated rounds need a cut-off.")}
-                    )
-
-                cutoff_time = datetime.strptime(cutoff_time_str, "%Y-%m-%dT%H:%M")
-                start_time = datetime.strptime(start_time_str, "%Y-%m-%dT%H:%M")
-
-                duration = cutoff_time - start_time
-                all_created_data = []
-
-                for i in range(int(count)):
-                    new_start_time = start_time + i * duration
-                    new_cutoff_time = cutoff_time + i * duration
-
-                    data["start_time"] = new_start_time.strftime("%Y-%m-%dT%H:%M:%S%z")
-                    data["cutoff_time"] = new_cutoff_time.strftime(
-                        "%Y-%m-%dT%H:%M:%S%z"
-                    )
-
-                    serializer = self.get_serializer(
-                        context=self.get_serializer_context(),
-                        data=data,
-                    )
-                    serializer.is_valid(raise_exception=True)
-                    serializer.save(call=call)
-                    all_created_data.append(serializer.data)
-                    logger.info(
-                        f"Round is created with start_time: {new_start_time}, cutoff_time: {new_cutoff_time}"
-                    )
+            if query.validated_data["repeat"] and count > 1:
                 return response.Response(
-                    all_created_data,
+                    self._create_repeated_rounds(
+                        call, core_utils.request_object(request), count
+                    ),
                     status=status.HTTP_201_CREATED,
                 )
             else:
@@ -4354,6 +4325,53 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             ).data,
             status=status.HTTP_200_OK,
         )
+
+    @transaction.atomic
+    def _create_repeated_rounds(self, call, body, count) -> list[dict]:
+        """``count`` rounds back to back, each as long as the first."""
+        data = body.copy()
+
+        def create_one(round_data):
+            serializer = self.get_serializer(data=round_data)
+            serializer.is_valid(raise_exception=True)
+            start_time = serializer.validated_data["start_time"]
+            cutoff_time = serializer.validated_data.get("cutoff_time")
+            if cutoff_time is None:
+                raise exceptions.ValidationError(
+                    {"cutoff_time": _("Repeated rounds need a cut-off.")}
+                )
+            serializer.save(call=call)
+            logger.info(
+                "Round is created with start_time: %s, cutoff_time: %s",
+                start_time,
+                cutoff_time,
+            )
+            return serializer.data, start_time, cutoff_time
+
+        first_data, first_start, first_cutoff = create_one(data)
+        created = [first_data]
+        duration = first_cutoff - first_start
+
+        for index in range(1, count):
+            # Both are in the current time zone, so the rounds keep their time
+            # of day across a clock change without compounding any one-off
+            # shift from a non-existent spring-forward hour.
+            try:
+                next_start = first_start + index * duration
+                next_cutoff = first_cutoff + index * duration
+            except OverflowError:
+                raise exceptions.ValidationError(
+                    {
+                        "cutoff_time": _(
+                            "Repeated rounds extend beyond the supported date range."
+                        )
+                    }
+                )
+            data["start_time"] = next_start.isoformat()
+            data["cutoff_time"] = next_cutoff.isoformat()
+            created.append(create_one(data)[0])
+
+        return created
 
     rounds_serializer_class = serializers.ProtectedRoundSerializer
 
@@ -12547,12 +12565,9 @@ class ProposalViewSet(
     @decorators.action(detail=True, methods=["post"])
     def detach_documents(self, request, uuid=None):
         proposal = cast(models.Proposal, self.get_object())
-        # Handle both JSON (list) and form data (QueryDict with getlist)
-        data = core_utils.request_object(request)
-        if isinstance(data, QueryDict):
-            documents = data.getlist("documents", [])
-        else:
-            documents = data.get("documents", [])
+        serializer = self.get_serializer(data=core_utils.request_object(request))
+        serializer.is_valid(raise_exception=True)
+        documents = serializer.validated_data["documents"]
         with transaction.atomic():
             # Submitting takes the same lock and counts the documents under
             # it, so a detach cannot leave a submitted proposal below the
@@ -16610,6 +16625,36 @@ class InvitationAcceptanceMixin:
                     "status": status.HTTP_400_BAD_REQUEST,
                 }
 
+    def _create_self_declared_conflicts(
+        self,
+        validated_conflicts: list[dict],
+        invitation: models.CallReviewerPool,
+    ) -> list[str]:
+        """Persist validated self-declared conflicts from invitation acceptance."""
+        created_conflicts = []
+        for conflict_data in validated_conflicts:
+            coi = models.ConflictOfInterest.objects.create(
+                reviewer=invitation.reviewer,
+                call=invitation.call,
+                proposal=conflict_data["proposal_uuid"],
+                coi_type=conflict_data["coi_type"],
+                # The reviewer's own reading, else how the call handles the
+                # type, else the type's default.
+                severity=conflict_data.get("severity")
+                or coi_detection.default_severity(
+                    conflict_data["coi_type"],
+                    models.CallCOIConfiguration.objects.filter(
+                        call=invitation.call
+                    ).first(),
+                ),
+                detection_method=COIDetectionMethods.SELF_DISCLOSED,
+                evidence_description=conflict_data.get("description", ""),
+                status=COIStatuses.PENDING,
+            )
+            created_conflicts.append(str(coi.uuid))
+
+        return created_conflicts
+
     def _process_self_declared_conflicts(
         self,
         declared_conflicts: list,
@@ -16635,29 +16680,9 @@ class InvitationAcceptanceMixin:
         )
         conflict_serializer.is_valid(raise_exception=True)
 
-        created_conflicts = []
-        for conflict_data in conflict_serializer.validated_data:
-            coi = models.ConflictOfInterest.objects.create(
-                reviewer=invitation.reviewer,
-                call=invitation.call,
-                proposal=conflict_data["proposal_uuid"],
-                coi_type=conflict_data["coi_type"],
-                # The reviewer's own reading, else how the call handles the
-                # type, else the type's default.
-                severity=conflict_data.get("severity")
-                or coi_detection.default_severity(
-                    conflict_data["coi_type"],
-                    models.CallCOIConfiguration.objects.filter(
-                        call=invitation.call
-                    ).first(),
-                ),
-                detection_method=COIDetectionMethods.SELF_DISCLOSED,
-                evidence_description=conflict_data.get("description", ""),
-                status=COIStatuses.PENDING,
-            )
-            created_conflicts.append(str(coi.uuid))
-
-        return created_conflicts
+        return self._create_self_declared_conflicts(
+            conflict_serializer.validated_data, invitation
+        )
 
     def _link_profile(self, invitation: models.CallReviewerPool, profile, user) -> None:
         """Bind an email invitation to the reviewer profile accepting it."""
@@ -16864,6 +16889,20 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
 
         self._validate_invitation_answerable(invitation)
 
+        # The body is the list of self-declared conflicts itself, or nothing.
+        # Empty requests have no body bytes; DRF parses them to an empty dict,
+        # whereas an explicit JSON "{}" is rejected like any other object.
+        try:
+            has_no_body = not request.body
+        except RawPostDataException:
+            has_no_body = False
+        if has_no_body and request.data == {}:
+            declared_conflicts = []
+        elif isinstance(request.data, list):
+            declared_conflicts = request.data
+        else:
+            raise exceptions.ValidationError(_("Expected a list of conflicts."))
+
         # Profile-gating: user must have a published reviewer profile
         profile, error = self._ensure_published_profile(request, invitation)
         if error:
@@ -16875,16 +16914,14 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
             cast(models.ReviewerProfile, profile).user, invitation.call
         )
 
-        self._link_profile(invitation, profile, request.user)
+        with transaction.atomic():
+            self._link_profile(invitation, profile, request.user)
 
-        # Process optional self-declared conflicts
-        # Body is the array of conflicts directly (not wrapped in a dict)
-        declared_conflicts = request.data if isinstance(request.data, list) else []
-        created_conflicts = self._process_self_declared_conflicts(
-            declared_conflicts, invitation
-        )
+            created_conflicts = self._process_self_declared_conflicts(
+                declared_conflicts, invitation
+            )
 
-        self._accept_invitation(invitation)
+            self._accept_invitation(invitation)
 
         result = {"detail": _("Invitation accepted successfully.")}
         if created_conflicts:
@@ -17349,17 +17386,21 @@ class PublicReviewerInvitationViewSet(InvitationAcceptanceMixin, viewsets.ViewSe
             cast(models.ReviewerProfile, profile).user, invitation.call
         )
 
-        self._link_profile(invitation, profile, request.user)
-
-        # Process optional self-declared conflicts
-        declared_conflicts = core_utils.request_object(request).get(
-            "declared_conflicts", []
+        serializer = serializers.InvitationAcceptSerializer(
+            data=core_utils.request_object(request),
+            context={"call": invitation.call, "reviewer": profile},
         )
-        created_conflicts = self._process_self_declared_conflicts(
-            declared_conflicts, invitation
-        )
+        serializer.is_valid(raise_exception=True)
 
-        self._accept_invitation(invitation)
+        with transaction.atomic():
+            self._link_profile(invitation, profile, request.user)
+
+            created_conflicts = self._create_self_declared_conflicts(
+                serializer.validated_data.get("declared_conflicts", []),
+                invitation,
+            )
+
+            self._accept_invitation(invitation)
 
         result = {"detail": _("Invitation accepted successfully.")}
         if created_conflicts:

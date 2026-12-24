@@ -953,6 +953,17 @@ class RmqPurgeRequestSerializer(serializers.Serializer):
                 "or 'vhost' with 'queue_name'/'queue_pattern'"
             )
 
+        if purge_all and delete_all:
+            raise serializers.ValidationError(
+                "Cannot specify both 'purge_all_subscription_queues' and 'delete_all_subscription_queues'."
+            )
+
+        if (purge_all or delete_all) and (vhost or queue_name or queue_pattern):
+            raise serializers.ValidationError(
+                "Cannot combine 'purge_all_subscription_queues' or "
+                "'delete_all_subscription_queues' with 'vhost', 'queue_name', or 'queue_pattern'."
+            )
+
         if vhost and not queue_name and not queue_pattern:
             raise serializers.ValidationError(
                 "When 'vhost' is specified, must also provide 'queue_name' or 'queue_pattern'"

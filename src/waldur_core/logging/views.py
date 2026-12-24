@@ -992,19 +992,22 @@ Requires staff permissions (more restrictive than viewing).""",
         request=serializers.RmqPurgeRequestSerializer,
         responses={
             status.HTTP_200_OK: serializers.RmqPurgeResponseSerializer,
-            status.HTTP_400_BAD_REQUEST: serializers.RmqStatsErrorSerializer,
             status.HTTP_404_NOT_FOUND: serializers.RmqStatsErrorSerializer,
             status.HTTP_503_SERVICE_UNAVAILABLE: serializers.RmqStatsErrorSerializer,
         },
     )
     def post(self, request, *args, **kwargs):
-        data = core_utils.request_object(request)
+        serializer = serializers.RmqPurgeRequestSerializer(
+            data=core_utils.request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
         vhost = data.get("vhost")
         queue_name = data.get("queue_name")
         queue_pattern = data.get("queue_pattern")
-        purge_all = data.get("purge_all_subscription_queues", False)
-        delete_queue_flag = data.get("delete_queue", False)
-        delete_all = data.get("delete_all_subscription_queues", False)
+        purge_all = data["purge_all_subscription_queues"]
+        delete_queue_flag = data["delete_queue"]
+        delete_all = data["delete_all_subscription_queues"]
 
         rmq_backend = backend.RabbitMQManagementBackend()
         purged_queues = 0
@@ -1030,7 +1033,7 @@ Requires staff permissions (more restrictive than viewing).""",
                         purged_queues += 1
                         purged_messages += msg_count
 
-            elif vhost and queue_name:
+            elif queue_name:
                 # Handle specific queue
                 queues = rmq_backend.list_queues(vhost)
                 queue_info = next((q for q in queues if q["name"] == queue_name), None)
@@ -1049,7 +1052,7 @@ Requires staff permissions (more restrictive than viewing).""",
                         status=status.HTTP_404_NOT_FOUND,
                     )
 
-            elif vhost and queue_pattern:
+            else:
                 # Handle queues matching pattern in specific vhost
                 queues = rmq_backend.list_queues(vhost)
                 for queue in queues:
@@ -1062,15 +1065,6 @@ Requires staff permissions (more restrictive than viewing).""",
                             rmq_backend.purge_queue(vhost, queue["name"])
                             purged_queues += 1
                             purged_messages += msg_count
-
-            else:
-                return response.Response(
-                    {
-                        "error": "Must specify either: (vhost + queue_name), (vhost + queue_pattern), "
-                        "purge_all_subscription_queues, or delete_all_subscription_queues"
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         except Exception as e:
             logger.exception("Failed to purge/delete RabbitMQ queues: %s", e)
