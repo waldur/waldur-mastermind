@@ -669,7 +669,14 @@ def reviewers(scope: Scope, user=None, now=None) -> dict:
                 "id", filter=rejected & Q(rejection_cause=Causes.WITHDRAWN)
             ),
             reviews_closed_on_decision=Count(
-                "id", filter=rejected & Q(rejection_cause=Causes.PROPOSAL_DECIDED)
+                "id",
+                filter=rejected
+                & Q(
+                    rejection_cause__in=[
+                        Causes.PROPOSAL_DECIDED,
+                        Causes.STEP_COMPLETED,
+                    ]
+                ),
             ),
             mean_score=Avg("summary_score", filter=scored),
             # Points of different scales do not add up: across them, a

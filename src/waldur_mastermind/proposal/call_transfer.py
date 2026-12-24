@@ -665,6 +665,9 @@ def export_call(call, sections=None):
                         step.input_steps.all(), key=lambda s: (s.order, s.id)
                     )
                 ],
+                "approved_by_step": (
+                    step.approved_by_step.key if step.approved_by_step else None
+                ),
                 "completer_proposal_role": _proposal_role_key(
                     step.completer_proposal_role
                 ),
@@ -677,7 +680,7 @@ def export_call(call, sections=None):
                 "criteria": [_dump(c) for c in step.ordered_criteria],
             }
             for step in call.workflow_steps.select_related(
-                "checklist", "completer_proposal_role"
+                "checklist", "completer_proposal_role", "approved_by_step"
             )
             .prefetch_related(
                 "assigns_roles",
@@ -2344,6 +2347,31 @@ class _Importer:
                     {f"{context}.input_steps": exc.message_dict["input_steps"]}
                 )
             step.input_steps.set(inputs)
+            approving_context = f"{context}.approved_by_step"
+            approving_key = self._text(
+                values.get("approved_by_step"), approving_context
+            )
+            if not approving_key:
+                if step.approved_by_step_id is not None:
+                    step.approved_by_step = None
+                    step.save(update_fields=["approved_by_step"])
+                continue
+            if approving_key not in by_key:
+                raise serializers.ValidationError(
+                    {
+                        approving_context: (
+                            f"The document defines no step '{approving_key}'."
+                        )
+                    }
+                )
+            step.approved_by_step = by_key[approving_key]
+            try:
+                step.check_approval(inputs)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    {approving_context: exc.message_dict["approved_by_step"]}
+                )
+            step.save(update_fields=["approved_by_step"])
         try:
             models.CallWorkflowStep.check_responses_decided(call.pk)
         except DjangoValidationError as exc:
@@ -2460,6 +2488,7 @@ _NESTED_KEYS = frozenset(
         "proposal_role",
         "assigns_roles",
         "input_steps",
+        "approved_by_step",
         "completer_proposal_role",
         "criteria",
         "questions",

@@ -429,8 +429,11 @@
 - proposal_change_request_closed
 - proposal_changes_requested
 - proposal_changes_submitted
+- proposal_contribution_approval_extended
+- proposal_contribution_approved
 - proposal_contribution_deadline_extended
 - proposal_contribution_reopened
+- proposal_contribution_returned
 - proposal_contribution_submitted
 - proposal_created
 - proposal_decision_held
@@ -450,6 +453,7 @@
 - proposal_run_closed
 - proposal_run_opened
 - proposal_step_completed
+- proposal_step_gate_overridden
 - proposal_step_revised
 - proposal_step_skipped
 - proposal_step_started

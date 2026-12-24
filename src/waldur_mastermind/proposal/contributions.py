@@ -68,6 +68,7 @@ from waldur_mastermind.proposal.enums import (
     AssignmentItemStatuses,
     ChangeRequestParts,
     ChangeRequestResolutions,
+    ContributionApprovalStatuses,
     ContributionOutcomes,
     ContributorSources,
     DelegationTargets,
@@ -261,7 +262,9 @@ def counted_contributions(instance):
     """The step's submitted contributions that count towards its gates.
 
     On a lead-only step, those of the role's current lead: a contribution
-    submitted by an earlier lead stays on record but no longer counts. Nor
+    submitted by an earlier lead stays on record but no longer counts. The
+    same goes, while the step is active, for an earlier holder's on a step
+    whose contribution others approve. Nor
     does one whose contributor has since turned out to be conflicted (see
     ``conflicted_contributor_ids``): it stays on record, but neither counts
     towards the step's gates nor decides its outcome. Of several assessments
@@ -273,6 +276,16 @@ def counted_contributions(instance):
     )
     call_step = instance.call_step
     if call_step.contributors_lead_only:
+        submitted = submitted.filter(
+            contributor__in=step_role_contributors(instance.proposal, call_step)
+        )
+    elif (
+        call_step.approved_by_step_id
+        and call_step.contributor_source_kind == ContributorSources.PROPOSAL_ROLE
+        and instance.status == WorkflowStepInstanceStatuses.ACTIVE
+    ):
+        # The report of an earlier holder is not the one to approve: whoever
+        # holds the role now writes theirs.
         submitted = submitted.filter(
             contributor__in=step_role_contributors(instance.proposal, call_step)
         )
@@ -1072,6 +1085,56 @@ class Access:
         side = self.input_side(contribution.proposal_step)
         return side is not None and is_input_output(contribution, side, self)
 
+    def reads_as_approver(self, contribution) -> bool:
+        """Whether the user reads ``contribution`` as one of those asked to
+        approve it (``CallWorkflowStep.approved_by_step``): only as it was
+        submitted, never while it is written or revised, not before their own
+        evaluation is in -- it is to be written without this one -- and not
+        once a conflict of interest with the proposal stands against them."""
+        instance = contribution.proposal_step
+        if (
+            instance.call_step.approved_by_step_id is None
+            or contribution.status != Statuses.SUBMITTED
+            or not any(
+                row.approver_id == self.user.pk
+                and row.version_id is None
+                and row.status != ContributionApprovalStatuses.SUPERSEDED
+                for row in contribution.approvals.all()
+            )
+        ):
+            return False
+        # Read afresh, whatever was asked: theirs may be reopened since.
+        if not self._cached(
+            ("evaluated", instance.pk), lambda: self._has_evaluated(instance)
+        ):
+            return False
+        return self._cached(
+            ("unconflicted", instance.proposal_id),
+            lambda: self.user.pk not in conflicted_contributor_ids(instance.proposal),
+        )
+
+    def _has_evaluated(self, instance) -> bool:
+        """Whether the user's own work on the step approving ``instance``'s
+        contribution is submitted, and still theirs."""
+        slot = (
+            models.StepContribution.objects.filter(
+                proposal_step__proposal_id=instance.proposal_id,
+                proposal_step__call_step_id=instance.call_step.approved_by_step_id,
+                contributor=self.user,
+                is_additional=False,
+                status=Statuses.SUBMITTED,
+            )
+            .select_related("proposal_step__call_step", "proposal_step__proposal")
+            .first()
+        )
+        if slot is None:
+            return False
+        approving = slot.proposal_step
+        return (
+            approving.call_step.contributor_source_kind not in ROLE_SOURCES
+            or may_contribute(self.user, approving)
+        )
+
     def delegate_id(self, contribution):
         """The id of the person the slot is handed to while they may take
         it over (``effective_delegate_id``), else None."""
@@ -1244,7 +1307,8 @@ class Access:
         """Whether the user may read ``contribution`` and its answers.
 
         Those who read every contribution of the step (``reads_all``), and
-        its fillers. A per-offering slot is nobody else's business but the
+        its fillers, and those asked to approve it once it is submitted
+        (``reads_as_approver``). A per-offering slot is nobody else's business but the
         applicant's, whatever ``blind_review`` says. A per-person slot is
         also its peers', where peers read each other's work
         (``peers_read_each_other``).
@@ -1275,6 +1339,8 @@ class Access:
             # Whoever picks the assessment that stands reads them all.
             return True
         if self.reads_as_input(contribution):
+            return True
+        if self.reads_as_approver(contribution):
             return True
         if self.reads_as_released(contribution):
             return True
@@ -1329,7 +1395,11 @@ class Access:
         if contribution.contributor_id == self.user.id:
             return False
         if not self.on_applicant_team(proposal):
-            return instance.call_step.blind_review
+            approving_step = instance.call_step.approved_by_step
+            return instance.call_step.blind_review or (
+                # Blind reviewers approving a report are not told whose.
+                approving_step is not None and approving_step.blind_review
+            )
         if instance.call_step.completer == ResponsibleRoles.APPLICANT:
             return False
         return not proposal.round.call.reviewer_identity_visible_to_submitters
@@ -2111,6 +2181,14 @@ def user_can_read(user, contribution) -> bool:
     return Access(user).can_read(contribution)
 
 
+def approvals_prefetch():
+    """The approvals of contributions, with whom and what each is about."""
+    return Prefetch(
+        "approvals",
+        models.ContributionApproval.objects.select_related("approver", "version"),
+    )
+
+
 def readable_contributions(
     user, proposal, instance=None, access=None, with_handed_over=False
 ):
@@ -2133,7 +2211,10 @@ def readable_contributions(
             "picked_by",
             "review",
         )
-        .prefetch_related("change_requests__requested_by")
+        .prefetch_related(
+            "change_requests__requested_by",
+            approvals_prefetch(),
+        )
         .order_by(
             "proposal_step__order",
             "proposal_step_id",
@@ -3717,6 +3798,51 @@ def withdraw_open(instance):
     open_.update(status=Statuses.WITHDRAWN, modified=timezone.now())
 
 
+def withdraw_earlier_reports(instance):
+    """Withdraw the submitted contributions of earlier holders of the role
+    that writes the report others approve, as the step completes with the one
+    of whoever holds it now. They were never approved, and would count again
+    once the step is no longer active (``counted_contributions``)."""
+    call_step = instance.call_step
+    if (
+        call_step.approved_by_step_id is None
+        or call_step.contributor_source_kind != ContributorSources.PROPOSAL_ROLE
+        or not counted_contributions(instance).exists()
+    ):
+        return
+    instance.contributions.filter(
+        status=Statuses.SUBMITTED, is_additional=False
+    ).exclude(
+        contributor__in=step_role_contributors(instance.proposal, call_step)
+    ).update(status=Statuses.WITHDRAWN, modified=timezone.now())
+
+
+def due_from_now(instance):
+    """When work on ``instance`` given out now is due: the step's duration
+    counted from now. None on a step without one."""
+    round_step = round_reports.round_step_of(
+        instance.proposal.round, instance.call_step
+    )
+    duration, _source = round_schedule.duration_of(instance.call_step, round_step)
+    if not duration:
+        return None
+    return round_schedule.calendar_of(instance).due_after(timezone.now(), duration)
+
+
+def _review_due(instance):
+    """When a review taken on now is due: with its step, or on a completed
+    one -- an expert added while the report is being approved -- after the
+    step's duration, as the step's own date is past or about to be."""
+    if (
+        instance.status == WorkflowStepInstanceStatuses.COMPLETED
+        and instance.deadline is not None
+    ):
+        due = due_from_now(instance)
+        if due is not None:
+            return max(due, instance.deadline)
+    return instance.deadline
+
+
 def withdraw_open_of(user, proposal):
     """Withdraw ``user``'s open contributions to the proposal's evaluation,
     once they may no longer evaluate it. A per-offering slot is its
@@ -3855,7 +3981,7 @@ def attach_review(review, assignment_item=None):
             contributor_id=review.reviewer_id,
             review=review,
             assignment_item=assignment_item,
-            due_at=instance.deadline,
+            due_at=_review_due(instance),
             **_review_contribution_values(review),
         )
         _announce_submitted(contribution)
@@ -3869,7 +3995,7 @@ def attach_review(review, assignment_item=None):
             instance = review_step_instance(review.proposal, batch_step)
             if instance is not None and instance.pk != contribution.proposal_step_id:
                 contribution.proposal_step = instance
-                contribution.due_at = instance.deadline
+                contribution.due_at = _review_due(instance)
                 update_fields += ["proposal_step", "due_at"]
     if contribution.status not in (Statuses.WITHDRAWN, Statuses.EXPIRED):
         for field, value in _review_contribution_values(review).items():

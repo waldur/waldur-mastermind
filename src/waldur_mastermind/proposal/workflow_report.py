@@ -67,6 +67,7 @@ FIELD_LABELS = {
     "allows_additional_assessments": "Additional assessments by the offering's team",
     "delegable_to": "Can be handed to",
     "input_steps": "Reads the outputs of",
+    "approved_by_step": "Approved by the contributors of",
     "applicant_visible": "Visible to the applicant",
     "applicant_visibility_timing": "Shown to the applicant",
     "release_to_applicant": "Report released to the applicant",

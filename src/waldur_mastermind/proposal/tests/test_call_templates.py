@@ -33,6 +33,7 @@ from waldur_mastermind.proposal.enums import (
     EvaluationStart,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
+    OnDeadline,
     OnNegativeOutcomes,
     OutcomeSets,
     ProposalFieldStates,
@@ -305,7 +306,7 @@ class CallTemplateImportTest(test.APITestCase):
         self.assertEqual(
             review.contributor_source, ContributorSources.ASSIGNED_REVIEWERS
         )
-        self.assertEqual((review.min_contributions, review.max_contributions), (3, 3))
+        self.assertEqual((review.min_contributions, review.max_contributions), (3, 4))
         self.assertTrue(review.blind_review)
         self.assertEqual(models.CallWorkflowStep.review_step_for(call), review)
         self.assertEqual(
@@ -644,6 +645,22 @@ class CallTemplateImportTest(test.APITestCase):
             regular.workflow_steps.get(key="super_panel_meeting").contributor_source,
             f"{ContributorSources.CALL_ROLE}:{ResponsibleRoles.PANEL_CHAIR}",
         )
+
+    def test_ai_for_science_experts_approve_the_consensus_report(self):
+        call = models.Call.objects.get(
+            uuid=self.import_template("ai_for_science").data["call_uuid"]
+        )
+        steps = {s.key: s for s in call.workflow_steps.all()}
+        evaluation, consensus = steps["expert_evaluation"], steps["consensus_report"]
+        self.assertEqual(
+            (evaluation.min_contributions, evaluation.max_contributions), (2, 3)
+        )
+        self.assertEqual(consensus.approved_by_step, evaluation)
+        self.assertFalse(consensus.run_condition)
+        self.assertTrue(consensus.completes_on_contributions)
+        self.assertEqual(consensus.on_deadline, OnDeadline.HOLD)
+        role = call.proposal_roles.get()
+        self.assertEqual((role.key, role.name), ("consensus_expert", "Lead expert"))
 
     def test_technical_assessments_wait_for_the_call_managers(self):
         """So a submitted assessment can still be sent back before the

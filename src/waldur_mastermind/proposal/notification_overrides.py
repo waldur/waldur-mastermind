@@ -216,8 +216,9 @@ _STEP_EVENT_COMMON = (
         "trigger",
         "The event: step_started, step_completed, step_rejected, step_expired, "
         "deadline_approaching, changes_requested, changes_submitted, "
-        "changes_lapsed, contribution_reopened, contribution_submitted or "
-        "contribution_declined.",
+        "changes_lapsed, contribution_reopened, contribution_submitted, "
+        "contribution_declined, approval_requested, approval_due, "
+        "contribution_approved or review_closed.",
         "step_started",
     ),
     _STEP,
@@ -564,6 +565,8 @@ ALWAYS_SENT_MAIL_TYPES = {
         ("workflow_step_event", "call_team"),
     ],
     "changes_submitted": [("workflow_step_event", "call_team")],
+    "contribution_approval": [("workflow_step_event", "call_team")],
+    "reviews_closed": [("workflow_step_event", "call_team")],
     "round_step_opened": [("round_step_opened", "")],
     "round_report_requested": [("round_report_requested", "")],
     "round_report_due": [("round_report_requested", "")],

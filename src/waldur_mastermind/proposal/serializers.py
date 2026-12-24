@@ -14,7 +14,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models as django_models
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import Prefetch, prefetch_related_objects
 from django.db.models.manager import BaseManager
 from django.template.defaultfilters import filesizeformat
 from django.urls import reverse as django_reverse
@@ -88,6 +88,7 @@ from waldur_mastermind.proposal import (
     call_templates,
     change_requests,
     coi_declarations,
+    contribution_approvals,
     contribution_deadlines,
     contribution_versions,
     my_tasks,
@@ -1071,6 +1072,90 @@ class ReadRestrictedSerializerMixin(core_serializers.RestrictedSerializerMixin):
         return super().get_fields()
 
 
+class ContributionQuestionCommentSerializer(serializers.Serializer):
+    question_uuid = serializers.UUIDField(
+        format="hex", help_text="A question of the step's form."
+    )
+    comment = serializers.CharField(max_length=5000)
+
+
+class ContributionApprovalSerializer(serializers.Serializer):
+    """One person's word on a contribution others approve before its step
+    completes. Never shown to the applicant."""
+
+    uuid = serializers.UUIDField(format="hex")
+    status = serializers.ChoiceField(choices=enums.ContributionApprovalStatuses.choices)
+    approver_uuid = serializers.SerializerMethodField(
+        help_text="Null for whoever may not know who the approver is."
+    )
+    approver_name = serializers.SerializerMethodField(
+        help_text=(
+            "The approver's name, or the label their evaluation goes by for "
+            "whoever may not know who they are."
+        )
+    )
+    is_own = serializers.SerializerMethodField(
+        help_text="Whether the caller is the approver."
+    )
+    is_current = serializers.SerializerMethodField(
+        help_text=(
+            "Whether it is about the contribution as it stands, rather than "
+            "a version since returned."
+        )
+    )
+    submitted_at = serializers.SerializerMethodField(
+        help_text="When the version it is about was submitted."
+    )
+    comment = serializers.CharField(
+        allow_blank=True, help_text="What is to change, on a returned one."
+    )
+    question_comments = serializers.SerializerMethodField(
+        help_text="Comments on single questions of the form, on a returned one."
+    )
+    due_at = serializers.DateTimeField(allow_null=True)
+    decided_at = serializers.DateTimeField(allow_null=True)
+
+    def _user_id(self):
+        return self.context["request"].user.pk
+
+    def _concealed(self, obj) -> bool:
+        return self.context["conceals_people"] and obj.approver_id != self._user_id()
+
+    @extend_schema_field(serializers.UUIDField(allow_null=True, format="hex"))
+    def get_approver_uuid(self, obj):
+        if obj.approver is None or self._concealed(obj):
+            return None
+        return obj.approver.uuid.hex
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_approver_name(self, obj):
+        if self._concealed(obj):
+            return self.context["approver_labels"].get(
+                obj.approver_id, str(_("Evaluator"))
+            )
+        if obj.approver is None:
+            return None
+        return obj.approver.full_name or obj.approver.username
+
+    def get_is_own(self, obj) -> bool:
+        return obj.approver_id == self._user_id()
+
+    def get_is_current(self, obj) -> bool:
+        return obj.version_id is None
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_submitted_at(self, obj):
+        source = obj.version if obj.version_id else obj.contribution
+        return source.submitted_at
+
+    @extend_schema_field(ContributionQuestionCommentSerializer(many=True))
+    def get_question_comments(self, obj):
+        return [
+            {"question_uuid": question_uuid, "comment": comment}
+            for question_uuid, comment in (obj.question_comments or {}).items()
+        ]
+
+
 class StepContributionReopeningSerializer(serializers.Serializer):
     """The latest time a contribution was reopened for its contributor."""
 
@@ -1097,7 +1182,7 @@ class StepContributionReopeningSerializer(serializers.Serializer):
     )
 
 
-def reopening_of(change_requests, tells_author) -> dict | None:
+def reopening_of(change_requests, tells_author, tells_message=True) -> dict | None:
     """The latest of a contribution's ``change_requests``, as shown where the
     contribution, or its review, is; None when it was never reopened."""
     latest = max(change_requests, key=lambda row: row.pk, default=None)
@@ -1107,7 +1192,7 @@ def reopening_of(change_requests, tells_author) -> dict | None:
     return StepContributionReopeningSerializer(
         {
             "change_request_uuid": latest.uuid,
-            "message": latest.message,
+            "message": latest.message if tells_message else "",
             "reopened_at": latest.created,
             "reopened_by_name": (
                 (author.full_name or author.username) if author else None
@@ -1444,8 +1529,20 @@ class ProposalReviewSerializer(
             access == "other" and self.context.get("as_inputs")
         ):
             return None
+        reopenings = list(contribution.change_requests.all())
+        if not reopenings:
+            return None
+        latest = max(reopenings, key=lambda row: row.pk)
+        latest.contribution = contribution
+        latest.step_instance = contribution.proposal_step
         return reopening_of(
-            contribution.change_requests.all(), tells_author=access == "full"
+            reopenings,
+            tells_author=access == "full"
+            and not contribution_approvals.conceals_returner(
+                contributions.access_for(self.context["request"]), latest
+            ),
+            tells_message=access == "full"
+            or not contribution_approvals.returned_by_approver(latest),
         )
 
     def _reviewer_visibility(self, user) -> "ReviewerVisibility":
@@ -7040,6 +7137,42 @@ class ReopenContributionSerializer(serializers.Serializer):
         return value
 
 
+class ApproveContributionSerializer(serializers.Serializer):
+    contribution_uuid = serializers.UUIDField(
+        help_text="The submitted contribution to approve."
+    )
+
+
+class ReturnContributionSerializer(serializers.Serializer):
+    contribution_uuid = serializers.UUIDField(
+        help_text="The submitted contribution to return."
+    )
+    comment = serializers.CharField(
+        max_length=10000,
+        help_text=("What is to change, for its author. Never shown to the applicant."),
+    )
+    question_comments = ContributionQuestionCommentSerializer(
+        many=True,
+        required=False,
+        default=list,
+        help_text="Comments on single questions of the step's form.",
+    )
+
+    def validate_question_comments(self, value):
+        if len(value) > 200:
+            raise serializers.ValidationError(_("Too many comments."))
+        return value
+
+
+class ExtendContributionApprovalSerializer(serializers.Serializer):
+    approval_uuid = serializers.UUIDField(
+        help_text="The pending approval to give another due date."
+    )
+    due_at = serializers.DateTimeField(
+        help_text="When the approver is to answer by, in the future."
+    )
+
+
 class ExtendContributionSerializer(serializers.Serializer):
     contribution_uuid = serializers.UUIDField(
         help_text="The open contribution of the proposal to give more time."
@@ -8315,7 +8448,7 @@ class ReviewerReportCountsSerializer(serializers.Serializer):
     )
     reviews_closed_on_decision = serializers.IntegerField(
         help_text="Closed unsubmitted when the proposal was accepted, "
-        "rejected or canceled."
+        "rejected or canceled, or when its step was completed without them."
     )
     reviews_overdue = serializers.IntegerField(
         help_text="In review past their deadline."
@@ -8864,6 +8997,18 @@ class StepContributionSerializer(serializers.Serializer):
         )
     )
 
+    approvals = serializers.SerializerMethodField(
+        help_text=(
+            "Who approves the contribution before its step completes, and "
+            "their word on it, earlier versions' included. Empty on a step "
+            "whose contribution nobody approves, and for a reader who is "
+            "neither its author, nor an approver, nor of the call team."
+        )
+    )
+    can_approve = serializers.SerializerMethodField(
+        help_text="Whether the caller may approve the contribution, or return it, now."
+    )
+
     @extend_schema_field(StepContributionReopeningSerializer(allow_null=True))
     def get_reopening(self, obj):
         access = self._access()
@@ -8877,6 +9022,7 @@ class StepContributionSerializer(serializers.Serializer):
         # Loaded with the contribution: asking costs no query.
         latest.contribution = obj
         latest.proposal = obj.proposal_step.proposal
+        latest.step_instance = obj.proposal_step
         told = proposal_permissions.user_reads_change_request(
             access.user, latest, access
         )
@@ -8885,7 +9031,68 @@ class StepContributionSerializer(serializers.Serializer):
             and not proposal_roles.is_on_applicant_team(access.user, latest.proposal)
         ):
             return None
-        return reopening_of(reopenings, tells_author=told)
+        return reopening_of(
+            reopenings,
+            tells_author=told
+            and not contribution_approvals.conceals_returner(access, latest),
+            # What the approvers said is between them and the author.
+            tells_message=told
+            or not contribution_approvals.returned_by_approver(latest),
+        )
+
+    def _reads_approvals(self, obj) -> bool:
+        """The approvals are its author's, the approvers' and the call
+        team's: not of whoever reads it as an input of their own step, and
+        never of the applicant."""
+        access = self._access()
+        if access is None or obj.proposal_step.call_step.approved_by_step_id is None:
+            return False
+        instance = obj.proposal_step
+        if access.on_applicant_team(instance.proposal):
+            return False
+        return (
+            access.reads_all(instance)
+            or access.is_filler(obj)
+            or access.reads_as_approver(obj)
+        )
+
+    @extend_schema_field(ContributionApprovalSerializer(many=True))
+    def get_approvals(self, obj):
+        if not self._reads_approvals(obj):
+            return []
+        access = self._access()
+        conceals = contribution_approvals.conceals_people(obj) and not access.reads_all(
+            obj.proposal_step
+        )
+        # Loaded already on a list; a contribution returned alone loads its own.
+        prefetch_related_objects([obj], contributions.approvals_prefetch())
+        rows = list(obj.approvals.all())
+        for row in rows:
+            row.contribution = obj
+        return ContributionApprovalSerializer(
+            rows,
+            many=True,
+            context={
+                "request": self.context["request"],
+                "conceals_people": conceals,
+                "approver_labels": (
+                    contribution_approvals.approver_labels(
+                        obj, self._anonymous_labels(obj)
+                    )
+                    if conceals and rows
+                    else {}
+                ),
+            },
+        ).data
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_approve(self, obj):
+        access = self._access()
+        return bool(
+            access
+            and obj.proposal_step.call_step.approved_by_step_id
+            and contribution_approvals.refusal(access.user, obj) is None
+        )
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -8948,13 +9155,15 @@ class StepContributionSerializer(serializers.Serializer):
             return None
         return obj.contributor.uuid.hex
 
-    def _anonymous_label(self, obj):
+    def _anonymous_labels(self, obj):
         proposal = obj.proposal_step.proposal
-        labels = field_contributions.RenderContext(self.context).memo(
+        return field_contributions.RenderContext(self.context).memo(
             ("proposal.anonymous_labels", proposal.pk),
             lambda: contributions.anonymous_labels(proposal),
         )
-        return contributions.anonymous_label(obj, labels)
+
+    def _anonymous_label(self, obj):
+        return contributions.anonymous_label(obj, self._anonymous_labels(obj))
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_contributor_full_name(self, obj):
@@ -9125,6 +9334,17 @@ class StepContributionSerializer(serializers.Serializer):
     @extend_schema_field(serializers.IntegerField())
     def get_unanswered_required_count(self, obj):
         return self._unanswered(obj)
+
+
+class ContributionApprovalResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    contribution = StepContributionSerializer(
+        allow_null=True,
+        help_text="Null once the caller no longer reads it: it was returned.",
+    )
+    step_completed = serializers.BooleanField(
+        help_text="Whether this approval completed the step."
+    )
 
 
 class StepContributionWithAnswersSerializer(StepContributionSerializer):
@@ -14262,6 +14482,21 @@ class CallWorkflowStepSerializer(
         ),
     )
     input_steps_names = serializers.SerializerMethodField()
+    approved_by_step = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.CallWorkflowStep.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "One of the input steps, whose contributors, other than the "
+            "author, approve this step's contribution or return it to be "
+            "revised before the step completes. The step takes one "
+            "contribution, written by a person."
+        ),
+    )
+    approved_by_step_name = serializers.ReadOnlyField(
+        source="approved_by_step.name", allow_null=True
+    )
     is_mandatory = serializers.SerializerMethodField()
     checklist_shared = serializers.SerializerMethodField(
         help_text=(
@@ -14397,6 +14632,8 @@ class CallWorkflowStepSerializer(
             "assigns_roles_names",
             "input_steps",
             "input_steps_names",
+            "approved_by_step",
+            "approved_by_step_name",
             "contributors_warning",
             "release_to_applicant",
             "collects_reviewer_suggestions",
@@ -14789,6 +15026,7 @@ class CallWorkflowStepSerializer(
         candidate.completes_on_contributions = self._current(
             attrs, "completes_on_contributions", False
         )
+        candidate.approved_by_step = self._current(attrs, "approved_by_step")
         candidate.on_deadline = self._current(
             attrs, "on_deadline", enums.OnDeadline.LAPSE
         )
@@ -14864,6 +15102,12 @@ class CallWorkflowStepSerializer(
                 input_steps,
                 candidate.phase,
             )
+            if candidate.approved_by_step is not None:
+                candidate.check_approval(
+                    attrs["input_steps"]
+                    if "input_steps" in attrs or self.instance is None
+                    else self.instance.input_steps.all()
+                )
             if "order" in attrs:
                 models.CallWorkflowStep.check_reader_order(
                     getattr(self.instance, "pk", None), attrs["order"]
@@ -15029,6 +15273,7 @@ class CallWorkflowStepSerializer(
         "round_scoped",
         "on_deadline",
         "completes_on_contributions",
+        "approved_by_step",
     )
 
     def _refuse_change_under_proposals(self, attrs):
@@ -15644,6 +15889,62 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "to fall back to the computed label."
         )
     )
+    approved_by_step_uuid = serializers.UUIDField(
+        source="call_step.approved_by_step.uuid",
+        read_only=True,
+        allow_null=True,
+        default=None,
+        format="hex",
+        help_text=(
+            "The call's step whose contributors approve this step's "
+            "contribution before it completes; null when nobody does."
+        ),
+    )
+    override_needed = serializers.SerializerMethodField(
+        help_text=(
+            "What the active step lacks that the caller may complete it "
+            "without by giving gate_override_reason, e.g. '2 of 3 required "
+            "reviews submitted'. Null when it lacks nothing of the kind, when "
+            "no work is in yet, and for anyone but the call's managers and "
+            "organizers, and staff."
+        )
+    )
+    gate_override_reason = serializers.SerializerMethodField(
+        help_text=(
+            "Why the call's managers completed the step without all of its "
+            "work or approvals; null for readers outside the call team."
+        )
+    )
+    gate_override_detail = serializers.SerializerMethodField(
+        help_text="What was missing when they did; null on the same terms."
+    )
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_override_needed(self, obj):
+        request = self.context.get("request")
+        if (
+            request is None
+            or obj.status != WorkflowStepInstanceStatuses.ACTIVE
+            or obj.call_step.round_scoped
+            or not proposal_permissions.user_may_override_gates(
+                request.user, obj.proposal
+            )
+            or not workflow_service.may_be_overridden(obj)
+        ):
+            return None
+        return workflow_service.overridable_shortfall(obj) or None
+
+    def _reads_override(self) -> bool:
+        return bool(self.context.get("reads_as_call_manager"))
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_gate_override_reason(self, obj):
+        return (obj.gate_override_reason or None) if self._reads_override() else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_gate_override_detail(self, obj):
+        return (obj.gate_override_detail or None) if self._reads_override() else None
+
     administrative_checks = serializers.SerializerMethodField(
         help_text=(
             "On an eligibility (administrative check) step of the "
@@ -15788,6 +16089,10 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "decided_automatically",
             "discussion",
             "administrative_checks",
+            "approved_by_step_uuid",
+            "override_needed",
+            "gate_override_reason",
+            "gate_override_detail",
         ]
         read_only_fields = fields
 
@@ -16223,7 +16528,11 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         contributors themselves (``contributions.Access.conceals_contributor``).
         """
         call_step = instance.call_step
-        if call_step is None or not call_step.blind_review:
+        if call_step is None or not (
+            call_step.blind_review
+            # Completed by its last approver, a blind reviewer.
+            or (call_step.approved_by_step and call_step.approved_by_step.blind_review)
+        ):
             return False
         request = self.context.get("request")
         if request is None:
@@ -16330,11 +16639,12 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             return None
         if not self._context_flag("can_view_internal_notes", obj):
             return None
+        reads_as_manager = self._context_flag("reads_as_call_manager", obj)
         return contributions.why_step_waits(
             obj,
             reads_score=self._context_flag("can_view_step_scores", obj),
-            reads_as_manager=self._context_flag("reads_as_call_manager", obj),
-        )
+            reads_as_manager=reads_as_manager,
+        ) or (contribution_approvals.why_step_waits(obj) if reads_as_manager else None)
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_awaiting_lead(self, obj):
@@ -16580,6 +16890,17 @@ class CompleteWorkflowStepSerializer(serializers.Serializer):
         allow_blank=True,
         default="",
         help_text="Why the budget is overridden; recorded on the proposal's log.",
+    )
+    gate_override_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text=(
+            "Completes the step without all the contributions it asks for, or "
+            "without the approvals of its contribution, for this reason; "
+            "reviews still open are closed. For the call's managers and "
+            "organizers, and staff. Ignored when nothing is missing."
+        ),
     )
     declined_awarded_resources = serializers.ListField(
         child=serializers.UUIDField(),
@@ -17743,6 +18064,16 @@ class CompleteStepForSelectionSerializer(_RoundStepChoiceMixin, serializers.Seri
         default="",
         help_text="Explanation for the outcome, recorded on each proposal.",
     )
+    gate_override_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text=(
+            "Completes the step also on proposals without all the "
+            "contributions or approvals it asks for, for this reason, recorded "
+            "on each. A proposal with no work submitted is still refused."
+        ),
+    )
     due_at = serializers.DateTimeField(
         required=False,
         allow_null=True,
@@ -18707,6 +19038,13 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
     duration_in_days = serializers.IntegerField(allow_null=True)
     run_condition = WorkflowDescriptionRunConditionSerializer(allow_null=True)
     input_steps = serializers.ListField(child=serializers.CharField())
+    approved_by_step = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "The input step whose contributors approve this step's "
+            "contribution before it completes; null when nobody does."
+        ),
+    )
     is_allocation_decision = serializers.BooleanField()
     decides_automatically = serializers.BooleanField()
     automatic_decision_guard = serializers.ChoiceField(
@@ -19482,12 +19820,32 @@ class DryRunActionSerializer(serializers.Serializer):
             "passes the step's threshold by default."
         ),
     )
+    override_gates = serializers.CharField(
+        max_length=DRY_RUN_MAX_TEXT,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "With an outcome: complete the step without the last of its "
+            "required reviews, or without the approvals of its contribution, "
+            "for this reason."
+        ),
+    )
+    return_contribution = serializers.CharField(
+        max_length=DRY_RUN_MAX_TEXT,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "The step's contribution is submitted, and returned by one of "
+            "those asked to approve it with this comment."
+        ),
+    )
     delegate = DryRunSlotSerializer(required=False)
     reopen = DryRunSlotSerializer(required=False)
 
     def validate(self, attrs):
         chosen = [flag for flag in self.FLAGS if attrs.get(flag)]
-        chosen += [name for name in ("delegate", "reopen") if attrs.get(name)]
+        slots = ("delegate", "reopen", "return_contribution")
+        chosen += [name for name in slots if attrs.get(name)]
         # A round step takes the outcome of its decision with it.
         if attrs.get("outcome") and not attrs.get("round_step"):
             chosen.append("outcome")
@@ -19497,10 +19855,14 @@ class DryRunActionSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"scores": "Scores go with an outcome of the step."}
             )
+        if attrs.get("override_gates") and not attrs.get("outcome"):
+            raise serializers.ValidationError(
+                {"override_gates": "An override goes with an outcome of the step."}
+            )
         if len(chosen) != 1:
             raise serializers.ValidationError(
                 "An action does exactly one thing: an outcome, contributions, "
-                f"or one of {', '.join(self.FLAGS + ('delegate', 'reopen'))}."
+                f"or one of {', '.join(self.FLAGS + slots)}."
             )
         return attrs
 

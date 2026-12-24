@@ -115,6 +115,7 @@ STEP_OPTIONS = (
     "allows_change_requests",
     "allows_conditional_acceptance",
     "applicant_visible",
+    "approved_by_step",
     "assigns_roles",
     "blind_review",
     "checklist",
@@ -735,6 +736,64 @@ class EngineTest(DryRunMixin, test.APITestCase):
         slot = self.step(data, "technical_assessment")["contributions"][0]
         self.assertIn(slot["status"], ("pending", "accepted"))
         self.assertIn("contribution_reopened", self.kinds(data))
+
+    def reach_consensus(self):
+        return self.import_template("ai_for_science"), [
+            {"step": "administrative_check", "outcome": "eligible"},
+            {"step": "technical_assessment", "outcome": "feasible"},
+            {"step": "expert_evaluation", "outcome": "reviewed"},
+            {"advance": True},
+        ]
+
+    def test_a_report_is_returned_revised_and_approved(self):
+        call, actions = self.reach_consensus()
+        returned = {
+            "step": "consensus_report",
+            "return_contribution": "Say more about data.",
+        }
+        data = self.ok(call, [*actions, returned])
+        self.assertEqual(self.step(data, "consensus_report")["status"], "active")
+        self.assertIn("contribution_returned", self.kinds(data))
+        self.assertNotIn("contribution_approved", self.kinds(data))
+        data = self.ok(
+            call, [*actions, returned, {"step": "consensus_report", "outcome": "done"}]
+        )
+        self.assertEqual(self.step(data, "consensus_report")["outcome"], "done")
+        self.assertIn("contribution_approved", self.kinds(data))
+
+    def test_gates_are_overridden_with_a_reason(self):
+        call, actions = self.reach_consensus()
+        data = self.ok(
+            call,
+            [
+                *actions,
+                {
+                    "step": "consensus_report",
+                    "outcome": "done",
+                    "override_gates": "On leave.",
+                },
+            ],
+        )
+        self.assertNotIn("contribution_approved", self.kinds(data))
+        entry = next(e for e in data["log"] if e["kind"] == "gate_overridden")
+        self.assertIn("0 of 1 required approvals", entry["text"])
+        # A review short of the minimum.
+        actions[2]["override_gates"] = "Nobody else was found."
+        data = self.ok(call, actions[:3])
+        entry = next(e for e in data["log"] if e["kind"] == "gate_overridden")
+        self.assertIn("1 of 2 required", entry["text"])
+
+    def test_nothing_to_return_names_the_step(self):
+        call, actions = self.reach_consensus()
+        response = self.dry(
+            call,
+            [
+                *actions[:2],
+                {"step": "expert_evaluation", "return_contribution": "Again."},
+            ],
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["step"], "expert_evaluation")
 
     def test_an_action_the_state_does_not_allow_names_the_step(self):
         call = self.import_template("ai_factory_large_scale")

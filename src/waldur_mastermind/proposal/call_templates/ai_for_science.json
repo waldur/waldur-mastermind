@@ -15,7 +15,7 @@
   },
   "call": {
     "name": "AI for Science and Collaborative EU Projects Access",
-    "description": "Access for scientific research that relies on AI models, continuously open with cut-offs. Proposals are evaluated together after each cut-off: administrative check, technical assessment per partition and two expert evaluations at the same time, an optional consensus report, and the allocation decision on a first-come-first-served basis before the applicant accepts the award.",
+    "description": "Access for scientific research that relies on AI models, continuously open with cut-offs. Proposals are evaluated together after each cut-off: administrative check, technical assessment per partition and two or three expert evaluations at the same time, a consensus report the experts approve, and the allocation decision on a first-come-first-served basis before the applicant accepts the award.",
     "reference_code": "",
     "external_url": null,
     "reviewer_identity_visible_to_submitters": false,
@@ -40,8 +40,8 @@
   "proposal_roles": [
     {
       "key": "consensus_expert",
-      "name": "Consensus expert",
-      "description": "One of the experts who reviewed the proposal, whom the call managers ask to consolidate the two expert evaluations when their scores diverge.",
+      "name": "Lead expert",
+      "description": "One of the experts who evaluated the proposal, whom the call managers ask to write the consensus report. The other experts approve it.",
       "eligible_from": "proposal_reviewers",
       "min_holders": 1,
       "max_holders": 1,
@@ -211,7 +211,7 @@
       "key": "expert_evaluation",
       "kind": "assessment",
       "name": "Expert evaluation",
-      "description": "The call managers assign or invite two independent experts, who confirm having no conflict of interest and evaluate the proposal against the three criteria without seeing each other's evaluations. Proposals scoring below the call's quality threshold, set on the allocation decision, cannot be awarded: the consensus grading counts when one was made, else the experts' average.",
+      "description": "The call managers assign or invite two independent experts, or a third where one is needed, who confirm having no conflict of interest and evaluate the proposal against the three criteria without seeing each other's evaluations. Proposals scoring below the call's quality threshold, set on the allocation decision, cannot be awarded: the consensus grading counts, else the experts' average.",
       "status_labels": {
         "evaluators": {
           "active": "Pending expert evaluation"
@@ -247,7 +247,7 @@
       "checklist": null,
       "parallel_with_previous": true,
       "min_contributions": 2,
-      "max_contributions": 2,
+      "max_contributions": 3,
       "blind_review": true,
       "requires_coi_confirmation": true,
       "notification_rules": [
@@ -306,11 +306,11 @@
       "key": "consensus_report",
       "kind": "assessment",
       "name": "Consensus report",
-      "description": "Runs only where the two experts' scores lie more than one point apart: the call managers assign a consensus expert, who confirms having no conflict of interest and consolidates the two evaluations into an agreed grading. Where the scores agree the proposal skips the step and nobody is notified.",
+      "description": "The call managers name one of the experts as lead expert, who consolidates the evaluations into an agreed report and grading. The other experts then approve it, or return it with comments to be revised, as often as needed; the step ends once all of them approved it. Where an approval stays out, the call managers can complete the step with a reason.",
       "status_labels": {
         "evaluators": {
           "active": "Pending Consensus Report",
-          "completed": "Consensus Report submitted"
+          "completed": "Consensus Report approved"
         }
       },
       "outcome_set": "done",
@@ -325,6 +325,7 @@
         "technical_assessment",
         "expert_evaluation"
       ],
+      "approved_by_step": "expert_evaluation",
       "assigns_roles": [],
       "criteria": [],
       "checklist": {
@@ -332,6 +333,8 @@
         "checklist_type": "workflow_step"
       },
       "max_contributions": 1,
+      "completes_on_contributions": true,
+      "on_deadline": "hold",
       "blind_review": false,
       "requires_coi_confirmation": true,
       "notification_rules": [
@@ -393,10 +396,6 @@
         }
       ],
       "order": 3,
-      "run_condition": {
-        "step": "expert_evaluation",
-        "score_spread_above": 1
-      },
       "min_contributions": 1
     },
     {
@@ -1031,7 +1030,7 @@
     {
       "name": "Consensus report",
       "checklist_type": "workflow_step",
-      "description": "The consensus expert's consolidation of the two expert evaluations.",
+      "description": "The lead expert's consolidation of the expert evaluations.",
       "questions": [
         {
           "description": "Consolidated assessment",
@@ -1141,6 +1140,10 @@
           },
           {
             "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "outcome": "done"
           },
           {
             "step": "allocation_decision",
@@ -1269,7 +1272,8 @@
         {
           "step_status": {
             "step": "consensus_report",
-            "status": "skipped"
+            "status": "completed",
+            "outcome": "done"
           }
         },
         {
@@ -1415,6 +1419,10 @@
           },
           {
             "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "outcome": "done"
           },
           {
             "step": "allocation_decision",
@@ -1598,75 +1606,9 @@
       ]
     },
     {
-      "key": "expert_scores_diverge",
-      "name": "Expert scores diverge",
-      "description": "The two experts score the proposal 2 and 5: more than a point apart, so the consensus report runs, a consensus expert consolidates the evaluations and the proposal goes on to the allocation decision.",
-      "request": {
-        "offerings": 2,
-        "actions": [
-          {
-            "step": "administrative_check",
-            "outcome": "eligible"
-          },
-          {
-            "step": "technical_assessment",
-            "outcome": "feasible"
-          },
-          {
-            "step": "expert_evaluation",
-            "outcome": "reviewed",
-            "scores": [
-              2,
-              5
-            ]
-          },
-          {
-            "advance": true
-          },
-          {
-            "step": "consensus_report",
-            "outcome": "done"
-          },
-          {
-            "step": "allocation_decision",
-            "outcome": "approved"
-          }
-        ]
-      },
-      "assertions": [
-        {
-          "step_status": {
-            "step": "expert_evaluation",
-            "status": "completed",
-            "outcome": "reviewed"
-          }
-        },
-        {
-          "step_status": {
-            "step": "consensus_report",
-            "status": "completed",
-            "outcome": "done"
-          }
-        },
-        {
-          "step_status": {
-            "step": "allocation_decision",
-            "status": "completed",
-            "outcome": "approved"
-          }
-        },
-        {
-          "notified": {
-            "step": "consensus_report",
-            "trigger": "step_started"
-          }
-        }
-      ]
-    },
-    {
-      "key": "expert_scores_agree",
-      "name": "Expert scores agree",
-      "description": "The two experts score the proposal 4 and 5: within a point, so the proposal skips the consensus report, nobody is told about it, and the allocation decision follows the expert evaluation.",
+      "key": "consensus_report_approved",
+      "name": "Consensus report approved",
+      "description": "The lead expert writes the consensus report, however close the experts' scores lie; the other experts approve it and the proposal goes on to the allocation decision.",
       "request": {
         "offerings": 2,
         "actions": [
@@ -1688,6 +1630,162 @@
           },
           {
             "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "outcome": "done"
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "completed",
+            "outcome": "done"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "active"
+          }
+        },
+        {
+          "notified": {
+            "step": "consensus_report",
+            "trigger": "step_started"
+          }
+        },
+        {
+          "hidden": {
+            "role": "applicant",
+            "step": "consensus_report"
+          }
+        }
+      ]
+    },
+    {
+      "key": "consensus_report_returned",
+      "name": "Consensus report returned",
+      "description": "One of the experts returns the consensus report with comments: it goes back to the lead expert, and the step waits for the revised report.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "step": "expert_evaluation",
+            "outcome": "reviewed"
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "return_contribution": "Please address the data management plan."
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "active"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "pending"
+          }
+        }
+      ]
+    },
+    {
+      "key": "consensus_report_revised",
+      "name": "Consensus report returned and revised",
+      "description": "An expert returns the consensus report, the lead expert revises it, all the other experts approve the new version and the allocation decision follows.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "step": "expert_evaluation",
+            "outcome": "reviewed"
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "return_contribution": "Please address the data management plan."
+          },
+          {
+            "step": "consensus_report",
+            "outcome": "done"
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "completed",
+            "outcome": "done"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "active"
+          }
+        }
+      ]
+    },
+    {
+      "key": "three_experts",
+      "name": "A third expert",
+      "description": "The call managers ask a third expert to evaluate the proposal: the consensus report is then approved by all the experts but its author.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "step": "expert_evaluation",
+            "outcome": "reviewed",
+            "scores": [
+              2,
+              5,
+              4
+            ]
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "outcome": "done"
           }
         ]
       },
@@ -1702,7 +1800,8 @@
         {
           "step_status": {
             "step": "consensus_report",
-            "status": "skipped"
+            "status": "completed",
+            "outcome": "done"
           }
         },
         {
@@ -1710,10 +1809,50 @@
             "step": "allocation_decision",
             "status": "active"
           }
+        }
+      ]
+    },
+    {
+      "key": "consensus_report_not_approved",
+      "name": "Completed without the approvals",
+      "description": "An expert does not answer: the call managers complete the consensus report without the missing approvals and record why.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "step": "expert_evaluation",
+            "outcome": "reviewed"
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "outcome": "done",
+            "override_gates": "The expert is on leave; the office agreed the report by phone."
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "completed",
+            "outcome": "done"
+          }
         },
         {
-          "not_notified": {
-            "step": "consensus_report"
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "active"
           }
         }
       ]
@@ -1806,7 +1945,7 @@
     {
       "key": "expert_evaluation_first",
       "name": "Expert evaluation ends first",
-      "description": "The experts evaluate the proposal, more than a point apart, before the partitions have assessed it: the consensus report starts only once the technical assessment has ended too and the call managers move the proposal on.",
+      "description": "The experts evaluate the proposal before the partitions have assessed it: the consensus report starts only once the technical assessment has ended too and the call managers move the proposal on.",
       "request": {
         "offerings": 2,
         "actions": [
@@ -1816,11 +1955,7 @@
           },
           {
             "step": "expert_evaluation",
-            "outcome": "reviewed",
-            "scores": [
-              2,
-              5
-            ]
+            "outcome": "reviewed"
           },
           {
             "step": "technical_assessment",

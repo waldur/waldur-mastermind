@@ -2187,6 +2187,18 @@ class CallWorkflowStep(
             "minimum of contributions is submitted and none is still open."
         ),
     )
+    approved_by_step = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approves_steps",
+        help_text=(
+            "One of the input steps: its other contributors approve this "
+            "step's contribution, or return it to be revised, before the step "
+            "completes, whatever its deadline. Empty when no approval is needed."
+        ),
+    )
     on_deadline = models.CharField(
         max_length=16,
         choices=enums.OnDeadline.choices,
@@ -3797,6 +3809,62 @@ class CallWorkflowStep(
                 }
             )
 
+    def _clean_approval(self, kind, source):
+        """An approval is of one person's contribution, by the people of an
+        earlier step whose own work is a person's too."""
+        approving = self.approved_by_step
+        if approving is None:
+            return
+
+        def refuse(message):
+            raise DjangoValidationError({"approved_by_step": message})
+
+        if (
+            kind.id != enums.StepKinds.ASSESSMENT
+            or source == enums.ContributorSources.NONE
+            or self.per_requested_offering
+        ):
+            refuse("Only an assessment written by a person is approved by others.")
+        if self.max_contributions != 1:
+            refuse(
+                "A step whose contribution others approve takes one "
+                "contribution: set its maximum to 1."
+            )
+        if self.round_scoped:
+            refuse("A round step's reports are not approved per proposal.")
+        if approving.call_id != self.call_id:
+            refuse("The approving step belongs to another call.")
+        if (
+            approving.contributor_source_kind not in enums.PERSONAL_CONTRIBUTOR_SOURCES
+            or approving.per_requested_offering
+            or approving.round_scoped
+        ):
+            refuse(
+                f"Step '{approving.name}' has no contributors of its own to "
+                "approve the contribution."
+            )
+
+    def check_approval(self, inputs):
+        """Refuse ``approved_by_step`` unless this step is one others may
+        approve and it names one of ``inputs``, the steps this one reads.
+
+        Refuses an approving step whose outputs the step does not read: its
+        contributors would approve what is not written from their work.
+        ``input_steps`` is set after the row is saved, so ``clean()`` cannot
+        see it: whoever sets either checks here first."""
+        self._clean_approval(self.kind_definition, self.contributor_source_kind)
+        approving = self.approved_by_step
+        if approving is not None and approving not in list(inputs or []):
+            raise DjangoValidationError(
+                {
+                    "approved_by_step": (
+                        f"Step '{approving.name}' is not an input step of this "
+                        "step: only the contributors of a step it reads "
+                        "approve its contribution."
+                    )
+                }
+            )
+
     def _clean_contributions(self, kind):
         """Validate who contributes to the step and how their work counts."""
         try:
@@ -3864,6 +3932,7 @@ class CallWorkflowStep(
                 }
             )
         self._clean_self_completion(kind, source)
+        self._clean_approval(kind, source)
         if (
             self.collects_reviewer_suggestions
             and source != enums.ContributorSources.PROPOSAL_ROLE
@@ -6869,6 +6938,22 @@ class ProposalWorkflowStepInstance(
             "the proposal's call (see permissions.user_can_view_internal_notes)."
         ),
     )
+    gate_override_reason = models.TextField(
+        blank=True,
+        help_text=(
+            "Why the call's managers completed the step without the work or "
+            "the approvals it asks for; empty when it was completed as "
+            "configured. The call team's to read."
+        ),
+    )
+    gate_override_detail = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text=(
+            'What was missing when the step was so completed, e.g. "2 of 3 '
+            'required reviews submitted".'
+        ),
+    )
 
     class Meta:
         ordering = ["created", "id"]
@@ -7243,7 +7328,12 @@ class Review(
         if deadline is None:
             return None
         if (
-            contribution.extended_at is not None
+            # Taken on once the step was completed, it has a date of its own.
+            (
+                contribution.extended_at is not None
+                or contribution.proposal_step.status
+                == enums.WorkflowStepInstanceStatuses.COMPLETED
+            )
             and contribution.due_at is not None
             and contribution.due_at > deadline
         ):
@@ -9955,6 +10045,84 @@ class StepContributionVersion(TimeStampedModel, core_models.UuidMixin):
 
     def __str__(self):
         return f"{self.contribution} — submitted {self.submitted_at}"
+
+
+class ContributionApproval(TimeStampedModel, core_models.UuidMixin):
+    """One person's word on a contribution others approve before its step
+    completes (``CallWorkflowStep.approved_by_step``).
+
+    Made for each approver when the contribution is submitted, so each has a
+    due date and reminders of their own (``contribution_approvals.sync``).
+    Once the contribution goes back to be revised, the rows are kept with the
+    ``version`` they were about, and submitting it again asks everyone anew.
+    The evaluators' and the call team's: never shown to the applicant.
+    """
+
+    contribution = models.ForeignKey(
+        StepContribution, on_delete=models.CASCADE, related_name="approvals"
+    )
+    approver = models.ForeignKey["core_models.User | None"](
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    version = models.ForeignKey(
+        StepContributionVersion,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="approvals",
+        help_text=(
+            "The submitted version it was about; empty while it is about the "
+            "contribution as it stands."
+        ),
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=enums.ContributionApprovalStatuses.choices,
+        default=enums.ContributionApprovalStatuses.PENDING,
+    )
+    comment = models.TextField(
+        blank=True, help_text="What is to change, on a returned contribution."
+    )
+    question_comments = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "A returned contribution: comments on single questions of its "
+            "form, {<question uuid>: <comment>}."
+        ),
+    )
+    due_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the approver is asked to answer by."
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    sent_notifications = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            'The mail already sent: "approval_requested", once their own work '
+            'is in, and reminders ("deadline_approaching:<days>"), which start '
+            "over when the date moves."
+        ),
+    )
+
+    class Meta:
+        ordering = ["created", "id"]
+        verbose_name = _("Contribution approval")
+        verbose_name_plural = _("Contribution approvals")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["contribution", "approver"],
+                condition=Q(version__isnull=True),
+                name="proposal_one_current_approval_per_approver",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.contribution} — {self.status}"
 
 
 class ProposalReviewerSuggestion(

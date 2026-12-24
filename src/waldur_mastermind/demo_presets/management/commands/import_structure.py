@@ -11459,6 +11459,15 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                             step.pk, call.pk, step.order, inputs, phase=step.phase
                         )
                         step.input_steps.set(inputs)
+                    if "approved_by_step" in step_data:
+                        approving_key = step_data["approved_by_step"]
+                        step.approved_by_step = (
+                            CallWorkflowStep.objects.get(call=call, key=approving_key)
+                            if approving_key
+                            else None
+                        )
+                        step.check_approval(step.input_steps.all())
+                        step.save(update_fields=["approved_by_step"])
                     if "criteria" in step_data:
                         self._import_step_criteria(step, step_data["criteria"] or [])
                 self.stats["call_workflow_steps"][

@@ -99,6 +99,9 @@ NOT_FOUND = _("Not found in this call.")
 NOT_IN_WORKFLOW = _("Not under evaluation.")
 NOT_AT_STEP = _("Not at this step.")
 MAY_NOT_ACT = _("You cannot act on this step of the proposal.")
+MAY_NOT_OVERRIDE = _(
+    "Only the call's managers complete a step without all of its work or approvals."
+)
 CAN_BE_DECIDED = _("Can be decided.")
 UNEXPECTED = _("The step could not be decided; the error has been logged.")
 RUN_FAILED = _("The run stopped on an unexpected error; it has been logged.")
@@ -170,6 +173,9 @@ class Decision:
     # Set for a selection of one round's proposals: those of other rounds
     # are not found (``complete_for_selection``).
     call_round: models.Round | None = None
+    # Why the step is completed without all of its work or approvals, for
+    # those who may (``workflow_service.complete_step``).
+    gate_override_reason: str = ""
 
     @cached_property
     def oversees(self):
@@ -404,7 +410,17 @@ def _check(decision, proposal, lock):
     try:
         if not reads_score:
             workflow_service.enforce_closed_scored_work(instance)
-        workflow_service.enforce_completion_gates(proposal, instance, decision.outcome)
+        if decision.gate_override_reason and not (
+            proposal_permissions.user_may_override_gates(decision.user, proposal)
+        ):
+            raise Refused(MAY_NOT_OVERRIDE)
+        workflow_service.enforce_completion_gates(
+            proposal,
+            instance,
+            decision.outcome,
+            overrides=bool(decision.gate_override_reason)
+            and workflow_service.may_be_overridden(instance),
+        )
     except workflow_service.ScoreBelowThreshold as error:
         # A run's results are read by the call's managers as well as by
         # whoever started it, so the score stays out of them.
@@ -893,6 +909,7 @@ def _complete_and_open_locked(decision, proposal_uuid, due_at):
         outcome_reason=decision.outcome_reason,
         completed_by=decision.user,
         next_deadline=due_at,
+        gate_override_reason=decision.gate_override_reason,
     )
     started = list(
         workflow_service.active_instances(proposal)

@@ -2152,6 +2152,15 @@ def user_oversees_contributions(user, proposal) -> bool:
     return manages_proposal_workflow(user, proposal)
 
 
+def user_may_override_gates(user, proposal) -> bool:
+    """Whether ``user`` may complete a step of ``proposal`` without all of
+    its work or approvals (``workflow_service.overridable_shortfall``): staff,
+    and the call's managers and organisers not on its applicant team. Never
+    the step's completer as such: a lead expert does not pass over the
+    others."""
+    return user_oversees_contributions(user, proposal)
+
+
 def user_reads_change_request(user, change_request, access=None) -> bool:
     """Whether ``user`` reads ``change_request`` and its message.
 
@@ -2580,7 +2589,8 @@ def can_view_step_checklist_responses(request, view, obj=None):
     it is a blind review or split per requested offering, and otherwise
     their own. Reviewers do not use this view: each reads their own
     contribution through the step's form. Which contributions each caller
-    sees is narrowed further by the view.
+    sees is narrowed further by the view. A report others approve is read by
+    its author and, as submitted, by its approvers.
     """
     if obj is None:
         return
@@ -2622,6 +2632,20 @@ def can_view_step_checklist_responses(request, view, obj=None):
     ):
         # Those reading the step as the input of a later one, and the
         # applicant team reading its own answer; the view narrows the list.
+        return
+    if (
+        instance is not None
+        and call_step.approved_by_step_id is not None
+        and not access.on_applicant_team(obj)
+        and any(
+            access.is_filler(contribution) or access.reads_as_approver(contribution)
+            for contribution in instance.contributions.select_related(
+                "proposal_step__call_step", "proposal_step__proposal"
+            ).prefetch_related("approvals")
+        )
+    ):
+        # The author of a report others approve, and those asked to: they
+        # judge it by its answers.
         return
     raise exceptions.PermissionDenied(
         "You do not have permission to view technical assessment responses."
