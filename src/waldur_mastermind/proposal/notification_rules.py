@@ -33,6 +33,7 @@ from waldur_mastermind.proposal.enums import (
     CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
     PANEL_CHAIR_CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
     PANEL_CHAIR_NOTIFICATION_RULES,
+    ROLE_NAMING_RECIPIENTS,
     ContributorSources,
     ManagerMessageRecipients,
     NotificationRuleRecipients,
@@ -467,7 +468,7 @@ def resolve_recipients(rule, proposal):
     elif recipient == NotificationRuleRecipients.PANEL_CHAIR:
         # The chair and the vice-chair; unset, the rule is simply inert.
         users = User.objects.filter(id__in=panel_chair_ids(call, proposal))
-    elif recipient in NotificationRuleRecipients.NAMING_PROPOSAL_ROLE:
+    elif recipient in ROLE_NAMING_RECIPIENTS:
         users = (
             proposal_roles.proposal_role_holders(
                 proposal,
@@ -538,8 +539,8 @@ def dispatch_step_event(instance, trigger, occurrence=None):
     workflow engine can call it unconditionally. Status-change triggers are
     recorded in ``sent_notifications`` here (inside the caller's transaction)
     so a retried transition cannot double-send. An event that may happen on
-    a step more than once (``NotificationRuleTriggers.REPEATABLE``) is
-    recorded per ``occurrence``.
+    a step more than once (a request for changes, what happens to one
+    contribution) is recorded per ``occurrence``.
     """
     if not enabled_rules(instance, trigger).exists():
         return

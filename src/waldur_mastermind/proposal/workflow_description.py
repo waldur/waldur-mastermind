@@ -49,6 +49,7 @@ from waldur_mastermind.proposal.enums import (
     NEGATIVE_STEP_OUTCOMES,
     PANEL_BASED_ELIGIBILITY,
     POST_AWARD_PHASES,
+    ROLE_NAMING_RECIPIENTS,
     SCORE_SPREAD_ABOVE,
     STEP_KINDS_MAP,
     STEP_OUTCOMES_BY_SET,
@@ -1252,10 +1253,7 @@ class _Describer:
                         [ref("rule", "proposal_role", key)],
                         days_before=n["days_before"],
                     )
-                if (
-                    recipient in NotificationRuleRecipients.NAMING_PROPOSAL_ROLE
-                    and role
-                ):
+                if recipient in ROLE_NAMING_RECIPIENTS and role:
                     assigned = any(
                         role in earlier["assigns_roles"]
                         for earlier in enabled_steps
@@ -1372,7 +1370,7 @@ class _Describer:
                                     "rule",
                                     "recipient",
                                     step["key"],
-                                    detail="step_completed",
+                                    detail=NotificationRuleTriggers.STEP_COMPLETED,
                                 )
                             ],
                         )

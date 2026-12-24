@@ -112,6 +112,7 @@ from waldur_mastermind.proposal.enums import (
     PROJECT_NAME_PLACEHOLDERS,
     PROJECT_NAME_TEMPLATE_HELP,
     PROPOSAL_CONFIGURABLE_FIELDS,
+    ROLE_NAMING_RECIPIENTS,
     SYSTEM_RESERVED_OUTCOMES,
     AllocationTimes,
     AssignmentBatchStatuses,
@@ -13924,7 +13925,7 @@ class CallWorkflowStepNotificationRuleSerializer(
             )
 
         proposal_role = get("proposal_role")
-        if recipient in NotificationRuleRecipients.NAMING_PROPOSAL_ROLE:
+        if recipient in ROLE_NAMING_RECIPIENTS:
             if proposal_role is None:
                 raise serializers.ValidationError(
                     {"proposal_role": _("Choose the evaluator role to notify.")}
@@ -20213,10 +20214,10 @@ class CallNotificationMailTypeSerializer(serializers.Serializer):
 class NotificationPreviewParametersSerializer(serializers.Serializer):
     step = serializers.CharField(required=False, allow_blank=True)
     trigger = serializers.ChoiceField(
-        choices=NotificationRuleTriggers.CHOICES, required=False
+        choices=NotificationRuleTriggers.choices, required=False
     )
     recipient = serializers.ChoiceField(
-        choices=NotificationRuleRecipients.CHOICES, required=False
+        choices=NotificationRuleRecipients.choices, required=False
     )
     days_before = serializers.IntegerField(required=False, min_value=0, max_value=365)
     mail_type = serializers.CharField(required=False, allow_blank=True)

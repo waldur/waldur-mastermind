@@ -117,12 +117,14 @@ from waldur_mastermind.proposal.enums import (
     NEGATIVE_STEP_OUTCOMES,
     OPEN_CONTRIBUTION_STATUSES,
     PANEL_BASED_ELIGIBILITY,
+    ROLE_NAMING_RECIPIENTS,
     SCORE_SPREAD_ABOVE,
     ContributionOutcomes,
     ContributorSources,
     DeadlineRules,
     DelegationTargets,
     EvaluationStart,
+    NotificationRuleRecipients,
     NotificationRuleTriggers,
     OutcomeSets,
     ProposalRoleEligibility,
@@ -254,16 +256,16 @@ def _acting_as(user):
 
 # What a mail's audience reads as, by the recipient it was built for.
 AUDIENCE_ACTORS = {
-    "applicant": workflow_description.APPLICANT,
-    "call_managers": workflow_description.CALL_MANAGER,
-    "assigned_reviewers": workflow_description.REVIEWER,
+    NotificationRuleRecipients.APPLICANT: workflow_description.APPLICANT,
+    NotificationRuleRecipients.CALL_MANAGERS: workflow_description.CALL_MANAGER,
+    NotificationRuleRecipients.ASSIGNED_REVIEWERS: workflow_description.REVIEWER,
     "reviewers": workflow_description.REVIEWER,
-    "all_pool_reviewers": workflow_description.REVIEWER,
-    "panel_chair": workflow_description.PANEL_CHAIR,
-    "offering_teams": workflow_description.OFFERING_TEAM,
+    NotificationRuleRecipients.ALL_POOL_REVIEWERS: workflow_description.REVIEWER,
+    NotificationRuleRecipients.PANEL_CHAIR: workflow_description.PANEL_CHAIR,
+    NotificationRuleRecipients.OFFERING_TEAMS: workflow_description.OFFERING_TEAM,
 }
 AUDIENCE_LABELS = {
-    "all_pool_reviewers": "Every reviewer in the call's pool",
+    NotificationRuleRecipients.ALL_POOL_REVIEWERS: "Every reviewer in the call's pool",
     "round_report_author": "Each author of a round report",
     "contributor": "Whoever revises the reopened work",
     "delegation": "The person the work is handed to, or who handed it on",
@@ -465,17 +467,14 @@ class _Run:
     def audience(self, mail):
         audience, detail = mail.audience, mail.audience_detail
         actor = AUDIENCE_ACTORS.get(audience)
-        if audience in (
-            "proposal_role",
-            "proposal_role_lead",
-        ):
+        if audience in ROLE_NAMING_RECIPIENTS:
             prefix = (
                 workflow_description.ROLE_LEAD_PREFIX
-                if audience == "proposal_role_lead"
+                if audience == NotificationRuleRecipients.PROPOSAL_ROLE_LEAD
                 else workflow_description.ROLE_PREFIX
             )
             actor = f"{prefix}{detail}"
-        elif audience == "responsible_role":
+        elif audience == NotificationRuleRecipients.RESPONSIBLE_ROLE:
             if detail.startswith("proposal_role:"):
                 actor = f"{workflow_description.ROLE_PREFIX}{detail.split(':', 1)[1]}"
             else:

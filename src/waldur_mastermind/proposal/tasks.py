@@ -55,8 +55,10 @@ from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal import status_labels as step_status_labels
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    CONTRIBUTOR_RECIPIENTS,
     OPEN_CONTRIBUTION_STATUSES,
     POST_AWARD_PHASES,
+    ROLE_NAMING_RECIPIENTS,
     AwardedItemResponses,
     CallStates,
     ChangeRequestParts,
@@ -580,7 +582,7 @@ def new_submission_mails(proposal):
             "new_proposal_submitted",
             context,
             recipients,
-            audience="call_managers",
+            audience=NotificationRuleRecipients.CALL_MANAGERS,
             call=proposal.round.call,
             log={
                 "proposal": proposal,
@@ -723,7 +725,7 @@ def round_step_opened_mails(round_step):
             "round_step_opened",
             context,
             recipients,
-            audience="call_managers",
+            audience=NotificationRuleRecipients.CALL_MANAGERS,
             call=call_round.call,
         )
     ]
@@ -1784,7 +1786,7 @@ def reviews_completed_mails(proposal):
             "reviews_complete",
             context,
             managers,
-            audience="call_managers",
+            audience=NotificationRuleRecipients.CALL_MANAGERS,
             call=call,
         )
     ]
@@ -2416,7 +2418,7 @@ def send_reviewer_invitation_email(pool_member_uuid, invitation_message=""):
 def _addresses_evaluator_role_holders(rule):
     """Whether the rule's audience is the holders of an evaluator role, who
     open the proposal by itself rather than through the call's management."""
-    if rule.recipient in NotificationRuleRecipients.NAMING_PROPOSAL_ROLE:
+    if rule.recipient in ROLE_NAMING_RECIPIENTS:
         return True
     return (
         rule.recipient == NotificationRuleRecipients.RESPONSIBLE_ROLE
@@ -2624,7 +2626,7 @@ def _send_step_event(instance, trigger, rules, days_before=None, **narrowing):
 def _rule_audience(rule):
     """``(audience, detail)`` of a rule's mail: its recipient, narrowed by the
     evaluator role it names or by the completer it addresses."""
-    if rule.recipient in NotificationRuleRecipients.NAMING_PROPOSAL_ROLE:
+    if rule.recipient in ROLE_NAMING_RECIPIENTS:
         return rule.recipient, rule.proposal_role.key if rule.proposal_role_id else ""
     if rule.recipient == NotificationRuleRecipients.RESPONSIBLE_ROLE:
         call_step = rule.workflow_step
@@ -2659,7 +2661,7 @@ def step_event_mails(
 
     ``only_user_ids`` narrows every audience to those users, and
     ``exclude_contributor_ids`` keeps those out of the audiences addressing
-    the step's contributors (``NotificationRuleRecipients.CONTRIBUTOR_AUDIENCES``):
+    the step's contributors (``CONTRIBUTOR_RECIPIENTS``):
     reached as its completer, or overseeing it, they are told as anyone is.
     ``deadline`` is the date the mail tells, the step's by default -- a
     contribution's own, when one is reminded of it.
@@ -2686,10 +2688,7 @@ def step_event_mails(
         users = notification_rules.resolve_recipients(rule, instance.proposal)
         if only_user_ids is not None:
             users = users.filter(id__in=only_user_ids)
-        if (
-            exclude_contributor_ids
-            and rule.recipient in NotificationRuleRecipients.CONTRIBUTOR_AUDIENCES
-        ):
+        if exclude_contributor_ids and rule.recipient in CONTRIBUTOR_RECIPIENTS:
             users = users.exclude(id__in=exclude_contributor_ids)
         emails = sorted(
             {
@@ -2903,7 +2902,7 @@ def proposal_role_mails(assignment, assigned):
             template,
             context,
             [user],
-            audience="proposal_role",
+            audience=NotificationRuleRecipients.PROPOSAL_ROLE,
             audience_detail=assignment.role.key,
             call=proposal.round.call,
             log={
@@ -3359,8 +3358,8 @@ def _change_request_audiences(change_request, event):
         .exclude(id__in=managers.values("id"))
     )
     return [
-        (managers, False, False, "call_managers"),
-        (completers, False, True, "responsible_role"),
+        (managers, False, False, NotificationRuleRecipients.CALL_MANAGERS),
+        (completers, False, True, NotificationRuleRecipients.RESPONSIBLE_ROLE),
     ]
 
 

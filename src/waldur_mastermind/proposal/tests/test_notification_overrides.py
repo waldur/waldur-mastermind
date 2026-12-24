@@ -612,7 +612,7 @@ class PreviewTest(DryRunMixin, test.APITestCase):
                         trigger=trigger,
                         recipient=NotificationRuleRecipients.CALL_MANAGERS,
                     )
-                    for trigger, _ in NotificationRuleTriggers.CHOICES
+                    for trigger, _ in NotificationRuleTriggers.choices
                 ] + [
                     self.preview(mail_type=d.mail_type, variant=d.variant)
                     for d in notification_overrides.MAIL_TYPES

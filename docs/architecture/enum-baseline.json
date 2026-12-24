@@ -264,10 +264,6 @@
       "Campaign.States",
       "DiscountType"
     ],
-    "src/waldur_mastermind/proposal/enums.py": [
-      "NotificationRuleRecipients",
-      "NotificationRuleTriggers"
-    ],
     "src/waldur_mastermind/waldur_arrow/models.py": [
       "ArrowBillingChangesJob.States",
       "ArrowBillingSync.States",

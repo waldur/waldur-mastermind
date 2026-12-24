@@ -4071,11 +4071,11 @@ class CallWorkflowStepNotificationRule(
     )
     trigger = models.CharField(
         max_length=32,
-        choices=enums.NotificationRuleTriggers.CHOICES,
+        choices=enums.NotificationRuleTriggers.choices,
     )
     recipient = models.CharField(
         max_length=32,
-        choices=enums.NotificationRuleRecipients.CHOICES,
+        choices=enums.NotificationRuleRecipients.choices,
     )
     days_before = models.PositiveSmallIntegerField(
         null=True,
@@ -4156,9 +4156,9 @@ class CallWorkflowStepNotificationRule(
             raise DjangoValidationError(
                 {"days_before": "Only applies to the deadline_approaching trigger."}
             )
-        if (
-            self.recipient in enums.NotificationRuleRecipients.NAMING_PROPOSAL_ROLE
-        ) != bool(self.proposal_role_id):
+        if (self.recipient in enums.ROLE_NAMING_RECIPIENTS) != bool(
+            self.proposal_role_id
+        ):
             raise DjangoValidationError(
                 {
                     "proposal_role": (
