@@ -71,7 +71,7 @@ def _services(services, currency) -> list[dict]:
 def get_cost_plan_pdf_data(plan: dict, customer, services=None) -> dict:
     currency = config.CURRENCY_NAME
     template = plan["template"]
-    kinds = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
+    kinds = {kind: str(name) for kind, name in enums.EnvironmentKinds.choices}
     environments = plan["environments"]
     phases = [e.key for e in environments]
     label = {e.key: e.name or kinds.get(e.kind, e.kind) for e in environments}

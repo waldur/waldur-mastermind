@@ -93,7 +93,7 @@ def noun(operation: str) -> str:
 def position_problem(operation: str, position: str, level) -> dict | None:
     """Why ``position`` with ``level`` is not a place ``operation`` can stop
     at (DRIM §9.6), by field; None when it is."""
-    positions = enums.DRGatePositions.OF_OPERATION.get(operation)
+    positions = enums.DR_GATE_POSITIONS_BY_OPERATION.get(operation)
     if positions is None:
         return {
             "operation": _("%(operation)s has no gates.") % {"operation": operation}
@@ -127,15 +127,15 @@ def position_problem(operation: str, position: str, level) -> dict | None:
 
 
 def _position_index(gate) -> int:
-    positions = enums.DRGatePositions.OF_OPERATION.get(gate.operation, ())
+    positions = enums.DR_GATE_POSITIONS_BY_OPERATION.get(gate.operation, ())
     return (
         positions.index(gate.position)
         if gate.position in positions
-        else len(enums.DRGatePositions.ALL)
+        else len(enums.DRGatePositions.values)
     )
 
 
-ACTION_FOR_KIND = {
+ACTION_FOR_KIND: dict[str, str] = {
     enums.DRGateActionKinds.APPROVE: enums.DRGateKinds.APPROVAL,
     enums.DRGateActionKinds.CONFIRM: enums.DRGateKinds.SECRET,
     enums.DRGateActionKinds.COMPLETE: enums.DRGateKinds.MANUAL,
@@ -146,7 +146,7 @@ def ordered(gates) -> list[models.DRGate]:
     """Gates by operation, then in the order the operation passes them: by
     position, the level of a before-level gate, then their order among the
     policy's gates."""
-    operations = enums.DRGateOperations.ALL
+    operations = enums.DRGateOperations.values
     return sorted(
         gates,
         key=lambda gate: (
@@ -301,7 +301,7 @@ def active_recovery_exists(environment) -> bool:
         models.DROperation.objects.filter(
             environment=environment, operation=enums.DROperations.RECOVER
         )
-        .exclude(state__in=enums.DRStates.TERMINAL)
+        .exclude(state__in=enums.TERMINAL_DR_STATES)
         .exists()
     )
 
@@ -407,7 +407,9 @@ def _met(run: models.DRGateRun, environment) -> bool:
         )
         actions = [a for a in actions if a.user_id in approvers]
     if kind == enums.DRGateKinds.APPROVAL:
-        approvers = {a.user_id for a in actions if a.kind == "approve"}
+        approvers = {
+            a.user_id for a in actions if a.kind == enums.DRGateActionKinds.APPROVE
+        }
         return len(approvers) >= (spec.get("approvals_required") or 1)
     if kind == enums.DRGateKinds.SECRET:
         needed = spec.get("confirmations_required") or 1
@@ -446,7 +448,7 @@ def act(
         if (
             run is None
             or run.state != enums.DRGateRunStates.PENDING
-            or locked.state in enums.DRStates.TERMINAL
+            or locked.state in enums.TERMINAL_DR_STATES
         ):
             raise exceptions.ValidationError({"gate": NOT_WAITING})
         if run.deadline <= timezone.now():
@@ -651,7 +653,7 @@ def viewer(
     result = {"can_act": False, "secrets": [], "reason": ""}
     if (
         run.state != enums.DRGateRunStates.PENDING
-        or operation.state in enums.DRStates.TERMINAL
+        or operation.state in enums.TERMINAL_DR_STATES
     ):
         result["reason"] = str(NOT_WAITING)
         return result

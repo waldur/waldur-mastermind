@@ -61,7 +61,7 @@ def current_capacity(infosystem, category, user) -> list[dict]:
     )
     order = {
         kind: index
-        for index, (kind, _label) in enumerate(enums.EnvironmentKinds.CHOICES)
+        for index, (kind, _label) in enumerate(enums.EnvironmentKinds.choices)
     }
     mappings = {}
     rows: list[dict[str, Any]] = []

@@ -232,13 +232,13 @@ class InfosystemEnvironmentFilter(django_filters.FilterSet):
         ),
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=enums.InfosystemStates.CHOICES, distinct=False
+        choices=enums.InfosystemStates.choices, distinct=False
     )
     infosystem_uuid = core_filters.RelatedUUIDFilter(
         view_name="infosystem-detail", field_name="infosystem__uuid"
     )
     kind = django_filters.MultipleChoiceFilter(
-        choices=enums.EnvironmentKinds.CHOICES, distinct=False
+        choices=enums.EnvironmentKinds.choices, distinct=False
     )
     o = django_filters.OrderingFilter(
         fields=("name", "created", "modified", ("infosystem__name", "infosystem_name"))
@@ -262,10 +262,10 @@ class ComponentFilter(django_filters.FilterSet):
         view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
     kind = django_filters.MultipleChoiceFilter(
-        choices=enums.ComponentKinds.CHOICES, distinct=False
+        choices=enums.ComponentKinds.choices, distinct=False
     )
     role = django_filters.MultipleChoiceFilter(
-        choices=enums.ComponentRoles.CHOICES, distinct=False
+        choices=enums.ComponentRoles.choices, distinct=False
     )
 
     class Meta:

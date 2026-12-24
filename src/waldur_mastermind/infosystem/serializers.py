@@ -121,7 +121,7 @@ def validate_selector(selector):
     if allowed is None:
         raise serializers.ValidationError(
             _("Selector type must be one of: %s.")
-            % ", ".join(enums.SelectorTypes.CHOICES)
+            % ", ".join(enums.SelectorTypes.values)
         )
     unknown = set(selector) - allowed
     if unknown:
@@ -1670,10 +1670,10 @@ class DependencySerializer(
         }
 
     def validate_type(self, value):
-        return _one_of(value, enums.DependencyTypes.CHOICES, "type")
+        return _one_of(value, enums.DependencyTypes.choices, "type")
 
     def validate_criticality(self, value):
-        return _one_of(value, enums.DependencyCriticalities.CHOICES, "criticality")
+        return _one_of(value, enums.DependencyCriticalities.choices, "criticality")
 
     def validate_protocol(self, value):
         return value or None
@@ -2151,7 +2151,7 @@ class InfosystemSerializer(
         }
         order = {
             kind: index
-            for index, (kind, _label) in enumerate(enums.EnvironmentKinds.CHOICES)
+            for index, (kind, _label) in enumerate(enums.EnvironmentKinds.choices)
         }
         shown = sorted(
             (e for e in environments if e.pk in visible),
@@ -2213,7 +2213,7 @@ class TemplateDependencySerializer(serializers.Serializer):
     from_component = serializers.CharField(help_text=_("Component name."))
     to_component = serializers.CharField(help_text=_("Component name."))
     type = serializers.ChoiceField(
-        choices=enums.DependencyTypes.CHOICES, default=enums.DependencyTypes.DEPENDS_ON
+        choices=enums.DependencyTypes.choices, default=enums.DependencyTypes.DEPENDS_ON
     )
     port = serializers.IntegerField(
         min_value=1, max_value=65535, required=False, allow_null=True
@@ -2410,7 +2410,7 @@ class TemplateQuoteRequestSerializer(serializers.Serializer):
         choices=["small", "medium", "large"], default="medium"
     )
     kind = serializers.ChoiceField(
-        choices=enums.EnvironmentKinds.CHOICES,
+        choices=enums.EnvironmentKinds.choices,
         default=enums.EnvironmentKinds.PRODUCTION,
     )
     choices = serializers.DictField(
@@ -2876,7 +2876,7 @@ def serialize_quote(result) -> dict:
 
 
 class CloneEnvironmentRequestSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=enums.EnvironmentKinds.CHOICES)
+    kind = serializers.ChoiceField(choices=enums.EnvironmentKinds.choices)
     name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     project = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -2933,7 +2933,7 @@ class CostPlanEnvironmentSerializer(serializers.Serializer):
         help_text=_("The caller's id for the environment: exclusions name it."),
     )
     name = serializers.CharField(max_length=150, required=False, allow_blank=True)
-    kind = serializers.ChoiceField(choices=enums.EnvironmentKinds.CHOICES)
+    kind = serializers.ChoiceField(choices=enums.EnvironmentKinds.choices)
     scale = environment_scale_field()
     one_of_each = environment_one_of_each_field()
 
@@ -3009,7 +3009,7 @@ class DraftComponentSerializer(serializers.Serializer):
     )
     name = serializers.CharField(max_length=150)
     role = serializers.ChoiceField(
-        choices=enums.ComponentRoles.CHOICES, default=enums.ComponentRoles.OTHER
+        choices=enums.ComponentRoles.choices, default=enums.ComponentRoles.OTHER
     )
     category = serializers.SlugRelatedField(
         slug_field="uuid", queryset=catalog_models.Category.objects.all()
