@@ -18,6 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.enums import BillingTypes
@@ -392,6 +393,66 @@ class SeparateAmountsTest(RecommendedAmountsBase):
             and f"= {self.call_step.pk}" in query["sql"]
         ]
         self.assertEqual(own, [])
+
+    def assert_components_loaded_at_once(self, action, rows, **params):
+        """``action`` lists both offerings' assessments with the components
+        an amount may be recommended of, loaded in one go."""
+        self.client.force_authenticate(self.call_manager)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(self._url(action), params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        listed = self._by_offering(rows(response.data))
+        self.assertEqual(
+            {uuid: row["recommendable_components"] for uuid, row in listed.items()},
+            {
+                self.requested_a.uuid.hex: ["node_hours", "storage"],
+                self.requested_b.uuid.hex: ["node_hours"],
+            },
+        )
+        loads = [
+            query["sql"]
+            for query in queries.captured_queries
+            if 'FROM "marketplace_plancomponent"' in query["sql"]
+        ]
+        self.assertEqual(len(loads), 1, loads)
+
+    def _recommend_both(self):
+        self._recommend_a()
+        response = self._submit(self.manager_b, self._slot(self.requested_b))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_the_form_responses_load_the_components_at_once(self):
+        self.call_step.checklist = checklist_factories.ChecklistFactory()
+        self.call_step.save(update_fields=["checklist"])
+        self.assert_components_loaded_at_once(
+            "step-checklist-responses",
+            lambda data: data,
+            step_uuid=self.call_step.uuid.hex,
+        )
+
+    def test_the_inputs_of_a_later_step_load_the_components_at_once(self):
+        self._recommend_both()
+        later = self.proposal.workflow_step_instances.filter(
+            order__gt=self.instance.order
+        ).first()
+        assert later is not None
+        later.input_steps.set([self.call_step])
+        self.assert_components_loaded_at_once(
+            "step_inputs",
+            lambda data: data[0]["contributions"],
+            step_uuid=later.call_step.uuid.hex,
+        )
+
+    def test_a_released_report_loads_the_components_at_once(self):
+        self._recommend_both()
+        self.call_step.release_to_applicant = True
+        self.call_step.save(update_fields=["release_to_applicant"])
+        self.proposal.workflow_step_instances.filter(pk=self.instance.pk).update(
+            released_at=timezone.now()
+        )
+        self.assert_components_loaded_at_once(
+            "released_reports", lambda data: data[0]["contributions"]
+        )
 
     def test_listing_requested_resources_loads_recommendations_once(self):
         self._recommend_a({"node_hours": 800})
