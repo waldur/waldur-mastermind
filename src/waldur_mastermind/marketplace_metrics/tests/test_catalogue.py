@@ -1,4 +1,5 @@
 import datetime
+import json
 from unittest import mock
 
 from django.utils import timezone
@@ -26,6 +27,7 @@ from . import factories
 
 DEFINITIONS = "/api/marketplace-metric-definitions/"
 OFFERING_METRICS = "/api/marketplace-offering-metrics/"
+GOALS = "/api/marketplace-metric-goals/"
 
 
 class MetricDefinitionTest(test.APITestCase):
@@ -393,3 +395,123 @@ class CatalogueIntegrityTest(test.APITestCase):
         )
 
         self.assertEqual(response.data["attribute_keys"], ["course"])
+
+
+class UnexpectedBodyTest(test.APITestCase):
+    """The permission checks read the body before the serializer validates it."""
+
+    def setUp(self):
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_OFFERING)
+        CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_OFFERING)
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.offering = marketplace_factories.OfferingFactory(
+            customer=self.fixture.customer
+        )
+        self.definition = factories.MetricDefinitionFactory()
+        self.offering_metric = factories.OfferingMetricFactory(offering=self.offering)
+        # Each is complete but for the field that names what the permission is
+        # checked on, so that only this field can get it refused.
+        self.payloads = {
+            DEFINITIONS: (
+                "owner_customer",
+                {
+                    "key": "support.tickets.resolved",
+                    "name": "Tickets resolved",
+                    "unit": "{tickets}",
+                    "kind": enums.MetricKinds.COUNTER,
+                },
+            ),
+            OFFERING_METRICS: ("offering", {"definition": self.definition.uuid.hex}),
+            GOALS: ("offering_metric", {"value": "10"}),
+        }
+
+    def post(self, user, url, body):
+        self.client.force_authenticate(user)
+        # Encoded here: the test client sends no body at all for None.
+        return self.client.post(url, json.dumps(body), content_type="application/json")
+
+    def assert_nothing_created(self):
+        self.assertEqual(
+            set(models.MetricDefinition.objects.all()),
+            {self.definition, self.offering_metric.definition},
+        )
+        self.assertEqual(
+            list(models.OfferingMetric.objects.all()), [self.offering_metric]
+        )
+        self.assertFalse(models.MetricGoal.objects.exists())
+
+    def test_a_body_that_is_not_an_object_is_refused(self):
+        users = {
+            "outsider": structure_factories.UserFactory(),
+            "owner": self.fixture.owner,
+            "staff": self.fixture.staff,
+        }
+        for url, (field, payload) in self.payloads.items():
+            bodies = ([], [{**payload, field: None}], "text", "", 1, 0, True, None)
+            for name, user in users.items():
+                for body in bodies:
+                    with self.subTest(url=url, user=name, body=body):
+                        response = self.post(user, url, body)
+
+                        self.assertEqual(
+                            response.status_code,
+                            status.HTTP_400_BAD_REQUEST,
+                            response.data,
+                        )
+        self.assert_nothing_created()
+
+    def test_a_malformed_reference_does_not_pass_the_permission_check(self):
+        for url, (field, payload) in self.payloads.items():
+            for value in ([], ["x"], {}, {"uuid": "x"}, "x", 0, 1, False, True):
+                for user in (structure_factories.UserFactory(), self.fixture.owner):
+                    with self.subTest(url=url, value=value):
+                        response = self.post(user, url, {**payload, field: value})
+
+                        self.assertEqual(
+                            response.status_code,
+                            status.HTTP_403_FORBIDDEN,
+                            response.data,
+                        )
+        self.assert_nothing_created()
+
+    def test_a_malformed_reference_from_staff_is_refused(self):
+        for url, (field, payload) in self.payloads.items():
+            for value in ([], ["x"], {}, {"uuid": "x"}, "x", 0, 1, False, True):
+                with self.subTest(url=url, value=value):
+                    response = self.post(
+                        self.fixture.staff, url, {**payload, field: value}
+                    )
+
+                    # A reference that resolves to nothing is a 403 where the
+                    # check looks it up for staff as well.
+                    self.assertIn(
+                        response.status_code,
+                        (status.HTTP_400_BAD_REQUEST, status.HTTP_403_FORBIDDEN),
+                        response.data,
+                    )
+        self.assert_nothing_created()
+
+    def test_a_malformed_project_does_not_set_the_offerings_default_goal(self):
+        # The owner may set the default goal, so an empty value that is not null
+        # gets past the check and is left to the serializer.
+        for value, code in (
+            ([], status.HTTP_400_BAD_REQUEST),
+            ({}, status.HTTP_400_BAD_REQUEST),
+            (0, status.HTTP_400_BAD_REQUEST),
+            (False, status.HTTP_400_BAD_REQUEST),
+            (["x"], status.HTTP_403_FORBIDDEN),
+            ({"uuid": "x"}, status.HTTP_403_FORBIDDEN),
+        ):
+            with self.subTest(value=value):
+                response = self.post(
+                    self.fixture.owner,
+                    GOALS,
+                    {
+                        "offering_metric": self.offering_metric.uuid.hex,
+                        "value": "10",
+                        "project": value,
+                    },
+                )
+
+                self.assertEqual(response.status_code, code, response.data)
+        self.assert_nothing_created()
