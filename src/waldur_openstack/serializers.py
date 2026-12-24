@@ -51,7 +51,11 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS, RbacPolicyDirections
+from waldur_openstack.enums import (
+    PREFIX_BASED_IPV6_MODES,
+    VALID_ROUTER_INTERFACE_OWNERS,
+    RbacPolicyDirections,
+)
 from waldur_openstack.utils import (
     FEDERATED_USER_FIELDS,
     FEDERATED_USER_MATCHES,
@@ -1892,10 +1896,10 @@ class OpenStackSubNetAllocationPoolField(serializers.JSONField):
 class OpenStackNestedSubNetSerializer(serializers.ModelSerializer):
     allocation_pools = OpenStackSubNetAllocationPoolField(read_only=True)
     ipv6_ra_mode = serializers.ChoiceField(
-        choices=models.SubNet.Ipv6Modes.CHOICES, read_only=True, allow_null=True
+        choices=models.SubNet.Ipv6Modes.choices, read_only=True, allow_null=True
     )
     ipv6_address_mode = serializers.ChoiceField(
-        choices=models.SubNet.Ipv6Modes.CHOICES, read_only=True, allow_null=True
+        choices=models.SubNet.Ipv6Modes.choices, read_only=True, allow_null=True
     )
     # Projected from the parent Network; Neutron owns this flag at the network level.
     port_security_enabled = serializers.BooleanField(
@@ -3092,7 +3096,7 @@ class OpenStackSubNetSerializer(structure_serializers.BaseResourceActionSerializ
     # Declared so that "unset" has one spelling, null, rather than also the
     # empty string the model's blank=True would let through.
     ipv6_ra_mode = serializers.ChoiceField(
-        choices=models.SubNet.Ipv6Modes.CHOICES,
+        choices=models.SubNet.Ipv6Modes.choices,
         required=False,
         allow_null=True,
         help_text=_(
@@ -3101,7 +3105,7 @@ class OpenStackSubNetSerializer(structure_serializers.BaseResourceActionSerializ
         ),
     )
     ipv6_address_mode = serializers.ChoiceField(
-        choices=models.SubNet.Ipv6Modes.CHOICES,
+        choices=models.SubNet.Ipv6Modes.choices,
         required=False,
         allow_null=True,
         help_text=_(
@@ -3383,7 +3387,7 @@ class OpenStackSubNetSerializer(structure_serializers.BaseResourceActionSerializ
                     )
                 }
             )
-        from_prefix = models.SubNet.Ipv6Modes.FROM_PREFIX
+        from_prefix = PREFIX_BASED_IPV6_MODES
         if (
             ra_mode in from_prefix or address_mode in from_prefix
         ) and subnet_network.prefixlen != 64:
@@ -7071,7 +7075,7 @@ class OpenStackPortIPUpdateSerializer(serializers.Serializer):
 
         # Neutron refuses a fixed address on such a subnet, so this would only
         # come back from the backend as an error.
-        from_prefix = models.SubNet.Ipv6Modes.FROM_PREFIX
+        from_prefix = PREFIX_BASED_IPV6_MODES
         if (
             subnet.ipv6_ra_mode in from_prefix
             or subnet.ipv6_address_mode in from_prefix

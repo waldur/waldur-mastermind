@@ -7,13 +7,20 @@ GENDER_CHOICES = [
 ]
 
 
-class ProviderChoices:
-    TARA = "tara"
-    EDUTEAMS = "eduteams"
-    REMOTE_EDUTEAMS = "remote-eduteams"
-    KEYCLOAK = "keycloak"
+class ProviderChoices(models.TextChoices):
+    TARA = "tara", "TARA"
+    EDUTEAMS = "eduteams", "eduTEAMS"
+    REMOTE_EDUTEAMS = "remote-eduteams", "Remote eduTEAMS"
+    KEYCLOAK = "keycloak", "Keycloak"
 
-    CHOICES = (TARA, EDUTEAMS, KEYCLOAK)
+
+# The providers a user signs in with and is registered under. REMOTE_EDUTEAMS
+# is not one: the users it finds are registered as EDUTEAMS.
+LOGIN_PROVIDERS: tuple[str, ...] = (
+    ProviderChoices.TARA,
+    ProviderChoices.EDUTEAMS,
+    ProviderChoices.KEYCLOAK,
+)
 
 
 class IdentityDeactivationPolicies(models.TextChoices):
@@ -53,20 +60,12 @@ class CoreStates(models.IntegerChoices):
     ERRED = 4, "ERRED"
 
 
-class ReviewStates:
-    DRAFT = 1
-    PENDING = 2
-    APPROVED = 3
-    REJECTED = 4
-    CANCELED = 5
-
-    CHOICES = (
-        (DRAFT, "draft"),
-        (PENDING, "pending"),
-        (APPROVED, "approved"),
-        (REJECTED, "rejected"),
-        (CANCELED, "canceled"),
-    )
+class ReviewStates(models.IntegerChoices):
+    DRAFT = 1, "draft"
+    PENDING = 2, "pending"
+    APPROVED = 3, "approved"
+    REJECTED = 4, "rejected"
+    CANCELED = 5, "canceled"
 
 
 class ReauthenticationAction(models.TextChoices):

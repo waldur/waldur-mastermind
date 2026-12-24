@@ -34,7 +34,7 @@ class GlobalUserDataAccessLogSerializer(serializers.Serializer):
 
     uuid = serializers.UUIDField()
     timestamp = serializers.DateTimeField()
-    accessor_type = serializers.ChoiceField(choices=AccessorTypeEnum.CHOICES)
+    accessor_type = serializers.ChoiceField(choices=AccessorTypeEnum.choices)
     accessed_fields = serializers.ListField(child=serializers.CharField())
     user = TargetUserSerializer(source="target_user")
     accessor = AccessorUserSerializer()

@@ -145,18 +145,11 @@ class Invitation(
     class Permissions:
         customer_path = "customer"
 
-    class ExecutionState:
-        SCHEDULED = "Scheduled"
-        PROCESSING = "Processing"
-        OK = "OK"
-        ERRED = "Erred"
-
-        CHOICES = (
-            (SCHEDULED, SCHEDULED),
-            (PROCESSING, PROCESSING),
-            (OK, OK),
-            (ERRED, ERRED),
-        )
+    class ExecutionState(models.TextChoices):
+        SCHEDULED = "Scheduled", "Scheduled"
+        PROCESSING = "Processing", "Processing"
+        OK = "OK", "OK"
+        ERRED = "Erred", "Erred"
 
     approved_by = models.ForeignKey["core_models.User | None"](
         on_delete=models.CASCADE,
@@ -170,7 +163,7 @@ class Invitation(
         max_length=10, choices=InvitationState.choices, default=InvitationState.PENDING
     )
     execution_state = FSMField(
-        choices=ExecutionState.CHOICES, default=ExecutionState.SCHEDULED
+        choices=ExecutionState.choices, default=ExecutionState.SCHEDULED
     )
     email = models.EmailField(
         help_text=_(

@@ -216,7 +216,7 @@ class RancherUser(
 
 class RoleTemplate(SettingsMixin, core_models.UuidMixin):
     scope_type = models.CharField(
-        choices=RoleScopeType.CHOICES, max_length=10, db_index=True
+        choices=RoleScopeType.choices, max_length=10, db_index=True
     )
     name = models.CharField(max_length=50, help_text=_("Role internal name"))
     display_name = models.CharField(max_length=50, help_text=_("Role public name"))
@@ -560,7 +560,7 @@ class KeycloakUserGroupMembership(
     username = models.CharField(max_length=255, help_text=_("Keycloak user username"))
     email = models.EmailField(help_text=_("User's email for notifications"))
     state = FSMField(
-        choices=KeycloakUserGroupMembershipState.CHOICES,
+        choices=KeycloakUserGroupMembershipState.choices,
         default=KeycloakUserGroupMembershipState.PENDING,
     )
     last_checked = models.DateTimeField(auto_now=True)

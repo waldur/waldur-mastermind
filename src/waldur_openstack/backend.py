@@ -8686,7 +8686,10 @@ class OpenStackBackend(ServiceBackend):
 
     @reraise_exceptions
     def create_network_rbac_policy(
-        self, network, target_tenant, policy_type="access_as_shared"
+        self,
+        network,
+        target_tenant,
+        policy_type=models.NetworkRBACPolicy.NetworkShareType.SHARED,
     ):
         neutron = get_neutron_client(self.admin_session)
         rbac_policy = {

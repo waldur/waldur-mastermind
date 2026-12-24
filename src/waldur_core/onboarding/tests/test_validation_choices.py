@@ -9,6 +9,6 @@ class OnboardingValidationChoicesTest(SimpleTestCase):
         # ONBOARDING_VALIDATION_METHODS only accepts these choices, so a
         # backend missing here cannot be switched on from the admin UI.
         configurable = {value for value, _ in ONBOARDING_VALIDATION_CHOICES}
-        implemented = {value for value, _ in enums.ValidationMethod.CHOICES}
+        implemented = set(enums.ValidationMethod.values)
 
         self.assertEqual(configurable, implemented)

@@ -124,12 +124,12 @@ class OnboardingVerification(
 
     status = models.CharField(
         max_length=20,
-        choices=enums.VerificationStatus.CHOICES,
+        choices=enums.VerificationStatus.choices,
         default=enums.VerificationStatus.PENDING,
     )
     validation_method = models.CharField(
         max_length=50,
-        choices=enums.ValidationMethod.CHOICES,
+        choices=enums.ValidationMethod.choices,
         blank=True,
         help_text=_("Method used for validation"),
     )
@@ -544,7 +544,7 @@ class OnboardingJustification(UuidMixin, TimeStampedModel):
     validated_at = models.DateTimeField(null=True, blank=True)
     validation_decision = models.CharField(
         max_length=20,
-        choices=enums.ReviewDecision.CHOICES,
+        choices=enums.ReviewDecision.choices,
         default=enums.ReviewDecision.PENDING,
     )
     staff_notes = models.TextField(

@@ -2878,27 +2878,20 @@ class ManagedProject(ReviewMixin, models.Model):
 # ---------------------------------------------------------------------------
 
 
-class MembershipControlChoices:
+class MembershipControlChoices(models.TextChoices):
     """
     Controls whether the receiving portal may independently modify
     project membership or roles.  Mirrors the MembershipControl enum
     in the OpenPortal AwardDetails grammar.
     """
 
-    OPEN = "open"
-    MEMBERS_ONLY = "members_only"
-    ROLES_ONLY = "roles_only"
-    LOCKED = "locked"
-
-    CHOICES = [
-        (OPEN, _("Open — receiving portal manages membership freely")),
-        (MEMBERS_ONLY, _("Members only — roles are authoritative")),
-        (ROLES_ONLY, _("Roles only — membership is authoritative")),
-        (LOCKED, _("Locked — both membership and roles are authoritative")),
-    ]
+    OPEN = "open", _("Open — receiving portal manages membership freely")
+    MEMBERS_ONLY = "members_only", _("Members only — roles are authoritative")
+    ROLES_ONLY = "roles_only", _("Roles only — membership is authoritative")
+    LOCKED = "locked", _("Locked — both membership and roles are authoritative")
 
 
-class RemoteProjectState:
+class RemoteProjectState(models.TextChoices):
     """
     State machine for RemoteProject.
 
@@ -2915,19 +2908,11 @@ class RemoteProjectState:
                reconnected to revive this RemoteProject.
     """
 
-    PENDING = "pending"
-    ACTIVE = "active"
-    STALE = "stale"
-    ERROR = "error"
-    DELETED = "deleted"
-
-    CHOICES = [
-        (PENDING, _("Pending")),
-        (ACTIVE, _("Active")),
-        (STALE, _("Stale")),
-        (ERROR, _("Error")),
-        (DELETED, _("Deleted")),
-    ]
+    PENDING = "pending", _("Pending")
+    ACTIVE = "active", _("Active")
+    STALE = "stale", _("Stale")
+    ERROR = "error", _("Error")
+    DELETED = "deleted", _("Deleted")
 
 
 class ManagedProjectAuditEventType(models.TextChoices):
@@ -3250,7 +3235,7 @@ class RemoteProject(core_models.UuidMixin, models.Model):
 
     state = models.CharField(
         max_length=16,
-        choices=RemoteProjectState.CHOICES,
+        choices=RemoteProjectState.choices,
         default=RemoteProjectState.PENDING,
         verbose_name=_("state"),
         db_index=True,
@@ -3384,7 +3369,7 @@ class RemoteProject(core_models.UuidMixin, models.Model):
         max_length=16,
         null=True,
         blank=True,
-        choices=MembershipControlChoices.CHOICES,
+        choices=MembershipControlChoices.choices,
         verbose_name=_("membership control"),
         help_text=_(
             "Policy controlling whether the remote portal may "

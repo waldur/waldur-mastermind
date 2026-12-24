@@ -142,56 +142,5 @@
       "TopologyNodeSerializer.type"
     ]
   },
-  "plain-choices-class": {
-    "src/waldur_auth_valimo/models.py": [
-      "AuthResult.States"
-    ],
-    "src/waldur_core/changelog/models.py": [
-      "ChangelogImpactAnalysis.Status"
-    ],
-    "src/waldur_core/core/enums.py": [
-      "ProviderChoices",
-      "ReviewStates"
-    ],
-    "src/waldur_core/logging/models.py": [
-      "UserDataAccessLog.AccessorType",
-      "WebHook.ContentTypeChoices"
-    ],
-    "src/waldur_core/onboarding/enums.py": [
-      "ReviewDecision",
-      "ValidationMethod",
-      "VerificationStatus"
-    ],
-    "src/waldur_core/structure/models.py": [
-      "UserAgreement.UserAgreements"
-    ],
-    "src/waldur_core/structure/serializers_data_access.py": [
-      "AccessTypeEnum"
-    ],
-    "src/waldur_core/users/models.py": [
-      "Invitation.ExecutionState"
-    ],
-    "src/waldur_lexis/models.py": [
-      "LexisLink.States"
-    ],
-    "src/waldur_openportal/models.py": [
-      "MembershipControlChoices",
-      "RemoteProjectState"
-    ],
-    "src/waldur_openstack/enums.py": [
-      "Ipv6Modes"
-    ],
-    "src/waldur_openstack/models.py": [
-      "NetworkRBACPolicy.NetworkShareType"
-    ],
-    "src/waldur_rancher/enums.py": [
-      "KeycloakUserGroupMembershipState",
-      "RoleScopeType"
-    ],
-    "src/waldur_vmware/models.py": [
-      "VirtualMachine.GuestPowerStates",
-      "VirtualMachine.RuntimeStates",
-      "VirtualMachine.ToolsStates"
-    ]
-  }
+  "plain-choices-class": {}
 }

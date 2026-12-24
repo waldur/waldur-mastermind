@@ -3324,8 +3324,7 @@ class UserAgreementsViewSet(ActionsViewSet):
 
         # Multiple agreement types - get language version or default for each
         result_ids = []
-        for at in models.UserAgreement.UserAgreements.CHOICES:
-            agreement_type_code = at[0]
+        for agreement_type_code in models.UserAgreement.UserAgreements.values:
             match = queryset.filter(
                 agreement_type=agreement_type_code, language=language
             ).first()

@@ -26,7 +26,6 @@ from waldur_auth_social.claim_mapping import (
     get_suggested_scopes,
     get_waldur_field_suggestions,
 )
-from waldur_auth_social.const import ProviderChoices
 from waldur_auth_social.exceptions import OAuthException
 from waldur_auth_social.id_token import validate_id_token
 from waldur_auth_social.utils import (
@@ -43,7 +42,7 @@ from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core.authentication import refresh_token, set_authentication_method
-from waldur_core.core.enums import LoginFailureCode
+from waldur_core.core.enums import LOGIN_PROVIDERS, LoginFailureCode
 from waldur_core.core.models import TokenExchangeCode, User
 from waldur_core.core.permissions import PATScopeAwareIsAdminUser, has_staff_access
 from waldur_core.core.serializers import EmptySerializer
@@ -147,9 +146,9 @@ class BaseOAuthView(generics.GenericAPIView):
         if not self.request.user.is_anonymous:
             raise ValidationError("This view is for anonymous users only.")
 
-        if provider not in ProviderChoices.CHOICES:
+        if provider not in LOGIN_PROVIDERS:
             raise ValidationError(
-                f"provider parameter is invalid. Valid choices are: {ProviderChoices.CHOICES}"
+                f"provider parameter is invalid. Valid choices are: {tuple(map(str, LOGIN_PROVIDERS))}"
             )
         try:
             self.config = models.IdentityProvider.objects.get(provider=provider)

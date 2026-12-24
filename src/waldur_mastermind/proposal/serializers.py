@@ -10042,7 +10042,7 @@ class ReviewerPublicationApprovalSerializer(serializers.ModelSerializer):
         fields = ["uuid", "state", "created", "reviewed_at", "review_comment"]
 
     def get_state(self, obj) -> str:
-        return dict(CoreReviewStates.CHOICES)[obj.state]
+        return str(CoreReviewStates(obj.state).label)
 
 
 class ReviewerRegistryPoolSerializer(serializers.Serializer):

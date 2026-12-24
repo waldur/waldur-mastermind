@@ -116,14 +116,13 @@ class BaseHook(EventTypesMixin, UuidMixin, TimeStampedModel):
 
 
 class WebHook(BaseHook):
-    class ContentTypeChoices:
-        JSON = 1
-        FORM = 2
-        CHOICES = ((JSON, "json"), (FORM, "form"))
+    class ContentTypeChoices(models.IntegerChoices):
+        JSON = 1, "json"
+        FORM = 2, "form"
 
     destination_url = models.URLField(validators=[validate_outbound_url])
     content_type = models.SmallIntegerField(
-        choices=ContentTypeChoices.CHOICES, default=ContentTypeChoices.JSON
+        choices=ContentTypeChoices.choices, default=ContentTypeChoices.JSON
     )
 
     # Hard cap on outbound webhook latency. Operators can lower this via
@@ -829,20 +828,12 @@ class UserDataAccessLog(UuidMixin):
     Used for GDPR compliance and audit purposes.
     """
 
-    class AccessorType:
-        STAFF = "staff"
-        SUPPORT = "support"
-        ORGANIZATION_MEMBER = "organization_member"
-        SERVICE_PROVIDER = "service_provider"
-        SELF = "self"
-
-        CHOICES = (
-            (STAFF, "Staff"),
-            (SUPPORT, "Support"),
-            (ORGANIZATION_MEMBER, "Organization member"),
-            (SERVICE_PROVIDER, "Service provider"),
-            (SELF, "Self"),
-        )
+    class AccessorType(models.TextChoices):
+        STAFF = "staff", "Staff"
+        SUPPORT = "support", "Support"
+        ORGANIZATION_MEMBER = "organization_member", "Organization member"
+        SERVICE_PROVIDER = "service_provider", "Service provider"
+        SELF = "self", "Self"
 
     target_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -869,7 +860,7 @@ class UserDataAccessLog(UuidMixin):
     )
     accessor_type = models.CharField(
         max_length=50,
-        choices=AccessorType.CHOICES,
+        choices=AccessorType.choices,
         help_text=_("Type of accessor"),
     )
     accessed_fields = models.JSONField(

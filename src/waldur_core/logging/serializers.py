@@ -176,7 +176,7 @@ class SummaryHookSerializer(serializers.Serializer):
 
 class WebHookSerializer(BaseHookSerializer):
     content_type = NaturalChoiceField(
-        models.WebHook.ContentTypeChoices.CHOICES, required=False
+        models.WebHook.ContentTypeChoices.choices, required=False
     )
 
     class Meta(BaseHookSerializer.Meta):

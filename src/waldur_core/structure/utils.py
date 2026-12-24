@@ -10,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.core import auth_hooks, features
 from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
-from waldur_core.core.enums import CoreStates, ProviderChoices
+from waldur_core.core.enums import LOGIN_PROVIDERS, CoreStates
 from waldur_core.core.models import User
 from waldur_core.permissions.utils import get_permissions
 from waldur_core.structure import events as structure_events
@@ -46,7 +46,7 @@ def get_identity_provider_field(registration_method, field, cache: dict | None =
 
 
 def get_identity_provider_name(registration_method, cache: dict | None = None):
-    if registration_method in ProviderChoices.CHOICES:
+    if registration_method in LOGIN_PROVIDERS:
         return get_identity_provider_field(registration_method, "label", cache) or ""
 
     if registration_method == settings.WALDUR_AUTH_SAML2["NAME"]:
@@ -62,7 +62,7 @@ def get_identity_provider_name(registration_method, cache: dict | None = None):
 
 
 def get_identity_provider_label(registration_method, cache: dict | None = None):
-    if registration_method in ProviderChoices.CHOICES:
+    if registration_method in LOGIN_PROVIDERS:
         return get_identity_provider_field(registration_method, "label", cache) or ""
 
     if registration_method == settings.WALDUR_AUTH_SAML2["NAME"]:
@@ -80,7 +80,7 @@ def get_identity_provider_label(registration_method, cache: dict | None = None):
 def get_identity_provider_management_url(
     registration_method, cache: dict | None = None
 ):
-    if registration_method in ProviderChoices.CHOICES:
+    if registration_method in LOGIN_PROVIDERS:
         return (
             get_identity_provider_field(registration_method, "management_url", cache)
             or ""
@@ -99,7 +99,7 @@ def get_identity_provider_management_url(
 
 
 def get_identity_provider_fields(registration_method, cache: dict | None = None):
-    if registration_method in ProviderChoices.CHOICES:
+    if registration_method in LOGIN_PROVIDERS:
         return (
             get_identity_provider_field(registration_method, "protected_fields", cache)
             or []
@@ -149,7 +149,7 @@ def get_user_protected_fields(user: User, cache: dict | None = None) -> list[str
     ``get_identity_provider_fields`` wherever a particular user is concerned.
     """
     method = user.registration_method
-    if method not in ProviderChoices.CHOICES:
+    if method not in LOGIN_PROVIDERS:
         return list(get_identity_provider_fields(method, cache))
     provider = _get_identity_provider(method, cache)
     if provider is None:

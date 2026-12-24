@@ -75,25 +75,18 @@ def get_heappe_config(offering):
 
 
 class LexisLink(core_models.UuidMixin, core_models.ErrorMessageMixin, TimeStampedModel):
-    class States:
-        PENDING = 1
-        EXECUTING = 2
-        OK = 3
-        ERRED = 4
-
-        CHOICES = (
-            (PENDING, "pending"),
-            (EXECUTING, "executing"),
-            (OK, "OK"),
-            (ERRED, "erred"),
-        )
+    class States(models.IntegerChoices):
+        PENDING = 1, "pending"
+        EXECUTING = 2, "executing"
+        OK = 3, "OK"
+        ERRED = 4, "erred"
 
     robot_account = models.OneToOneField(
         to=accounts_models.RobotAccount,
         on_delete=models.CASCADE,
         related_name="lexis_link",
     )
-    state = FSMIntegerField(default=States.PENDING, choices=States.CHOICES)
+    state = FSMIntegerField(default=States.PENDING, choices=States.choices)
     heappe_project_id = models.PositiveIntegerField(blank=True, null=True)
 
     class Meta:

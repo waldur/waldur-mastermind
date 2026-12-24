@@ -52,7 +52,7 @@ class VerifiedCompanyLockTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_company_under_review_cannot_be_changed_in_any_status(self):
-        for status_value in enums.VerificationStatus.VALUES:
+        for status_value in enums.VerificationStatus.values:
             if status_value == enums.VerificationStatus.VERIFIED:
                 continue
             with self.subTest(status=status_value):

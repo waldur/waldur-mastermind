@@ -460,7 +460,7 @@ class UserDataAccessLogFilter(django_filters.FilterSet):
         field_name="timestamp", lookup_expr="date__lte"
     )
     accessor_type = django_filters.ChoiceFilter(
-        choices=models.UserDataAccessLog.AccessorType.CHOICES
+        choices=models.UserDataAccessLog.AccessorType.choices
     )
     user_uuid = core_filters.RelatedUUIDFilter(
         view_name="user-detail", field_name="target_user__uuid"

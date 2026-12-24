@@ -6,24 +6,17 @@ from waldur_core.logging.models import UuidMixin
 
 
 class ChangelogImpactAnalysis(UuidMixin, TimeStampedModel):
-    class Status:
-        PENDING = "pending"
-        RUNNING = "running"
-        COMPLETED = "completed"
-        FAILED = "failed"
-
-        CHOICES = (
-            (PENDING, _("Pending")),
-            (RUNNING, _("Running")),
-            (COMPLETED, _("Completed")),
-            (FAILED, _("Failed")),
-        )
+    class Status(models.TextChoices):
+        PENDING = "pending", _("Pending")
+        RUNNING = "running", _("Running")
+        COMPLETED = "completed", _("Completed")
+        FAILED = "failed", _("Failed")
 
     current_version = models.CharField(max_length=32)
     target_version = models.CharField(max_length=32)
     status = models.CharField(
         max_length=16,
-        choices=Status.CHOICES,
+        choices=Status.choices,
         default=Status.PENDING,
     )
     results = models.JSONField(
