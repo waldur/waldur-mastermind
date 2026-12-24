@@ -20,7 +20,7 @@ API keys owns resource-scoped credentials (`api_keys`) — their creation, rotat
 
 - **Read models**: `api_keys.models.ResourceApiKey`, `api_keys.models.ResourceApiKeyDailyUsage`.
 - **Command & domain modules**:
-  - `api_keys.service`: `request_key`, `issue_command`, `retry`, `require_resource_live`, `require_free_assignee`, `is_portal_only`
+  - `api_keys.service`: `request_key`, `issue_command`, `require_resource_live`, `require_free_assignee`, `is_portal_only`
   - `api_keys.credentials`: `is_usable`, `secret_of` (used by `s3_browser` to obtain signing material)
   - `api_keys.key_models`: `effective_models`, `resource_models`, `narrow`, `disallowed_models`
   - `api_keys.key_spending_limits`: `validate_key_limits`, `record_days`, `month_from_days`, `rename_component_type`

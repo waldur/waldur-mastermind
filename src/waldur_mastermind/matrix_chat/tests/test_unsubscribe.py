@@ -68,8 +68,9 @@ class UnsubscribeTest(test.APITestCase):
 
     def test_token_round_trip(self):
         token = unsubscribe.mint(self._profile())
+        genuine = unsubscribe.Token(user=self.user, changed_at=None)
 
-        self.assertEqual(unsubscribe.load(token), self.user)
+        self.assertEqual(unsubscribe.read_token(token), genuine)
         # The token names the user and when their level last changed, nothing else.
         self.assertEqual(
             signing.loads(token, salt=unsubscribe.SALT),
@@ -77,17 +78,20 @@ class UnsubscribeTest(test.APITestCase):
         )
         # Another feature's token for the same user is no unsubscribe token.
         self.assertIsNone(
-            unsubscribe.load(signing.dumps({"u": self.user.uuid.hex}, salt="other"))
+            unsubscribe.read_token(
+                signing.dumps({"u": self.user.uuid.hex}, salt="other")
+            )
         )
 
     def test_expired_token_is_rejected(self):
         token = unsubscribe.mint(self._profile())
         age = datetime.timedelta(seconds=unsubscribe.UNSUBSCRIBE_MAX_AGE)
+        genuine = unsubscribe.Token(user=self.user, changed_at=None)
 
         with freeze_time(NOW + age):
-            self.assertEqual(unsubscribe.load(token), self.user)
+            self.assertEqual(unsubscribe.read_token(token), genuine)
         with freeze_time(NOW + age + datetime.timedelta(seconds=1)):
-            self.assertIsNone(unsubscribe.load(token))
+            self.assertIsNone(unsubscribe.read_token(token))
             response = self.client.post(self.url, {"token": token})
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -137,7 +141,7 @@ class UnsubscribeTest(test.APITestCase):
         )
 
         with freeze_time(LATER + datetime.timedelta(hours=1)):
-            self.assertIsNone(unsubscribe.load(token))
+            self.assertIsNone(unsubscribe.read_token(token))
             response = self.client.post(self.url, {"token": token})
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -150,7 +154,7 @@ class UnsubscribeTest(test.APITestCase):
         self.assertEqual(self._profile().email_level, models.EmailLevels.OFF)
 
     def test_a_re_opt_in_racing_the_post_is_not_undone(self):
-        # Mail is off, so load() accepts any of the user's tokens; the user
+        # Mail is off, so read_token() accepts any of the user's tokens; the user
         # turns it back on between that check and the write.
         token = unsubscribe.mint(self._profile())
         models.MatrixUserProfile.objects.filter(user=self.user).update(
@@ -352,7 +356,7 @@ class UnsubscribeTest(test.APITestCase):
     def test_deleted_user_token_is_400(self):
         token = signing.dumps({"u": uuid.uuid4().hex}, salt=unsubscribe.SALT)
 
-        self.assertIsNone(unsubscribe.load(token))
+        self.assertIsNone(unsubscribe.read_token(token))
         response = self.client.post(self.url, {"token": token})
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

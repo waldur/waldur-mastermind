@@ -457,7 +457,6 @@ MARKETPLACE_STRUCTURE_PROVIDER = structure_hooks.MarketplaceProvider(
     get_service_provider_accessors=_get_service_provider_accessors,
     project_has_active_resources=_project_has_active_resources,
     has_shared_offering_for_service_settings=_has_shared_offering_for_service_settings,
-    get_components_usage_data_from_resources=_get_components_usage_data_from_resources,
     resolve_access_subnet_offerings=_resolve_access_subnet_offerings,
     sync_access_subnet_offerings=_sync_access_subnet_offerings,
     get_access_subnet_resource_impact=_get_access_subnet_resource_impact,

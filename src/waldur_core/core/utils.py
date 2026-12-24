@@ -16,7 +16,7 @@ import warnings
 from collections.abc import Callable
 from decimal import Decimal
 from email.utils import make_msgid
-from itertools import chain, groupby
+from itertools import groupby
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
@@ -57,10 +57,6 @@ if TYPE_CHECKING:
     from django.template.backends.django import Template as DjangoTemplate
 
 logger = logging.getLogger(__name__)
-
-
-def flatten(*xs):
-    return tuple(chain.from_iterable(xs))
 
 
 def datetime_to_timestamp(datetime):

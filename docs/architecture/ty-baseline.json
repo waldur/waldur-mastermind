@@ -23713,12 +23713,6 @@
         "lineCount": 1
       },
       {
-        "rule": "missing-union-attribute",
-        "startColumn": 42,
-        "endColumn": 53,
-        "lineCount": 1
-      },
-      {
         "rule": "no-matching-overload",
         "startColumn": 12,
         "endColumn": 59,
@@ -23728,12 +23722,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 70,
         "endColumn": 81,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 29,
-        "endColumn": 69,
         "lineCount": 1
       }
     ],

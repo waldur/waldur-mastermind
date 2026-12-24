@@ -40,9 +40,6 @@ class MarketplaceProvider:
     # Model / utils lookups (structure.models, structure.utils)
     project_has_active_resources: Callable[[Any], bool]
     has_shared_offering_for_service_settings: Callable[[Any], bool]
-    get_components_usage_data_from_resources: Callable[
-        [Any, bool, bool], list[dict[str, Any]]
-    ]
 
     # Access subnet offering scopes (structure.serializers, views)
     resolve_access_subnet_offerings: Callable[[Any, Any, list[Any]], list[Any]]
@@ -187,18 +184,6 @@ def has_shared_offering_for_service_settings(service_settings: Any) -> bool:
         return False
     return _marketplace_provider.has_shared_offering_for_service_settings(
         service_settings
-    )
-
-
-def get_components_usage_data_from_resources(
-    resources: Any,
-    for_current_month: bool = False,
-    include_terminated: bool = False,
-) -> list[dict[str, Any]]:
-    if _marketplace_provider is None:
-        return []
-    return _marketplace_provider.get_components_usage_data_from_resources(
-        resources, for_current_month, include_terminated
     )
 
 

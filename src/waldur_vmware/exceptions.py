@@ -16,7 +16,3 @@ class VMwareError(Exception):
     def __str__(self):
         """Serialize exception to string using it's message."""
         return self.message
-
-
-class BadRequest(VMwareError):
-    """General purpose exception class."""

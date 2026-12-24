@@ -80,12 +80,6 @@ def read_token(token: str) -> Token | None:
     return Token(user=user, changed_at=changed_at)
 
 
-def load(token: str) -> User | None:
-    """The token's user, or None for a forged, stale or malformed token."""
-    found = read_token(token)
-    return found.user if found else None
-
-
 if TYPE_CHECKING:
     # The header registry adds BaseHeader to the class it is given.
     class HeaderBase(

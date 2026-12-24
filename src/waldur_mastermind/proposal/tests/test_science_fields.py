@@ -45,7 +45,9 @@ class SavingTest(test.APITestCase):
         response = self.save([entry(self.sub_domain(), 60)])
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(science_fields.total(self.proposal), 60)
+        self.assertEqual(
+            [row.share for row in science_fields.rows(self.proposal)], [60]
+        )
 
     def test_shares_over_100_are_refused(self):
         response = self.save(

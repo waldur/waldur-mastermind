@@ -341,10 +341,6 @@ def _run(pairs: Iterable[tuple[models.SramProjectRule, models.SramGroup]]) -> No
         _follow_up(touched)
 
 
-def reconcile(rule: models.SramProjectRule, group: models.SramGroup) -> None:
-    _run([(rule, group)])
-
-
 def reconcile_group(group: models.SramGroup) -> None:
     reconcile_groups([group])
 

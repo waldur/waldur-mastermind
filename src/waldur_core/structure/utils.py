@@ -3,7 +3,6 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
@@ -372,15 +371,3 @@ def include_terminated_requested(request) -> bool:
     return core_utils.query_param_is_true(
         request, "include_terminated"
     ) and features.is_enabled("dashboard.usage_include_terminated", request.user)
-
-
-def get_components_usage_data_from_resources(
-    resources: QuerySet[Any],
-    for_current_month: bool = False,
-    include_terminated: bool = False,
-) -> list[dict[str, Any]]:
-    return structure_hooks.get_components_usage_data_from_resources(
-        resources,
-        for_current_month=for_current_month,
-        include_terminated=include_terminated,
-    )

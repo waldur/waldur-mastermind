@@ -433,11 +433,6 @@ def _take_over_limit_pause(api_key: models.ResourceApiKey) -> None:
     )
 
 
-def retry(api_key: models.ResourceApiKey, actor) -> models.ResourceApiKey:
-    """Re-issue the command that left the key Erred."""
-    return issue_command(api_key, None, actor)
-
-
 # Fields of a key that no command carries: the agent may read them when it lists
 # keys, but never applies or sets them.
 PORTAL_FIELDS = frozenset({"description"})
