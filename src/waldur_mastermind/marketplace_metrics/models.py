@@ -89,12 +89,12 @@ class MetricDefinition(
     )
     kind = models.CharField(
         max_length=10,
-        choices=enums.MetricKinds.CHOICES,
+        choices=enums.MetricKinds.choices,
         default=enums.MetricKinds.GAUGE,
     )
     good_direction = models.CharField(
         max_length=10,
-        choices=enums.GoodDirections.CHOICES,
+        choices=enums.GoodDirections.choices,
         default=enums.GoodDirections.NEUTRAL,
     )
     attribute_keys = models.JSONField(
@@ -125,7 +125,7 @@ class MetricDefinition(
     )
     state = models.CharField(
         max_length=20,
-        choices=enums.DefinitionStates.CHOICES,
+        choices=enums.DefinitionStates.choices,
         default=enums.DefinitionStates.ACTIVE,
     )
 
@@ -172,7 +172,7 @@ class OfferingMetric(core_models.UuidMixin, TimeStampedModel):
     )
     project_aggregation = models.CharField(
         max_length=10,
-        choices=enums.ProjectAggregations.CHOICES,
+        choices=enums.ProjectAggregations.choices,
         default=enums.ProjectAggregations.SUM,
         help_text=_(
             "How the figures of a project's resources combine. An average is "
@@ -181,7 +181,7 @@ class OfferingMetric(core_models.UuidMixin, TimeStampedModel):
     )
     state = models.CharField(
         max_length=20,
-        choices=enums.OfferingMetricStates.CHOICES,
+        choices=enums.OfferingMetricStates.choices,
         default=enums.OfferingMetricStates.ACTIVE,
     )
     last_reported_at = models.DateTimeField(
@@ -317,9 +317,7 @@ class MetricRollup(models.Model):
     granularity = models.CharField(
         max_length=10,
         choices=[
-            c
-            for c in enums.Granularities.CHOICES
-            if c[0] in enums.Granularities.ROLLUPS
+            c for c in enums.Granularities.choices if c[0] in enums.ROLLUP_GRANULARITIES
         ],
     )
     bucket_start = models.DateTimeField()
@@ -376,13 +374,13 @@ class MetricGoal(core_models.UuidMixin, TimeStampedModel):
     )
     comparator = models.CharField(
         max_length=2,
-        choices=enums.Comparators.CHOICES,
+        choices=enums.Comparators.choices,
         default=enums.Comparators.AT_LEAST,
     )
     value = models.DecimalField(max_digits=24, decimal_places=6)
     period = models.CharField(
         max_length=20,
-        choices=enums.GoalPeriods.CHOICES,
+        choices=enums.GoalPeriods.choices,
         default=enums.GoalPeriods.MONTH,
     )
     created_by = models.ForeignKey["core_models.User | None"](

@@ -518,7 +518,7 @@ class NewChatMarkTest(TestCase):
 
     def test_rejoin_does_not_mark_new_chat(self, mock_client):
         self._client(mock_client)
-        for state in models.MembershipStates.GONE:
+        for state in models.GONE_MEMBERSHIP_STATES:
             with self.subTest(state=state):
                 member = self._existing(state)
 

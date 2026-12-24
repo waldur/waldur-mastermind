@@ -16,10 +16,10 @@ from waldur_mastermind.marketplace.enums import OrderStates
 from . import formatting, matrix_client, room_provisioning, scopes, tasks
 from .enums import ExternalLoginMethods
 from .models import (
+    GONE_MEMBERSHIP_STATES,
     MatrixRoom,
     MatrixRoomMember,
     MatrixUserProfile,
-    MembershipStates,
     RoomStates,
     get_customer_roles_in_project_rooms,
     keeps_room_access,
@@ -134,7 +134,7 @@ def on_role_revoked(sender, instance: UserRole, **kwargs):
         # A subquery, so both conditions apply to the user's own membership.
         in_rooms = (
             MatrixRoomMember.objects.filter(user=user)
-            .exclude(membership_state__in=MembershipStates.GONE)
+            .exclude(membership_state__in=GONE_MEMBERSHIP_STATES)
             .values("room_id")
         )
         rooms = MatrixRoom.objects.filter(
@@ -191,7 +191,7 @@ def on_user_demoted(sender, instance, created=False, **kwargs):
     room_uuids = [
         str(uuid)
         for uuid in MatrixRoomMember.objects.filter(user=instance, manually_joined=True)
-        .exclude(membership_state__in=MembershipStates.GONE)
+        .exclude(membership_state__in=GONE_MEMBERSHIP_STATES)
         .values_list("room__uuid", flat=True)
     ]
     user_uuid = str(instance.uuid)
@@ -319,7 +319,7 @@ def on_user_pre_delete(sender, instance, **kwargs):
         return
     room_ids = list(
         MatrixRoomMember.objects.filter(user=instance, room__room_id__gt="")
-        .exclude(membership_state__in=MembershipStates.GONE)
+        .exclude(membership_state__in=GONE_MEMBERSHIP_STATES)
         .values_list("room__room_id", flat=True)
     )
     transaction.on_commit(

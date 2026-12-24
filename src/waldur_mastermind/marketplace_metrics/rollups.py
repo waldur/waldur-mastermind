@@ -171,7 +171,7 @@ def roll_up(since=None, whole_window=False):
             return 0
         incremental = scheduled and state.rolled_up_until is not None
         with connection.cursor() as cursor:
-            for granularity in enums.Granularities.ROLLUPS:
+            for granularity in enums.ROLLUP_GRANULARITIES:
                 params = {"granularity": granularity, "max_sum": MAX_SUM}
                 if incremental:
                     cursor.execute(

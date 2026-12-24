@@ -84,7 +84,7 @@ class MatrixRecoveryKeySerializer(serializers.Serializer):
 
 
 class MatrixCryptoLeaseRequestSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=CryptoLeaseKinds.CHOICES)
+    kind = serializers.ChoiceField(choices=CryptoLeaseKinds.choices)
 
 
 class MatrixCryptoLeaseSerializer(serializers.Serializer):
@@ -131,7 +131,7 @@ class MatrixEmailUnsubscribeSerializer(serializers.Serializer):
 
 
 class MatrixEmailUnsubscribeResultSerializer(serializers.Serializer):
-    email_level = serializers.ChoiceField(choices=models.EmailLevels.CHOICES)
+    email_level = serializers.ChoiceField(choices=models.EmailLevels.choices)
 
 
 # The browser's clock may run a few minutes ahead of the server's.
@@ -140,7 +140,7 @@ PAUSE_CLOCK_SLACK = timedelta(minutes=10)
 
 class MatrixEmailSettingsSerializer(serializers.Serializer):
     email_level = serializers.ChoiceField(
-        choices=models.EmailLevels.CHOICES,
+        choices=models.EmailLevels.choices,
         help_text="Which chat activity the user is emailed about.",
     )
     pause_until = serializers.DateTimeField(
@@ -643,7 +643,7 @@ class MatrixTicketDraftSerializer(serializers.Serializer):
 
     uuid = serializers.CharField(read_only=True)
     state = serializers.ChoiceField(
-        choices=[choice for choice, _ in models.TicketDraftStates.CHOICES],
+        choices=models.TicketDraftStates.values,
         read_only=True,
     )
     title = serializers.CharField(read_only=True, allow_blank=True)
