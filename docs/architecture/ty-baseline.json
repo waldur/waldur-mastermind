@@ -24909,14 +24909,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/promotions/models.py": [
-      {
-        "rule": "not-callable",
-        "startColumn": 32,
-        "endColumn": 73,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/proposal/migrations/0001_squashed_0074.py": [
       {
         "rule": "deprecated",

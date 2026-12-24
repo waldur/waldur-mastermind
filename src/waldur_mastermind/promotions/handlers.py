@@ -36,11 +36,13 @@ def apply_campaign_to_pending_invoices(
     for resource in resources_models.Resource.objects.filter(
         state=ResourceStates.OK,
     ):
-        if campaign.check_resource_on_conditions_of_campaign(resource):
-            models.DiscountedResource.objects.create(
-                campaign=campaign,
-                resource=resource,
-            )
+        campaign.grant_discount(resource)
+
+    discounted_resources = set(
+        models.DiscountedResource.objects.filter(campaign=campaign).values_list(
+            "resource_id", flat=True
+        )
+    )
 
     # We discount the price if the campaign has already started,
     # otherwise we only create an object of the DiscountedResource model,
@@ -53,6 +55,10 @@ def apply_campaign_to_pending_invoices(
         resource__isnull=False,
     ):
         resource = invoice_item.resource
+
+        # A limited discount goes only to the resources that took a place above.
+        if campaign.stock and invoice_item.resource_id not in discounted_resources:
+            continue
 
         if campaign.check_resource_on_conditions_of_campaign(resource):
             unit_price = invoice_item.details.get("unit_price", invoice_item.unit_price)
@@ -88,17 +94,10 @@ def create_discounted_resource_on_activation(instance: Resource):
     ).filter(Q(coupon__isnull=True) | Q(coupon="") | Q(coupon=coupon_code))
 
     for campaign in applicable_campaigns:
-        if campaign.check_resource_on_conditions_of_campaign(instance):
-            discounted_resource, created = (
-                models.DiscountedResource.objects.get_or_create(
-                    campaign=campaign,
-                    resource=instance,
-                )
+        if campaign.grant_discount(instance):
+            logger.info(
+                f"Resource {instance.uuid} has been linked to campaign '{campaign.name}'."
             )
-            if created:
-                logger.info(
-                    f"Resource {instance.uuid} has been linked to campaign '{campaign.name}'."
-                )
 
 
 def count_active_campaigns(service_provider, today) -> int:

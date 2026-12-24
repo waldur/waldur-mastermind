@@ -2,6 +2,7 @@ import datetime
 from typing import cast
 
 from django.db import models as django_models
+from django.db import transaction
 from django_fsm import FSMIntegerField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
@@ -144,12 +145,40 @@ class Campaign(UuidMixin, DescribableMixin, NameMixin):
                 not self.required_offerings.count()
                 or not self.required_offerings.exclude(id__in=other_offerings).exists()
             )
-            and (
-                not self.stock
-                or self.stock < DiscountedResource.objects(campaign=self).count()
-            )
+            and self.has_stock_for(resource)
         ):
             return True
+
+    def has_stock_for(self, resource) -> bool:
+        # Neither an empty stock nor zero limits the campaign.
+        if not self.stock:
+            return True
+        # A resource that already has the discount keeps its place.
+        taken = DiscountedResource.objects.filter(campaign=self).exclude(
+            resource=resource
+        )
+        return taken.count() < self.stock
+
+    def grant_discount(self, resource) -> bool:
+        """Give the resource the discount if it meets the conditions.
+
+        Returns whether the discount is new.
+        """
+        if DiscountedResource.objects.filter(campaign=self, resource=resource).exists():
+            return False
+        if not self.check_resource_on_conditions_of_campaign(resource):
+            return False
+        with transaction.atomic():
+            if self.stock:
+                # Resources activated at the same time must not share the last
+                # place: wait for the others, then count again.
+                Campaign.objects.select_for_update().get(pk=self.pk)
+                if not self.has_stock_for(resource):
+                    return False
+            _, created = DiscountedResource.objects.get_or_create(
+                campaign=self, resource=resource
+            )
+        return created
 
 
 class DiscountedResource(TimeStampedModel):
