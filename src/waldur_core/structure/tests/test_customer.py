@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 
 from ddt import data, ddt
 from django.core.exceptions import ValidationError
-from django.db import DEFAULT_DB_ALIAS, connections
+from django.db import DEFAULT_DB_ALIAS, connection, connections
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -1581,6 +1581,55 @@ class CustomerResourceQuotasTest(test.APITestCase):
         self.assertEqual(disk_component["usage"], 0)
         self.assertEqual(disk_component["limit_usage"], 10)
         self.assertEqual(disk_component["measured_unit"], "GB")
+
+    @freeze_time("2025-10-15")
+    def test_number_of_queries_does_not_depend_on_number_of_resources(self):
+        self.client.force_authenticate(self.fixture.staff)
+        for query in ("", "?for_current_month=true"):
+            with self.subTest(query=query):
+                url = self.url + query
+                self.client.get(url)
+                with CaptureQueriesContext(connection) as before:
+                    self.client.get(url)
+                for _ in range(3):
+                    resource = marketplace_factories.ResourceFactory(
+                        project=self.project1,
+                        offering=self.offering,
+                        plan=marketplace_factories.PlanFactory(offering=self.offering),
+                        limits={"cpu": 1, "ram": 2, "disk": 3},
+                    )
+                    for component in (self.component1, self.limit_based_component):
+                        marketplace_factories.ComponentUsageFactory(
+                            resource=resource,
+                            component=component,
+                            usage=1,
+                            date=self.current_date,
+                            billing_period=self.current_billing_period,
+                        )
+                with self.assertNumQueries(len(before)):
+                    self.client.get(url)
+
+    @freeze_time("2025-10-15")
+    def test_usage_of_both_plan_periods_of_the_latest_month_adds_up(self):
+        # A plan switch in the middle of the month leaves one row per period.
+        marketplace_factories.ComponentUsageFactory(
+            resource=self.resource1,
+            component=self.component1,
+            usage=4,
+            date=self.current_date,
+            billing_period=self.current_billing_period,
+            plan_period=marketplace_factories.ResourcePlanPeriodFactory(
+                resource=self.resource1,
+                plan=marketplace_factories.PlanFactory(offering=self.offering),
+            ),
+        )
+        self.client.force_authenticate(self.fixture.staff)
+        # 5 + 4 of resource1 and 2 of resource2, without August's 3.
+        self.assertEqual(self._get_component(self.url, "cpu")["usage"], 11)
+        self.assertEqual(
+            self._get_component(self.url + "?for_current_month=true", "cpu")["usage"],
+            11,
+        )
 
     def _enable_include_terminated(self, value=True):
         core_models.Feature.objects.update_or_create(

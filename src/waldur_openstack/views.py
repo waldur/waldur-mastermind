@@ -1896,7 +1896,9 @@ class RouterViewSet(core_mixins.ExecutorMixin, core_views.ActionsViewSet):
         tenant = router.tenant
         result = []
 
-        for ext_net in utils.get_tenant_external_networks(tenant, request):
+        for ext_net in utils.get_tenant_external_networks(
+            tenant, request
+        ).prefetch_related("subnets"):
             subnets = [
                 {
                     "backend_id": s.backend_id,
@@ -1917,10 +1919,14 @@ class RouterViewSet(core_mixins.ExecutorMixin, core_views.ActionsViewSet):
 
         # RBAC-exposed-as-external networks
         seen_backend_ids = {r["backend_id"] for r in result}
-        rbac_networks = models.Network.objects.filter(
-            rbac_policies__target_tenant=tenant,
-            rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
-        ).distinct()
+        rbac_networks = (
+            models.Network.objects.filter(
+                rbac_policies__target_tenant=tenant,
+                rbac_policies__policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
+            )
+            .distinct()
+            .prefetch_related("subnets")
+        )
         for network in rbac_networks:
             if network.backend_id in seen_backend_ids:
                 continue

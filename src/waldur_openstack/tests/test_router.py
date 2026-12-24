@@ -1,7 +1,9 @@
 from unittest import mock
 
 from ddt import data, ddt
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
@@ -867,6 +869,33 @@ class ExternalGatewayTenantScopeTest(test.APITestCase):
         backend_ids = {n["backend_id"] for n in response.data}
         self.assertIn(self.shared_net.backend_id, backend_ids)
         self.assertIn(self.private_net.backend_id, backend_ids)
+
+    def test_available_external_networks_loads_subnets_at_once(self, executor_mock):
+        self.client.force_authenticate(self.staff)
+
+        def add_networks():
+            factories.ExternalSubnetFactory(
+                network=factories.ExternalNetworkFactory(
+                    settings=self.tenant.service_settings
+                )
+            )
+            network = factories.NetworkFactory()
+            factories.SubNetFactory(network=network)
+            factories.NetworkRBACPolicyFactory(
+                network=network,
+                target_tenant=self.tenant,
+                policy_type=models.NetworkRBACPolicy.NetworkShareType.EXTERNAL,
+            )
+
+        add_networks()
+        self.client.get(self.available_url)
+        with CaptureQueriesContext(connection) as before:
+            count = len(self.client.get(self.available_url).data)
+        add_networks()
+        with self.assertNumQueries(len(before)):
+            response = self.client.get(self.available_url)
+        self.assertEqual(len(response.data), count + 2)
+        self.assertEqual(sum(bool(n["subnets"]) for n in response.data), 4)
 
     def test_available_external_networks_shows_non_shared_to_provider_owner(
         self, executor_mock

@@ -1,6 +1,7 @@
 import datetime
 import decimal
 import logging
+import threading
 
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
@@ -198,6 +199,40 @@ def accrue_affiliate_fees_when_invoice_is_finalized(
     process_affiliate_fees(instance)
 
 
+_pending_cache_updates = threading.local()
+
+
+def _update_invoice_cache_on_commit(invoice_item: InvoiceItem):
+    """Recalculate the cached totals of the item's invoice after the commit.
+
+    Every item saved registers a callback, but they all run once everything is
+    committed, so the first one for an invoice already sees the final items.
+    The others only read the totals it stored, for the sake of the invoice
+    instance they hold: recalculating loads every item of the invoice.
+    """
+    # Shared by the callbacks of one transaction. A rollback runs none of them
+    # and leaves the set empty, so the next transaction can go on using it.
+    recalculated = getattr(_pending_cache_updates, "recalculated", None)
+    if recalculated is None:
+        recalculated = _pending_cache_updates.recalculated = set()
+
+    def update_invoice():
+        if getattr(_pending_cache_updates, "recalculated", None) is recalculated:
+            # What is saved from now on is not covered by this transaction.
+            _pending_cache_updates.recalculated = None
+        try:
+            invoice = invoice_item.invoice
+            invoice.refresh_from_db(fields=["total_cost", "total_price"])
+        except ObjectDoesNotExist:
+            # It is okay to skip cache invalidation if invoice has been already removed
+            return
+        if invoice.pk not in recalculated:
+            recalculated.add(invoice.pk)
+            invoice.update_cache()
+
+    transaction.on_commit(update_invoice)
+
+
 def update_cache_when_invoice_item_is_updated(
     sender, instance: InvoiceItem, created=False, **kwargs
 ):
@@ -208,18 +243,11 @@ def update_cache_when_invoice_item_is_updated(
         "quantity",
         "unit_price",
     }:
-        transaction.on_commit(lambda: invoice_item.invoice.update_cache())
+        _update_invoice_cache_on_commit(invoice_item)
 
 
 def update_cache_when_invoice_item_is_deleted(sender, instance: InvoiceItem, **kwargs):
-    def update_invoice():
-        try:
-            instance.invoice.update_cache()
-        except ObjectDoesNotExist:
-            # It is okay to skip cache invalidation if invoice has been already removed
-            pass
-
-    transaction.on_commit(update_invoice)
+    _update_invoice_cache_on_commit(instance)
 
 
 def projects_customer_has_been_changed(event: structure_events.ProjectMoved):
