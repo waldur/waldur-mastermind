@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from waldur_core.core import access
 from waldur_core.core.permissions import IsStaff, PATScopeAwareIsAdminUser
 from waldur_core.core.serializers import StatusSerializer
+from waldur_core.core.utils import request_object
 
 from . import filters as user_action_filters
 from . import models, serializers, tasks
@@ -378,7 +379,7 @@ class UserActionViewSet(viewsets.ReadOnlyModelViewSet):
     )
     def update_actions(self, request):
         """Trigger update of user actions"""
-        provider_action_type = request.data.get("provider_action_type")
+        provider_action_type = request_object(request).get("provider_action_type")
 
         # Trigger the celery task
         tasks.update_user_actions.delay(provider_action_type=provider_action_type)

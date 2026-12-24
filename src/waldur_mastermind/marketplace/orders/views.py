@@ -33,6 +33,7 @@ from waldur_core.core.permissions import (
 from waldur_core.core.serializers import (
     StatusSerializer,
 )
+from waldur_core.core.utils import request_object
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
@@ -970,11 +971,12 @@ class CustomerOrderAutoApprovalViewSet(core_views.ActionsViewSet):
         # Only the organization is resolved here, not the whole request: the
         # serializer's checks (a rule already exists, the organization is
         # blocked) would otherwise answer someone who may not see either.
+        data = request_object(request)
         try:
             customer = (
                 view.get_serializer()
                 .fields["customer"]
-                .to_internal_value(request.data.get("customer"))
+                .to_internal_value(data.get("customer"))
             )
         except rf_exceptions.ValidationError:
             raise rf_exceptions.PermissionDenied()

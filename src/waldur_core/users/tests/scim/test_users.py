@@ -8,12 +8,13 @@ from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import SshPublicKey, User
+from waldur_core.core.tests.helpers import NON_OBJECT_BODIES, NonObjectBodyMixin
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users.tests.scim.conftest import make_staff_token
 
 
 @override_config(SCIM_INBOUND_ENABLED=True)
-class UsersEndpointTest(test.APITestCase):
+class UsersEndpointTest(NonObjectBodyMixin, test.APITestCase):
     def setUp(self):
         token_key, self.svc_user = make_staff_token()
         self.client.credentials(
@@ -49,6 +50,20 @@ class UsersEndpointTest(test.APITestCase):
         sources = user.attribute_sources
         self.assertEqual(sources["first_name"]["source"], "scim:default")
         self.assertIn("scim:default", user.active_isds)
+
+    def test_patch_with_non_object_body_is_refused(self):
+        user = structure_factories.UserFactory()
+        for body in NON_OBJECT_BODIES:
+            with self.subTest(body=body):
+                response = self.send_json(
+                    f"/scim/v2/Users/{user.uuid.hex}", body, "patch"
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(
+                    "urn:ietf:params:scim:api:messages:2.0:Error",
+                    response.data["schemas"],
+                )
 
     def test_create_user_with_external_id(self):
         body = self._scim_user_body(externalId="okta-12345")

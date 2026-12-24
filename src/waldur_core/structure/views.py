@@ -1922,7 +1922,7 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
     )
     @action(detail=False, methods=["post"])
     def confirm_email(self, request):
-        code = request.data.get("code")
+        code = core_utils.request_object(request).get("code")
         if not code or not is_uuid_like(code):
             raise ValidationError(_("The confirmation code is required."))
 

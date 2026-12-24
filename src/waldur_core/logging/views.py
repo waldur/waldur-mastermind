@@ -998,12 +998,13 @@ Requires staff permissions (more restrictive than viewing).""",
         },
     )
     def post(self, request, *args, **kwargs):
-        vhost = request.data.get("vhost")
-        queue_name = request.data.get("queue_name")
-        queue_pattern = request.data.get("queue_pattern")
-        purge_all = request.data.get("purge_all_subscription_queues", False)
-        delete_queue_flag = request.data.get("delete_queue", False)
-        delete_all = request.data.get("delete_all_subscription_queues", False)
+        data = core_utils.request_object(request)
+        vhost = data.get("vhost")
+        queue_name = data.get("queue_name")
+        queue_pattern = data.get("queue_pattern")
+        purge_all = data.get("purge_all_subscription_queues", False)
+        delete_queue_flag = data.get("delete_queue", False)
+        delete_all = data.get("delete_all_subscription_queues", False)
 
         rmq_backend = backend.RabbitMQManagementBackend()
         purged_queues = 0

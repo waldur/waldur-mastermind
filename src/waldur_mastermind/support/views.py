@@ -36,6 +36,7 @@ from waldur_core.core import views as core_views
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.permissions import has_staff_access, has_support_access
 from waldur_core.core.serializers import EmptySerializer, StatusSerializer
+from waldur_core.core.utils import request_object
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure import (
     exceptions as structure_exceptions,
@@ -1269,7 +1270,7 @@ class ProviderCannedResponseViewSet(CheckExtensionMixin, core_views.ActionsViewS
     @decorators.action(detail=True, methods=["post"])
     def render(self, request, uuid=None):
         canned_response = self.get_object()
-        context_data = request.data.get("context", {})
+        context_data = request_object(request).get("context", {})
         rendered = canned_response.render(context_data)
         canned_response.usage_count += 1
         canned_response.save(update_fields=["usage_count"])
@@ -1369,7 +1370,7 @@ class CannedResponseViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
     @decorators.action(detail=True, methods=["post"])
     def render(self, request, uuid=None):
         canned_response = self.get_object()
-        context_data = request.data.get("context", {})
+        context_data = request_object(request).get("context", {})
         rendered = canned_response.render(context_data)
         return response.Response({"rendered_text": rendered})
 
@@ -1415,7 +1416,7 @@ class ProviderWebhookView(views.APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        payload = request.data
+        payload = request_object(request)
         event_type = payload.get("event_type", "")
 
         if event_type == "comment_added":
@@ -1816,7 +1817,7 @@ class TemplateViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
     @decorators.action(detail=True, methods=["post"])
     def delete_attachments(self, request, uuid=None):
         template: models.Template = self.get_object()
-        attachment_ids = request.data.get("attachment_ids", [])
+        attachment_ids = request_object(request).get("attachment_ids", [])
         attachments = models.TemplateAttachment.objects.filter(
             uuid__in=attachment_ids, template=template
         )
@@ -1904,7 +1905,7 @@ class ZammadWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
         )
         if rejection is not None:
             return rejection
-        ticket_id = request.data.get("ticket", {}).get("id")
+        ticket_id = request_object(request).get("ticket", {}).get("id")
 
         if not ticket_id:
             raise ValidationError("Key ticket.id is required.")
@@ -1997,7 +1998,7 @@ class SmaxWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
         rejection = _webhook_shared_secret_check(request, "SMAX_WEBHOOK_SHARED_SECRET")
         if rejection is not None:
             return rejection
-        issue_id = request.data.get("id")
+        issue_id = request_object(request).get("id")
 
         if not issue_id:
             raise ValidationError("Key id is required.")

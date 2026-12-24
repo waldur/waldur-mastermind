@@ -8,6 +8,7 @@ from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import NON_OBJECT_BODIES, NonObjectBodyMixin
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import CustomerRoleConcealment, UserRole
 from waldur_core.permissions.utils import add_user
@@ -32,7 +33,7 @@ class GroupsEndpointAuthTest(test.APITestCase):
 
 
 @override_config(SCIM_INBOUND_ENABLED=True)
-class GroupsEndpointTest(test.APITestCase):
+class GroupsEndpointTest(NonObjectBodyMixin, test.APITestCase):
     def setUp(self):
         token_key, self.svc_user = make_staff_token()
         self.client.credentials(
@@ -148,6 +149,19 @@ class GroupsEndpointTest(test.APITestCase):
                 user=self.bob, role=CustomerRole.OWNER, is_active=True
             ).exists()
         )
+
+    def test_patch_with_non_object_body_is_refused(self):
+        for body in NON_OBJECT_BODIES:
+            with self.subTest(body=body):
+                response = self.send_json(
+                    f"/scim/v2/Groups/{self._customer_owner_display()}", body, "patch"
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(
+                    "urn:ietf:params:scim:api:messages:2.0:Error",
+                    response.data["schemas"],
+                )
 
     def test_patch_add_member_skips_concealed_role(self):
         # A role concealed for the organization must not be granted via SCIM,

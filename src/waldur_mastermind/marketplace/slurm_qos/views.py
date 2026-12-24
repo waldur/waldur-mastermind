@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from waldur_core.core.utils import request_object
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -29,7 +30,7 @@ class ProviderOfferingSlurmQosMixin:
     @action(detail=True, methods=["post"])
     def add_partition(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        data = request.data.copy()
+        data = request_object(request).copy()
         data["offering"] = offering.uuid.hex
         serializer = slurm_qos_serializers.OfferingPartitionSerializer(data=data)
         serializer.is_valid(raise_exception=True)
@@ -61,7 +62,7 @@ class ProviderOfferingSlurmQosMixin:
     )
     def update_partition(self, request, uuid=None):
         offering = self.get_object()
-        partition_uuid = request.data.get("partition_uuid")
+        partition_uuid = request_object(request).get("partition_uuid")
         try:
             partition = slurm_qos_models.OfferingPartition.objects.get(
                 uuid=partition_uuid, offering=offering
@@ -104,7 +105,7 @@ class ProviderOfferingSlurmQosMixin:
     )
     def remove_partition(self, request, uuid=None):
         offering = self.get_object()
-        partition_uuid = request.data.get("partition_uuid")
+        partition_uuid = request_object(request).get("partition_uuid")
         try:
             partition = slurm_qos_models.OfferingPartition.objects.get(
                 uuid=partition_uuid, offering=offering
@@ -136,7 +137,7 @@ class ProviderOfferingSlurmQosMixin:
     @action(detail=True, methods=["post"])
     def add_qos(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        data = request.data.copy()
+        data = request_object(request).copy()
         data["offering"] = offering.uuid.hex
         serializer = slurm_qos_serializers.OfferingQoSSerializer(data=data)
         serializer.is_valid(raise_exception=True)
@@ -164,7 +165,7 @@ class ProviderOfferingSlurmQosMixin:
     @action(detail=True, methods=["patch"])
     def update_qos(self, request, uuid=None):
         offering = self.get_object()
-        qos_uuid = request.data.get("qos_uuid")
+        qos_uuid = request_object(request).get("qos_uuid")
         try:
             qos = slurm_qos_models.SlurmOfferingQoS.objects.get(
                 uuid=qos_uuid, offering=offering
@@ -202,7 +203,7 @@ class ProviderOfferingSlurmQosMixin:
     @action(detail=True, methods=["post"])
     def remove_qos(self, request, uuid=None):
         offering = self.get_object()
-        qos_uuid = request.data.get("qos_uuid")
+        qos_uuid = request_object(request).get("qos_uuid")
         try:
             qos = slurm_qos_models.SlurmOfferingQoS.objects.get(
                 uuid=qos_uuid, offering=offering

@@ -1,5 +1,3 @@
-from collections.abc import Mapping
-
 from cryptography.fernet import InvalidToken
 from django.db import IntegrityError
 from django.db.models import Prefetch
@@ -20,6 +18,7 @@ from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.enums import ReauthenticationAction
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.serializers import StatusSerializer
+from waldur_core.core.utils import request_object
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission_on_any_source,
@@ -233,11 +232,10 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
         # The permission is checked on the resource alone before the rest is
         # validated: those errors would otherwise tell anyone whether a user
         # belongs to a resource's project, or which components it has.
-        if not isinstance(request.data, Mapping):
-            raise ValidationError(_("Expected an object."))
+        data = request_object(request)
         try:
             resource = serializer.fields["resource"].run_validation(
-                request.data.get("resource", empty)
+                data.get("resource", empty)
             )
         except ValidationError as error:
             raise ValidationError({"resource": error.detail})

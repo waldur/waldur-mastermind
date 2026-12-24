@@ -386,6 +386,13 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
         """Submit answers to either customer or intent checklist questions."""
         verification = self.get_object()
 
+        # Each answer is read below to find its checklist, before
+        # AnswerSubmitSerializer validates it.
+        if not isinstance(request.data, list) or not all(
+            isinstance(answer, dict) for answer in request.data
+        ):
+            raise exceptions.ValidationError(_("Expected a list of answers."))
+
         # Get both completions
         customer_completion = verification.get_or_create_checklist_completion(
             checklist_enums.ChecklistTypes.ONBOARDING_CUSTOMER_DATA

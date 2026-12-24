@@ -90,8 +90,10 @@ class GroupPatchResult:
     replace_member_ids: list[str] | None = None  # None = no full replace requested
 
 
-def validate_patch_envelope(body: dict) -> list[dict]:
+def validate_patch_envelope(body: object) -> list[dict]:
     """Validate the PATCH envelope and return the Operations list."""
+    if not isinstance(body, dict):
+        raise ScimError(400, "Request body must be a JSON object.")
     schemas = body.get("schemas") or []
     if PATCH_SCHEMA not in schemas:
         raise ScimError(

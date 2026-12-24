@@ -47,7 +47,7 @@ from waldur_core.core.serializers import (
     ReviewCommentSerializer,
     StatusSerializer,
 )
-from waldur_core.core.utils import is_uuid_like, month_start
+from waldur_core.core.utils import is_uuid_like, month_start, request_object
 from waldur_core.logging.sentry import register_secret_value
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import UserRole
@@ -430,7 +430,7 @@ class BaseResourceViewSet(
 
     @staticmethod
     def _accepting_terms_of_service(request) -> bool:
-        return bool(request.data.get("accepting_terms_of_service", False))
+        return bool(request_object(request).get("accepting_terms_of_service", False))
 
     @extend_schema(
         summary="Terminate a resource",

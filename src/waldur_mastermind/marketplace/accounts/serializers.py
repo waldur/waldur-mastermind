@@ -1,6 +1,7 @@
 import functools
 import logging
 import uuid as uuid_lib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from operator import attrgetter
 from typing import Literal
@@ -742,8 +743,9 @@ class OfferingUserSerializer(
 
     def to_internal_value(self, data):
         # Pre-process data to convert UUID fields to URL fields before field validation
-        if self.instance is None:  # Only for creation
-            data = data.copy() if hasattr(data, "copy") else dict(data)
+        # Only for creation. A body that is not an object is refused below.
+        if self.instance is None and isinstance(data, Mapping):
+            data = data.copy()
 
             for url_field, uuid_field in (
                 ("offering", "offering_uuid"),

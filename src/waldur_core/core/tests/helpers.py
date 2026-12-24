@@ -4,6 +4,7 @@ import importlib.resources
 import io
 import json
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 import psycopg
 import pypdf
@@ -12,6 +13,7 @@ from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.test.utils import override_settings
 from django.utils import timezone
+from rest_framework.test import APITestCase
 
 from waldur_core.core.enums import ReauthenticationMethod
 from waldur_core.core.models import (
@@ -28,6 +30,33 @@ from waldur_core.core.models import (
 EXPANDING_DESCRIPTION = '<a href="x">y</a> ' * 200
 
 assert len(EXPANDING_DESCRIPTION) < DESCRIPTION_LENGTH
+
+
+if TYPE_CHECKING:
+    _ApiTestCase = APITestCase
+else:
+    _ApiTestCase = object
+
+# Valid JSON, but not the object an endpoint expects.
+NON_OBJECT_BODIES = ([], ["x"], [{}], "x", "", 1, True, None)
+
+
+class NonObjectBodyMixin(_ApiTestCase):
+    """For the tests of an endpoint that reads the body before a serializer does."""
+
+    def send_json(self, url, body, method="post"):
+        # Encoded here: the test client sends no body at all for None.
+        return getattr(self.client, method)(
+            url, json.dumps(body), content_type="application/json"
+        )
+
+    def assert_non_object_body_refused(self, url, method="post"):
+        for body in NON_OBJECT_BODIES:
+            with self.subTest(url=url, method=method, body=body):
+                response = self.send_json(url, body, method)
+
+                self.assertEqual(response.status_code, 400, response.data)
+                self.assertEqual(response.data, ["Expected an object."])
 
 
 def override_waldur_core_settings(**kwargs):

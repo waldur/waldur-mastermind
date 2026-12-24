@@ -8,6 +8,7 @@ from rest_framework import decorators, mixins, response, viewsets
 
 from waldur_core.core import access
 from waldur_core.core import mixins as core_mixins
+from waldur_core.core.utils import request_object
 from waldur_core.core.views import validate_authentication_method
 
 from . import executors, models, serializers
@@ -125,7 +126,9 @@ class AuthResultViewSet(
     @decorators.action(detail=False, methods=["POST"])
     def result(self, request, *args, **kwargs):
         try:
-            auth_result = models.AuthResult.objects.get(uuid=request.data.get("uuid"))
+            auth_result = models.AuthResult.objects.get(
+                uuid=request_object(request).get("uuid")
+            )
         except models.AuthResult.DoesNotExist:
             raise Http404
         serializer = self.get_serializer(auth_result)
