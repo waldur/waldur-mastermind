@@ -128,7 +128,7 @@ class AwsInstanceSerializer(structure_serializers.VirtualMachineSerializer):
 
         if ssh_key is not None:
             validated_data["key_name"] = ssh_key.name
-            validated_data["key_fingerprint"] = ssh_key.fingerprint
+            validated_data["key_fingerprint"] = ssh_key.fingerprint_md5
 
         instance = super().create(validated_data)
         volume = {
