@@ -4,6 +4,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core import utils as core_utils
 from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -282,6 +283,30 @@ class StorageModeInvoiceTest(BaseTenantInvoiceTest):
         ).last()
         last_period = invoice_item.details["resource_limit_periods"][-1]
         self.assertEqual(last_period["quantity"], 30)
+
+    @mock.patch(
+        "waldur_mastermind.marketplace_openstack.handlers.tasks.push_tenant_limits.delay"
+    )
+    def test_when_storage_mode_is_switched_limits_of_every_resource_are_pushed(
+        self, mocked_delay
+    ):
+        other = marketplace_factories.ResourceFactory(
+            offering=self.offering, state=ResourceStates.OK
+        )
+        other.scope = OpenStackFixture().tenant
+        other.save()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.offering.plugin_options["storage_mode"] = STORAGE_MODE_DYNAMIC
+            self.offering.save()
+
+        self.assertCountEqual(
+            [call.args[0] for call in mocked_delay.call_args_list],
+            [
+                core_utils.serialize_instance(self.resource),
+                core_utils.serialize_instance(other),
+            ],
+        )
 
     @mock.patch(
         "waldur_mastermind.marketplace_openstack.utils.import_limits_when_storage_mode_is_switched"

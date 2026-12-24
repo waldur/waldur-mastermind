@@ -253,6 +253,24 @@ class ImportVolumeTest(BaseBackendTest):
         )
         self.assertEqual(volume.name, self.backend_volume.name)
 
+    def test_ambiguous_volume_type_is_logged_and_left_unset(self):
+        self.backend_volume.volume_type = "ssd"
+        for _ in range(2):
+            VolumeTypeFactory(name="ssd", settings=self.openstack_settings)
+
+        with self.assertLogs("waldur_openstack.backend", "ERROR") as logs:
+            volume = self.backend.import_volume(
+                self.tenant,
+                self.backend_volume_id,
+                project=self.fixture.project,
+                save=True,
+            )
+
+        self.assertIsNone(volume.type)
+        message = logs.records[0].getMessage()
+        self.assertIn("name ssd are found. ", message)
+        self.assertIn(self.openstack_settings.uuid.hex, message)
+
     def test_volume_instance_is_not_created_during_import(self):
         vm = factories.InstanceFactory(
             backend_id="instance_backend_id",

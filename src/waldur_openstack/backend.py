@@ -5673,9 +5673,10 @@ class OpenStackBackend(ServiceBackend):
             pass
         except models.VolumeType.MultipleObjectsReturned:
             logger.error(
-                "Volume type is not set as multiple volume types with name %s are found."
+                "Volume type is not set as multiple volume types with name %s are found. "
                 "Service settings UUID: %s",
-                (backend_volume.volume_type, tenant.service_settings.uuid.hex),
+                backend_volume.volume_type,
+                tenant.service_settings.uuid.hex,
             )
 
         try:

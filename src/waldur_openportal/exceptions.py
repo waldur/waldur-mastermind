@@ -111,18 +111,37 @@ class ManagedProjectPendingError(ManagedProjectPermissionError):
             return self._message
 
 
+RUNTIME_ERROR_PREFIX = "RuntimeError{"
+
+
+def _unwrap_runtime_error(error_message: str) -> str:
+    """
+    Removes the ``RuntimeError{...}`` wrapper the portal agent adds, if present,
+    as the openportal SDK does. Not ``lstrip``: that takes a set of characters
+    and would eat the start of the message itself.
+    """
+    error_message = error_message.strip()
+    if not error_message.startswith(RUNTIME_ERROR_PREFIX):
+        return error_message
+    return error_message.removeprefix(RUNTIME_ERROR_PREFIX).removesuffix("}").strip()
+
+
 def convert_to_openportal_error(error_message: str) -> OpenPortalError:
     """
     Converts a Waldur OpenPortal error to an OpenPortalError.
     """
-    error_message = error_message.lstrip("RuntimeError{").rstrip("}")
+    error_message = _unwrap_runtime_error(error_message)
 
     if error_message.startswith("OpenPortalError: "):
-        return OpenPortalOtherError(error_message[16:])
+        return OpenPortalOtherError(error_message.removeprefix("OpenPortalError: "))
     elif error_message.startswith("ManagedProjectRejectedError: "):
-        return ManagedProjectRejectedError(error_message[29:])
+        return ManagedProjectRejectedError(
+            error_message.removeprefix("ManagedProjectRejectedError: ")
+        )
     elif error_message.startswith("ManagedProjectPendingError: "):
-        return ManagedProjectPendingError(error_message[28:])
+        return ManagedProjectPendingError(
+            error_message.removeprefix("ManagedProjectPendingError: ")
+        )
     else:
         return OpenPortalOtherError(error_message)
 
