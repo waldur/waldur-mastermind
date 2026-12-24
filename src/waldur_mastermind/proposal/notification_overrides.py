@@ -24,6 +24,11 @@ sandbox:
   shipped templates are rendered;
 - sources, loop nesting and output are bounded in size.
 
+Apart from its wording, a call may switch a mail off
+(``CallNotificationSetting``): it is then recorded and not sent, as one
+switched off for the whole site is. A mail switched off for the site stays
+off on every call.
+
 Saving validates an override by rendering it against an example context of
 its mail type; a mail whose override fails to render at sending time is sent
 with the portal's wording instead, and the failure is logged.
@@ -33,6 +38,7 @@ import dataclasses
 import datetime
 import decimal
 import logging
+import typing
 from typing import cast
 
 from django.template import (
@@ -58,10 +64,14 @@ from django.utils import timezone
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
-from waldur_core.core.models import NotificationTemplate
+from waldur_core.core.models import Notification, NotificationTemplate
 from waldur_core.core.service_access import names_calls
 from waldur_core.core.templatetags import waldur_dates
-from waldur_mastermind.proposal.models import CallNotificationOverride
+from waldur_core.structure.notifications import ProposalSection
+from waldur_mastermind.proposal.models import (
+    CallNotificationOverride,
+    CallNotificationSetting,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -314,6 +324,107 @@ STEP_EVENT_CALL_TEAM = MailType(
     ),
 )
 
+_URL = "https://portal.example/"
+# Examples of the variables of the mails below, by name; those a mail wants
+# otherwise are given with it. One without an example here is its context's
+# default, or its own name in words.
+_EXAMPLES = {
+    "site_name": lambda: config.SITE_NAME,
+    "proposal_name": "Example proposal",
+    "call_name": "Example call",
+    "round_name": "Example round",
+    "previous_round_name": "Example earlier round",
+    "offering_name": "Example offering",
+    "provider_name": "Example provider",
+    "call_managing_organisation": "Example organisation",
+    "proposal_creator_name": "Example applicant",
+    "withdrawn_by": "Example applicant",
+    "reviewer_name": "Example reviewer",
+    "invitee_name": "Example reviewer",
+    "reported_by": "Example evaluator",
+    "expert_name": "Example evaluator",
+    "role_name": "Rapporteur",
+    "recorded_by": "Example call manager",
+    "requested_by": "Example call manager",
+    "invited_by_name": "Example call manager",
+    "changed_by": "Example organisation",
+    "reason": "Example reason.",
+    "decline_reason": "Example reason.",
+    "description": "Example description.",
+    "message": "Example message.",
+    "manager_notes": "Example message.",
+    "invitation_message": "Example message.",
+    "coi_type": "Collaboration",
+    "decision": "accepted",
+    "error": "Example error.",
+    "conditions": "Example condition.",
+    "contact_emails": ["support@provider.example"],
+    "team_steps": "Technical assessment",
+    "assignments": ["Rapporteur: Example proposal"],
+    "score": 4,
+    "max_score": "5",
+    "criterion_max_score": "5",
+    "criteria": [{"name": "Excellence", "weight": 2, "score": 5}],
+    "submitted_reviews": 2,
+    "pending_reviews": 1,
+    "rejected_reviews": 0,
+    "time_remaining_days": 3,
+    "time_remaining_hours": 4,
+    "total_proposals": 3,
+    "total_reviews": 6,
+    "items_count": 2,
+    "item_count": 1,
+    "proposals": [{"name": "Example proposal", "summary": "Example summary."}],
+    "rules": [
+        {
+            "component_type": "node_hours",
+            "min_per_proposal": 100,
+            "max_per_proposal": 1000,
+            "default_amount": 500,
+        }
+    ],
+    "pools": [
+        {
+            "component_type": "node_hours",
+            "round_name": "Example round",
+            "offered_total": 10000,
+        }
+    ],
+    "link": f"{_URL}my-assignments/",
+    "invitation_link": f"{_URL}reviewer-invitation/0/",
+    "create_review_link": f"{_URL}call-management/0/proposals/",
+}
+
+
+def _example_of(name, field):
+    if name in _EXAMPLES:
+        return _EXAMPLES[name]
+    if name.endswith("_url"):
+        return _URL
+    if field.annotation is typing.Any:
+        # The contexts leave dates untyped.
+        return _now
+    if field.annotation is bool:
+        return bool(field.default) if not field.is_required() else False
+    return "" if field.is_required() else field.default
+
+
+def _of_context(event, label, audience):
+    """The mail type of notification ``event``, its variables read from the
+    context the notification documents."""
+    context_model = getattr(ProposalSection, event).context_model
+    return MailType(
+        event,
+        "",
+        label,
+        audience,
+        tuple(
+            (name, field.description or "", _example_of(name, field))
+            for name, field in context_model.model_fields.items()
+        ),
+    )
+
+
 MAIL_TYPES = (
     STEP_EVENT_APPLICANT,
     STEP_EVENT_CALL_TEAM,
@@ -544,7 +655,92 @@ MAIL_TYPES = (
             ),
         ),
     ),
+    *(
+        _of_context(event, label, audience)
+        for event, label, audience in (
+            ("award_conditions", "Conditions of an award", "applicant"),
+            (
+                "proposal_submission_deadline_approaching",
+                "Submission deadline approaching",
+                "applicant",
+            ),
+            (
+                "proposal_draft_carried_over",
+                "Draft moved to the next round",
+                "applicant",
+            ),
+            ("proposal_cancelled", "Draft canceled", "applicant"),
+            ("proposal_withdrawn", "Proposal withdrawn", "call_manager"),
+            ("conflict_reported", "Conflict of interest reported", "call_manager"),
+            ("new_review_submitted", "Review submitted", "call_manager"),
+            ("review_rejected", "Review sent back", "call_manager"),
+            ("round_closing_for_managers", "Round closed", "call_manager"),
+            ("round_results_adopted", "Round results adopted", "call_manager"),
+            (
+                "requested_offering_decision",
+                "Provider answered the request for its offering",
+                "call_manager",
+            ),
+            (
+                "assignment_batch_expired",
+                "Review assignments expired",
+                "call_manager",
+            ),
+            (
+                "reviewer_pool_invitation_expired",
+                "Reviewer invitation expired",
+                "call_manager",
+            ),
+            (
+                "award_provision_failed",
+                "Awarded resource could not be ordered",
+                "call_manager",
+            ),
+            (
+                "award_items_declined",
+                "Applicant declined part of the award",
+                "call_manager",
+            ),
+            ("reviewer_invitation", "Invitation to review for the call", "reviewer"),
+            (
+                "reviewer_assignment_invitation",
+                "Proposals offered for review",
+                "reviewer",
+            ),
+            (
+                "assignment_expiry_reminder",
+                "Offered reviews about to expire",
+                "reviewer",
+            ),
+            ("round_opening_for_reviewers", "Round opened", "reviewer"),
+            ("review_deadline_approaching", "Review deadline approaching", "reviewer"),
+            (
+                "expert_assignments_activated",
+                "Expert contract signed, work opened",
+                "expert",
+            ),
+            ("requested_offering_created", "Offering requested", "offering_team"),
+            ("offering_round_opened", "Round opened", "offering_team"),
+            (
+                "call_offering_terms_changed",
+                "Call changed its limits on the offering",
+                "offering_team",
+            ),
+        )
+    ),
 )
+
+# Worded by the call, but not switched off as a whole.
+NOT_SWITCHABLE = {
+    STEP_EVENT_MAIL: "Each notification rule of a step has its own switch.",
+}
+
+# Switched off by the call, but always in the portal's wording.
+NOT_WORDED = {
+    "reviewer_invitation": (
+        "Sent to any address a call manager names, so what it says is not theirs."
+    ),
+}
 
 _BY_KEY = {(t.mail_type, t.variant): t for t in MAIL_TYPES}
 
@@ -570,11 +766,42 @@ ALWAYS_SENT_MAIL_TYPES = {
     "round_step_opened": [("round_step_opened", "")],
     "round_report_requested": [("round_report_requested", "")],
     "round_report_due": [("round_report_requested", "")],
+    "award_conditions": [("award_conditions", "")],
+    "proposal_cancelled": [("proposal_cancelled", "")],
+    "draft_carried_over": [("proposal_draft_carried_over", "")],
+    "submission_deadline_approaching": [
+        ("proposal_submission_deadline_approaching", "")
+    ],
+    "proposal_withdrawn": [("proposal_withdrawn", "")],
+    "conflict_reported": [("conflict_reported", "")],
+    "review_submitted": [("new_review_submitted", "")],
+    "review_declined": [("review_rejected", "")],
+    "round_adopted": [("round_results_adopted", "")],
+    "round_cutoff": [("round_closing_for_managers", "")],
+    "offering_request_decided": [("requested_offering_decision", "")],
+    "offering_requested": [("requested_offering_created", "")],
+    "assignment_batch_expired": [("assignment_batch_expired", "")],
+    "pool_invitation_expired": [("reviewer_pool_invitation_expired", "")],
+    "review_deadline_approaching": [("review_deadline_approaching", "")],
+    "round_started": [("round_opening_for_reviewers", "")],
+    "pool_invitation": [("reviewer_invitation", "")],
+    "assignment_batch_sent": [("reviewer_assignment_invitation", "")],
+    "assignment_expiring": [("assignment_expiry_reminder", "")],
+    "expert_assignments_activated": [("expert_assignments_activated", "")],
+    "offering_round_opened": [("offering_round_opened", "")],
+    "call_offering_terms_changed": [("call_offering_terms_changed", "")],
+    "award_provision_failed": [("award_provision_failed", "")],
+    "award_items_declined": [("award_items_declined", "")],
 }
 
 
 def get_type(mail_type, variant=""):
     return _BY_KEY.get((mail_type, variant or ""))
+
+
+def is_worded(mail_type_def):
+    """Whether a call may word the mail type itself."""
+    return mail_type_def is not None and mail_type_def.mail_type not in NOT_WORDED
 
 
 def step_event_variant(is_applicant):
@@ -593,6 +820,81 @@ def type_of(mail):
             mail.event_type, step_event_variant(mail.audience == "applicant")
         )
     return get_type(mail.event_type, "")
+
+
+# =============================================================================
+# Switching a mail off on one call
+# =============================================================================
+
+
+def switchable_types():
+    """The mail types a call may switch off, in the order they are listed.
+    None has a variant: a mail is switched off for everyone it goes to."""
+    return [t for t in MAIL_TYPES if t.mail_type not in NOT_SWITCHABLE]
+
+
+def is_switchable(mail_type):
+    return any(t.mail_type == mail_type for t in switchable_types())
+
+
+def switched_off(call) -> set:
+    """The mail types ``call`` switched off."""
+    if getattr(call, "pk", None) is None:
+        return set()
+    return set(
+        CallNotificationSetting.objects.filter(call=call, is_enabled=False).values_list(
+            "mail_type", flat=True
+        )
+    )
+
+
+def settings_of(call) -> list[dict]:
+    """Every mail ``call`` may switch off, with whether it is on: by the
+    call, and for the whole portal."""
+    stored = {
+        setting.mail_type: setting
+        for setting in CallNotificationSetting.objects.filter(call=call).select_related(
+            "updated_by"
+        )
+    }
+    enabled_by_portal = set(
+        Notification.objects.filter(
+            key__startswith=f"{APP}.", enabled=True
+        ).values_list("key", flat=True)
+    )
+    rows = []
+    for definition in switchable_types():
+        setting = stored.get(definition.mail_type)
+        user = setting.updated_by if setting else None
+        rows.append(
+            {
+                "mail_type": definition.mail_type,
+                "label": definition.label,
+                "audience": definition.audience,
+                "is_enabled": setting.is_enabled if setting else True,
+                "enabled_by_portal": f"{APP}.{definition.mail_type}"
+                in enabled_by_portal,
+                "updated_by_name": (user.full_name or user.username) if user else None,
+                "modified": setting.modified if setting else None,
+            }
+        )
+    return rows
+
+
+def is_sent(mail) -> bool:
+    """Whether ``mail`` would be sent: neither the portal nor its call
+    switched it off."""
+    return bool(
+        core_utils.notification_enabled(mail.app, mail.event_type)
+    ) and call_sends(mail)
+
+
+def call_sends(mail) -> bool:
+    """Whether the call of ``mail`` leaves it switched on; one about no call,
+    or that no call may switch off, always is."""
+    if mail.app != APP or not is_switchable(mail.event_type):
+        return True
+    return mail.event_type not in switched_off(mail.call)
 
 
 def variable_names(mail_type_def):
@@ -973,7 +1275,7 @@ def active_override(call_id, mail_type_def, call_step_id=None):
     """The wording ``mail_type_def`` is sent in on the call: the step's own,
     when the mail is about a step that words it, else the call's. A wording
     switched off is passed over."""
-    if call_id is None or mail_type_def is None:
+    if call_id is None or not is_worded(mail_type_def):
         return None
     overrides = CallNotificationOverride.objects.filter(
         call_id=call_id,
@@ -1067,11 +1369,23 @@ def render(mail):
     return subject, text, html, source
 
 
+# The applicant's mails with templates named access_request_*
+# (``tasks._applicant_variant``).
+_ACCESS_REQUEST_WORDED = frozenset(
+    {
+        "proposal_state_changed",
+        "proposal_cancelled",
+        "proposal_draft_carried_over",
+        "proposal_submission_deadline_approaching",
+    }
+)
+
+
 def portal_template_variant(mail_type_def):
     """The template set the portal words the mail with: a portal hiding
-    calls from its applicants words their decision as an access request."""
-    if mail_type_def.mail_type == "proposal_state_changed" and not names_calls():
-        return "access_request_state_changed"
+    calls from its applicants words their proposals as access requests."""
+    if mail_type_def.mail_type in _ACCESS_REQUEST_WORDED and not names_calls():
+        return mail_type_def.mail_type.replace("proposal_", "access_request_", 1)
     return None
 
 
@@ -1122,6 +1436,15 @@ def dump(call):
         for override in call.notification_overrides.select_related(
             "workflow_step"
         ).order_by("mail_type", "variant", "workflow_step__order", "id")
+    ]
+
+
+def dump_settings(call):
+    """The mails the call switched off. One switched on again exports as one
+    never switched off."""
+    return [
+        {"mail_type": mail_type, "is_enabled": False}
+        for mail_type in sorted(switched_off(call))
     ]
 
 

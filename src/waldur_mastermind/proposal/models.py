@@ -588,6 +588,15 @@ class Call(
         ),
     )
 
+    contact_email = models.EmailField(
+        blank=True,
+        default="",
+        help_text=(
+            "The mailbox of the office running the call, copied (Cc) on the "
+            "mail about the conditions of an award. Empty copies nobody."
+        ),
+    )
+
     administrative_checks = models.JSONField(
         default=list,
         blank=True,
@@ -1687,6 +1696,43 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
     def __str__(self):
         step = f" @{self.workflow_step.key}" if self.workflow_step_id else ""
         return f"{self.call.name} — {self.mail_type}:{self.variant}{step}"
+
+
+class CallNotificationSetting(TimeStampedModel):
+    """Whether a call sends one of its mails (``notification_settings``).
+
+    Only a mail switched off, or on again, has a row: without one it is sent
+    as the deployment says. Apart from the wording
+    (``CallNotificationOverride``), which a mail switched off keeps.
+    """
+
+    class Permissions:
+        customer_path = "call__manager__customer"
+
+    call = models.ForeignKey(
+        "Call", on_delete=models.CASCADE, related_name="notification_settings"
+    )
+    mail_type = models.CharField(max_length=64)
+    is_enabled = models.BooleanField(default=True)
+    updated_by = models.ForeignKey["core_models.User | None"](
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["mail_type", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["call", "mail_type"],
+                name="proposal_unique_call_notification_setting",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.call.name} — {self.mail_type}: {self.is_enabled}"
 
 
 class ExpertContract(TimeStampedModel, core_models.UuidMixin):
@@ -4408,6 +4454,15 @@ class RequestedOffering(
         blank=True,
         default="",
         help_text="Why the provider declined to take part in the call.",
+    )
+    contact_email = models.EmailField(
+        blank=True,
+        default="",
+        help_text=(
+            "Where the provider is reached about awards on this offering, such "
+            "as the conditions it accepted a proposal under. The offering's "
+            "managers when empty."
+        ),
     )
     default_delegate = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,

@@ -68,6 +68,7 @@
 
 ## Call
 
+- call_contact_changed
 - call_document_added
 - call_document_removed
 - expert_assignments_activated

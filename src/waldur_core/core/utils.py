@@ -787,6 +787,7 @@ def broadcast_mail(
     rendered=None,
     attachments=None,
     scope=None,
+    switched_off_by=None,
 ):
     """
     Shorthand to format email message from template file and sent it to all recipients.
@@ -837,6 +838,9 @@ def broadcast_mail(
         notification's switch still decides whether it is sent.
     :param scope: the object the notification is about, kept on the
         per-recipient record.
+    :param switched_off_by: who switched the notification off within the
+        site, such as "call X", or None. It is then recorded and not sent, as
+        one switched off for the whole site is.
     :returns: the addresses the mail was handed to the mail server for,
         copied ones included; a ``User`` recipient as its email. Sending is
         isolated per recipient and failures are only logged, so a caller that
@@ -874,7 +878,7 @@ def broadcast_mail(
         else:
             content = render_mail(app, event_type, context, template_variant)
     except Exception:
-        if notification.enabled:
+        if notification.enabled and not switched_off_by:
             raise
         # Nothing is sent either way; a broken template of a switched-off
         # notification costs its record, not the caller.
@@ -918,6 +922,18 @@ def broadcast_mail(
             "recipient(s). Enable it under Administration -> Notifications, or "
             "in the notifications file loaded by the load_notifications command.",
             notification_key,
+            event_type,
+            len(recipient_list),
+        )
+        record(to + copied, statuses.DISABLED)
+        return []
+
+    if switched_off_by:
+        logger.info(
+            "Notification '%s' is switched off by %s, so no %s mail was sent to "
+            "%s recipient(s).",
+            notification_key,
+            switched_off_by,
             event_type,
             len(recipient_list),
         )

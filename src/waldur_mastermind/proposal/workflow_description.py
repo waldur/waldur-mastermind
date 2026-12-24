@@ -246,6 +246,11 @@ ALWAYS_SENT = (
     ),
     ("notify_award_provision_failed", "award_provision_failed", [CALL_MANAGER]),
     (
+        "notify_award_conditions",
+        "award_conditions",
+        [APPLICANT, OFFERING_TEAM],
+    ),
+    (
         "notify_award_items_declined",
         "award_items_declined",
         [CALL_MANAGER, OFFERING_TEAM],
@@ -720,6 +725,11 @@ class _Describer:
             for entry in (self.document.get("notification_overrides") or [])
             if isinstance(entry, dict) and entry.get("enabled", True)
         }
+
+    @functools.cached_property
+    def switched_off(self) -> set:
+        """The mail types the call switches off."""
+        return switched_off_mails(self.document)
 
     @staticmethod
     def mail_types_of(event) -> list[str]:
@@ -1547,6 +1557,11 @@ class _Describer:
                         "customised": any(
                             key in self.customised for key in self.mail_types_of(event)
                         ),
+                        "switched_off": [
+                            key
+                            for key in self.mail_types_of(event)
+                            if key in self.switched_off
+                        ],
                     }
                     for task, event, audience in ALWAYS_SENT
                 ],
@@ -1567,6 +1582,15 @@ class _Describer:
         for extension in CALL_EXTENSIONS:
             description["call"]["extra"].update(extension(self.document, self) or {})
         return description
+
+
+def switched_off_mails(document) -> set:
+    """The mail types an exported call switches off."""
+    return {
+        entry.get("mail_type")
+        for entry in (document.get("notification_settings") or [])
+        if isinstance(entry, dict) and not entry.get("is_enabled", True)
+    }
 
 
 def _label_counts(labels) -> list[str]:

@@ -287,7 +287,7 @@ def preview(call, params, draft=None):
                 )
             else:
                 subject, text, html, source = notification_overrides.render(mail)
-            enabled = core_utils.notification_enabled(mail.app, mail.event_type)
+            enabled = notification_overrides.is_sent(mail)
         return {
             "key": definition.key,
             "mail_type": definition.mail_type,
@@ -295,7 +295,7 @@ def preview(call, params, draft=None):
             "label": definition.label,
             "audience": definition.audience,
             "notification": f"{mail.app}.{mail.event_type}",
-            "enabled": bool(enabled),
+            "enabled": enabled,
             "source": source,
             "step": call_step.key if call_step is not None else None,
             "trigger": trigger,

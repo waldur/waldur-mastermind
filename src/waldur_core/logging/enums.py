@@ -37,6 +37,7 @@ class EventType(StrEnum):
     BLOCK_MODIFICATION_OF_EXISTING_RESOURCES = (
         "block_modification_of_existing_resources"
     )
+    CALL_CONTACT_CHANGED = "call_contact_changed"
     CALL_DOCUMENT_ADDED = "call_document_added"
     CALL_DOCUMENT_REMOVED = "call_document_removed"
     EXPERT_ASSIGNMENTS_ACTIVATED = "expert_assignments_activated"
@@ -779,6 +780,7 @@ EVENT_GROUP_MAPPING = {
         EventType.EVENT_CONSUMER_RESYNC_REQUESTED,
     ],
     EventGroup.CALL: [
+        EventType.CALL_CONTACT_CHANGED,
         EventType.CALL_DOCUMENT_ADDED,
         EventType.CALL_DOCUMENT_REMOVED,
         EventType.EXPERT_ASSIGNMENTS_ACTIVATED,

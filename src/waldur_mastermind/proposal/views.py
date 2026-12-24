@@ -2069,6 +2069,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "notification_preview": [CALL_WORKFLOW_READ_ACCESS],
         "notification_overrides": [CALL_WORKFLOW_READ_WRITE_ACCESS],
         "notification_override_detail": [CALL_WORKFLOW_READ_WRITE_ACCESS],
+        "notification_settings": [CALL_WORKFLOW_READ_WRITE_ACCESS],
         # Checked in the action body: may_configure_calls.
         "step_checklists": [
             access.custom(
@@ -2143,6 +2144,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             # So does the call's own wording of its mail.
             "notification_overrides",
             "notification_override_detail",
+            "notification_settings",
         }
     )
     VERSION_SELF_RECORDING_ACTIONS = frozenset(
@@ -2189,6 +2191,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "offering_request_checklist",
             "offering_rounds",
             "offering_optional_to_accept",
+            # Addresses are not exported.
+            "offering_contact_email",
             "resource_templates",
             "resource_template_detail",
             # Component rules and resource pools are rows of the call's
@@ -2445,6 +2449,69 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
 
     offering_optional_to_accept_serializer_class = (
         serializers.RequestedOfferingOptionalToAcceptSerializer
+    )
+
+    def perform_update(self, serializer):
+        previous = serializer.instance.contact_email
+        super().perform_update(serializer)
+        call = serializer.instance
+        self._log_contact_change(call, "", previous, call.contact_email)
+
+    def _log_contact_change(self, call, scope, previous, address):
+        """Who redirected the mail about the call's awards, and where to."""
+        if previous == address:
+            return
+        event_logger.emit(
+            f"Contact email of {scope}call {event_logger.literal(call.name)} has been "
+            f"changed from {event_logger.literal(previous or 'none')} to "
+            f"{event_logger.literal(address or 'none')}.",
+            event_type=EventType.CALL_CONTACT_CHANGED,
+            event_context={"call": call},
+            scopes=[_get_customer(call)],
+        )
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_offering_contact_email",
+        request=serializers.RequestedOfferingContactEmailSerializer,
+        responses={status.HTTP_200_OK: serializers.RequestedOfferingSerializer},
+        description=(
+            "Set where the provider of a call offering is reached about its "
+            "awards, in any state of the offering; empty for the offering's "
+            "managers. It receives the mail about the conditions of an award."
+        ),
+    )
+    def offering_contact_email(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        if call.state == CallStates.ARCHIVED:
+            raise IncorrectStateException(models.CALL_ARCHIVED_MESSAGE)
+        try:
+            requested_offering = call.requestedoffering_set.get(uuid=obj_uuid)
+        except (models.RequestedOffering.DoesNotExist, ValueError):
+            return response.Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = serializers.RequestedOfferingContactEmailSerializer(
+            requested_offering,
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        previous = requested_offering.contact_email
+        requested_offering.contact_email = serializer.validated_data["contact_email"]
+        requested_offering.save(update_fields=["contact_email"])
+        self._log_contact_change(
+            call,
+            f"offering {event_logger.literal(requested_offering.offering.name)} in ",
+            previous,
+            requested_offering.contact_email,
+        )
+        return response.Response(
+            serializers.RequestedOfferingSerializer(
+                requested_offering, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    offering_contact_email_serializer_class = (
+        serializers.RequestedOfferingContactEmailSerializer
     )
 
     @extend_schema(
@@ -3703,6 +3770,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 overrides[(o.mail_type, o.variant)] = o
         rows = []
         for definition in notification_overrides.MAIL_TYPES:
+            if not notification_overrides.is_worded(definition):
+                continue
             variant = notification_overrides.portal_template_variant(definition)
             rows.append(
                 {
@@ -3831,6 +3900,68 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
 
     notification_override_detail_serializer_class = (
         serializers.CallNotificationOverrideSerializer
+    )
+
+    @extend_schema(
+        methods=["get"],
+        operation_id="proposal_protected_calls_notification_settings_list",
+        request=None,
+        responses=serializers.CallNotificationSettingSerializer(many=True),
+        description=(
+            "Every mail the call may switch off, and whether it is sent. The "
+            "mail of the workflow's steps is not listed: each notification "
+            "rule of a step has its own switch. For those who configure the "
+            "call, staff and support."
+        ),
+        filters=False,
+    )
+    @extend_schema(
+        methods=["put"],
+        operation_id="proposal_protected_calls_notification_settings_set",
+        request=serializers.CallNotificationSettingSerializer,
+        responses=serializers.CallNotificationSettingSerializer,
+        description=(
+            "Switch one mail of the call off, or on again. A mail switched "
+            "off is not sent to anyone, on this call only, and keeps its "
+            "wording. A mail switched off for the whole portal stays off."
+        ),
+    )
+    @decorators.action(detail=True, methods=["get", "put"])
+    def notification_settings(self, request, uuid=None):
+        if request.method == "GET":
+            call = self._workflow_reader_call()
+            return response.Response(
+                serializers.CallNotificationSettingSerializer(
+                    notification_overrides.settings_of(call), many=True
+                ).data
+            )
+        call = self.get_object()
+        serializer = serializers.CallNotificationSettingSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            call = models.Call.objects.select_for_update().get(pk=call.pk)
+            if call.state == CallStates.ARCHIVED:
+                raise IncorrectStateException()
+            models.CallNotificationSetting.objects.update_or_create(
+                call=call,
+                mail_type=data["mail_type"],
+                defaults={
+                    "is_enabled": data["is_enabled"],
+                    "updated_by": request.user,
+                },
+            )
+        row = next(
+            row
+            for row in notification_overrides.settings_of(call)
+            if row["mail_type"] == data["mail_type"]
+        )
+        return response.Response(
+            serializers.CallNotificationSettingSerializer(row).data
+        )
+
+    notification_settings_serializer_class = (
+        serializers.CallNotificationSettingSerializer
     )
 
     def _render_notification_preview(self, call, params, draft=None):

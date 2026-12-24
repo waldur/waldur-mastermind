@@ -1372,6 +1372,22 @@ class AwardItemsDeclinedContext(BaseModel):
     proposal_url: str = Field(description="The proposal's page.")
 
 
+class AwardConditionsContext(BaseModel):
+    site_name: str = Field(description="Name of the site from settings.")
+    call_name: str = Field(description="Name of the call.")
+    proposal_name: str = Field(description="Name of the proposal.")
+    proposal_creator_name: str = Field(description="Full name of the proposal creator.")
+    offering_name: str = Field(description="Name of the offering awarded.")
+    provider_name: str = Field(description="Name of the offering's provider.")
+    conditions: str = Field(
+        description="The conditions the offering was accepted under, as its team wrote them."
+    )
+    contact_emails: list[str] = Field(
+        description="Whom to settle the conditions with: the offering's contact addresses."
+    )
+    proposal_url: str = Field(description="The proposal's page.")
+
+
 class RequestedOfferingCreatedContext(BaseModel):
     site_name: str = Field(description="Name of the site from settings.")
     offering_name: str = Field(description="Name of the requested offering.")
@@ -1975,6 +1991,16 @@ class ProposalSection(NotificationSection):
             "awarded item, and why."
         ),
         context_model=AwardProvisionFailedContext,
+    )
+    award_conditions = Notification(
+        key="award_conditions",
+        description=(
+            "Tells the applicant and an awarded offering's contact, together, "
+            "the conditions the offering was accepted under, once the award is "
+            "decided and may be known. One mail per offering accepted "
+            "conditionally; the call's contact is copied."
+        ),
+        context_model=AwardConditionsContext,
     )
     award_items_declined = Notification(
         key="award_items_declined",

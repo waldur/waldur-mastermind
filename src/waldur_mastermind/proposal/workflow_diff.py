@@ -87,6 +87,7 @@ def same(old, new) -> bool:
 
 # A call's own wording of its mail changes what it says, not what it does.
 OVERRIDES_PREFIX = "notification_overrides."
+SETTINGS_PREFIX = "notification_settings."
 
 
 def _kind(field):
@@ -330,6 +331,8 @@ class _Normalised:
             for o in (document.get("notification_overrides") or [])
             if isinstance(o, dict)
         }
+        # The mails the call switched off.
+        self.switched_off = wd.switched_off_mails(document)
         self.forms = {
             name: _normalise_form(form)
             for name, form in _keyed(document.get("checklists"), "name").items()
@@ -804,6 +807,15 @@ def diff(old_document, new_document) -> dict:
                 "compliance_checklist",
                 old.compliance_checklist,
                 new.compliance_checklist,
+            )
+        )
+
+    for mail_type in sorted(old.switched_off ^ new.switched_off):
+        call.append(
+            _value_change(
+                f"{SETTINGS_PREFIX}{mail_type}",
+                mail_type not in old.switched_off,
+                mail_type not in new.switched_off,
             )
         )
 

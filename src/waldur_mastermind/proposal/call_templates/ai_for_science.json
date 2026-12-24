@@ -139,7 +139,7 @@
       "key": "technical_assessment",
       "kind": "assessment",
       "name": "Technical assessment",
-      "description": "The team of each requested partition (the hosting entity's computing centre representative or a technical reviewer they delegate to) assesses whether the proposal can run there: accepted or rejected. A proposal rejected on any partition is not awarded.",
+      "description": "The team of each requested partition (the hosting entity's computing centre representative or a technical reviewer they delegate to) assesses whether the proposal can run there: accepted, accepted under conditions or rejected. The conditions are emailed to the applicant and the centre once the proposal is awarded. A proposal rejected on any partition is not awarded.",
       "status_labels": {
         "evaluators": {
           "active": "Under Technical Assessment",
@@ -160,7 +160,7 @@
       "checklist": null,
       "per_requested_offering": true,
       "collects_recommended_amounts": true,
-      "allows_conditional_acceptance": false,
+      "allows_conditional_acceptance": true,
       "delegable_to": "offering_team",
       "applicant_visible": true,
       "notification_rules": [
