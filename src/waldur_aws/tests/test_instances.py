@@ -3,7 +3,12 @@ from unittest import mock
 from ddt import data, ddt
 from rest_framework import status, test
 
-from waldur_core.structure.tests.factories import ProjectFactory, ServiceSettingsFactory
+from waldur_aws.models import Instance
+from waldur_core.structure.tests.factories import (
+    ProjectFactory,
+    ServiceSettingsFactory,
+    SshPublicKeyFactory,
+)
 
 from . import factories, fixtures
 
@@ -23,6 +28,20 @@ class InstanceCreateTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         executor_mock.assert_called_once()
+
+    @mock.patch("waldur_aws.executors.InstanceCreateExecutor.execute")
+    def test_instance_is_created_with_ssh_key(self, executor_mock):
+        ssh_key = SshPublicKeyFactory(user=self.fixture.owner)
+        self.client.force_authenticate(self.fixture.owner)
+        payload = self._get_valid_payload()
+        payload["ssh_public_key"] = SshPublicKeyFactory.get_url(ssh_key)
+
+        response = self.client.post(self.url, payload)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        instance = Instance.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(instance.key_name, ssh_key.name)
+        self.assertEqual(instance.key_fingerprint, ssh_key.fingerprint_md5)
 
     @data("member", "customer_support", "global_support")
     @mock.patch("waldur_aws.executors.InstanceCreateExecutor.execute")

@@ -438,15 +438,17 @@ class AWSBackend(ServiceBackend):
 
             params["ex_keyname"] = backend_ssh_key["keyName"]
 
+            # Saved before the machine starts: an error here must not leave
+            # a running machine without a backend_id.
+            instance.key_name = ssh_key.name
+            instance.key_fingerprint = ssh_key.fingerprint_md5
+            instance.save(update_fields=["key_name", "key_fingerprint"])
+
         try:
             backend_instance = manager.create_node(**params)
         except LibcloudError as e:
             logger.exception("Failed to provision virtual machine %s", instance.name)
             raise AWSBackendError(e)
-
-        if ssh_key_uuid:
-            instance.key_name = ssh_key.name
-            instance.key_fingerprint = ssh_key.fingerprint
 
         instance.backend_id = backend_instance.id
         instance.save(update_fields=["backend_id"])
