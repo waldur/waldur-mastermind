@@ -2,7 +2,7 @@ import datetime
 import logging
 from collections.abc import Callable
 from decimal import ROUND_CEILING, Decimal
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from dateutil.relativedelta import relativedelta
 from django.db import models, transaction
@@ -157,7 +157,10 @@ class CostEstimateMixin(models.Model):
         This prevents the first resource from bypassing cost limits when policy.has_fired=False.
         The policy provider can raise PolicyException (a DRF ValidationError).
         """
-        marketplace_hooks.validate_resource_cost(self, self.cost)
+        # _should_validate_cost_policies lets only these through.
+        marketplace_hooks.validate_resource_cost(
+            cast(Resource, self), cast(Decimal, self.cost)
+        )
 
 
 class SafeAttributesMixin(models.Model):
@@ -326,7 +329,6 @@ class Resource(
         order_set: RelatedManager["Order"]
 
     id: int
-    offering_id: int
     children: models.Manager["Resource"]
     quotas: models.Manager["ComponentQuota"]
     usages: models.Manager["ComponentUsage"]
@@ -1157,7 +1159,7 @@ class Resource(
         )
         new_end_date = paid_up_end_date + relativedelta(months=extension_months)
 
-        lines = []
+        lines: list[dict[str, Any]] = []
         for c in components:
             increase = c["new_limit"] - c["current_limit"]
             if increase > 0 and remaining_days > 0:
@@ -1225,7 +1227,7 @@ class Resource(
             self.limits, current_limits=replaced_limits
         )
         months = core_utils.calendar_months(today, term_end)
-        lines = []
+        lines: list[dict[str, Any]] = []
         for c in components:
             increase = c["new_limit"] - c["current_limit"]
             if increase <= 0:
@@ -1312,7 +1314,7 @@ class Resource(
             else end_date
         )
 
-        lines = []
+        lines: list[dict[str, Any]] = []
         for c in components:
             difference = c["new_limit"] - c["current_limit"]
             if not difference or not remaining_days:

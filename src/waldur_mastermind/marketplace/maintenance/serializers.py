@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, cast
 
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -10,6 +10,25 @@ from waldur_mastermind.marketplace.maintenance import (
 )
 
 from . import models
+
+ImpactLevelType = Literal[
+    "No impact",
+    "Degraded performance",
+    "Partial outage",
+    "Full outage",
+]
+MaintenanceStateType = Literal[
+    "Draft",
+    "Scheduled",
+    "In progress",
+    "Completed",
+    "Cancelled",
+]
+PublicMaintenanceStateType = Literal[
+    "Scheduled",
+    "In progress",
+    "Completed",
+]
 
 
 class MaintenanceAnnouncementOfferingSerializer(serializers.HyperlinkedModelSerializer):
@@ -24,14 +43,9 @@ class MaintenanceAnnouncementOfferingSerializer(serializers.HyperlinkedModelSeri
     offering_name = serializers.CharField(read_only=True, source="offering.name")
 
     def get_impact_level_display(
-        self, obj: models.MaintenanceAnnouncement
-    ) -> Literal[
-        "No impact",
-        "Degraded performance",
-        "Partial outage",
-        "Full outage",
-    ]:
-        return obj.get_impact_level_display()
+        self, obj: models.MaintenanceAnnouncementOffering
+    ) -> ImpactLevelType:
+        return cast(ImpactLevelType, obj.get_impact_level_display())
 
     class Meta:
         model = models.MaintenanceAnnouncementOffering
@@ -103,16 +117,8 @@ class MaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerializer):
     start_delta_minutes = serializers.SerializerMethodField()
     timing_bucket = serializers.SerializerMethodField()
 
-    def get_state(
-        self, obj: models.MaintenanceAnnouncement
-    ) -> Literal[
-        "Draft",
-        "Scheduled",
-        "In progress",
-        "Completed",
-        "Cancelled",
-    ]:
-        return obj.get_state_display()
+    def get_state(self, obj: models.MaintenanceAnnouncement) -> MaintenanceStateType:
+        return cast(MaintenanceStateType, obj.get_state_display())
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_overrun_minutes(self, obj: models.MaintenanceAnnouncement):
@@ -211,12 +217,8 @@ class PublicMaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerial
 
     def get_state(
         self, obj: models.MaintenanceAnnouncement
-    ) -> Literal[
-        "Scheduled",
-        "In progress",
-        "Completed",
-    ]:
-        return obj.get_state_display()
+    ) -> PublicMaintenanceStateType:
+        return cast(PublicMaintenanceStateType, obj.get_state_display())
 
     class Meta:
         model = models.MaintenanceAnnouncement
@@ -458,7 +460,11 @@ class SiteMaintenanceReservationSerializer(serializers.Serializer):
 
 
 class MaintenanceReservationImportSerializer(serializers.Serializer):
-    reservations = SiteMaintenanceReservationSerializer(many=True, max_length=500)
+    reservations = SiteMaintenanceReservationSerializer(
+        many=True,
+        # many=True hands it to the ListSerializer.
+        max_length=500,  # ty: ignore[unknown-argument]
+    )
 
 
 class MaintenanceReservationImportResultSerializer(serializers.Serializer):

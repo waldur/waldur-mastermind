@@ -101,7 +101,10 @@ def get_resource_users(resource):
 
 
 def setup_linux_related_data(
-    instance: accounts_models.OfferingUser | accounts_models.RobotAccount, offering
+    instance: accounts_models.OfferingUser
+    | accounts_models.RobotAccount
+    | accounts_models.ServiceProviderAccount,
+    offering,
 ):
     posix_options = GLAuthPluginOptions.of(offering)
     if not posix_options.enable_posix_account:
@@ -213,9 +216,9 @@ def _next_counter_username(offering, prefix):
         offering=offering, username__istartswith=prefix
     ).order_by("username")
 
-    if previous_users.exists():
-        last_username = previous_users.last().username
-        last_number = int(last_username[-USERNAME_ANONYMIZED_POSTFIX_LENGTH:])
+    last_user = previous_users.last()
+    if last_user is not None and last_user.username:
+        last_number = int(last_user.username[-USERNAME_ANONYMIZED_POSTFIX_LENGTH:])
         number = str(last_number + 1).zfill(USERNAME_ANONYMIZED_POSTFIX_LENGTH)
     else:
         number = "0".zfill(USERNAME_ANONYMIZED_POSTFIX_LENGTH)
@@ -259,9 +262,9 @@ def create_username_from_full_name(user, offering):
         offering=offering, username__istartswith=username_raw
     ).order_by("username")
 
-    if previous_users.exists():
-        last_username = previous_users.last().username
-        last_number = int(last_username[-USERNAME_POSTFIX_LENGTH:])
+    last_user = previous_users.last()
+    if last_user is not None and last_user.username:
+        last_number = int(last_user.username[-USERNAME_POSTFIX_LENGTH:])
         number = str(last_number + 1).zfill(USERNAME_POSTFIX_LENGTH)
     else:
         number = "0".zfill(USERNAME_POSTFIX_LENGTH)
@@ -570,9 +573,13 @@ def provider_username_conflicts(service_provider, offerings=None) -> list[dict]:
                     ),
                     "home_directories": sorted(
                         {
-                            (a.backend_metadata or {}).get("homeDir")
+                            home_directory
                             for a in matching
-                            if (a.backend_metadata or {}).get("homeDir")
+                            if (
+                                home_directory := (a.backend_metadata or {}).get(
+                                    "homeDir"
+                                )
+                            )
                         }
                     ),
                 }
@@ -959,7 +966,10 @@ def user_offerings_mapping(offerings):
     for project in projects:
         users = project.get_users()
 
-        project_resources = project.resource_set.filter(id__in=resource_ids)
+        # The relation belongs to marketplace, which structure may not import.
+        project_resources = project.resource_set.filter(  # ty: ignore[missing-attribute]
+            id__in=resource_ids
+        )
         project_offering_ids = project_resources.values_list("offering_id", flat=True)
         project_offerings = catalog_models.Offering.objects.filter(
             id__in=project_offering_ids

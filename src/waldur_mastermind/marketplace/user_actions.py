@@ -108,7 +108,7 @@ class PendingOrderProvider(BaseActionProvider):
             role__permissions__permission=PermissionEnum.APPROVE_ORDER,
         ).values_list("user_id", flat=True)
 
-        return User.objects.filter(id__in=user_ids).distinct()
+        return list(User.objects.filter(id__in=user_ids).distinct())
 
     def get_corrective_actions(self, user: User, order) -> list[CorrectiveAction]:
         """Return corrective actions for pending orders"""
@@ -264,10 +264,13 @@ class ExpiringResourceProvider(BaseActionProvider):
         return "low"
 
     def get_urgency(
-        self, obj, days_remaining: int = None, reminders: list[int] = None
+        self,
+        obj,
+        days_remaining: int | None = None,
+        reminders: list[int] | None = None,
     ) -> str:
         """Determine urgency based on days remaining and reminder schedule."""
-        if reminders:
+        if reminders and days_remaining is not None:
             return self._get_urgency_from_schedule(days_remaining, reminders)
         # Fallback for backward compatibility
         if days_remaining is not None:
@@ -308,7 +311,9 @@ class ExpiringResourceProvider(BaseActionProvider):
         )
 
         # Build offering configuration map
-        offering_config = {}  # offering_id -> {'reminders': [...], 'threshold': int}
+        offering_config: dict[
+            int, dict[str, Any]
+        ] = {}  # offering_id -> {'reminders': [...], 'threshold': int}
         threshold_map = {}  # days -> [offering_ids]
 
         for offering in offerings:
@@ -423,11 +428,13 @@ class ExpiringResourceProvider(BaseActionProvider):
             end_date__gt=timezone.localdate(),
         ).values_list("project_id", flat=True)
 
-        return User.objects.filter(
-            userrole__content_type=project_ct,
-            userrole__object_id__in=project_ids_with_expiring_resources,
-            userrole__is_active=True,
-        ).distinct()
+        return list(
+            User.objects.filter(
+                userrole__content_type=project_ct,
+                userrole__object_id__in=project_ids_with_expiring_resources,
+                userrole__is_active=True,
+            ).distinct()
+        )
 
     def get_corrective_actions(self, user: User, resource) -> list[CorrectiveAction]:
         """Return corrective actions for expiring resources"""

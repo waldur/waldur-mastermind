@@ -57,9 +57,10 @@ import json
 import logging
 import uuid as uuid_lib
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
@@ -332,16 +333,24 @@ class _Write:
     rows: list[tuple[int, Any, Any]] = field(default_factory=list)
 
 
+def _attname(model: type[django_models.Model], field_name: str) -> str:
+    """The column attribute of a model's own field: ``plan_id`` for ``plan``."""
+    return cast(django_models.Field, model._meta.get_field(field_name)).attname
+
+
 def resolve_relation(entry: coverage.CoverageEntry):
     """(model holding the reference, its attname, unique-set attnames, related model)."""
     model = entry.model
-    model_field = model._meta.get_field(entry.field_name)
+    model_field = cast(django_models.Field, model._meta.get_field(entry.field_name))
     if entry.kind == coverage.M2M:
-        through = model_field.remote_field.through
-        reference = through._meta.get_field(model_field.m2m_reverse_field_name())
-        owner = through._meta.get_field(model_field.m2m_field_name())
-        return through, reference.attname, (owner.attname,), model_field.related_model
-    unique = tuple(model._meta.get_field(name).attname for name in entry.unique_with)
+        # The stubs know neither the through model of a many-to-many field nor
+        # the names of its two foreign keys.
+        m2m_field = cast(Any, model_field)
+        through = m2m_field.remote_field.through
+        reference = _attname(through, m2m_field.m2m_reverse_field_name())
+        owner = _attname(through, m2m_field.m2m_field_name())
+        return through, reference, (owner,), model_field.related_model
+    unique = tuple(_attname(model, name) for name in entry.unique_with)
     return model, model_field.attname, unique, model_field.related_model
 
 
@@ -591,7 +600,7 @@ class _MergeContext:
         referenced = set()
         for label in PLAN_REFERENCES:
             entry = coverage.MERGE_COVERAGE[label]
-            attname = entry.model._meta.get_field(entry.field_name).attname
+            attname = _attname(entry.model, entry.field_name)
             referenced.update(
                 entry.model._base_manager.filter(**{f"{attname}__in": plan_ids})
                 .values_list(attname, flat=True)
@@ -644,7 +653,7 @@ class _MergeContext:
     def _json_rows(self, entry: coverage.CoverageEntry):
         """(offering id, JSON value, pk) of the moved rows of a JSON entry."""
         model = entry.model
-        attname = model._meta.get_field(entry.field_name).attname
+        attname = _attname(model, entry.field_name)
         qs = model._base_manager.filter(
             **{f"{entry.offering_path}__in": self.source_ids}
         )
@@ -941,7 +950,7 @@ class _MergeContext:
 
     def _plan_json_keys(self, entry: coverage.CoverageEntry):
         model = entry.model
-        attname = model._meta.get_field(entry.field_name).attname
+        attname = _attname(model, entry.field_name)
         key_mapping = _key_mapping(self.merge)
         write = _Write(entry, model, attname, is_json=True)
         for offering_id, value, pk in self._json_rows(entry):
@@ -1088,7 +1097,7 @@ class _MergeContext:
             model, attname, _unique, related_model = resolve_relation(entry)
             lookup = {f"{attname}__in": self._source_ids_for(related_model)}
         elif entry.kind == coverage.SNAPSHOT:
-            attname = model._meta.get_field(entry.field_name).attname
+            attname = _attname(model, entry.field_name)
             lookup = {f"{entry.offering_path}__in": self.source_ids}
         elif entry.kind == coverage.GENERIC:
             attname = entry.id_field
@@ -2034,7 +2043,7 @@ def execute(
                 [*context.source_ids, context.target.id],
                 merge.invoice_policy,
             )
-            steps = [
+            steps: list[tuple[str, int, Callable[[], Any]]] = [
                 (write.entry.label, len(write.rows), partial(_apply, merge, write))
                 for write in context.writes
             ]
@@ -2121,14 +2130,14 @@ _USAGE_MODELS = (
 
 def _unique_attnames(model) -> tuple[str, ...]:
     entry = coverage.MERGE_COVERAGE[f"{model._meta.label}.component"]
-    return tuple(model._meta.get_field(name).attname for name in entry.unique_with)
+    return tuple(_attname(model, name) for name in entry.unique_with)
 
 
 def _json_fields() -> dict[tuple[str, str], coverage.CoverageEntry]:
     return {
         (
             entry.model._meta.label,
-            entry.model._meta.get_field(entry.field_name).attname,
+            _attname(entry.model, entry.field_name),
         ): (entry)
         for entry in coverage.MERGE_COVERAGE.values()
         if entry.kind == coverage.JSON_KEYS
@@ -2399,7 +2408,7 @@ class _UndoPlan:
 
     def _plan_json(self, entry) -> _Write:
         model = entry.model
-        attname = model._meta.get_field(entry.field_name).attname
+        attname = _attname(model, entry.field_name)
         journalled = set(self.journal[(model._meta.label, attname)])
         manager = model._base_manager
         if entry.resource_path == "pk":

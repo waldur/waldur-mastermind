@@ -89,7 +89,9 @@ class ResourceProject(
     # all rows (including soft-removed) so audit/admin code can resolve them;
     # available_objects is the active-only manager that viewsets use.
     objects = models.Manager()
-    available_objects = cast(models.Manager["ResourceProject"], SoftDeletableManager())
+    available_objects: models.Manager["ResourceProject"] = cast(
+        models.Manager["ResourceProject"], SoftDeletableManager()
+    )
 
     def get_log_fields(self):
         return ("uuid", "name", "backend_id", "resource")

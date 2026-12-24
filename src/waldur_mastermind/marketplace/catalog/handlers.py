@@ -141,14 +141,15 @@ def plan_component_has_been_updated(
     sender, instance: PlanComponent, created=False, **kwargs
 ):
     """Log plan component updates."""
-    if created:
+    component = instance.component
+    if created or component is None:
         return
 
     if instance.tracker.has_changed("price") and price_has_changed(
         instance.tracker.previous("price"), instance.price
     ):
         event_logger.emit(
-            f"Current price of component {event_logger.literal(instance.component.type)} "
+            f"Current price of component {event_logger.literal(component.type)} "
             f"in plan {event_logger.literal(instance.plan.name)} has been updated.",
             event_type=EventType.MARKETPLACE_PLAN_COMPONENT_CURRENT_PRICE_UPDATED,
             event_context={
@@ -164,7 +165,7 @@ def plan_component_has_been_updated(
         instance.tracker.previous("future_price"), instance.future_price
     ):
         event_logger.emit(
-            f"Future price of component {event_logger.literal(instance.component.type)} "
+            f"Future price of component {event_logger.literal(component.type)} "
             f"in plan {event_logger.literal(instance.plan.name)} has been updated.",
             event_type=EventType.MARKETPLACE_PLAN_COMPONENT_FUTURE_PRICE_UPDATED,
             event_context={
@@ -180,7 +181,7 @@ def plan_component_has_been_updated(
         instance.tracker.previous("amount"), instance.amount
     ):
         event_logger.emit(
-            f"Quota of component {event_logger.literal(instance.component.type)} "
+            f"Quota of component {event_logger.literal(component.type)} "
             f"in plan {event_logger.literal(instance.plan.name)} has been updated.",
             event_type=EventType.MARKETPLACE_PLAN_COMPONENT_QUOTA_UPDATED,
             event_context={

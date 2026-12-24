@@ -4,9 +4,11 @@ import decimal
 import logging
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import Any, cast
 
 from django.db import transaction
 from django.db.models import (
+    DateField,
     Exists,
     OuterRef,
     Q,
@@ -224,9 +226,10 @@ def _accumulate_hourly_usage(
 
 def _billing_period_date(value):
     """The date a DateField lookup compares billing_period with for ``value``."""
-    return usage_models.ComponentUsage._meta.get_field("billing_period").get_prep_value(
-        value
+    field = cast(
+        DateField, usage_models.ComponentUsage._meta.get_field("billing_period")
     )
+    return field.get_prep_value(value)
 
 
 def _in_usage_period(billing_period, effective_period) -> bool:
@@ -628,13 +631,15 @@ def evaluate_usage_limit_restriction(resource):
             # change (a task loaded before set_spending_limits committed).
             limit_over = is_usage_over_limit_component_limit(locked)
             reached = spending_limits.reached_limits(locked)
+        # Never true without a flag.
         over_limit = limit_over or bool(reached)
         # Only spending limits have a known reset to wait for; a limit-based
         # component's restriction lifts on the hourly re-evaluation.
         resumes_at = None if limit_over else spending_limits.resumes_at(reached)
 
         if (
-            over_limit
+            flag
+            and over_limit
             and not locked.usage_limit_restriction
             and getattr(locked, flag)
             and not _automatic_flag_holds(locked, flag)
@@ -645,7 +650,7 @@ def evaluate_usage_limit_restriction(resource):
             # marked: the lift below leaves it to them, and their own release
             # then keeps the flag set while the resource is over the limit.
             return
-        if over_limit and locked.usage_limit_restriction != flag:
+        if flag and over_limit and locked.usage_limit_restriction != flag:
             update_fields = {"usage_limit_restriction", "usage_limit_resumes_at"}
             stale = locked.usage_limit_restriction
             if stale:
@@ -1032,7 +1037,7 @@ def get_components_usage_data(resources, for_current_month=False):
                     component.type, 0
                 )
 
-    components_data = {}
+    components_data: dict[tuple[str, str], dict[str, Any]] = {}
     # Track keys whose values need MB→GB conversion (OpenStack offerings only).
     # Only marked when the first-writing component belongs to an OpenStack tenant
     # offering, so a non-OpenStack offering that happens to share the same

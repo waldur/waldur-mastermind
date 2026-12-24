@@ -925,7 +925,7 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
         catalog_models.Offering, offering_data, "name", "offering"
     )
     warnings: list[StrOrPromise] = []
-    customer = _target_customer(params, actor.user)
+    customer = _target_customer(params)
     structure_utils.check_customer_blocked_or_archived(customer)
     category = _target_category(params, offering_data, warnings)
     offering, created = _target_offering(
@@ -1028,14 +1028,11 @@ def _check_type_change(offering, offering_type):
     offering_checks.check_offering_type_swap(offering)
 
 
-def _target_customer(params, user):
-    """The organization named in ``params``, or else the user's first."""
+def _target_customer(params):
+    """The organization named in ``params``."""
     customer = params.get("customer")
     if not customer:
-        try:
-            customer = user.customer_permissions.first().customer
-        except (AttributeError, IndexError):
-            raise rf_exceptions.ValidationError("No target customer specified or found")
+        raise rf_exceptions.ValidationError("No target customer specified or found")
     return customer
 
 

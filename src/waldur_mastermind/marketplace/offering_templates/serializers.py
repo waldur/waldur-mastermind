@@ -1,3 +1,6 @@
+from typing import cast
+
+from django.db.models import CharField
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -30,10 +33,12 @@ from .engine import (
 
 class OfferingTemplateParameterSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     description = serializers.CharField(allow_blank=True)
     type = serializers.ChoiceField(choices=list(PARAMETER_TYPES))
-    required = serializers.BooleanField()
+    # A field named like an attribute of the base class.
+    required = serializers.BooleanField()  # ty: ignore[invalid-assignment]
     default = serializers.JSONField(allow_null=True)
     paths = serializers.ListField(
         child=serializers.CharField(),
@@ -285,7 +290,9 @@ class OfferingTemplateCreateOfferingSerializer(serializers.Serializer):
         help_text="The category the offering is listed in.",
     )
     name = serializers.CharField(
-        max_length=catalog_models.Offering._meta.get_field("name").max_length,
+        max_length=cast(
+            CharField, catalog_models.Offering._meta.get_field("name")
+        ).max_length,
         help_text="Name of the new offering.",
     )
     parameters = serializers.DictField(
@@ -411,7 +418,9 @@ class OfferingTemplateDiffSerializer(serializers.Serializer):
 
 class OfferingSaveAsTemplateSerializer(serializers.Serializer):
     name = serializers.CharField(
-        max_length=models.OfferingTemplate._meta.get_field("name").max_length,
+        max_length=cast(
+            CharField, models.OfferingTemplate._meta.get_field("name")
+        ).max_length,
         required=False,
         allow_blank=False,
         help_text="Name of the template. Defaults to the offering's name.",

@@ -1,7 +1,8 @@
 import uuid as uuid_lib
 from collections import defaultdict
+from typing import TYPE_CHECKING, cast
 
-from django.db.models import Count, Prefetch
+from django.db.models import Count, Field, Prefetch
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
@@ -173,8 +174,8 @@ class SoftwareCatalogSerializer(serializers.HyperlinkedModelSerializer):
             elif self.instance is not None:
                 identity[field] = getattr(self.instance, field)
             else:
-                identity[field] = models.SoftwareCatalog._meta.get_field(
-                    field
+                identity[field] = cast(
+                    Field, models.SoftwareCatalog._meta.get_field(field)
                 ).get_default()
         owner = self.instance.owner if self.instance else None
         duplicates = models.SoftwareCatalog.objects.filter(**identity, owner=owner)
@@ -677,7 +678,14 @@ class ResolvedSoftwareModuleSerializer(serializers.Serializer):
         return ResolvedSoftwareVersionSerializer(obj, context=self.context).data
 
 
-class VisibleCatalogFieldMixin:
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _SerializerHost = serializers.Serializer
+else:
+    _SerializerHost = object
+
+
+class VisibleCatalogFieldMixin(_SerializerHost):
     """Narrows the ``catalog`` field to the catalogs the request's user may read.
 
     A hidden pushed catalog is then refused as an unknown uuid would be, in
@@ -691,7 +699,8 @@ class VisibleCatalogFieldMixin:
             return fields
         request = self.context.get("request")
         if request is not None and "catalog" in fields:
-            fields["catalog"].queryset = models.SoftwareCatalog.objects.filter_for_user(
+            catalog_field = cast(serializers.RelatedField, fields["catalog"])
+            catalog_field.queryset = models.SoftwareCatalog.objects.filter_for_user(
                 request.user
             )
         return fields
@@ -804,11 +813,12 @@ class OfferingSoftwareCatalogUpdateSerializer(
         )
 
     def validate_catalog(self, catalog):
+        link = cast(models.OfferingSoftwareCatalog, self.instance)
         already_linked = (
             models.OfferingSoftwareCatalog.objects.filter(
-                offering_id=self.instance.offering_id, catalog=catalog
+                offering_id=link.offering_id, catalog=catalog
             )
-            .exclude(pk=self.instance.pk)
+            .exclude(pk=link.pk)
             .exists()
         )
         if already_linked:
@@ -818,7 +828,8 @@ class OfferingSoftwareCatalogUpdateSerializer(
         return catalog
 
     def validate_partition(self, partition):
-        if partition and partition.offering_id != self.instance.offering_id:
+        link = cast(models.OfferingSoftwareCatalog, self.instance)
+        if partition and partition.offering_id != link.offering_id:
             raise serializers.ValidationError(
                 _("Partition does not belong to this offering.")
             )

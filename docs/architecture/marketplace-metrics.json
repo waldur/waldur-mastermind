@@ -176,7 +176,7 @@
       "target": "0",
       "ratchet": {
         "files_with_type_errors": {
-          "value": 45,
+          "value": 0,
           "better": "lower"
         }
       },

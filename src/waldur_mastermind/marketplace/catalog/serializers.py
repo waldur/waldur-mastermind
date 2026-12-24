@@ -4,7 +4,7 @@ import ipaddress
 import logging
 import re
 from decimal import Decimal, localcontext
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import regex
 from dateutil.parser import parse as parse_datetime
@@ -188,7 +188,8 @@ class ExpirationRemindersField(serializers.ListField):
 
 
 class LifecyclePluginOptionsSerializer(
-    serializer_from_options(
+    # Built at run time from the options dataclass, so ty cannot follow the base.
+    serializer_from_options(  # ty: ignore[unsupported-base]
         LifecyclePluginOptions,
         "_LifecyclePluginOptionsBaseSerializer",
         module=__name__,
@@ -378,7 +379,8 @@ ProviderAccountOptionsSerializer = serializer_from_options(
 
 class InheritedAccountSettingSerializer(serializers.Serializer):
     value = serializers.CharField(help_text="The value the setting resolves to.")
-    source = serializers.ChoiceField(
+    # A field named like an attribute of the base class.
+    source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=AccountSettingSources.choices,
         help_text=(
             "Where the value comes from: the offering's own plugin option, the "
@@ -468,10 +470,11 @@ def _validate_registered_slices(
 
 
 class MergedPluginOptionsSerializer(
-    ReleasePluginOptionsSerializer,
-    AccountOptionsSerializer,
+    # Built at run time from options dataclasses, so ty cannot follow them.
+    ReleasePluginOptionsSerializer,  # ty: ignore[unsupported-base]
+    AccountOptionsSerializer,  # ty: ignore[unsupported-base]
     LifecyclePluginOptionsSerializer,
-    OfferingResourceDisplayOptionsSerializer,
+    OfferingResourceDisplayOptionsSerializer,  # ty: ignore[unsupported-base]
 ):
     """Combines catalog's own plugin options with every serializer registered
     by integrations and marketplace sub-contexts via ``plugins.manager``."""
@@ -496,7 +499,8 @@ class MergedPluginOptionsSerializer(
 
 
 class OrderNotificationSecretOptionsSerializer(
-    serializer_from_options(
+    # Built at run time from the options dataclass, so ty cannot follow the base.
+    serializer_from_options(  # ty: ignore[unsupported-base]
         OrderNotificationSecretOptions,
         "_OrderNotificationSecretOptionsBaseSerializer",
         module=__name__,
@@ -1247,7 +1251,7 @@ class DiscountsUpdateSerializer(ValidateOnlySerializerMixin, serializers.Seriali
 
     def validate_discounts(self, value):
         """Validate that component types exist in the plan's offering."""
-        plan: catalog_models.Plan = self.instance
+        plan = cast(catalog_models.Plan, self.instance)
 
         new_keys = set(value.keys())
         valid_types = {component.type for component in plan.offering.components.all()}
@@ -1400,15 +1404,34 @@ class BasePlanSerializer(
         return plan.is_active
 
     def get_prices(self, plan: catalog_models.Plan) -> dict[str, str]:
-        return {item.component.type: item.price for item in plan.components.all()}
+        # The renderer turns the decimals into strings.
+        return cast(
+            "dict[str, str]",
+            {
+                item.component.type: item.price
+                for item in plan.components.all()
+                if item.component
+            },
+        )
 
     def get_future_prices(self, plan: catalog_models.Plan) -> dict[str, str]:
-        return {
-            item.component.type: item.future_price for item in plan.components.all()
-        }
+        # The renderer turns the decimals into strings. A component without a
+        # future price holds null, which the schema does not say.
+        return cast(
+            "dict[str, str]",
+            {
+                item.component.type: item.future_price
+                for item in plan.components.all()
+                if item.component
+            },
+        )
 
     def get_quotas(self, plan: catalog_models.Plan) -> dict[str, int]:
-        return {item.component.type: item.amount for item in plan.components.all()}
+        return {
+            item.component.type: item.amount
+            for item in plan.components.all()
+            if item.component
+        }
 
     def get_plan_type(self, plan: catalog_models.Plan) -> str:
         plan_type = None
@@ -1440,7 +1463,8 @@ class BasePlanSerializer(
         elif len(components_types) > 1:
             plan_type = "mixed"
 
-        return plan_type
+        # Null when no component has a price, which the schema does not say.
+        return cast(str, plan_type)
 
     def get_minimal_price(self, plan: catalog_models.Plan) -> str:
         price = Decimal(0)
@@ -1622,7 +1646,8 @@ STORAGE_FOLDER_PERMISSIONS = (
 
 class CascadeStepSerializer(serializers.Serializer):
     name = serializers.CharField()
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     type = serializers.ChoiceField(choices=["select_string", "select_string_multi"])
     depends_on = serializers.CharField(required=False)
     choices = serializers.JSONField(required=False)  # JSON string or parsed data
@@ -1867,7 +1892,8 @@ class DisplayLimitConfigSerializer(serializers.Serializer):
 
 class StorageDataTypeSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class StoredHexUUIDField(serializers.UUIDField):
@@ -2093,11 +2119,14 @@ class OptionFieldSerializer(serializers.Serializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        fields["type"].choices = option_types.declarable_names()
+        cast(
+            serializers.ChoiceField, fields["type"]
+        ).choices = option_types.declarable_names()
         fields["default_configs"] = option_default_configs_serializer()(required=False)
         return fields
 
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     group = serializers.ChoiceField(
         choices=OPTION_GROUPS,
         required=False,
@@ -2108,8 +2137,9 @@ class OptionFieldSerializer(serializers.Serializer):
             "form. Inputs without a group are in the main group."
         ),
     )
-    help_text = serializers.CharField(required=False)
-    required = serializers.BooleanField(default=False)
+    # Two more of the kind.
+    help_text = serializers.CharField(required=False)  # ty: ignore[invalid-assignment]
+    required = serializers.BooleanField(default=False)  # ty: ignore[invalid-assignment]
     choices = serializers.ListField(child=serializers.CharField(), required=False)
     default = serializers.CharField(required=False)
     min = serializers.IntegerField(required=False)
@@ -2802,40 +2832,42 @@ class UpdateOfferingComponent(ValidateOnlySerializerMixin, OfferingComponentSeri
         return attrs
 
     def _validate_display_limit_reference(self, attrs):
+        component = cast(catalog_models.OfferingComponent, self.instance)
         # A resource option shown as this component's limit only makes sense
         # while the component is metered, not billed by limit.
         option = display_limits.display_limit_options(
-            self.instance.offering.resource_options
-        ).get(self.instance.type)
+            component.offering.resource_options
+        ).get(component.type)
         if not option:
             return
-        renamed = attrs.get("type", self.instance.type) != self.instance.type
-        billing_type = attrs.get("billing_type", self.instance.billing_type)
+        renamed = attrs.get("type", component.type) != component.type
+        billing_type = attrs.get("billing_type", component.billing_type)
         if renamed or billing_type != BillingTypes.USAGE:
             raise serializers.ValidationError(
                 _(
                     "Component %(component)s is used by resource option %(option)s; "
                     "change or remove that option first."
                 )
-                % {"component": self.instance.type, "option": option}
+                % {"component": component.type, "option": option}
             )
 
     def _validate_derived_reference(self, attrs):
+        component = cast(catalog_models.OfferingComponent, self.instance)
         # An order option calculating this component's limit would otherwise
         # be left pointing at a component it can no longer set.
-        options = (self.instance.offering.options or {}).get("options")
-        option = derived_limits.referenced_components(options).get(self.instance.type)
+        options = (component.offering.options or {}).get("options")
+        option = derived_limits.referenced_components(options).get(component.type)
         if not option:
             return
-        renamed = attrs.get("type", self.instance.type) != self.instance.type
-        billing_type = attrs.get("billing_type", self.instance.billing_type)
+        renamed = attrs.get("type", component.type) != component.type
+        billing_type = attrs.get("billing_type", component.billing_type)
         if renamed or billing_type != BillingTypes.LIMIT:
             raise serializers.ValidationError(
                 _(
                     "Component %(component)s is used by order option %(option)s; "
                     "change or remove that option first."
                 )
-                % {"component": self.instance.type, "option": option}
+                % {"component": component.type, "option": option}
             )
 
 
@@ -2995,8 +3027,9 @@ class ExportImportOfferingSerializer(serializers.ModelSerializer):
         billing_types = {
             component["type"]: component.get("billing_type") for component in components
         }
+        offering = cast(catalog_models.Offering, self.instance)
         for component_type, option in display_limits.display_limit_options(
-            self.instance.resource_options
+            offering.resource_options
         ).items():
             if billing_types.get(component_type) != BillingTypes.USAGE:
                 raise serializers.ValidationError(
@@ -3512,20 +3545,20 @@ class ProviderOfferingDetailsSerializer(
     )
     def get_scope_state(self, offering: catalog_models.Offering):
         try:
-            return offering.scope.get_state_display()
+            return cast(Any, offering.scope).get_state_display()
         except AttributeError:
             return None
 
     def get_scope_error_message(self, offering: catalog_models.Offering) -> str | None:
         try:
-            return offering.scope.error_message
+            return cast(Any, offering.scope).error_message
         except AttributeError:
             return None
 
     @extend_schema_field(QuotaSerializer(many=True))
     def get_quotas(self, offering: catalog_models.Offering):
         try:
-            return offering.scope.quotas
+            return cast(Any, offering.scope).quotas
         except AttributeError:
             return []
 
@@ -3656,7 +3689,7 @@ class ProviderOfferingDetailsSerializer(
         return BaseProviderPlanSerializer(qs, many=True, context=self.context).data
 
     @extend_schema_field(dict)
-    def get_attributes(self, offering: catalog_models.Offering) -> dict[str, any]:
+    def get_attributes(self, offering: catalog_models.Offering) -> dict[str, Any]:
         func = manager.get_change_attributes_for_view(offering.type)
 
         if func:
@@ -3667,7 +3700,7 @@ class ProviderOfferingDetailsSerializer(
     @extend_schema_field(dict)
     def get_service_attributes(
         self, offering: catalog_models.Offering
-    ) -> dict[str, any]:
+    ) -> dict[str, Any]:
         # Resolving offering.scope costs a query per row, and to_representation
         # drops the key for a caller who may not see it — so do not pay for it.
         if not self.can_see_secret_options(offering):
@@ -3786,7 +3819,8 @@ def build_supplier_details(offering: catalog_models.Offering) -> dict | None:
     if customer is None:
         return None
     try:
-        service_provider = customer.serviceprovider
+        # A reverse relation, which ty does not infer.
+        service_provider = customer.serviceprovider  # ty: ignore[missing-attribute]
     except catalog_models.ServiceProvider.DoesNotExist:
         return None
     if not service_provider.show_supplier_details:
@@ -4273,7 +4307,14 @@ class OfferingDescriptionUpdateSerializer(
         }
 
 
-class SyncedOfferingFieldsMixin:
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _SerializerHost = serializers.ModelSerializer
+else:
+    _SerializerHost = object
+
+
+class SyncedOfferingFieldsMixin(_SerializerHost):
     """Marks fields the offering's plugin syncs from an external source as read-only."""
 
     def get_fields(self):
@@ -4332,26 +4373,27 @@ class OfferingOptionsUpdateSerializer(
         fields = ("options",)
 
     def validate_options(self, options):
-        option_types.run_offering_checks(options, self.instance.customer)
+        offering = cast(catalog_models.Offering, self.instance)
+        option_types.run_offering_checks(options, offering.customer)
         # Plain limit components only: a prepaid one is priced per period in
         # a table of its own, where a calculated quantity has no place.
         derived_limits.validate_derived_components(
             options.get("options"),
             set(
-                self.instance.components.filter(
-                    billing_type=BillingTypes.LIMIT
-                ).values_list("type", flat=True)
+                offering.components.filter(billing_type=BillingTypes.LIMIT).values_list(
+                    "type", flat=True
+                )
             ),
         )
         # Paired resource options follow their order options (formula inputs,
         # egress rules). catalog.services pairs them when it writes; pairing
         # here refuses what cannot be paired.
         option_types.pair_resource_options(
-            self.instance.resource_options, options.get("options")
+            offering.resource_options, options.get("options")
         )
         # A resource option may name an order option, which must stay.
         option_types.run_option_reference_checks(
-            (self.instance.resource_options or {}).get("options"),
+            (offering.resource_options or {}).get("options"),
             options.get("options"),
         )
         return options
@@ -4390,19 +4432,18 @@ class OfferingResourceOptionsUpdateSerializer(
         fields = ("resource_options",)
 
     def validate_resource_options(self, resource_options):
+        offering = cast(catalog_models.Offering, self.instance)
         option_types.run_offering_checks(
-            resource_options, self.instance.customer, resource_options=True
+            resource_options, offering.customer, resource_options=True
         )
-        order_options = (self.instance.options or {}).get("options")
+        order_options = (offering.options or {}).get("options")
         resource_options = option_types.pair_resource_options(
             resource_options, order_options
         )
         option_types.run_option_reference_checks(
             resource_options.get("options"), order_options
         )
-        usage_components = self.instance.components.filter(
-            billing_type=BillingTypes.USAGE
-        )
+        usage_components = offering.components.filter(billing_type=BillingTypes.USAGE)
         display_limits.validate_components(
             resource_options,
             {component.type for component in usage_components},
@@ -4482,10 +4523,11 @@ class OfferingIntegrationUpdateSerializer(
             self.instance, attrs.get("plugin_options", {})
         )
         if "agent_configuration" in attrs:
+            offering = cast(catalog_models.Offering, self.instance)
             agent_configuration_policy.get().validate(
-                self.instance.type,
+                offering.type,
                 attrs["agent_configuration"],
-                self.instance.components.values_list("type", flat=True),
+                offering.components.values_list("type", flat=True),
             )
         # The offerings sharing accounts once this one joins them, for
         # catalog.services.update_offering_integration to back its accounts.
@@ -4523,7 +4565,7 @@ class OfferingIntegrationUpdateSerializer(
         than on the offerings already sharing accounts. Returns the offerings
         sharing accounts once this one joins, or None when it does not join.
         """
-        offering = self.instance
+        offering = cast(catalog_models.Offering, self.instance)
         if "account_scope" not in plugin_options or offering.uses_provider_accounts:
             return None
         provider = offering.service_provider
@@ -4577,7 +4619,7 @@ class OfferingIntegrationUpdateSerializer(
                 ),
             )
         for field in fields.values():
-            if hasattr(field, "fields"):
+            if isinstance(field, serializers.Serializer):
                 for subfield in field.fields.values():
                     subfield.default = serializers.empty
         return fields
@@ -5672,8 +5714,7 @@ class UserOfferingConsentCreateSerializer(serializers.Serializer):
         return attrs
 
     def create(self, validated_data):
-        request = self.context.get("request")
-        user = request.user
+        user = self.context["request"].user
         offering = validated_data["offering"]
 
         active_tos = offering.terms_of_service_configs.filter(is_active=True).first()
@@ -5925,7 +5966,8 @@ class UserAttributeConfigBaseSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         # Seed every expose_* from Constance, then apply client overrides on top,
         # so partial PATCHes don't silently inherit model-level `default=True`.
-        seed = self.Meta.model.get_default_exposure_flags()
+        # Subclasses name the model.
+        seed = cast(Any, self.Meta).model.get_default_exposure_flags()
         merged = {**seed, **validated_data}
         return super().create(merged)
 
@@ -6478,8 +6520,10 @@ class OfferingReleaseSerializer(
         return value
 
     def validate(self, attrs):
-        offering = attrs.get("offering") or self.instance.offering
-        version = attrs.get("version") or self.instance.version
+        # Both are given on create.
+        release = cast(catalog_models.OfferingRelease, self.instance)
+        offering = attrs.get("offering") or release.offering
+        version = attrs.get("version") or release.version
         key = catalog_releases.parse(version).key
         others = catalog_models.OfferingRelease.objects.filter(offering=offering)
         if self.instance is not None:

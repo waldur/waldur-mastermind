@@ -33,8 +33,11 @@ def get_component_name(plan_component: PlanComponent) -> str:
     Returns:
         Component name for display purposes
     """
-    if plan_component.component.offering.type == OPENSTACK_TENANT_OFFERING:
-        component_type = plan_component.component.type
+    component = plan_component.component
+    if component is None:
+        return ""
+    if component.offering.type == OPENSTACK_TENANT_OFFERING:
+        component_type = component.type
         if component_type == OPENSTACK_CORES_TYPE:
             return "CPU"
         elif component_type == OPENSTACK_RAM_TYPE:
@@ -43,7 +46,7 @@ def get_component_name(plan_component: PlanComponent) -> str:
             return "storage"
         elif component_type.startswith("gigabytes_"):
             return f"{component_type.replace('gigabytes_', '')} storage"
-    return plan_component.component.name
+    return component.name
 
 
 def get_component_details(
@@ -75,18 +78,10 @@ def get_component_details(
         plan = plan_component.plan if plan_component else resource.plan
 
     # Determine component details from plan_component or offering_component
-    if plan_component:
-        component_id = plan_component.id
-        component_type = plan_component.component.type
-        component_name = plan_component.component.name
-    elif offering_component:
-        component_id = None
-        component_type = offering_component.type
-        component_name = offering_component.name
-    else:
-        component_id = None
-        component_type = ""
-        component_name = ""
+    component_id = plan_component.id if plan_component else None
+    component = plan_component.component if plan_component else offering_component
+    component_type = component.type if component else ""
+    component_name = component.name if component else ""
 
     return {
         "resource_name": resource.name,
@@ -96,7 +91,7 @@ def get_component_details(
         "offering_type": resource.offering.type,
         "offering_name": resource.offering.name,
         "offering_uuid": resource.offering.uuid.hex,
-        "service_provider_name": customer.name,
+        "service_provider_name": customer.name if customer else "",
         "service_provider_uuid": ""
         if not service_provider
         else service_provider.uuid.hex,

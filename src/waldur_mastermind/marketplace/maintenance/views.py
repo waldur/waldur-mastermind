@@ -1,6 +1,15 @@
 import datetime
+from typing import TYPE_CHECKING, cast
 
-from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Q
+from django.db.models import (
+    Avg,
+    Count,
+    DurationField,
+    ExpressionWrapper,
+    F,
+    Q,
+    QuerySet,
+)
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
@@ -276,7 +285,10 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
         # - Staff: all announcements
         # - Service provider owners/managers: their provider's announcements
         # - Project members: announcements affecting offerings they consume
-        queryset = self.filter_queryset(self.get_queryset()).filter(
+        queryset = cast(
+            "QuerySet[models.MaintenanceAnnouncement]",
+            self.filter_queryset(self.get_queryset()),
+        ).filter(
             scheduled_start__date__gte=start_date,
             scheduled_end__date__lte=end_date,
         )
@@ -305,7 +317,10 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
         if completed_with_times.exists():
             durations = []
             for m in completed_with_times:
-                duration = (m.actual_end - m.actual_start).total_seconds() / 3600
+                # The query leaves out those without actual times.
+                actual_start = cast(datetime.datetime, m.actual_start)
+                actual_end = cast(datetime.datetime, m.actual_end)
+                duration = (actual_end - actual_start).total_seconds() / 3600
                 durations.append(duration)
             if durations:
                 avg_duration_hours = sum(durations) / len(durations)
@@ -677,7 +692,14 @@ class PublicMaintenanceAnnouncementViewSet(
         ).order_by("-scheduled_start")
 
 
-class ProviderOfferingMaintenanceMixin:
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _ViewSetHost = rf_viewsets.GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class ProviderOfferingMaintenanceMixin(_ViewSetHost):
     """Maintenance reservations of a provider offering.
 
     Its actions are served under /api/marketplace-provider-offerings/: the

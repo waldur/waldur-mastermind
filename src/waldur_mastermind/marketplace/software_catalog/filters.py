@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, Any
+
 import django_filters
 from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
@@ -79,7 +81,14 @@ class SoftwareCatalogFilter(django_filters.FilterSet):
         return queryset.filter(Q(pushed=False) | Q(owner__uuid=value))
 
 
-class OfferingSoftwareFilterMixin:
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _FilterSetHost = django_filters.FilterSet
+else:
+    _FilterSetHost = object
+
+
+class OfferingSoftwareFilterMixin(_FilterSetHost):
     """The ``offering_uuid`` and ``installed`` filters of packages, versions and targets.
 
     An offering the caller can neither order nor manage matches nothing, the
@@ -97,7 +106,7 @@ class OfferingSoftwareFilterMixin:
     """
 
     catalog_lookup = "catalog"
-    installed_expression = None
+    installed_expression: Any = None
     offering_cpu_rows = None
 
     def filter_offering_uuid(self, queryset, name, value):

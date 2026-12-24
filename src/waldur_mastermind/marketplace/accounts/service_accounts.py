@@ -5,11 +5,13 @@ import re
 import traceback
 import uuid
 from collections.abc import Callable
+from typing import cast
 from urllib.parse import quote
 
 import httpx
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import CharField
 
 from waldur_core.configuration import config
 from waldur_core.core import models as core_models
@@ -372,12 +374,10 @@ def service_account_close_payload(service_accounts) -> list[dict]:
 
 def validate_service_account_username(username) -> str:
     """Check a username the backend returned for a new service account."""
-    return validate_account_username(
-        username,
-        max_length=accounts_models.ScopedServiceAccount._meta.get_field(
-            "username"
-        ).max_length,
+    field = cast(
+        CharField, accounts_models.ScopedServiceAccount._meta.get_field("username")
     )
+    return validate_account_username(username, max_length=field.max_length)
 
 
 def discard_unusable_account(
@@ -421,9 +421,8 @@ def validate_course_account_username(username) -> str:
 
     It becomes a Waldur User's username, so it must fit that column too.
     """
-    return validate_account_username(
-        username, max_length=core_models.User._meta.get_field("username").max_length
-    )
+    field = cast(CharField, core_models.User._meta.get_field("username"))
+    return validate_account_username(username, max_length=field.max_length)
 
 
 def account_api_url(base_url: str, username: str, action: str = "") -> str:
@@ -577,7 +576,10 @@ def post_service_account_to_url(
             scope_name = project.name
             scope_slug = project.slug
             scope_offering_slugs = get_scope_offering_identifiers(
-                project.resource_set.exclude(state=ResourceStates.TERMINATED)
+                # The relation belongs to marketplace, which structure may not import.
+                project.resource_set.exclude(  # ty: ignore[missing-attribute]
+                    state=ResourceStates.TERMINATED
+                )
             )
         elif scope_type == "customer":
             customer: structure_models.Customer = service_account["customer"]
@@ -853,6 +855,10 @@ def get_course_account(
     if not course_account_url:
         raise ValidationError("URL for course accounts is not configured")
 
+    # No backend account was ever created.
+    if course_account.user is None:
+        return None
+
     course_account_url = course_account_url.rstrip("/")
     username = course_account.user.username
     try:
@@ -941,8 +947,14 @@ def post_course_account_to_url(
         if api_access_token is None:
             api_access_token = get_course_account_api_token()
         project: structure_models.Project = course_account["project"]
+        # Required when the account is requested, but it may be cleared since.
+        if project.end_date is None:
+            raise ValueError(f"Course project {project} has no end date.")
         offering_slugs = get_scope_offering_identifiers(
-            project.resource_set.exclude(state=ResourceStates.TERMINATED)
+            # The relation belongs to marketplace, which structure may not import.
+            project.resource_set.exclude(  # ty: ignore[missing-attribute]
+                state=ResourceStates.TERMINATED
+            )
         )
 
         payload = {

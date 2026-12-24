@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import (
@@ -310,7 +311,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
 
     queryset = posix_models.ServiceProviderProjectGroup.objects.select_related(
         "service_provider__customer", "project__customer"
-    ).order_by(*posix_models.ServiceProviderProjectGroup._meta.ordering)
+    ).order_by(*(posix_models.ServiceProviderProjectGroup._meta.ordering or ()))
     serializer_class = posix_serializers.ServiceProviderProjectGroupSerializer
     create_serializer_class = (
         posix_serializers.ServiceProviderProjectGroupCreateSerializer
@@ -377,7 +378,7 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         )
 
     def _serialize(self, groups, many=False):
-        context = self.get_serializer_context()
+        context = cast("dict[str, Any]", self.get_serializer_context())
         context["group_details"] = project_groups.describe(groups if many else [groups])
         return posix_serializers.ServiceProviderProjectGroupSerializer(
             groups, many=many, context=context
@@ -530,7 +531,9 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
                 | Q(slug__icontains=query)
                 | Q(customer__name__icontains=query)
             )
-        page = self.paginate_queryset(projects.order_by("name", "id"))
+        page = cast(
+            "list[Any]", self.paginate_queryset(projects.order_by("name", "id"))
+        )
         names = dict(
             posix_models.ServiceProviderProjectGroup.objects.filter(
                 service_provider=provider, project__in=page
@@ -596,7 +599,14 @@ class ProjectPosixGroupsViewSet(rf_viewsets.ViewSet):
         return Response(serializer.data)
 
 
-class ProviderOfferingPosixMixin:
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _ViewSetHost = rf_viewsets.GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class ProviderOfferingPosixMixin(_ViewSetHost):
     """POSIX identities and the GLAuth directory of a provider offering.
 
     Its actions are served under /api/marketplace-provider-offerings/: the
@@ -719,7 +729,7 @@ class ProviderOfferingPosixMixin:
     glauth_tree_permissions = [structure_permissions.is_offering_manager]
 
 
-class ServiceProviderPosixMixin:
+class ServiceProviderPosixMixin(_ViewSetHost):
     """The GLAuth directory of a service provider's shared accounts.
 
     Its actions are served under /api/marketplace-service-providers/: the
@@ -776,7 +786,7 @@ class ServiceProviderPosixMixin:
     glauth_tree_permissions = [structure_permissions.is_service_manager]
 
 
-class ProviderResourcePosixMixin:
+class ProviderResourcePosixMixin(_ViewSetHost):
     """The GLAuth directory of one resource's project, for its provider.
 
     Its actions are served under /api/marketplace-provider-resources/: the

@@ -10,9 +10,11 @@ from django.core.exceptions import (
     ValidationError,
 )
 from django.db.models import (
+    CharField,
     Manager,
     Prefetch,
     Q,
+    QuerySet,
 )
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -274,8 +276,11 @@ class MemberSyncStatusEntrySerializer(serializers.Serializer):
     # Bounded by the column: a longer name used to reach the INSERT and fail
     # there with a DataError (HTTP 500) instead of a 400.
     role_name = serializers.CharField(
-        max_length=resource_projects_models.ResourceMemberSyncStatus._meta.get_field(
-            "role_name"
+        max_length=cast(
+            CharField,
+            resource_projects_models.ResourceMemberSyncStatus._meta.get_field(
+                "role_name"
+            ),
         ).max_length
     )
     state = serializers.ChoiceField(
@@ -717,14 +722,16 @@ class ResourceSuggestNameSerializer(serializers.ModelSerializer):
             return fields
 
         user = request.user
-        fields["project"].queryset = filter_queryset_for_user(
-            fields["project"].queryset, user
+        project_field = cast(serializers.RelatedField, fields["project"])
+        project_field.queryset = filter_queryset_for_user(
+            cast(QuerySet, project_field.queryset), user
         )
         # The offering preview shows the order form of any offering on the
         # provider offering list, drafts included, so an offering that list
         # shows the user is accepted as well as one they may order.
-        offerings = fields["offering"].queryset
-        fields["offering"].queryset = offerings.filter(
+        offering_field = cast(serializers.RelatedField, fields["offering"])
+        offerings = cast(OfferingQuerySet, offering_field.queryset)
+        offering_field.queryset = offerings.filter(
             Q(
                 id__in=offerings.filter_by_ordering_availability_for_user(user).values(
                     "id"
@@ -757,7 +764,7 @@ class ResourceListSerializer(serializers.ListSerializer):
 
     def to_representation(self, data):
         resources = list(data.all() if isinstance(data, Manager) else data)
-        self.child.load_page(resources)
+        cast("ResourceSerializer", self.child).load_page(resources)
         return super().to_representation(resources)
 
 
@@ -765,7 +772,8 @@ class ResourceReleaseSettingsSerializer(serializers.Serializer):
     """How the resource's offering names its releases, and whether it has any."""
 
     enabled = serializers.BooleanField()
-    label = serializers.CharField(help_text="What the offering calls a release.")
+    # A field named like an attribute of the base class.
+    label = serializers.CharField(help_text="What the offering calls a release.")  # ty: ignore[invalid-assignment]
     upgrade_policy = serializers.ChoiceField(
         choices=catalog_releases.UPGRADE_POLICY_CHOICES
     )
@@ -974,7 +982,8 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
                 (resource.id, resource.offering) for resource in resources
             )
         for resource in resources:
-            resource.serialization_page = page
+            # Read back with getattr, as a resource outside a page has none.
+            resource.serialization_page = page  # ty: ignore[missing-attribute]
 
         request = self.context.get("request")
         user = getattr(request, "user", None)
@@ -1456,7 +1465,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         return hidden
 
     def get_state(self, resource: resources_models.Resource) -> ResourceStatesType:
-        return resource.get_state_display()
+        return cast(ResourceStatesType, resource.get_state_display())
 
     @extend_schema_field(serializers.ChoiceField(choices=OfferingStates.labels))
     def get_offering_state(self, resource: resources_models.Resource):
@@ -1700,7 +1709,7 @@ class ResourceSwitchPlanSerializer(serializers.HyperlinkedModelSerializer):
 
         validate_plan(plan)
 
-        if plan.unit != resource.plan.unit:
+        if resource.plan and plan.unit != resource.plan.unit:
             raise rf_exceptions.ValidationError(
                 {"plan": _("Billing period of new plan must match the old one.")}
             )
@@ -1787,7 +1796,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
                 _("End date cannot be earlier than the current date.")
             )
 
-        resource: resources_models.Resource = self.instance
+        resource = cast(resources_models.Resource, self.instance)
 
         if resource and resource.offering.components.filter(is_prepaid=True).exists():
             # Check if the end_date is actually being changed.
@@ -1915,7 +1924,8 @@ class ResourceEndDateByProviderSerializer(serializers.ModelSerializer):
         if not end_date:
             return
         invoice_threshold = timezone.localdate() - datetime.timedelta(days=90)
-        if hooks.has_recent_invoice_items(self.instance, invoice_threshold):
+        resource = cast(resources_models.Resource, self.instance)
+        if hooks.has_recent_invoice_items(resource, invoice_threshold):
             raise serializers.ValidationError(
                 _(
                     "Service provider can not set end date of the resource which has been used for the last 90 days."
@@ -2523,7 +2533,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 _("Options must be an object of option values.")
             )
-        resource: resources_models.Resource = self.instance
+        resource = cast(resources_models.Resource, self.instance)
         attrs = catalog_releases.check_options_keep_release(resource.options, attrs)
         resource_options = resource.offering.resource_options
         if not resource_options or not resource_options.get("options"):
@@ -2571,7 +2581,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         self.option_secrets = validated.secrets
         return strip_hidden_options(
             options,
-            {**(self.instance.options or {}), **validated.values},
+            {**(resource.options or {}), **validated.values},
             validated.hidden,
         )
 
@@ -2638,8 +2648,9 @@ class ImportResourceSerializer(serializers.Serializer):
 
         request = self.context["request"]
         user = request.user
-        fields["project"].queryset = filter_queryset_for_user(
-            fields["project"].queryset, user
+        project_field = cast(serializers.RelatedField, fields["project"])
+        project_field.queryset = filter_queryset_for_user(
+            cast(QuerySet, project_field.queryset), user
         )
         return fields
 
@@ -2816,7 +2827,8 @@ class RuntimeStatesSerializer(serializers.Serializer):
     value = serializers.CharField(
         read_only=True, help_text="Value of the runtime state"
     )
-    label = serializers.CharField(
+    # A field named like an attribute of the base class.
+    label = serializers.CharField(  # ty: ignore[invalid-assignment]
         read_only=True, help_text="Human-readable label for the runtime state"
     )
 

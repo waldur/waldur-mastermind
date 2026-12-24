@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -9,6 +10,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.viewsets import GenericViewSet
 
 from waldur_core.configuration import config
 from waldur_core.core import access
@@ -53,7 +55,14 @@ logger = logging.getLogger(__name__)
 OFFERING_CATALOG_NOT_FOUND = _("Software catalog association not found.")
 
 
-class SoftwareCatalogVisibilityMixin:
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _ViewSetHost = GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class SoftwareCatalogVisibilityMixin(_ViewSetHost):
     """Narrows a software catalog viewset to the catalogs the caller may read.
 
     ``catalog_lookup`` is the path from the viewset's model to its catalog.
@@ -158,7 +167,7 @@ class SoftwareCatalogViewSet(
     )
     @action(detail=False, methods=["get"])
     def discover(self, request):
-        catalog_sources = [
+        catalog_sources: list[dict[str, Any]] = [
             {
                 "name": "EESSI",
                 "catalog_type": "binary_runtime",
@@ -576,7 +585,7 @@ class SoftwareTargetViewSet(
     }
 
 
-class ProviderOfferingSoftwareCatalogMixin:
+class ProviderOfferingSoftwareCatalogMixin(_ViewSetHost):
     """Software catalogs attached to a provider offering.
 
     Its actions are served under /api/marketplace-provider-offerings/: the
@@ -633,10 +642,10 @@ class ProviderOfferingSoftwareCatalogMixin:
         self._ensure_catalog_may_be_linked(
             serializer.validated_data["catalog"], offering
         )
-        serializer.save()
+        instance = serializer.save()
 
         return Response(
-            {"uuid": serializer.instance.uuid},
+            {"uuid": instance.uuid},
             status=status.HTTP_201_CREATED,
         )
 

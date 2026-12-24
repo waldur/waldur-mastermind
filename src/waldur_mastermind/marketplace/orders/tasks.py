@@ -366,7 +366,7 @@ def notify_user_that_order_been_rejected(order_uuid):
         )
         return
 
-    if not order.created_by.email:
+    if not order.created_by or not order.created_by.email:
         logger.warning(
             f"Cannot send rejection notification: Order {order_uuid} has no valid user email."
         )

@@ -1,4 +1,5 @@
 import logging
+from typing import TYPE_CHECKING
 
 from django.http import HttpResponse
 from django.utils.translation import gettext_lazy as _
@@ -16,7 +17,9 @@ from rest_framework import (
 )
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.viewsets import GenericViewSet
 
 from waldur_core.core import access
 from waldur_core.core import validators as core_validators
@@ -87,7 +90,14 @@ POLLED_AGENT_TYPES = {
 }
 
 
-class IntegrationPollMixin:
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _ViewSetHost = GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class IntegrationPollMixin(_ViewSetHost):
     """Record site-agent and GLAuth endpoint polls against ``IntegrationStatus``.
 
     Mixed into the marketplace viewsets that agents poll (orders, resources,
@@ -279,7 +289,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             ["offering", "offering.customer"],
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         serializer = view.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         offering = serializer.validated_data.get("offering")
@@ -815,7 +825,7 @@ class ProviderOfferingSiteAgentMixin(IntegrationPollMixin):
     ]
 
 
-class ServiceProviderSiteAgentMixin:
+class ServiceProviderSiteAgentMixin(_ViewSetHost):
     """Site agent configuration of a service provider's offerings.
 
     Its actions are served under /api/marketplace-service-providers/: the

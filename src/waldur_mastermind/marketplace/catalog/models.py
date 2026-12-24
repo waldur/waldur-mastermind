@@ -1135,7 +1135,7 @@ class Offering(
         return self.name
 
     def get_datacite_creators_name(self) -> str:
-        return self.customer.name
+        return self.customer.name if self.customer else ""
 
     def get_datacite_description(self) -> str:
         return self.description
@@ -1700,7 +1700,7 @@ class Plan(
         if limits:
             components_map = self.offering.get_limit_components(self)
             component_prices = {
-                c.component.type: c.price for c in self.components.all()
+                c.component.type: c.price for c in self.components.all() if c.component
             }
 
             factors = self.offering.component_factors
