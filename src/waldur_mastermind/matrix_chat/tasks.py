@@ -166,7 +166,7 @@ def _record_membership(room, user, defaults):
     if before != member.membership_state and (
         member.membership_state == models.MembershipStates.JOINED
         or before is None
-        or before in models.MembershipStates.GONE
+        or before in models.GONE_MEMBERSHIP_STATES
     ):
         history_backfill.request_member(member)
     return member
@@ -956,7 +956,7 @@ def end_matrix_access(user_uuid):
 
     memberships = (
         models.MatrixRoomMember.objects.filter(user=user, room__room_id__gt="")
-        .exclude(membership_state__in=models.MembershipStates.GONE)
+        .exclude(membership_state__in=models.GONE_MEMBERSHIP_STATES)
         .select_related("room")
     )
     for member in memberships:
@@ -1105,7 +1105,7 @@ def kick_member(member_uuid, reason):
         return
     member = (
         models.MatrixRoomMember.objects.filter(uuid=member_uuid)
-        .exclude(membership_state__in=models.MembershipStates.GONE)
+        .exclude(membership_state__in=models.GONE_MEMBERSHIP_STATES)
         .select_related("room")
         .first()
     )

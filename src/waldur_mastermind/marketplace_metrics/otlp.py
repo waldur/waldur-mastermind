@@ -17,7 +17,7 @@ from opentelemetry.proto.metrics.v1 import metrics_pb2
 
 from waldur_core.configuration import config
 
-from . import ingest
+from . import enums, ingest
 
 RESOURCE_ATTRIBUTE = "waldur.resource.uuid"
 JSON = "application/json"
@@ -104,7 +104,7 @@ def to_points(message):
                 data = metric.WhichOneof("data")
                 if data == "gauge":
                     data_points = metric.gauge.data_points
-                    kind, cumulative = ingest.GAUGE, False
+                    kind, cumulative = enums.MetricKinds.GAUGE, False
                 elif data == "sum":
                     data_points = metric.sum.data_points
                     cumulative = (
@@ -112,8 +112,12 @@ def to_points(message):
                         == metrics_pb2.AGGREGATION_TEMPORALITY_CUMULATIVE
                     )
                     # A sum that can go down is a level, whatever it is called.
-                    kind = ingest.COUNTER if metric.sum.is_monotonic else ingest.GAUGE
-                    cumulative = cumulative and kind == ingest.COUNTER
+                    kind = (
+                        enums.MetricKinds.COUNTER
+                        if metric.sum.is_monotonic
+                        else enums.MetricKinds.GAUGE
+                    )
+                    cumulative = cumulative and kind == enums.MetricKinds.COUNTER
                 else:
                     count = len(getattr(metric, data).data_points) if data else 0
                     refused.append((count, f"{metric.name}: {data} is not supported"))

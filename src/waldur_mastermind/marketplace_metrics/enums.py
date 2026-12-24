@@ -1,7 +1,8 @@
+from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 
-class MetricKinds:
+class MetricKinds(models.TextChoices):
     """What a reported number is, in OpenTelemetry terms.
 
     A gauge is a level read at a moment (active learners, median response
@@ -10,40 +11,24 @@ class MetricKinds:
     the sum of its points.
     """
 
-    GAUGE = "gauge"
-    COUNTER = "counter"
-
-    CHOICES = (
-        (GAUGE, _("Gauge")),
-        (COUNTER, _("Counter")),
-    )
+    GAUGE = "gauge", _("Gauge")
+    COUNTER = "counter", _("Counter")
 
 
-class GoodDirections:
+class GoodDirections(models.TextChoices):
     """Which way a metric has to move to count as an improvement."""
 
-    UP = "up"
-    DOWN = "down"
-    NEUTRAL = "neutral"
-
-    CHOICES = (
-        (UP, _("Higher is better")),
-        (DOWN, _("Lower is better")),
-        (NEUTRAL, _("Neither")),
-    )
+    UP = "up", _("Higher is better")
+    DOWN = "down", _("Lower is better")
+    NEUTRAL = "neutral", _("Neither")
 
 
-class DefinitionStates:
-    ACTIVE = "active"
-    DEPRECATED = "deprecated"
-
-    CHOICES = (
-        (ACTIVE, _("Active")),
-        (DEPRECATED, _("Deprecated")),
-    )
+class DefinitionStates(models.TextChoices):
+    ACTIVE = "active", _("Active")
+    DEPRECATED = "deprecated", _("Deprecated")
 
 
-class OfferingMetricStates:
+class OfferingMetricStates(models.TextChoices):
     """Lifecycle of a metric an offering has adopted.
 
     Paused refuses new points but keeps showing what was reported; archived
@@ -51,61 +36,36 @@ class OfferingMetricStates:
     removes it.
     """
 
-    ACTIVE = "active"
-    PAUSED = "paused"
-    ARCHIVED = "archived"
-
-    CHOICES = (
-        (ACTIVE, _("Active")),
-        (PAUSED, _("Paused")),
-        (ARCHIVED, _("Archived")),
-    )
+    ACTIVE = "active", _("Active")
+    PAUSED = "paused", _("Paused")
+    ARCHIVED = "archived", _("Archived")
 
 
-class ProjectAggregations:
+class ProjectAggregations(models.TextChoices):
     """How the figures of a project's resources combine into one."""
 
-    SUM = "sum"
-    MEAN = "mean"
-
-    CHOICES = (
-        (SUM, _("Add the resource figures up")),
-        (MEAN, _("Average the resource figures")),
-    )
+    SUM = "sum", _("Add the resource figures up")
+    MEAN = "mean", _("Average the resource figures")
 
 
-class Granularities:
-    RAW = "raw"
-    HOUR = "hour"
-    DAY = "day"
-
-    ROLLUPS = (HOUR, DAY)
-    CHOICES = (
-        (RAW, _("Raw points")),
-        (HOUR, _("Hourly")),
-        (DAY, _("Daily")),
-    )
+class Granularities(models.TextChoices):
+    RAW = "raw", _("Raw points")
+    HOUR = "hour", _("Hourly")
+    DAY = "day", _("Daily")
 
 
-class Comparators:
-    AT_LEAST = "ge"
-    AT_MOST = "le"
-
-    CHOICES = (
-        (AT_LEAST, _("At least")),
-        (AT_MOST, _("At most")),
-    )
+# The granularities kept as rollups, in the order they are computed.
+ROLLUP_GRANULARITIES = (Granularities.HOUR, Granularities.DAY)
 
 
-class GoalPeriods:
+class Comparators(models.TextChoices):
+    AT_LEAST = "ge", _("At least")
+    AT_MOST = "le", _("At most")
+
+
+class GoalPeriods(models.TextChoices):
     """The stretch of time a goal's figure is computed over."""
 
-    MONTH = "month"
-    QUARTER = "quarter"
-    ROLLING_30_DAYS = "rolling_30d"
-
-    CHOICES = (
-        (MONTH, _("Calendar month")),
-        (QUARTER, _("Calendar quarter")),
-        (ROLLING_30_DAYS, _("Last 30 days")),
-    )
+    MONTH = "month", _("Calendar month")
+    QUARTER = "quarter", _("Calendar quarter")
+    ROLLING_30_DAYS = "rolling_30d", _("Last 30 days")

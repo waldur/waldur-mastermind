@@ -22,7 +22,7 @@ class MatrixRoomFilter(django_filters.FilterSet):
         method="filter_by_project_uuid",
         label="Project UUID",
     )
-    state = django_filters.ChoiceFilter(choices=models.RoomStates.CHOICES)
+    state = django_filters.ChoiceFilter(choices=models.RoomStates.choices)
     scope_type = django_filters.CharFilter(
         method="filter_by_scope_type",
         label="Kind of room, such as project or step_discussion",
@@ -80,8 +80,8 @@ class MatrixHistoryExportFilter(django_filters.FilterSet):
         field_name="room__uuid",
         label="Room UUID",
     )
-    state = django_filters.ChoiceFilter(choices=models.ExportStates.CHOICES)
-    export_type = django_filters.ChoiceFilter(choices=models.ExportTypes.CHOICES)
+    state = django_filters.ChoiceFilter(choices=models.ExportStates.choices)
+    export_type = django_filters.ChoiceFilter(choices=models.ExportTypes.choices)
 
     class Meta:
         model = models.MatrixHistoryExport

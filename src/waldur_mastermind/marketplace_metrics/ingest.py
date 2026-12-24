@@ -45,11 +45,6 @@ REPORTABLE_STATES = (
     ResourceStates.TERMINATING,
 )
 
-# What the sender says a point is. The native endpoint leaves it to the
-# definition; OTLP states it, and a mismatch is refused rather than guessed.
-GAUGE = "gauge"
-COUNTER = "counter"
-
 
 @dataclasses.dataclass
 class Point:
@@ -60,6 +55,8 @@ class Point:
     attributes: dict = dataclasses.field(default_factory=dict)
     # Present for a cumulative counter: when the running total started.
     start_time: datetime.datetime | None = None
+    # What the sender says the point is. The native endpoint leaves it to the
+    # definition; OTLP states it, and a mismatch is refused rather than guessed.
     reported_kind: str | None = None
 
 

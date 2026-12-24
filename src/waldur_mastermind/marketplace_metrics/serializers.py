@@ -349,7 +349,7 @@ class MetricSeriesQuerySerializer(serializers.Serializer):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField(required=False)
     granularity = serializers.ChoiceField(
-        choices=["auto", *[c[0] for c in enums.Granularities.CHOICES]],
+        choices=["auto", *enums.Granularities.values],
         default="auto",
     )
     group_by = serializers.CharField(required=False, max_length=50)

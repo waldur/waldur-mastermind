@@ -21,20 +21,17 @@ if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
 
 
-class CryptoLeaseKinds:
-    BOOTSTRAP = "bootstrap"
-    RESET = "reset"
+class CryptoLeaseKinds(models.TextChoices):
+    BOOTSTRAP = "bootstrap", "Set up"
+    RESET = "reset", "Reset"
     # Escrowing a recovery key the user brings from another client.
-    IMPORT = "import"
-    CHOICES = ((BOOTSTRAP, "Set up"), (RESET, "Reset"), (IMPORT, "Import"))
+    IMPORT = "import", "Import"
 
 
-class EmailLevels:
-    OFF = "off"
-    MENTIONS = "mentions"
-    ALL = "all"
-
-    CHOICES = ((OFF, "Off"), (MENTIONS, "Mentions"), (ALL, "All"))
+class EmailLevels(models.TextChoices):
+    OFF = "off", "Off"
+    MENTIONS = "mentions", "Mentions"
+    ALL = "all", "All"
 
 
 class MatrixUserProfile(core_models.UuidMixin, TimeStampedModel):
@@ -69,7 +66,7 @@ class MatrixUserProfile(core_models.UuidMixin, TimeStampedModel):
     recovery_key = core_fields.EncryptedTextField(blank=True, default="")
     crypto_lease = models.CharField(max_length=64, blank=True, default="")
     crypto_lease_kind = models.CharField(
-        max_length=16, blank=True, default="", choices=CryptoLeaseKinds.CHOICES
+        max_length=16, blank=True, default="", choices=CryptoLeaseKinds.choices
     )
     crypto_lease_expires_at = models.DateTimeField(null=True, blank=True)
     # Set while a reset's temporary Matrix password may still work; a periodic
@@ -84,7 +81,7 @@ class MatrixUserProfile(core_models.UuidMixin, TimeStampedModel):
     # before this column insert profiles without it.
     email_level = models.CharField(
         max_length=16,
-        choices=EmailLevels.CHOICES,
+        choices=EmailLevels.choices,
         default=EmailLevels.OFF,
         db_default=EmailLevels.OFF,
         help_text="Which chat activity the user is emailed about.",
@@ -166,20 +163,12 @@ class ParkedMatrixRoom(models.Model):
 ROOM_ALIAS_PREFIX = "waldur-"
 
 
-class RoomStates:
-    CREATING = "creating"
-    ACTIVE = "active"
-    DISABLING = "disabling"
-    ARCHIVED = "archived"
-    ERROR = "error"
-
-    CHOICES = (
-        (CREATING, "Creating"),
-        (ACTIVE, "Active"),
-        (DISABLING, "Disabling"),
-        (ARCHIVED, "Archived"),
-        (ERROR, "Error"),
-    )
+class RoomStates(models.TextChoices):
+    CREATING = "creating", "Creating"
+    ACTIVE = "active", "Active"
+    DISABLING = "disabling", "Disabling"
+    ARCHIVED = "archived", "Archived"
+    ERROR = "error", "Error"
 
 
 class MatrixRoom(core_models.UuidMixin, TimeStampedModel):
@@ -207,7 +196,7 @@ class MatrixRoom(core_models.UuidMixin, TimeStampedModel):
     )
     state = FSMField(
         max_length=20,
-        choices=RoomStates.CHOICES,
+        choices=RoomStates.choices,
         default=RoomStates.CREATING,
     )
     error_message = models.TextField(blank=True)
@@ -300,20 +289,15 @@ class MatrixRoom(core_models.UuidMixin, TimeStampedModel):
         return None
 
 
-class MembershipStates:
-    INVITED = "invited"
-    JOINED = "joined"
-    LEFT = "left"
-    BANNED = "banned"
-    # No longer in the room.
-    GONE = (LEFT, BANNED)
+class MembershipStates(models.TextChoices):
+    INVITED = "invited", "Invited"
+    JOINED = "joined", "Joined"
+    LEFT = "left", "Left"
+    BANNED = "banned", "Banned"
 
-    CHOICES = (
-        (INVITED, "Invited"),
-        (JOINED, "Joined"),
-        (LEFT, "Left"),
-        (BANNED, "Banned"),
-    )
+
+# No longer in the room.
+GONE_MEMBERSHIP_STATES = frozenset({MembershipStates.LEFT, MembershipStates.BANNED})
 
 
 class MatrixRoomMember(core_models.UuidMixin, TimeStampedModel):
@@ -331,7 +315,7 @@ class MatrixRoomMember(core_models.UuidMixin, TimeStampedModel):
     power_level = models.IntegerField(default=0)
     membership_state = models.CharField(
         max_length=20,
-        choices=MembershipStates.CHOICES,
+        choices=MembershipStates.choices,
         default=MembershipStates.INVITED,
     )
     # Joined through the staff Join button rather than through a role. Member
@@ -484,11 +468,9 @@ def keeps_room_access(user, room):
     return scopes.may_join(user, room.scope)
 
 
-class AskKinds:
-    MENTION = "mention"
-    ROOM_MENTION = "room_mention"
-
-    CHOICES = ((MENTION, "Mention"), (ROOM_MENTION, "Room mention"))
+class AskKinds(models.TextChoices):
+    MENTION = "mention", "Mention"
+    ROOM_MENTION = "room_mention", "Room mention"
 
 
 class MatrixAsk(models.Model):
@@ -507,7 +489,7 @@ class MatrixAsk(models.Model):
     target = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="matrix_asks"
     )
-    kind = models.CharField(max_length=16, choices=AskKinds.CHOICES)
+    kind = models.CharField(max_length=16, choices=AskKinds.choices)
     origin_ts = models.DateTimeField(help_text="When the message was sent.")
     settled_at = models.DateTimeField(
         null=True,
@@ -535,30 +517,17 @@ class MatrixAsk(models.Model):
         return f"{self.kind} {self.event_id} -> {self.target}"
 
 
-class ExportTypes:
-    PERIODIC = "periodic"
-    ON_DELETION = "on_deletion"
-    MANUAL = "manual"
-
-    CHOICES = (
-        (PERIODIC, "Periodic"),
-        (ON_DELETION, "On deletion"),
-        (MANUAL, "Manual"),
-    )
+class ExportTypes(models.TextChoices):
+    PERIODIC = "periodic", "Periodic"
+    ON_DELETION = "on_deletion", "On deletion"
+    MANUAL = "manual", "Manual"
 
 
-class ExportStates:
-    PENDING = "pending"
-    EXPORTING = "exporting"
-    COMPLETED = "completed"
-    FAILED = "failed"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (EXPORTING, "Exporting"),
-        (COMPLETED, "Completed"),
-        (FAILED, "Failed"),
-    )
+class ExportStates(models.TextChoices):
+    PENDING = "pending", "Pending"
+    EXPORTING = "exporting", "Exporting"
+    COMPLETED = "completed", "Completed"
+    FAILED = "failed", "Failed"
 
 
 class MatrixHistoryExport(core_models.UuidMixin, TimeStampedModel):
@@ -581,13 +550,13 @@ class MatrixHistoryExport(core_models.UuidMixin, TimeStampedModel):
     media_count = models.IntegerField(default=0)
     export_type = models.CharField(
         max_length=20,
-        choices=ExportTypes.CHOICES,
+        choices=ExportTypes.choices,
         default=ExportTypes.MANUAL,
     )
     message_count = models.IntegerField(default=0)
     state = models.CharField(
         max_length=20,
-        choices=ExportStates.CHOICES,
+        choices=ExportStates.choices,
         default=ExportStates.PENDING,
     )
     error_message = models.TextField(blank=True)
@@ -652,12 +621,10 @@ class MatrixBotIdentity(TimeStampedModel):
         return f"{self.user_id} ({self.device_id})"
 
 
-class OutboxStates:
-    PENDING = "pending"
-    SENT = "sent"
-    FAILED = "failed"
-
-    CHOICES = ((PENDING, "Pending"), (SENT, "Sent"), (FAILED, "Failed"))
+class OutboxStates(models.TextChoices):
+    PENDING = "pending", "Pending"
+    SENT = "sent", "Sent"
+    FAILED = "failed", "Failed"
 
 
 class MatrixOutboxMessage(core_models.UuidMixin, TimeStampedModel):
@@ -690,7 +657,7 @@ class MatrixOutboxMessage(core_models.UuidMixin, TimeStampedModel):
         "or blocks Waldur's own chat renders. Never conversation content.",
     )
     state = models.CharField(
-        max_length=16, choices=OutboxStates.CHOICES, default=OutboxStates.PENDING
+        max_length=16, choices=OutboxStates.choices, default=OutboxStates.PENDING
     )
     attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField(default=timezone.now)
@@ -713,18 +680,11 @@ class MatrixOutboxMessage(core_models.UuidMixin, TimeStampedModel):
         return f"{self.room} [{self.state}]"
 
 
-class TicketDraftStates:
-    PENDING = "pending"
-    SENT = "sent"
-    CANCELLED = "cancelled"
-    EXPIRED = "expired"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (SENT, "Sent"),
-        (CANCELLED, "Cancelled"),
-        (EXPIRED, "Expired"),
-    )
+class TicketDraftStates(models.TextChoices):
+    PENDING = "pending", "Pending"
+    SENT = "sent", "Sent"
+    CANCELLED = "cancelled", "Cancelled"
+    EXPIRED = "expired", "Expired"
 
 
 class MatrixTicketDraft(core_models.UuidMixin, TimeStampedModel):
@@ -759,7 +719,7 @@ class MatrixTicketDraft(core_models.UuidMixin, TimeStampedModel):
     )
     state = models.CharField(
         max_length=16,
-        choices=TicketDraftStates.CHOICES,
+        choices=TicketDraftStates.choices,
         default=TicketDraftStates.PENDING,
     )
     issue = models.ForeignKey(

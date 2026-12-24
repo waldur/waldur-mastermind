@@ -194,16 +194,6 @@
       "Invoice.States",
       "PaymentType"
     ],
-    "src/waldur_mastermind/marketplace_metrics/enums.py": [
-      "Comparators",
-      "DefinitionStates",
-      "GoalPeriods",
-      "GoodDirections",
-      "Granularities",
-      "MetricKinds",
-      "OfferingMetricStates",
-      "ProjectAggregations"
-    ],
     "src/waldur_mastermind/marketplace_remote/models.py": [
       "RemoteSynchronisation.States"
     ],
@@ -214,17 +204,6 @@
       "AgentHealthProblems",
       "AgentServiceState",
       "LogLevel"
-    ],
-    "src/waldur_mastermind/matrix_chat/models.py": [
-      "AskKinds",
-      "CryptoLeaseKinds",
-      "EmailLevels",
-      "ExportStates",
-      "ExportTypes",
-      "MembershipStates",
-      "OutboxStates",
-      "RoomStates",
-      "TicketDraftStates"
     ],
     "src/waldur_mastermind/notifications/models.py": [
       "AdminAnnouncement.Type",

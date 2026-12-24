@@ -569,7 +569,9 @@ class MetricSeriesView(views.APIView):
             ),
             OpenApiParameter("start", OpenApiTypes.DATETIME, required=True),
             OpenApiParameter("end", OpenApiTypes.DATETIME),
-            OpenApiParameter("granularity", str, enum=["auto", "raw", "hour", "day"]),
+            OpenApiParameter(
+                "granularity", str, enum=["auto", *enums.Granularities.values]
+            ),
             OpenApiParameter(
                 "group_by", str, description="Attribute key to break the figure down by"
             ),

@@ -246,7 +246,7 @@ SPECTACULAR_SETTINGS = {
         "S3VersioningStatusEnum": S3VersioningStatuses.choices,
         # On the offering's plugin options and in the browser's capabilities.
         "S3BrowserFlavorEnum": S3BrowserFlavors.choices,
-        "MetricKindEnum": metrics_enums.MetricKinds.CHOICES,
+        "MetricKindEnum": metrics_enums.MetricKinds,
         # A reviewer's pool invitation, on the pool entry and on a suggestion.
         "InvitationStatusEnum": ReviewerPoolInvitationStatuses.choices,
         # A reviewer's standing, on the profile, the registry and the pool.
