@@ -1007,7 +1007,9 @@ class ProviderOfferingOrdersMixin:
     def orders(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
         queryset = orders_models.Order.objects.filter(offering=offering)
-        filterset = orders_filters.OrderFilter(request.query_params, queryset=queryset)
+        filterset = orders_filters.OrderFilter(
+            request.query_params, queryset=queryset, request=request
+        )
         queryset = filterset.qs
         # Paginate queryset
         page = self.paginate_queryset(queryset)

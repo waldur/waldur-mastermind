@@ -4133,6 +4133,65 @@ class ProviderOfferingOrdersTest(test.APITestCase):
             f"Expected 0 orders, but got {len(response.json())}",
         )
 
+    def create_order(self, state, project=None):
+        return factories.OrderFactory(
+            offering=self.offering,
+            project=project or self.fixture.project,
+            state=state,
+        )
+
+    def get_order_uuids(self, user, **params):
+        self.client.force_authenticate(user)
+        response = self.client.get(self.url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {order["uuid"] for order in response.json()}
+
+    def test_orders_are_filtered_by_provider_approval(self):
+        OfferingRole.MANAGER.add_permission(PermissionEnum.APPROVE_ORDER)
+        awaiting = self.create_order(OrderStates.PENDING_PROVIDER)
+        # Waits for the consumer, not for the provider.
+        other = self.create_order(OrderStates.PENDING_CONSUMER)
+
+        uuids = self.get_order_uuids(
+            self.fixture.offering_manager, can_approve_as_provider=True
+        )
+
+        self.assertIn(awaiting.uuid.hex, uuids)
+        self.assertNotIn(other.uuid.hex, uuids)
+
+    def test_user_without_approve_permission_has_no_orders_to_approve_as_provider(
+        self,
+    ):
+        OfferingRole.MANAGER.delete_permission(PermissionEnum.APPROVE_ORDER)
+        self.create_order(OrderStates.PENDING_PROVIDER)
+
+        self.assertEqual(
+            self.get_order_uuids(
+                self.fixture.offering_manager, can_approve_as_provider=True
+            ),
+            set(),
+        )
+
+    def test_orders_are_filtered_by_consumer_approval(self):
+        # The endpoint is for the provider's side, so the user holds a role there
+        # as well as in the project that places the order.
+        user = self.fixture.offering_manager
+        self.fixture.project.add_user(user, ProjectRole.MANAGER)
+        ProjectRole.MANAGER.add_permission(PermissionEnum.APPROVE_ORDER)
+        awaiting = self.create_order(OrderStates.PENDING_CONSUMER)
+        # Waits for the consumer too, but in a project the user has no role in.
+        self.create_order(
+            OrderStates.PENDING_CONSUMER,
+            project=structure_factories.ProjectFactory(),
+        )
+        # Same project, waits for the provider.
+        self.create_order(OrderStates.PENDING_PROVIDER)
+
+        self.assertEqual(
+            self.get_order_uuids(user, can_approve_as_consumer=True),
+            {awaiting.uuid.hex},
+        )
+
     def test_order_detail(self):
         """
         This test is to check that the order detail view returns the correct order
