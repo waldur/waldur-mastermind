@@ -4,7 +4,7 @@ import logging
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -157,13 +157,32 @@ def is_last_proposal_manager_role(user_role) -> bool:
 
 def _evaluates_proposal(user, proposal) -> bool:
     """Whether ``user`` evaluates ``proposal``, or may be asked to: a role on
-    its call or on its round, an evaluator role on it, or a review of it."""
+    its call or on its round, an evaluator role on it, a review of it, or the
+    team of an offering it requests, which assesses it."""
     return (
         call_team.grants_for(user, proposal.round).exists()
         or models.ProposalRoleAssignment.objects.filter(
             user=user, proposal=proposal, revoked_at__isnull=True
         ).exists()
         or models.Review.objects.filter(proposal=proposal, reviewer=user).exists()
+        or models.StepContribution.objects.filter(
+            Q(contributor=user) | Q(delegate=user),
+            proposal_step__proposal=proposal,
+        )
+        .exclude(proposal_step__call_step__kind=enums.StepKinds.APPLICANT_ACTION)
+        .exists()
+        # Before the step starts too: they are to assess it then.
+        or (
+            proposal.round.call.workflow_steps.filter(
+                per_requested_offering=True
+            ).exists()
+            and models.RequestedResource.objects.filter(
+                proposal=proposal,
+                requested_offering__offering__in=contributions.offering_ids_managed_by(
+                    user
+                ),
+            ).exists()
+        )
     )
 
 
@@ -426,7 +445,8 @@ def end_evaluation_on_joining_team(sender, instance, current_user=None, **kwargs
     The same treatment as a recusal for a conflict of interest: their
     evaluator role on the proposal is revoked, a review they are still
     writing is rejected, assignments not yet answered are blocked and their
-    open contributions to its steps are withdrawn. The access checks refuse
+    open contributions to its steps are withdrawn, their additional assessments
+    of an offering submitted ones too. The access checks refuse
     team members on their own (``proposal_roles.is_on_applicant_team``);
     this ends what they were given, so it shows as ended.
 
@@ -437,28 +457,43 @@ def end_evaluation_on_joining_team(sender, instance, current_user=None, **kwargs
     if not isinstance(proposal, models.Proposal) or not instance.is_active:
         return
     user = instance.user
-    for assignment in proposal_roles.revoke_on_joining_team(
-        user, proposal, revoked_by=current_user
-    ):
-        transaction.on_commit(
-            lambda uuid=assignment.uuid.hex: tasks.notify_proposal_role_changed.delay(
-                uuid, False
-            )
+    with transaction.atomic():
+        # The proposal first, as for every change to its slots.
+        proposal = models.Proposal.objects.select_for_update(of=("self",)).get(
+            pk=proposal.pk
         )
-    models.AssignmentItem.objects.filter(
-        proposal=proposal,
-        batch__reviewer_pool_entry__reviewer__user=user,
-        status=enums.AssignmentItemStatuses.PENDING,
-    ).update(status=enums.AssignmentItemStatuses.COI_BLOCKED, has_coi=True)
-    models.Review.objects.filter(
-        proposal=proposal,
-        reviewer=user,
-        state=models.Review.States.IN_REVIEW,
-    ).update(
-        state=models.Review.States.REJECTED,
-        rejection_cause=enums.ReviewRejectionCauses.WITHDRAWN,
-    )
-    contributions.withdraw_open_of(user, proposal)
+        for assignment in proposal_roles.revoke_on_joining_team(
+            user, proposal, revoked_by=current_user
+        ):
+            transaction.on_commit(
+                lambda uuid=assignment.uuid.hex: tasks.notify_proposal_role_changed.delay(
+                    uuid, False
+                )
+            )
+        models.AssignmentItem.objects.filter(
+            proposal=proposal,
+            batch__reviewer_pool_entry__reviewer__user=user,
+            status=enums.AssignmentItemStatuses.PENDING,
+        ).update(status=enums.AssignmentItemStatuses.COI_BLOCKED, has_coi=True)
+        models.Review.objects.filter(
+            proposal=proposal,
+            reviewer=user,
+            state=models.Review.States.IN_REVIEW,
+        ).update(
+            state=models.Review.States.REJECTED,
+            rejection_cause=enums.ReviewRejectionCauses.WITHDRAWN,
+        )
+        contributions.withdraw_open_of(user, proposal)
+        # Completed by whoever submitted last, not by who changed the team.
+        completed, next_instance = workflow_service.settle_evaluator_slots(
+            proposal, user
+        )
+        if completed:
+            transaction.on_commit(
+                lambda: tasks.notify_contribution_decision(
+                    proposal, completed, next_instance
+                )
+            )
 
 
 DECIDED_REASON = "The proposal was decided."
@@ -559,8 +594,9 @@ def settle_slots_on_conflict(sender, instance, created=False, **kwargs):
     A conflict that stands stops their access to the proposal at once (see
     ``proposal_roles._effective``); this ends the open slots it gave, so they
     show as ended, and completes the step their slot was the last open one
-    of. A conflict dismissed or waived, with none other standing, reopens
-    them.
+    of. So do their additional assessments of an offering, submitted ones
+    included, which they may add again. A conflict dismissed or waived, with
+    none other standing, reopens the slots.
     """
     if not instance.proposal_id or not instance.user_id:
         return

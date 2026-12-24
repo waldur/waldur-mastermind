@@ -5213,6 +5213,52 @@ class ImportWorkflowEngineStateTest(TestCase):
         self._run({"step_contributions": exported})
         self.assertEqual(stored(), expected)
 
+    def test_the_picked_assessment_round_trips(self):
+        from waldur_mastermind.demo_presets.management.commands.export_structure import (
+            Command as ExportCommand,
+        )
+
+        picker = structure_factories.UserFactory()
+        picked = {
+            "is_picked": True,
+            "picked_by_uuid": picker.uuid.hex,
+            "picked_at": "2026-05-04T10:00:00+00:00",
+        }
+        instance, rows = self._assessments(
+            ("rejected", {"is_additional": True, **picked})
+        )
+        self._run({"step_contributions": rows})
+
+        exported = ExportCommand().export_step_contributions()
+        instance.contributions.all().delete()
+        self._run({"step_contributions": exported})
+        stored = instance.contributions.get(is_picked=True)
+        self.assertEqual(stored.uuid.hex, rows[1]["uuid"])
+        self.assertEqual(stored.picked_by, picker)
+        self.assertEqual(stored.picked_at.isoformat(), picked["picked_at"])
+
+        # A file with another pick moves it, on updating.
+        for row in rows:
+            row["is_picked"] = not row.get("is_picked")
+        self._run({"step_contributions": rows}, update=True)
+        self.assertEqual(
+            instance.contributions.get(is_picked=True).uuid.hex, rows[0]["uuid"]
+        )
+
+    def test_a_stored_pick_changes_only_when_updating_with_another(self):
+        instance, (own, other) = self._assessments(
+            ("rejected", {"is_additional": True})
+        )
+        self._run({"step_contributions": [{**own, "is_picked": True}]})
+
+        output = self._run({"step_contributions": [{**other, "is_picked": True}]})
+        self.assertIn("without its pick", output)
+        # A file from before there was a pick says nothing of it.
+        self._run({"step_contributions": [own, other]}, update=True)
+        self.assertEqual(
+            instance.contributions.get(is_picked=True).uuid.hex, own["uuid"]
+        )
+
     def test_a_second_unmarked_assessment_never_replaces_the_first(self):
         instance, rows = self._assessments(("rejected", {}))
         output = self._run({"step_contributions": rows})

@@ -64,6 +64,7 @@ FIELD_LABELS = {
     "contributor_source": "Contributors",
     "contributors_lead_only": "Only the lead contributes",
     "per_requested_offering": "One contribution per requested offering",
+    "allows_additional_assessments": "Additional assessments by the offering's team",
     "delegable_to": "Can be handed to",
     "input_steps": "Reads the outputs of",
     "applicant_visible": "Visible to the applicant",

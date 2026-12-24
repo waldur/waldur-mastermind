@@ -946,6 +946,16 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
             "still to be assessed."
         )
 
+    # An offering assessed several times has the assessment that stands.
+    awaiting = len(contributions.offerings_awaiting_pick(current_instance))
+    if awaiting:
+        raise ValueError(
+            f"Cannot complete {_step_label(current_instance)}: "
+            f"{awaiting} requested "
+            f"{'offering has' if awaiting == 1 else 'offerings have'} several "
+            "assessments; pick the one that stands."
+        )
+
     # ``max_contributions`` is no gate: it is enforced where a contribution
     # is submitted (``contributions.submit``), so a step never ends up with
     # more than it can complete with. Reviews are submitted on the review
@@ -1015,7 +1025,7 @@ def enforce_closed_scored_work(instance):
     if instance.call_step.min_score_threshold is None:
         return
     if instance.contributions.filter(
-        status__in=StepContributionStatuses.OPEN, is_additional=False
+        contributions.awaited_q(), status__in=StepContributionStatuses.OPEN
     ).exists():
         raise ValueError(
             f"Cannot complete {_step_label(instance)} while its evaluations "
@@ -1041,14 +1051,13 @@ def is_ready_to_complete(user, instance, reads_score=True) -> bool:
         return False
     if open_change_request(instance) is not None:
         return False
-    statuses = set(
-        instance.contributions.filter(is_additional=False).values_list(
-            "status", flat=True
-        )
-    )
-    if statuses & set(StepContributionStatuses.OPEN):
+    if instance.contributions.filter(
+        contributions.awaited_q(), status__in=StepContributionStatuses.OPEN
+    ).exists():
         return False
-    if StepContributionStatuses.SUBMITTED not in statuses:
+    if not instance.contributions.filter(
+        contributions.standing_q(), status=StepContributionStatuses.SUBMITTED
+    ).exists():
         return False
     try:
         _enforce_step_gates(proposal, instance, "", instance.call_step)
@@ -1096,7 +1105,7 @@ def complete_from_contributions(proposal, instance, completed_by):
         or instance.status != WorkflowStepInstanceStatuses.ACTIVE
         or instance.proposal_id != proposal.pk
         or instance.contributions.filter(
-            status__in=StepContributionStatuses.OPEN, is_additional=False
+            contributions.awaited_q(), status__in=StepContributionStatuses.OPEN
         ).exists()
     ):
         return False, None
@@ -1180,7 +1189,7 @@ def _last_contributor(instance):
     a step its contributions decide. The system, when nobody did."""
     contribution = (
         instance.contributions.filter(
-            status=StepContributionStatuses.SUBMITTED, is_additional=False
+            contributions.standing_q(), status=StepContributionStatuses.SUBMITTED
         )
         .exclude(submitted_at=None)
         .select_related("delegate", "contributor")
@@ -1325,7 +1334,12 @@ def settle_evaluator_slots(proposal, user, acted_by=None):
             .select_for_update(of=("self",))
             .values_list("pk", flat=True)
         )
-        if not contributions.sync_role_slots(user, proposal) or not instance_ids:
+        changed = contributions.sync_role_slots(user, proposal)
+        if user.pk in contributions.conflicted_contributor_ids(proposal):
+            changed = (
+                contributions.withdraw_additional_of([user.pk], proposal) or changed
+            )
+        if not changed or not instance_ids:
             return False, None
         completed, next_instance = False, None
         for instance_id in instance_ids:
@@ -1333,7 +1347,9 @@ def settle_evaluator_slots(proposal, user, acted_by=None):
             instance = models.ProposalWorkflowStepInstance.objects.select_related(
                 "call_step"
             ).get(pk=instance_id)
-            done, after = complete_from_contributions(proposal, instance, acted_by)
+            done, after = complete_from_contributions(
+                proposal, instance, acted_by or _last_contributor(instance)
+            )
             if done:
                 completed, next_instance = True, after
         return completed, next_instance
@@ -2313,7 +2329,7 @@ def _revision_due(proposal, instance):
     return round_schedule.calendar_of(instance).due_after(timezone.now(), duration)
 
 
-def _reactivate(proposal, instance):
+def _reactivate(proposal, instance, reopened=None):
     """Make a completed step of the stage the proposal stands in active
     again, its outcome cleared, as ``reopen_held_decision`` does for a held
     decision. Its completion is announced again when it completes again.
@@ -2321,6 +2337,10 @@ def _reactivate(proposal, instance):
     A proposal parked for a manual advance now stands in the step: it is no
     longer waiting to be moved on, and completing the step parks it again
     (``complete_step``), so the next stage starts once.
+
+    The additional assessments of people found conflicted since are taken out,
+    as they are on a step active then; all but ``reopened``, which the call's
+    managers are taking up.
     """
     instance.status = WorkflowStepInstanceStatuses.ACTIVE
     instance.outcome = None
@@ -2364,6 +2384,9 @@ def _reactivate(proposal, instance):
     ):
         proposal.current_step = instance
         proposal.save(update_fields=["current_step"])
+    contributions.withdraw_additional_of(
+        contributions.conflicted_contributor_ids(proposal), proposal, keep=reopened
+    )
 
 
 def reopen_contribution(proposal, instance, contribution, user, message, due_at=None):
@@ -2415,15 +2438,31 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
             "allocation decision is made: its contributions can no longer be "
             "reopened."
         )
+    if (
+        # With the step active again, the call's managers withdraw it and its
+        # offering is assessed anew; otherwise nobody could submit it again.
+        revised
+        and contribution.is_additional
+        and contribution.contributor_id
+        in contributions.conflicted_contributor_ids(proposal)
+    ):
+        raise ChangeRequestError(
+            "Its author has a conflict of interest with the proposal and can "
+            "no longer revise it."
+        )
     step_score = contribution_versions.step_score_before(instance)
     if not revised and instance.status != WorkflowStepInstanceStatuses.ACTIVE:
-        if contribution.is_additional:
+        if not contributions.stands(contribution):
             # It decides nothing, so it does not undo what the step decided.
             raise ChangeRequestError(
-                f"The step {_step_label(instance)} is completed: an additional "
-                "assessment does not reopen it."
+                f"The step {_step_label(instance)} is completed: "
+                + (
+                    "an additional assessment does not reopen it."
+                    if contribution.is_additional
+                    else "an assessment that was not picked does not reopen it."
+                )
             )
-        _reactivate(proposal, instance)
+        _reactivate(proposal, instance, contribution)
     if due_at is None and (revised or review is not None):
         due_at = _revision_due(proposal, instance)
     contribution.proposal_step = instance
@@ -2455,6 +2494,8 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
     contribution.conditions = ""
     contribution.recommended_limits = {}
     contribution.submitted_at = None
+    if contribution.is_picked and not revised:
+        contributions.clear_pick(contribution)
     contribution.save(
         update_fields=[
             "status",

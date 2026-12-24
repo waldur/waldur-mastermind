@@ -207,6 +207,7 @@ RELEASED_REPORTS_SECTION = "step-released-reports"
 
 # Why a call manager is given work that is someone else's.
 STAND_IN_SLOT = "{offering}: nobody is on its team, assess it in its place"
+PICK_ASSESSMENT = "Pick the assessment that stands: {offerings}"
 ADDITIONAL_SLOT = "{offering} (additional assessment)"
 STAND_IN_COMPLETER = "Nobody holds the {role} role, complete it in its place"
 # The same where a gate may hold the call manager too -- a required form, or
@@ -1078,7 +1079,24 @@ class StepWork:
             detail = wording.format(
                 role=dict(ResponsibleRoles.CHOICES).get(unheld, unheld).lower()
             )
-        if not self._completion_is_due():
+        awaiting = self._offerings_awaiting_pick()
+        to_pick = [
+            name for offering_id, name in awaiting if self._picks_for(offering_id)
+        ]
+        if to_pick:
+            # The step does not complete without.
+            return [
+                self._task(
+                    self.completion_need(),
+                    key=f"step:{self.instance.uuid.hex}",
+                    due_at=self.step_due_at(),
+                    section=contributions_section(self.call_step),
+                    detail=PICK_ASSESSMENT.format(offerings=", ".join(to_pick)),
+                    role_id=self.completing_role_id(),
+                )
+            ]
+        if awaiting or not self._completion_is_due():
+            # Another offering's team picks first, or the work is not in.
             return []
         need = self.completion_need()
         section = self.completion_section()
@@ -1116,8 +1134,45 @@ class StepWork:
         ):
             return True
         return not any(
-            slot.status in Statuses.OPEN and not slot.is_additional
+            slot.status in Statuses.OPEN
+            # An additional assessment is waited for while it is revised.
+            and (not slot.is_additional or contributions.open_reopening(slot))
             for slot in self.slots
+        )
+
+    def _picks_for(self, offering_id) -> bool:
+        """``contributions.Access.picks_for``, of who completes the step."""
+        managed = self.standing.managed_offering_ids
+        if self.manages_proposal_workflow() or offering_id in managed:
+            return True
+        return (
+            self.call_step.completer != ResponsibleRoles.OFFERING_MANAGER
+            and not any(
+                # On a rival offering's team, whatever else they are here.
+                slot.requested_offering_id
+                and slot.requested_offering.offering_id in managed
+                for slot in self.slots
+            )
+        )
+
+    def _offerings_awaiting_pick(self) -> list[tuple[int, str]]:
+        """``contributions.offerings_awaiting_pick``, off the slots already
+        loaded: each offering's id and name, by name."""
+        submitted, picked = {}, set()
+        for slot in self.slots:
+            if not slot.requested_offering_id or slot.status != Statuses.SUBMITTED:
+                continue
+            submitted.setdefault(slot.requested_offering_id, []).append(slot)
+            if slot.is_picked:
+                picked.add(slot.requested_offering_id)
+        offerings = [
+            slots[0].requested_offering.offering
+            for pk, slots in submitted.items()
+            if len(slots) > 1 and pk not in picked
+        ]
+        return sorted(
+            ((offering.pk, offering.name) for offering in offerings),
+            key=lambda row: row[1],
         )
 
     def _completer_role_contributes(self) -> bool:

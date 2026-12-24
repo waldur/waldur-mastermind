@@ -469,6 +469,22 @@ def log_contribution_submitted(contribution):
     )
 
 
+def log_assessment_picked(contribution):
+    """Log which of an offering's assessments was picked to stand. For the
+    call team, as every contribution's event."""
+    instance = contribution.proposal_step
+    _emit(
+        "One of the assessments of {offering_name} at step {step_name} of "
+        "proposal {proposal_name} was picked as the one that stands.",
+        EventType.PROPOSAL_ASSESSMENT_PICKED,
+        instance.proposal,
+        step_name=_step_name(instance),
+        offering_name=contribution.requested_offering.offering.name,
+        contribution_uuid=contribution.uuid.hex,
+        outcome=contribution.outcome or "",
+    )
+
+
 def log_step_revised(instance, previous_outcome, score_changed):
     """Log that a contribution submitted again changed what a completed step
     concluded. For the call team, as every contribution's event; the scores

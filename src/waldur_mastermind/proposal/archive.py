@@ -58,6 +58,8 @@ STEP_WORK_ACTIONS = frozenset(
         "decline_contribution",
         "delegate_contribution",
         "accept_contribution",
+        "add_assessment",
+        "pick_assessment",
         "submit_step_checklist_answers",
         "request_changes",
         "submit_changes",

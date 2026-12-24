@@ -441,7 +441,14 @@ def _steps(steps: list, timeline: dict | None, completer_names: dict) -> dict:
 
 def _assessed_offering(item: dict) -> str:
     """The offering an assessment is of, a further one of it marked, with
-    its author where the reader may know them."""
+    its author where the reader may know them, and the one picked to stand."""
+    name = _assessment_name(item)
+    if name and item.get("is_picked"):
+        return _("%(assessment)s, picked as the one that stands") % {"assessment": name}
+    return name
+
+
+def _assessment_name(item: dict) -> str:
     offering = _text(item.get("offering_name"))
     if not offering or not item.get("is_additional"):
         return offering
@@ -462,7 +469,17 @@ def _assessed_offering_lines(item: dict) -> list:
         author = _text(item.get("contributor_full_name"))
         if author:
             lines.append(author)
+    if item.get("is_picked"):
+        lines.append(_("Picked as the one that stands"))
     return lines
+
+
+def _given(item: dict, part: str):
+    """``part`` of the verdict of a contribution; one taken out of the work
+    gives none."""
+    if item.get("status") in StepContributionStatuses.CLOSED:
+        return None
+    return item.get(part)
 
 
 def _contribution_entry(item: dict) -> dict:
@@ -474,12 +491,12 @@ def _contribution_entry(item: dict) -> dict:
         title = f"{title} — {who}" if title else who
     lines = []
     status = _label("contribution", item.get("status"))
-    outcome = _label("outcome", item.get("outcome"))
+    outcome = _label("outcome", _given(item, "outcome"))
     meta = " · ".join(part for part in (outcome, status) if part)
     submitted = _datetime(item.get("submitted_at"))
     if submitted:
         meta = " · ".join(part for part in (meta, submitted) if part)
-    conditions = _text(item.get("conditions"))
+    conditions = _text(_given(item, "conditions"))
     if conditions:
         lines.append(_("Conditions: %(conditions)s") % {"conditions": conditions})
     comment = _text(item.get("comment"))
@@ -511,13 +528,16 @@ def _assessments(items: list) -> dict | None:
             _assessed_offering_lines(item),
             [_or_empty(item.get("step_name"))],
             [
-                _label("outcome", item.get("outcome"))
+                _label("outcome", _given(item, "outcome"))
                 or _label("contribution", item.get("status"))
                 or EMPTY
             ],
             [
                 line
-                for line in (_text(item.get("conditions")), _text(item.get("comment")))
+                for line in (
+                    _text(_given(item, "conditions")),
+                    _text(item.get("comment")),
+                )
                 if line
             ]
             or [EMPTY],

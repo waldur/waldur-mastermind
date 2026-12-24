@@ -8084,7 +8084,24 @@ class ProposalViewSet(
                 "person it is handed to hands it back; users with the staff flag "
                 "and the call's managers and organisers, not on the applicant "
                 "team, withdraw any open one; a contributor declines their own "
-                "per-person slot."
+                "per-person slot or additional assessment."
+            )
+        ],
+        "add_assessment": [
+            access.custom(
+                "Members of the offering's team, not on the applicant team and "
+                "with no conflict of interest on record, on an active step that "
+                "takes additional assessments "
+                "(contributions.may_add_assessment)."
+            )
+        ],
+        "pick_assessment": [
+            access.custom(
+                "Whoever completes the step, an offering manager for their own "
+                "offering only, and users with the staff flag and the call's "
+                "managers and organisers; not on the applicant team, nor on the "
+                "team of another offering assessed there "
+                "(contributions.Access.picks_for)."
             )
         ],
         "delegate_contribution": [
@@ -13149,6 +13166,108 @@ class ProposalViewSet(
 
     accept_contribution_permissions = []
     accept_contribution_serializer_class = serializers.AcceptStepContributionSerializer
+
+    @extend_schema(
+        description=(
+            "Open an assessment of the caller's own beside an offering's, on "
+            "an active step that takes additional assessments, until the "
+            "step's deadline. For the members "
+            "of the offering's team, one each; only its author writes it, and "
+            "takes it back with decline_contribution."
+        ),
+        request=serializers.AddAssessmentSerializer,
+        responses={status.HTTP_201_CREATED: serializers.StepContributionSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def add_assessment(self, request, uuid=None):
+        proposal = self.get_object()
+        input_serializer = serializers.AddAssessmentSerializer(data=request.data)
+        input_serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            _, slot = self._locked_delegation_target(
+                proposal, input_serializer.validated_data["contribution_uuid"]
+            )
+            access = contributions.Access(request.user, has_staff_access(request))
+            if slot is None or not access.can_read(slot):
+                raise exceptions.NotFound()
+            if not contributions.may_add_assessment(request.user, slot, access):
+                raise exceptions.PermissionDenied(
+                    "You cannot add an assessment of this offering."
+                )
+            archive.refuse_step(proposal, slot.proposal_step)
+            assessment = contributions.add_assessment(slot, request.user)
+        serializer = serializers.StepContributionSerializer(
+            assessment, context={"request": request}
+        )
+        return response.Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    add_assessment_permissions = []
+    add_assessment_serializer_class = serializers.AddAssessmentSerializer
+
+    @extend_schema(
+        description=(
+            "Pick the assessment that stands for an offering with several "
+            "submitted: its outcome, conditions and recommended amounts are "
+            "the offering's. For whoever completes the step, an offering "
+            "manager for their own offering only. Where the step waited for "
+            "nothing else and its contributions decide it, this completes it. "
+            "Submitting another assessment of the offering, or reopening the "
+            "picked one, undoes the pick while the step is active."
+        ),
+        request=serializers.PickAssessmentSerializer,
+        responses={200: serializers.SubmitStepContributionResponseSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def pick_assessment(self, request, uuid=None):
+        proposal = self.get_object()
+        input_serializer = serializers.PickAssessmentSerializer(data=request.data)
+        input_serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            proposal, contribution = self._locked_delegation_target(
+                proposal, input_serializer.validated_data["contribution_uuid"]
+            )
+            access = contributions.Access(request.user, has_staff_access(request))
+            if contribution is None or not access.can_read(contribution):
+                raise exceptions.NotFound()
+            if not access.picks_for(contribution):
+                raise exceptions.PermissionDenied(
+                    "You cannot pick the assessment that stands for this offering."
+                )
+            if not contributions.may_pick(request.user, contribution, access):
+                raise exceptions.ValidationError(
+                    {
+                        "detail": (
+                            "Only a submitted assessment of an active step is "
+                            "picked, among several of its offering."
+                        )
+                    }
+                )
+            instance = contribution.proposal_step
+            archive.refuse_step(proposal, instance)
+            contributions.pick(contribution, request.user)
+            activity.log_assessment_picked(contribution)
+            completed, next_instance = workflow_service.complete_from_contributions(
+                proposal, instance, request.user
+            )
+        self._notify_contribution_decision(proposal, completed, next_instance)
+        contribution.refresh_from_db()
+        serializer = serializers.SubmitStepContributionResponseSerializer(
+            {
+                "detail": (
+                    "Assessment picked. The step is completed."
+                    if completed
+                    else "Assessment picked."
+                ),
+                "contribution": contribution,
+                "step_completed": completed,
+                "proposal_state": proposal.state,
+            },
+            context={"request": request},
+        )
+        return response.Response(serializer.data)
+
+    pick_assessment_permissions = []
+    pick_assessment_serializer_class = serializers.PickAssessmentSerializer
 
     @extend_schema(
         description=(

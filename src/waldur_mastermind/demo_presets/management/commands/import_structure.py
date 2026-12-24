@@ -300,6 +300,7 @@ CALL_WORKFLOW_STEP_FIELDS = (
     "release_to_applicant",
     "collects_reviewer_suggestions",
     "collects_recommended_amounts",
+    "allows_additional_assessments",
     "phase",
     "project_end_offset_days",
 )
@@ -14313,6 +14314,22 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     if row.get("submitted_at")
                     else None,
                 }
+                if "is_picked" in row:
+                    # A file written before there was a pick leaves it alone.
+                    picked = bool(
+                        row["is_picked"] and values["requested_offering"] is not None
+                    )
+                    values.update(
+                        is_picked=picked,
+                        picked_by=by_uuid(
+                            User, "picked_by_uuid", manager=User.all_objects
+                        )
+                        if picked
+                        else None,
+                        picked_at=parse_datetime(row["picked_at"])
+                        if picked and row.get("picked_at")
+                        else None,
+                    )
                 if row.get("requested_offering_uuid") and (
                     values["requested_offering"] is None
                 ):
@@ -14405,6 +14422,29 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     stats["created"] += 1
                     continue
                 with transaction.atomic():
+                    if values.get("is_picked"):
+                        # One pick per offering.
+                        others = StepContribution.objects.filter(
+                            proposal_step=instance,
+                            requested_offering=values["requested_offering"],
+                            is_picked=True,
+                        ).exclude(uuid=uuid)
+                        if self.update_existing:
+                            others.update(
+                                is_picked=False, picked_by=None, picked_at=None
+                            )
+                        elif others.exists():
+                            self.stdout.write(
+                                self.style.WARNING(
+                                    f"Step contribution {uuid} is imported "
+                                    "without its pick: another assessment of "
+                                    "the offering is picked; import with "
+                                    "--update to change which one is"
+                                )
+                            )
+                            values.update(
+                                is_picked=False, picked_by=None, picked_at=None
+                            )
                     if existing is None:
                         StepContribution.objects.create(uuid=uuid, **values)
                         stats["created"] += 1

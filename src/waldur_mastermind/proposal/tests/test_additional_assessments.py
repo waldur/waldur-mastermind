@@ -1,8 +1,8 @@
 """Several assessments of one requested offering on a per-offering step.
 
-The offering's own slot decides, as when it is the only one; a further
-assessment (``StepContribution.is_additional``) is its author's, and is kept
-and shown beside it.
+The offering's own slot decides, as when it is the only one, until another is
+picked; a further assessment (``StepContribution.is_additional``) is its
+author's, and is kept and shown beside it.
 """
 
 from datetime import timedelta
@@ -28,6 +28,7 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     NotificationRuleTriggers,
+    ResponsibleRoles,
     StepContributionStatuses,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
@@ -312,6 +313,9 @@ class AdditionalAssessmentTest(PerOfferingAssessmentBase):
         )
 
     def test_a_later_step_does_not_open_a_colleagues_to_the_team(self):
+        # Completed by the call's managers, the pick is not the team's.
+        self.call_step.completer = ResponsibleRoles.CALL_MANAGER
+        self.call_step.save()
         own = self._slot(self.requested_a)
         self._accept_directly(own, self.manager_a)
         extra = self._add()

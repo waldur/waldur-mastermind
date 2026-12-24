@@ -175,8 +175,8 @@ def extends_step(contribution) -> bool:
     attached."""
     return (
         contribution.status in contributions.EXTENDING_STATUSES
-        and not contribution.is_additional
         and is_extended(contribution)
+        and (not contribution.is_additional or contribution.change_requests.exists())
     )
 
 
@@ -247,7 +247,7 @@ def extension_refusal(proposal, contribution, due_at, now=None) -> str | None:
             "An applicant's step is given more time by moving the step's "
             "deadline, not one contribution's."
         )
-    if contribution.is_additional:
+    if contribution.is_additional and not contributions.open_reopening(contribution):
         return (
             "An additional assessment does not hold its step: it cannot be "
             "given time past the step's deadline."

@@ -16,6 +16,7 @@ step, never mix with another's.
 
 import math
 from collections import defaultdict
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import cast
@@ -25,6 +26,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.db.models import (
     Avg,
+    Count,
     Exists,
     F,
     Max,
@@ -54,6 +56,7 @@ from waldur_mastermind.proposal import (
     proposal_roles,
     review_scale,
     round_reports,
+    round_schedule,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
@@ -188,6 +191,69 @@ def _excluding_conflicted(contributions, instance):
     ).exclude(requested_offering__isnull=True, delegate_id__in=conflicted)
 
 
+def standing_q() -> Q:
+    """The contributions whose verdict is their offering's, of a query on
+    ``StepContribution``: every one but, where an offering has several
+    assessments, those that decide nothing.
+
+    The assessment picked stands. With none picked it is the offering's own,
+    or, once that was taken out of the work, the one other submitted.
+    """
+    siblings = models.StepContribution.objects.filter(
+        proposal_step=OuterRef("proposal_step"),
+        requested_offering=OuterRef("requested_offering"),
+    ).exclude(pk=OuterRef("pk"))
+    return (
+        Q(is_picked=True)
+        | (Q(is_additional=False) & ~Exists(siblings.filter(is_picked=True)))
+        | (
+            Q(is_additional=True, status=Statuses.SUBMITTED)
+            & ~Exists(
+                siblings.filter(
+                    Q(is_picked=True)
+                    | Q(status=Statuses.SUBMITTED)
+                    | Q(is_additional=False, status__in=Statuses.OPEN)
+                )
+            )
+        )
+    )
+
+
+def awaited_q() -> Q:
+    """The contributions a step waits for while they are open, of a query on
+    ``StepContribution``: every one but an additional assessment nobody asked
+    for. One reopened to be revised holds it: it may be the one that stood."""
+    return Q(is_additional=False) | Q(Exists(open_reopenings()))
+
+
+def stands(contribution) -> bool:
+    """Whether ``contribution`` is one of ``standing_q``."""
+    return (
+        models.StepContribution.objects.filter(pk=contribution.pk)
+        .filter(standing_q())
+        .exists()
+    )
+
+
+def offerings_awaiting_pick(instance) -> set[int]:
+    """Ids of the requested offerings of the active step ``instance`` with
+    several submitted assessments and none picked: it completes, other than
+    by declining, once each has its pick. None on a step that is over, whose
+    outcome was settled without."""
+    if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
+        return set()
+    return set(
+        instance.contributions.filter(
+            requested_offering__isnull=False, status=Statuses.SUBMITTED
+        )
+        .values("requested_offering_id")
+        .order_by("requested_offering_id")
+        .annotate(submitted=Count("id"), picked=Count("id", filter=Q(is_picked=True)))
+        .filter(submitted__gt=1, picked=0)
+        .values_list("requested_offering_id", flat=True)
+    )
+
+
 def counted_contributions(instance):
     """The step's submitted contributions that count towards its gates.
 
@@ -195,11 +261,11 @@ def counted_contributions(instance):
     submitted by an earlier lead stays on record but no longer counts. Nor
     does one whose contributor has since turned out to be conflicted (see
     ``conflicted_contributor_ids``): it stays on record, but neither counts
-    towards the step's gates nor decides its outcome. Nor does an additional
-    assessment of an offering (``StepContribution.is_additional``).
+    towards the step's gates nor decides its outcome. Of several assessments
+    of one offering only the one that stands counts (``standing_q``).
     """
     submitted = _excluding_conflicted(
-        instance.contributions.filter(status=Statuses.SUBMITTED, is_additional=False),
+        instance.contributions.filter(standing_q(), status=Statuses.SUBMITTED),
         instance,
     )
     call_step = instance.call_step
@@ -226,7 +292,7 @@ def step_counts(instance) -> dict:
       still open or submitted.
     """
     call_step = instance.call_step
-    contributions = instance.contributions.filter(is_additional=False)
+    contributions = instance.contributions.filter(standing_q())
     by_status = {}
     for status in contributions.values_list("status", flat=True):
         by_status[status] = by_status.get(status, 0) + 1
@@ -543,12 +609,15 @@ EVALUATOR_SIDE = "evaluator"
 APPLICANT_SIDE = "applicant"
 
 
+def _reopenings():
+    """The reopenings of the contribution at hand (an outer query's)."""
+    return models.ProposalChangeRequest.objects.filter(contribution=OuterRef("pk"))
+
+
 def open_reopenings():
     """The reopenings of the contribution at hand (an outer query's) its
     contributor has not answered yet."""
-    return models.ProposalChangeRequest.objects.filter(
-        contribution=OuterRef("pk"), closed_at__isnull=True
-    )
+    return _reopenings().filter(closed_at__isnull=True)
 
 
 def being_revised_q() -> Q:
@@ -763,10 +832,12 @@ def is_input_output(contribution, side, access=None, revised=False) -> bool:
         if access.user.is_support or access.oversees(instance.proposal):
             return True
         if access.on_team(contribution.requested_offering):
-            # A colleague's additional assessment is not the team's.
+            # A colleague's additional assessment is not the team's, but for
+            # whoever picks the one that stands.
             return (
                 not contribution.is_additional
                 or contribution.contributor_id == access.user.pk
+                or access.picks_for(contribution)
             )
         # One provider does not read another's assessment of its partition;
         # the evaluators of later steps, such as rapporteurs, read them all.
@@ -786,6 +857,44 @@ def assesses_a_slot_of(access, instance) -> bool:
         ),
     )
     return bool(offering_ids & access.managed_offering_ids())
+
+
+ASSESSMENT_FIELDS = (
+    "id",
+    "requested_offering_id",
+    "contributor_id",
+    "status",
+    "is_additional",
+    "is_picked",
+)
+
+
+def _assessments_by_step(proposal_id) -> dict[int, list[dict]]:
+    """The per-offering slots (``ASSESSMENT_FIELDS``) of each step of a
+    proposal."""
+    by_step = {}
+    for row in models.StepContribution.objects.filter(
+        proposal_step__proposal_id=proposal_id, requested_offering__isnull=False
+    ).values("proposal_step_id", *ASSESSMENT_FIELDS):
+        by_step.setdefault(row["proposal_step_id"], []).append(row)
+    return by_step
+
+
+def _standing_ids(rows) -> frozenset[int]:
+    """Of a step's per-offering slots (``ASSESSMENT_FIELDS``), the one of
+    each offering whose verdict is the offering's."""
+    by_offering = {}
+    for row in rows:
+        by_offering.setdefault(row["requested_offering_id"], []).append(row)
+    standing = set()
+    for slots in by_offering.values():
+        own = [row for row in slots if not row["is_additional"]]
+        chosen = [row for row in slots if row["is_picked"]]
+        if not chosen and all(row["status"] in Statuses.CLOSED for row in own):
+            submitted = [row for row in slots if row["status"] == Statuses.SUBMITTED]
+            chosen = submitted if len(submitted) == 1 else []
+        standing.update(row["id"] for row in chosen or own)
+    return frozenset(standing)
 
 
 class Access:
@@ -998,11 +1107,13 @@ class Access:
         ):
             return False
         if contribution.is_per_offering:
-            if (
-                contribution.is_additional
-                and contribution.contributor_id != self.user.id
+            if contribution.is_additional and (
+                # A colleague's own assessment is not the team's to write,
+                contribution.contributor_id != self.user.id
+                # nor one's own any longer with a conflict of interest: it
+                # is a person's, as a slot of a role is.
+                or self.has_conflict(instance.proposal)
             ):
-                # A colleague's own assessment is not the team's to write.
                 return False
             return self.on_team(contribution.requested_offering)
         if contribution.contributor_id != self.user.id:
@@ -1014,8 +1125,8 @@ class Access:
     def can_fill(self, contribution) -> bool:
         """Whether the user may answer and submit ``contribution``.
 
-        Never once it is submitted. Staff and the call's managers otherwise
-        always may. A contributor only while the step is active, or the
+        Never once it is submitted. An additional assessment is its author's
+        alone to write. Staff and the call's managers otherwise always may. A contributor only while the step is active, or the
         contribution reopened after it (``is_being_revised``), and the
         contribution open: a per-offering slot is anyone on that offering's
         team, a per-person slot its contributor alone. On a call requiring
@@ -1029,6 +1140,12 @@ class Access:
             # post-award run's applicant step: its own fillers revise them.
             return run_form_unlocked(instance) and self.is_filler(contribution)
 
+        if contribution.is_additional and (
+            contribution.contributor_id != self.user.id
+            # A call manager's own included.
+            or self.has_conflict(instance.proposal)
+        ):
+            return False
         if self.oversees(instance.proposal):
             return True
         if (
@@ -1041,6 +1158,64 @@ class Access:
         if self.awaits_contract_for_form(contribution):
             return False
         return self.is_filler(contribution)
+
+    def picks_for(self, contribution) -> bool:
+        """Whether the user picks the assessment of ``contribution``'s
+        offering that stands: whoever completes the step does, an offering
+        manager for their own offering alone, and nobody else on the team of
+        a rival offering. The call's managers do for any."""
+        if not contribution.is_per_offering:
+            return False
+        instance = contribution.proposal_step
+        proposal = instance.proposal
+        if self.on_applicant_team(proposal):
+            return False
+        if self.oversees(proposal):
+            return True
+        if self.has_conflict(proposal):
+            return False
+        if not self.on_team(contribution.requested_offering) and (
+            instance.call_step.completer == ResponsibleRoles.OFFERING_MANAGER
+            # On a rival offering's team, whatever else they are here.
+            or assesses_a_slot_of(self, instance)
+        ):
+            return False
+        return self._cached(
+            ("completes", instance.pk),
+            lambda: proposal_permissions.user_completes_step(
+                self.user, proposal, instance.call_step
+            ),
+        )
+
+    def has_conflict(self, proposal) -> bool:
+        """Whether a conflict of interest with ``proposal`` is on record."""
+        return self._cached(
+            ("conflict", proposal.pk),
+            lambda: proposal_roles.recorded_conflicts(self.user, proposal).exists(),
+        )
+
+    def assessments(self, instance) -> list[dict]:
+        """The step's per-offering slots, as ``may_pick`` and
+        ``may_add_assessment`` read them; one query per proposal, as a list
+        of its contributions takes in several steps."""
+        by_step = self._cached(
+            ("assessments", instance.proposal_id),
+            lambda: _assessments_by_step(instance.proposal_id),
+        )
+        return by_step.get(instance.pk, [])
+
+    def stands(self, contribution) -> bool:
+        """Whether ``contribution``'s verdict is its offering's, so that a
+        reader who sees only some of the offering's assessments is not told
+        another's: ``standing_q``, but for an own slot taken out of the work
+        while another assessment stands in for it."""
+        if not contribution.is_per_offering:
+            return True
+        instance = contribution.proposal_step
+        return contribution.pk in self._cached(
+            ("standing", instance.pk),
+            lambda: _standing_ids(self.assessments(instance)),
+        )
 
     def awaits_contract_for_form(self, contribution) -> bool:
         """Whether ``contribution`` is the user's own completer's form of a
@@ -1085,6 +1260,13 @@ class Access:
             return True
         if self.owns_slot(contribution):
             # Handed to someone else, the slot is still its holders' to read.
+            return True
+        if (
+            contribution.is_additional
+            and contribution.status == Statuses.SUBMITTED
+            and self.picks_for(contribution)
+        ):
+            # Whoever picks the assessment that stands reads them all.
             return True
         if self.reads_as_input(contribution):
             return True
@@ -1494,9 +1676,9 @@ def run_conditions_hold(instances) -> dict:
         return result
     matching = defaultdict(list)
     for row in models.StepContribution.objects.filter(
+        standing_q(),
         proposal_step_id__in={source.pk for _, source, _ in undecided},
         status=Statuses.SUBMITTED,
-        is_additional=False,
         outcome__in=set().union(*(outcomes for _, _, outcomes in undecided)),
     ).values(
         "proposal_step_id",
@@ -1707,8 +1889,13 @@ def extends_step_q() -> Q:
     a date later than its deadline, and open or submitted. The step is due
     at the latest of those dates
     (``contribution_deadlines.effective_deadline``). An additional assessment
-    of an offering moves nothing."""
-    return Q(status__in=EXTENDING_STATUSES, is_additional=False) & extended_q()
+    of an offering moves nothing, unless it was reopened: the step waits for
+    it then (``awaited_q``), and for the pick once it is in again."""
+    return (
+        Q(status__in=EXTENDING_STATUSES)
+        & extended_q()
+        & (Q(is_additional=False) | Q(Exists(_reopenings())))
+    )
 
 
 def holds_step_q(now) -> Q:
@@ -1937,6 +2124,7 @@ def readable_contributions(
             "requested_offering__offering",
             "contributor",
             "delegate",
+            "picked_by",
             "review",
         )
         .prefetch_related("change_requests__requested_by")
@@ -2133,9 +2321,7 @@ def contribution_completions(instance):
     """Completions of the step's form held by its contributions still counting."""
     checklist_id = instance.call_step.checklist_id
     contribution_ids = _excluding_conflicted(
-        instance.contributions.filter(is_additional=False).exclude(
-            status__in=Statuses.CLOSED
-        ),
+        instance.contributions.filter(standing_q()).exclude(status__in=Statuses.CLOSED),
         instance,
     ).values_list("id", flat=True)
     return checklist_models.ChecklistCompletion.objects.filter(
@@ -2386,14 +2572,20 @@ def blocking_required_questions(instance, call_step=None):
 def open_offering_slots(instance, call_step=None) -> int:
     """How many requested offerings of a per-offering step are still to be
     assessed: it completes, other than by declining, once each offering's own
-    slot is in or taken out of the work."""
+    slot is in or taken out of the work, and so is an additional assessment
+    reopened to be revised (``awaited_q``)."""
     if not (call_step or instance.call_step).per_requested_offering:
         return 0
-    return instance.contributions.filter(
-        requested_offering__isnull=False,
-        is_additional=False,
-        status__in=Statuses.OPEN,
-    ).count()
+    return (
+        instance.contributions.filter(
+            awaited_q(),
+            requested_offering__isnull=False,
+            status__in=Statuses.OPEN,
+        )
+        .values("requested_offering_id")
+        .distinct()
+        .count()
+    )
 
 
 def has_own_work(call_step) -> bool:
@@ -2531,6 +2723,8 @@ def completion_conditions(call_step, reads_score=False) -> list[str]:
     conditions = []
     if call_step.per_requested_offering:
         conditions.append("the requested offerings are assessed")
+    if call_step.allows_additional_assessments:
+        conditions.append("one assessment is picked for each offering that has several")
     minimum = call_step.min_contributions
     if minimum:
         noun = work_noun(call_step)
@@ -2867,11 +3061,11 @@ def recommendations(access, proposal_ids) -> dict:
     step's stand. One query for all the proposals."""
     rows = (
         models.StepContribution.objects.filter(
+            standing_q(),
             proposal_step__proposal_id__in=proposal_ids,
             proposal_step__call_step__collects_recommended_amounts=True,
             proposal_step__call_step__phase=WorkflowPhases.EVALUATION,
             requested_offering__isnull=False,
-            is_additional=False,
             status=Statuses.SUBMITTED,
         )
         .exclude(recommended_limits={})
@@ -2973,6 +3167,11 @@ def submit(
             "modified",
         ]
     )
+    if contribution.is_per_offering and (
+        instance.status == WorkflowStepInstanceStatuses.ACTIVE
+    ):
+        # The pick was made without this one.
+        clear_pick(contribution)
     # A reopened contribution handed in again closes its reopening.
     change_requests.close_open_of_contributions(
         [contribution], ChangeRequestResolutions.SUBMITTED, user
@@ -2981,11 +3180,241 @@ def submit(
     return contribution
 
 
+# =============================================================================
+# Several assessments of one offering
+# =============================================================================
+
+
+def clear_pick(contribution):
+    """Undo the pick among the assessments of ``contribution``'s offering at
+    its step. The caller holds the step's row lock."""
+    models.StepContribution.objects.filter(
+        proposal_step_id=contribution.proposal_step_id,
+        requested_offering_id=contribution.requested_offering_id,
+        is_picked=True,
+    ).update(is_picked=False, picked_by=None, picked_at=None)
+    contribution.is_picked = False
+    contribution.picked_by = None
+    contribution.picked_at = None
+
+
+def may_pick(user, contribution, access=None) -> bool:
+    """Whether ``user`` may pick ``contribution`` as the assessment that
+    stands: a submitted one of an active step, whose offering has others."""
+    access = access or Access(user)
+    instance = contribution.proposal_step
+    if (
+        not contribution.is_per_offering
+        or contribution.is_picked
+        or contribution.status != Statuses.SUBMITTED
+        or instance.status != WorkflowStepInstanceStatuses.ACTIVE
+    ):
+        return False
+    submitted = [
+        row
+        for row in access.assessments(instance)
+        if row["requested_offering_id"] == contribution.requested_offering_id
+        and row["status"] == Statuses.SUBMITTED
+    ]
+    return len(submitted) > 1 and access.picks_for(contribution)
+
+
+def pick(contribution, user):
+    """Let ``contribution`` stand for its offering: its outcome, conditions
+    and recommended amounts are the offering's. The caller holds the row
+    locks of its proposal and step, and has asked ``may_pick``."""
+    clear_pick(contribution)
+    contribution.is_picked = True
+    contribution.picked_by = user
+    contribution.picked_at = timezone.now()
+    contribution.save(update_fields=["is_picked", "picked_by", "picked_at", "modified"])
+    return contribution
+
+
+def may_add_assessment(user, slot, access=None) -> bool:
+    """Whether ``user`` may add an assessment of their own beside ``slot``,
+    an offering's own one: a member of the offering's team who has written
+    none yet, on an active step that takes them, until its deadline. Not of
+    an offering whose own slot was taken out of the work: it would bring the
+    offering back in."""
+    access = access or Access(user)
+    instance = slot.proposal_step
+    if (
+        not slot.is_per_offering
+        or slot.is_additional
+        or slot.status in Statuses.CLOSED
+        or not instance.call_step.allows_additional_assessments
+        or instance.status != WorkflowStepInstanceStatuses.ACTIVE
+        or (instance.deadline and instance.deadline <= timezone.now())
+        or access.on_applicant_team(instance.proposal)
+        or not access.on_team(slot.requested_offering)
+        or access.has_conflict(instance.proposal)
+    ):
+        return False
+    return not any(
+        row["requested_offering_id"] == slot.requested_offering_id
+        and row["contributor_id"] == user.pk
+        # One taken out of the work -- by them, or when the step was over
+        # before it was active again -- may be written after all.
+        and row["status"] not in Statuses.CLOSED
+        for row in access.assessments(instance)
+    )
+
+
+def add_assessment(slot, user):
+    """Open an assessment of ``user``'s own beside ``slot``, or the one of
+    theirs taken out of the work earlier. The caller holds the step's row
+    lock and has asked ``may_add_assessment``."""
+    assessment, created = models.StepContribution.objects.get_or_create(
+        proposal_step=slot.proposal_step,
+        requested_offering=slot.requested_offering,
+        contributor=user,
+        is_additional=True,
+        defaults={"due_at": slot.proposal_step.deadline},
+    )
+    if not created:
+        # Its answers are kept; the verdict it was withdrawn with is not.
+        assessment.status = Statuses.PENDING
+        assessment.outcome = ""
+        assessment.conditions = ""
+        assessment.recommended_limits = {}
+        assessment.submitted_at = None
+        assessment.due_at = slot.proposal_step.deadline
+        assessment.extended_at = None
+        assessment.lapsed_at = None
+        assessment.sent_notifications = []
+        assessment.save(
+            update_fields=[
+                "status",
+                "outcome",
+                "conditions",
+                "recommended_limits",
+                "submitted_at",
+                "due_at",
+                "extended_at",
+                "lapsed_at",
+                "sent_notifications",
+                "modified",
+            ]
+        )
+    return assessment
+
+
+def _stood_in(contribution) -> bool:
+    """Whether the additional assessment ``contribution`` was in for its
+    offering: submitted, or reopened to be revised."""
+    return contribution.status == Statuses.SUBMITTED or (
+        contribution.status in Statuses.OPEN
+        and open_reopening(contribution) is not None
+    )
+
+
+def _author_is_out(contribution) -> bool:
+    """Whether the author of the additional assessment ``contribution`` can no
+    longer write it: they left the offering's team, say, or have a conflict
+    of interest."""
+    author = contribution.contributor
+    return (
+        author is None
+        or not author.is_active
+        or not Access(author).owns_slot(contribution)
+    )
+
+
+def _time_to_ask_again(instance, taken_out):
+    """``(due_at, extended_at)`` of an own slot of ``instance`` opened again:
+    due with the step, or, once the step only waits past its deadline, given
+    time of its own -- it would lapse at once, and the step be over with the
+    offering unassessed. The latest of the dates given to those ``taken_out``
+    and of the step's duration, as long as it ran at first without one."""
+    now = timezone.now()
+    if instance.deadline is None or instance.deadline > now:
+        return instance.deadline, None
+    round_step = round_reports.round_step_of(
+        instance.proposal.round, instance.call_step
+    )
+    duration, _ = round_schedule.duration_of(instance.call_step, round_step)
+    if duration:
+        due_at = round_schedule.calendar_of(instance).due_after(now, duration)
+    else:
+        ran = instance.deadline - (instance.started_at or instance.deadline)
+        due_at = now + max(ran, timedelta(days=1))
+    return max([due_at, *(c.due_at for c in taken_out if c.due_at)]), now
+
+
+def _ask_own_again(taken_out):
+    """Open again the own slots of the offerings left without any assessment
+    now that the additional ones ``taken_out`` no longer stand in for them:
+    an active step would complete with nobody having assessed them. The
+    caller holds the steps' row locks."""
+    by_offering = defaultdict(list)
+    for taken in taken_out:
+        by_offering[taken.proposal_step_id, taken.requested_offering_id].append(taken)
+    for (step_id, offering_id), theirs in by_offering.items():
+        assessments = models.StepContribution.objects.filter(
+            proposal_step=step_id,
+            proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
+            requested_offering=offering_id,
+        )
+        if assessments.filter(
+            Q(status=Statuses.SUBMITTED) | Q(status__in=Statuses.OPEN) & awaited_q()
+        ).exists():
+            continue
+        own = (
+            assessments.filter(is_additional=False, status__in=Statuses.CLOSED)
+            .select_related(
+                "proposal_step__call_step", "proposal_step__proposal__round"
+            )
+            .first()
+        )
+        if own is None:
+            continue
+        own.status = Statuses.PENDING
+        own.due_at, own.extended_at = _time_to_ask_again(own.proposal_step, theirs)
+        own.lapsed_at = None
+        own.sent_notifications = []
+        own.save(
+            update_fields=[
+                "status",
+                "due_at",
+                "extended_at",
+                "lapsed_at",
+                "sent_notifications",
+                "modified",
+            ]
+        )
+
+
+def _step_was_decided_on(contribution) -> bool:
+    """Whether ``contribution``, revised after its step, is the one of its
+    offering's several assessments the step was decided on: the one picked,
+    or the one that stood without a pick."""
+    if contribution.is_picked:
+        return True
+    if not contribution.is_per_offering or not is_being_revised(contribution):
+        return False
+    others = models.StepContribution.objects.filter(
+        proposal_step=contribution.proposal_step_id,
+        requested_offering=contribution.requested_offering_id,
+    ).exclude(pk=contribution.pk)
+    if others.filter(is_picked=True).exists():
+        return False
+    if contribution.is_additional:
+        return (
+            not others.filter(is_additional=False)
+            .exclude(status__in=Statuses.CLOSED)
+            .exists()
+        )
+    # Another being revised at the same time counts: it was submitted too.
+    return others.exclude(status__in=Statuses.CLOSED).exists()
+
+
 def decline(contribution, user, comment=""):
     """Take a contribution out of the step's work.
 
-    Its contributor declines a per-person slot; the call's managers withdraw
-    any open contribution. A per-offering slot is the offering's, so its
+    Its contributor declines a per-person slot, or takes back an additional
+    assessment of theirs; the call's managers withdraw any open
+    contribution. A per-offering slot is the offering's, so its
     team cannot decline it. A review's contribution follows its review:
     only the call's managers withdraw it, which ``attach_review`` leaves
     alone.
@@ -3005,9 +3434,26 @@ def decline(contribution, user, comment=""):
         contribution.status = Statuses.PENDING
         contribution.save(update_fields=["status", *DELEGATION_FIELDS, "modified"])
         return contribution
+    if _step_was_decided_on(contribution):
+        # Taken out, it would leave its offering without the assessment the
+        # step was decided on, or with another in its place.
+        raise ContributionError(
+            "This assessment is the one that stands for its offering: submit "
+            "it again, or it stands as it was submitted."
+        )
+    # The call's managers may take the offering out of the work with it. Its
+    # author takes back their own assessment, not the offering, and one its
+    # author cannot write any more is no judgement of the offering.
+    asks_own_again = (
+        contribution.is_additional
+        and _stood_in(contribution)
+        and (contribution.contributor_id == user.pk or _author_is_out(contribution))
+    )
     if oversees:
         contribution.status = Statuses.WITHDRAWN
-    elif not contribution.is_per_offering and contribution.contributor_id == user.id:
+    elif contribution.contributor_id == user.id and (
+        contribution.is_additional or not contribution.is_per_offering
+    ):
         contribution.status = Statuses.DECLINED
     else:
         raise ContributionError(
@@ -3019,8 +3465,11 @@ def decline(contribution, user, comment=""):
     change_requests.close_open_of_contributions(
         [contribution], ChangeRequestResolutions.WITHDRAWN, user
     )
-    if contribution.status == Statuses.DECLINED:
-        # A withdrawal is the call managers' own doing: nobody is told.
+    if asks_own_again:
+        _ask_own_again([contribution])
+    if contribution.status == Statuses.DECLINED and not contribution.is_additional:
+        # A withdrawal is the call managers' own doing, and nobody waits for
+        # an additional assessment: nobody is told.
         _announce_declined(contribution)
     return contribution
 
@@ -3273,6 +3722,40 @@ def withdraw_open_of(user, proposal):
     open_.update(status=Statuses.WITHDRAWN, modified=timezone.now())
 
 
+def withdraw_additional_of(user_ids, proposal, keep=None) -> bool:
+    """Withdraw the additional assessments of the users ``user_ids`` on the
+    proposal's active steps, the submitted ones too, once they may no longer
+    evaluate it: each is a person's, not the team's, and none is left to be
+    picked or to stand. An offering left without any is its team's to assess
+    again. Whether there was any. What a step that is over was decided on
+    stays, and so does ``keep``. The caller holds the row locks of the proposal and its active
+    steps."""
+    theirs = list(
+        models.StepContribution.objects.filter(
+            proposal_step__proposal=proposal,
+            proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
+            contributor__in=user_ids,
+            is_additional=True,
+            status__in=(*Statuses.OPEN, Statuses.SUBMITTED),
+        ).exclude(pk=keep.pk if keep else None)
+    )
+    if not theirs:
+        return False
+    stood_in = [c for c in theirs if _stood_in(c)]
+    change_requests.close_open_of_contributions(
+        theirs, ChangeRequestResolutions.WITHDRAWN
+    )
+    models.StepContribution.objects.filter(pk__in=[c.pk for c in theirs]).update(
+        status=Statuses.WITHDRAWN,
+        is_picked=False,
+        picked_by=None,
+        picked_at=None,
+        modified=timezone.now(),
+    )
+    _ask_own_again(stood_in)
+    return True
+
+
 def withdraw_open_of_reviews(reviews):
     """Withdraw the open contributions of ``reviews``, closed as their
     proposal was decided. A review's contribution may sit on a step other
@@ -3444,6 +3927,7 @@ def offering_assessments(user, proposal, access=None):
             decides or access.reads_recommended_limits(contribution)
         )
         contribution.shows_contributor = not access.conceals_contributor(contribution)
+        contribution.is_standing = access.stands(contribution)
     return readable
 
 
@@ -3656,6 +4140,17 @@ def why_step_waits(instance, reads_score=False, reads_as_manager=False) -> str |
                 f"Nobody is on the team of {', '.join(teamless)} to assess it: "
                 "a call manager can submit the assessment in its place."
             )
+        if reads_as_manager:
+            awaiting = offerings_awaiting_pick(instance)
+            if awaiting:
+                names = models.RequestedOffering.objects.filter(
+                    pk__in=awaiting
+                ).order_by("offering__name", "id")
+                listed = _listed(list(names.values_list("offering__name", flat=True)))
+                return (
+                    f"Several assessments of {listed} are submitted: pick the "
+                    "one that stands."
+                )
     source = call_step.contributor_source_kind
     if (
         source == ContributorSources.PROPOSAL_ROLE
