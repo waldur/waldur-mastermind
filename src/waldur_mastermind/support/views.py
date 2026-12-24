@@ -1269,8 +1269,11 @@ class ProviderCannedResponseViewSet(CheckExtensionMixin, core_views.ActionsViewS
     @decorators.action(detail=True, methods=["post"])
     def render(self, request, uuid=None):
         canned_response = self.get_object()
-        context_data = request_object(request).get("context", {})
-        rendered = canned_response.render(context_data)
+        serializer = serializers.CannedResponseRenderSerializer(
+            data=request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        rendered = canned_response.render(serializer.validated_data["context"])
         canned_response.usage_count += 1
         canned_response.save(update_fields=["usage_count"])
         return response.Response({"rendered_text": rendered})
@@ -1369,8 +1372,11 @@ class CannedResponseViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
     @decorators.action(detail=True, methods=["post"])
     def render(self, request, uuid=None):
         canned_response = self.get_object()
-        context_data = request_object(request).get("context", {})
-        rendered = canned_response.render(context_data)
+        serializer = serializers.CannedResponseRenderSerializer(
+            data=request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        rendered = canned_response.render(serializer.validated_data["context"])
         return response.Response({"rendered_text": rendered})
 
     render_permissions = [structure_permissions.is_staff_or_support]
@@ -1816,9 +1822,12 @@ class TemplateViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
     @decorators.action(detail=True, methods=["post"])
     def delete_attachments(self, request, uuid=None):
         template: models.Template = self.get_object()
-        attachment_ids = request_object(request).get("attachment_ids", [])
+        serializer = serializers.DeleteAttachmentsSerializer(
+            data=request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
         attachments = models.TemplateAttachment.objects.filter(
-            uuid__in=attachment_ids, template=template
+            uuid__in=serializer.validated_data["attachment_ids"], template=template
         )
         attachments.delete()
         return response.Response(status=status.HTTP_204_NO_CONTENT)
@@ -1894,7 +1903,7 @@ class ZammadWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
     authentication_classes = ()
     permission_classes = ()
     filter_backends = []
-    serializer_class = EmptySerializer
+    serializer_class = serializers.ZammadWebHookReceiverSerializer
     pagination_class = None
     access_declarations = _webhook_shared_secret_access("ZAMMAD_WEBHOOK_SHARED_SECRET")
 
@@ -1904,10 +1913,9 @@ class ZammadWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
         )
         if rejection is not None:
             return rejection
-        ticket_id = request_object(request).get("ticket", {}).get("id")
-
-        if not ticket_id:
-            raise ValidationError("Key ticket.id is required.")
+        serializer = self.get_serializer(data=request_object(request))
+        serializer.is_valid(raise_exception=True)
+        ticket_id = serializer.validated_data["ticket"]["id"]
 
         # Only a ticket on the operator's own desk: the id alone may also name
         # a ticket of another desk, or one on a provider's own Zammad.

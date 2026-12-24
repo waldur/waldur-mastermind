@@ -2079,6 +2079,16 @@ class IssueStatusCreateSerializer(serializers.ModelSerializer):
         return value
 
 
+class ZammadTicketReferenceSerializer(serializers.Serializer):
+    id = serializers.CharField(help_text="ID of the ticket in Zammad.")
+
+
+class ZammadWebHookReceiverSerializer(serializers.Serializer):
+    """The part of a Zammad webhook that is read; the rest is ignored."""
+
+    ticket = ZammadTicketReferenceSerializer()
+
+
 class SmaxWebHookReceiverSerializer(serializers.Serializer):
     id = serializers.CharField()
 

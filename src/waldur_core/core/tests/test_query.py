@@ -30,7 +30,7 @@ class QueryTest(APITestCase):
 
         # Assert
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data, {"error": "Query parameter is required"})
+        self.assertEqual(response.data, {"query": ["This field is required."]})
 
     def test_anonymous_user_cannot_execute_query(self):
         # Act

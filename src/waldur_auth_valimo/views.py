@@ -125,9 +125,13 @@ class AuthResultViewSet(
     @validate_valimo
     @decorators.action(detail=False, methods=["POST"])
     def result(self, request, *args, **kwargs):
+        request_serializer = serializers.AuthResultUUIDSerializer(
+            data=request_object(request)
+        )
+        request_serializer.is_valid(raise_exception=True)
         try:
             auth_result = models.AuthResult.objects.get(
-                uuid=request_object(request).get("uuid")
+                uuid=request_serializer.validated_data["uuid"]
             )
         except models.AuthResult.DoesNotExist:
             raise Http404

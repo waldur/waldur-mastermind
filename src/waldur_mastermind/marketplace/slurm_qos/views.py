@@ -114,7 +114,11 @@ class ProviderOfferingSlurmQosMixin(_ViewSetHost):
     )
     def remove_partition(self, request, uuid=None):
         offering = self.get_object()
-        partition_uuid = request_object(request).get("partition_uuid")
+        serializer = slurm_qos_serializers.RemovePartitionSerializer(
+            data=request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        partition_uuid = serializer.validated_data["partition_uuid"]
         try:
             partition = slurm_qos_models.OfferingPartition.objects.get(
                 uuid=partition_uuid, offering=offering
@@ -212,7 +216,11 @@ class ProviderOfferingSlurmQosMixin(_ViewSetHost):
     @action(detail=True, methods=["post"])
     def remove_qos(self, request, uuid=None):
         offering = self.get_object()
-        qos_uuid = request_object(request).get("qos_uuid")
+        serializer = slurm_qos_serializers.RemoveQoSSerializer(
+            data=request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        qos_uuid = serializer.validated_data["qos_uuid"]
         try:
             qos = slurm_qos_models.SlurmOfferingQoS.objects.get(
                 uuid=qos_uuid, offering=offering

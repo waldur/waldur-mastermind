@@ -15700,10 +15700,12 @@ class ReviewerProfileViewSet(ActionsViewSet):
                 _("You can only import publications to your own profile.")
             )
 
-        data = core_utils.request_object(request)
-        source = data.get("source", "orcid")
+        serializer = serializers.ImportPublicationsSerializer(
+            data=core_utils.request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
 
-        if source == "orcid":
+        if serializer.validated_data["source"] == "orcid":
             if not profile.orcid_id:
                 raise exceptions.ValidationError(
                     _("ORCID is not connected. Please connect ORCID first.")
@@ -15712,10 +15714,9 @@ class ReviewerProfileViewSet(ActionsViewSet):
             result = orcid_service.import_orcid_works(profile)
             return response.Response({"imported_count": result.get("created", 0)})
 
-        elif source == "doi":
-            doi = data.get("doi")
-            if not doi:
-                raise exceptions.ValidationError({"doi": _("DOI is required.")})
+        else:
+            # The serializer requires a DOI for this source.
+            doi = serializer.validated_data["doi"]
 
             try:
                 pub_data = orcid_service.fetch_publication_by_doi(doi)
@@ -15739,11 +15740,6 @@ class ReviewerProfileViewSet(ActionsViewSet):
                     )
             except Exception as e:
                 raise exceptions.ValidationError({"detail": str(e)})
-
-        else:
-            raise exceptions.ValidationError(
-                {"source": _("Invalid source. Use 'orcid' or 'doi'.")}
-            )
 
     # Profile visibility management
     @extend_schema(
@@ -17015,7 +17011,11 @@ class ReviewerSuggestionViewSet(ReadOnlyActionsViewSet):
                 _("Only pending suggestions can be rejected.")
             )
 
-        reason = core_utils.request_object(request).get("reason", "")
+        serializer = serializers.SuggestionRejectSerializer(
+            data=core_utils.request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        reason = serializer.validated_data.get("reason", "")
         suggestion.status = ReviewerSuggestionStatuses.REJECTED
         suggestion.reviewed_by = user
         suggestion.reviewed_at = timezone.now()

@@ -291,9 +291,9 @@ class InvitationViewSet(viewsets.ModelViewSet):
     )
     @action(detail=False, methods=["post"], permission_classes=[])
     def approve(self, request):
-        token = request_object(request).get("token")
-        if not token:
-            raise ValidationError("token is required parameter")
+        serializer = serializers.TokenSerializer(data=request_object(request))
+        serializer.is_valid(raise_exception=True)
+        token = serializer.validated_data["token"]
 
         user, invitation = parse_invitation_token(token)
         invitation.approve(user)
@@ -321,9 +321,9 @@ class InvitationViewSet(viewsets.ModelViewSet):
     )
     @action(detail=False, methods=["post"], permission_classes=[])
     def reject(self, request):
-        token = request_object(request).get("token")
-        if not token:
-            raise ValidationError("token is required parameter")
+        serializer = serializers.TokenSerializer(data=request_object(request))
+        serializer.is_valid(raise_exception=True)
+        token = serializer.validated_data["token"]
         user, invitation = parse_invitation_token(token)
         invitation.reject()
         log.log_invitation_rejected(invitation, user)

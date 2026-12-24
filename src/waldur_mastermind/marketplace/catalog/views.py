@@ -1954,19 +1954,13 @@ class BaseProviderOfferingViewSet(
     def remove_offering_component(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
 
-        component_to_remove_uuid = core_utils.request_object(request).get("uuid")
-        if not component_to_remove_uuid:
-            return Response(
-                {
-                    "details": _(
-                        "UUID for offering component to remove was not provided."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        serializer = catalog_serializers.RemoveOfferingComponentSerializer(
+            data=core_utils.request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
 
         offering_component = offering.components.filter(
-            uuid=component_to_remove_uuid
+            uuid=serializer.validated_data["uuid"]
         ).first()
         if not offering_component:
             return Response(status=status.HTTP_404_NOT_FOUND)
