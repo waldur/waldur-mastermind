@@ -32,7 +32,7 @@ class FlavorChangeInstanceTestCase(test.APITestCase):
         self.instance.runtime_state = "SHUTOFF"
         self.instance.state = CoreStates.OK
         self.instance.save(update_fields=["runtime_state", "state"])
-        self.settings = self.fixture.tenant.service_settings
+        self.service_settings = self.fixture.tenant.service_settings
 
         self.url = factories.InstanceFactory.get_url(
             self.instance, action="change_flavor"
@@ -43,7 +43,7 @@ class FlavorChangeInstanceTestCase(test.APITestCase):
         self.client.force_authenticate(user=getattr(self.fixture, user))
 
         new_flavor = factories.FlavorFactory(
-            settings=self.settings, disk=self.instance.disk + 1
+            settings=self.service_settings, disk=self.instance.disk + 1
         )
         new_flavor.tenants.add(self.fixture.tenant)
 
@@ -67,7 +67,7 @@ class FlavorChangeInstanceTestCase(test.APITestCase):
         Quotas = Tenant.Quotas
 
         new_flavor = factories.FlavorFactory(
-            settings=self.settings,
+            settings=self.service_settings,
             cores=self.instance.cores + 1,
             ram=self.instance.ram + 1024,
         )
@@ -103,7 +103,7 @@ class FlavorChangeInstanceTestCase(test.APITestCase):
         instance.save()
 
         new_flavor = factories.FlavorFactory(
-            settings=self.settings,
+            settings=self.service_settings,
             disk=self.instance.disk + 1,
             cores=instance.cores - 1,
         )
@@ -136,7 +136,7 @@ class FlavorChangeInstanceTestCase(test.APITestCase):
         instance.save()
 
         new_flavor = factories.FlavorFactory(
-            settings=self.settings,
+            settings=self.service_settings,
             disk=self.instance.disk + 1,
             ram=instance.ram - 1,
         )
@@ -164,7 +164,7 @@ class FlavorChangeInstanceTestCase(test.APITestCase):
 
         # check for ram
         big_ram_flavor = factories.FlavorFactory(
-            settings=self.settings,
+            settings=self.service_settings,
             ram=self.instance.tenant.get_quota_limit("ram") * 10,
         )
         big_ram_flavor.tenants.add(self.fixture.tenant)
@@ -176,7 +176,7 @@ class FlavorChangeInstanceTestCase(test.APITestCase):
 
         # check for vcpu
         many_core_flavor = factories.FlavorFactory(
-            settings=self.settings,
+            settings=self.service_settings,
             cores=self.instance.tenant.get_quota_limit("vcpu") * 10,
         )
         many_core_flavor.tenants.add(self.fixture.tenant)

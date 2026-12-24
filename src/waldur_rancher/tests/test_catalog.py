@@ -2,6 +2,7 @@ from unittest import mock
 
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import add_user_to_project
@@ -80,19 +81,19 @@ class CatalogDeleteTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
     def test_delete_catalog_if_related_cluster_has_been_deleted(self):
-        self.catalog.scope.delete()
+        present(self.catalog.scope).delete()
         self.assertRaises(models.Catalog.DoesNotExist, self.catalog.refresh_from_db)
 
     def test_delete_catalog_if_related_settings_has_been_deleted(self):
         self.catalog.scope = factories.RancherServiceSettingsFactory()
         self.catalog.save()
-        self.catalog.scope.delete()
+        present(self.catalog.scope).delete()
         self.assertRaises(models.Catalog.DoesNotExist, self.catalog.refresh_from_db)
 
     def test_delete_catalog_if_related_project_has_been_deleted(self):
         self.catalog.scope = factories.ProjectFactory()
         self.catalog.save()
-        self.catalog.scope.delete()
+        present(self.catalog.scope).delete()
         self.assertRaises(models.Catalog.DoesNotExist, self.catalog.refresh_from_db)
 
 

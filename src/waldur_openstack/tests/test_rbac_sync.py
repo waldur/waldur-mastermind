@@ -204,6 +204,7 @@ class NetworkRBACPolicySyncTest(TestCase):
         )
         self.assertEqual(policies.count(), 1)
         new_policy = policies.first()
+        assert new_policy is not None
         self.assertEqual(new_policy.backend_id, "new_backend_id")
         self.assertNotEqual(
             new_policy.pk, old_pk, "New row must have a different primary key."

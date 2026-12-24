@@ -25,6 +25,7 @@ from waldur_core.checklist.models import (
 )
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import RoleEnum
@@ -1435,13 +1436,13 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(account1.email, "project1@example.com")
         self.assertEqual(account1.preferred_identifier, "pref_id_1")
         self.assertEqual(account1.description, "Test project service account 1")
-        self.assertEqual(account1.project.uuid, project.uuid)
+        self.assertEqual(present(account1.project).uuid, project.uuid)
 
         account2 = ProjectServiceAccount.objects.get(
             uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
         )
         self.assertEqual(account2.username, "project_account2")
-        self.assertEqual(account2.project.uuid, project.uuid)
+        self.assertEqual(present(account2.project).uuid, project.uuid)
 
     def test_import_customer_service_accounts_creates_new_accounts(self):
         """Test that importing customer service accounts creates new account objects."""
@@ -1486,13 +1487,13 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(account1.email, "customer1@example.com")
         self.assertEqual(account1.preferred_identifier, "cust_pref_id_1")
         self.assertEqual(account1.description, "Test customer service account 1")
-        self.assertEqual(account1.customer.uuid, customer.uuid)
+        self.assertEqual(present(account1.customer).uuid, customer.uuid)
 
         account2 = CustomerServiceAccount.objects.get(
             uuid="dddddddd-dddd-dddd-dddd-dddddddddddd"
         )
         self.assertEqual(account2.username, "customer_account2")
-        self.assertEqual(account2.customer.uuid, customer.uuid)
+        self.assertEqual(present(account2.customer).uuid, customer.uuid)
 
     def test_import_course_accounts_creates_new_accounts(self):
         """Test that importing course accounts creates new account objects."""
@@ -1538,14 +1539,14 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(account1.email, "course1@example.com")
         self.assertEqual(account1.description, "Test course account 1")
         self.assertEqual(account1.project.uuid, project.uuid)
-        self.assertEqual(account1.user.uuid, user.uuid)
+        self.assertEqual(present(account1.user).uuid, user.uuid)
 
         account2 = CourseAccount.objects.get(
             uuid="ffffffff-ffff-ffff-ffff-ffffffffffff"
         )
         self.assertEqual(account2.email, "course2@example.com")
         self.assertEqual(account2.project.uuid, project.uuid)
-        self.assertEqual(account2.user.uuid, user.uuid)
+        self.assertEqual(present(account2.user).uuid, user.uuid)
 
     def test_import_plans_creates_new_plans(self):
         """Test that importing plans creates new plan objects."""
@@ -1702,7 +1703,7 @@ class ImportStructureCommandTest(TestCase):
         pc1 = PlanComponent.objects.get(plan=plan, component=component1)
         self.assertEqual(pc1.amount, 4)
         self.assertEqual(float(pc1.price), 50.25)
-        self.assertEqual(float(pc1.future_price), 55.0)
+        self.assertEqual(float(present(pc1.future_price)), 55.0)
 
         pc2 = PlanComponent.objects.get(plan=plan, component=component2)
         self.assertEqual(pc2.amount, 8)
@@ -2123,8 +2124,8 @@ class ImportStructureCommandTest(TestCase):
 
         item1 = InvoiceItem.objects.get(uuid="ffffffff-aaaa-bbbb-cccc-111111111111")
         self.assertEqual(item1.invoice.uuid, invoice.uuid)
-        self.assertEqual(item1.resource.uuid, resource.uuid)
-        self.assertEqual(item1.project.uuid, project.uuid)
+        self.assertEqual(present(item1.resource).uuid, resource.uuid)
+        self.assertEqual(present(item1.project).uuid, project.uuid)
         self.assertEqual(item1.name, "Test Invoice Item 1")
         self.assertEqual(float(item1.quantity), 10.5)
         self.assertEqual(item1.measured_unit, "hours")
@@ -2277,11 +2278,15 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(order1.project.uuid, project.uuid)
         self.assertEqual(order1.resource.uuid, resource.uuid)
         self.assertEqual(order1.offering.uuid, offering.uuid)
-        self.assertEqual(order1.plan.uuid, plan.uuid)
-        self.assertEqual(order1.created_by.uuid, created_by.uuid)
-        self.assertEqual(order1.old_plan.uuid, old_plan.uuid)
-        self.assertEqual(order1.consumer_reviewed_by.uuid, consumer_reviewer.uuid)
-        self.assertEqual(order1.provider_reviewed_by.uuid, provider_reviewer.uuid)
+        self.assertEqual(present(order1.plan).uuid, plan.uuid)
+        self.assertEqual(present(order1.created_by).uuid, created_by.uuid)
+        self.assertEqual(present(order1.old_plan).uuid, old_plan.uuid)
+        self.assertEqual(
+            present(order1.consumer_reviewed_by).uuid, consumer_reviewer.uuid
+        )
+        self.assertEqual(
+            present(order1.provider_reviewed_by).uuid, provider_reviewer.uuid
+        )
         self.assertIsNotNone(order1.consumer_reviewed_at)
         self.assertIsNotNone(order1.provider_reviewed_at)
         self.assertEqual(order1.output, "Order completed successfully")
@@ -2290,7 +2295,7 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(order1.request_comment, "Please create resource")
         self.assertEqual(order1.attributes, {"key": "value"})
         self.assertEqual(order1.limits, {"cpu": 4, "ram": 8192})
-        self.assertEqual(float(order1.cost), 100.5)
+        self.assertEqual(float(present(order1.cost)), 100.5)
 
         # Verify order2 with null optional fields
         order2 = Order.objects.get(uuid="22222222-3333-4444-5555-666666666666")
@@ -3188,7 +3193,7 @@ class ImportStructureCommandTest(TestCase):
         from waldur_core.core.models import User
 
         new_user = User.all_objects.filter(uuid=new_user_uuid).first()
-        self.assertIsNotNone(new_user)
+        assert new_user is not None
         self.assertEqual(new_user.token_lifetime, 7200)
 
     def test_import_new_user_preserves_none_token_lifetime(self):
@@ -3216,7 +3221,7 @@ class ImportStructureCommandTest(TestCase):
         from waldur_core.core.models import User
 
         new_user = User.all_objects.filter(uuid=new_user_uuid).first()
-        self.assertIsNotNone(new_user)
+        assert new_user is not None
         self.assertIsNone(
             new_user.token_lifetime,
             "token_lifetime should be None (unlimited) but was overwritten with default",
@@ -3245,7 +3250,7 @@ class ImportStructureCommandTest(TestCase):
         from waldur_core.core.models import User
 
         new_user = User.all_objects.filter(uuid=new_user_uuid).first()
-        self.assertIsNotNone(new_user)
+        assert new_user is not None
         self.assertIsNone(
             new_user.token_lifetime,
             "token_lifetime=-1 should be imported as None (unlimited)",
@@ -4157,6 +4162,7 @@ class ImportStructureCommandTest(TestCase):
 
         self.assertEqual(ProjectEstimatedCostPolicy.objects.count(), 1)
         policy = ProjectEstimatedCostPolicy.objects.first()
+        assert policy is not None
         self.assertEqual(str(policy.uuid), policy_uuid)
         self.assertEqual(policy.scope, project)
         self.assertEqual(policy.limit_cost, 500)
@@ -4186,6 +4192,7 @@ class ImportStructureCommandTest(TestCase):
 
         self.assertEqual(CustomerEstimatedCostPolicy.objects.count(), 1)
         policy = CustomerEstimatedCostPolicy.objects.first()
+        assert policy is not None
         self.assertEqual(str(policy.uuid), policy_uuid)
         self.assertEqual(policy.scope, customer)
         self.assertEqual(policy.limit_cost, 1000)
@@ -4258,10 +4265,12 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(CustomerEstimatedCostPolicy.objects.count(), 1)
 
         imported_project_policy = ProjectEstimatedCostPolicy.objects.first()
+        assert imported_project_policy is not None
         self.assertEqual(str(imported_project_policy.uuid), str(project_policy.uuid))
         self.assertEqual(imported_project_policy.limit_cost, 500)
 
         imported_customer_policy = CustomerEstimatedCostPolicy.objects.first()
+        assert imported_customer_policy is not None
         self.assertEqual(str(imported_customer_policy.uuid), str(customer_policy.uuid))
         self.assertEqual(imported_customer_policy.limit_cost, 1000)
 
@@ -6741,7 +6750,7 @@ class CallWorkflowRoundTripTest(TestCase):
                 )
                 if step.completer_proposal_role_id
                 else step.contributor_source,
-                step.completer_proposal_role.key
+                present(step.completer_proposal_role).key
                 if step.completer_proposal_role_id
                 else None,
                 sorted(r.key for r in step.assigns_roles.all()),
@@ -7435,7 +7444,9 @@ class ImportProposalHistoryTest(TestCase):
 
         existing.refresh_from_db()
         self.assertEqual(RoundStep.objects.filter(round=self.round).count(), 1)
-        self.assertEqual(existing.due_at.isoformat(), "2024-05-31T12:00:00+00:00")
+        self.assertEqual(
+            present(existing.due_at).isoformat(), "2024-05-31T12:00:00+00:00"
+        )
 
     def test_rows_are_kept_unless_updating(self):
         self._import(self._history())
@@ -7569,7 +7580,7 @@ class ImportProposalHistoryTest(TestCase):
             "Attach the budget.",
         )
         self.assertEqual(
-            RoundStep.objects.get(uuid=self.ROUND_STEP).due_at.isoformat(),
+            present(RoundStep.objects.get(uuid=self.ROUND_STEP).due_at).isoformat(),
             "2024-06-30T12:00:00+00:00",
         )
 
@@ -7733,7 +7744,9 @@ class ImportProposalHistoryTest(TestCase):
         step = ProposalWorkflowStepInstance.objects.get(
             uuid="a1000000000000000000000000000004"
         )
-        self.assertEqual(step.deadline.isoformat(), "2024-06-15T12:00:00+00:00")
+        self.assertEqual(
+            present(step.deadline).isoformat(), "2024-06-15T12:00:00+00:00"
+        )
         self.assertEqual(
             list(
                 StepContribution.objects.filter(proposal_step=step).values_list(
@@ -8486,12 +8499,14 @@ class CallPanelsRoundTripTest(TestCase):
                 (
                     panel.key,
                     panel.name,
-                    panel.chair.uuid if panel.chair_id else None,
+                    present(panel.chair).uuid if panel.chair_id else None,
                     sorted(u.uuid for u in panel.members.all()),
                 )
                 for panel in CallPanel.objects.filter(call=call)
             ),
-            "proposal_panel": Proposal.objects.get(uuid=self.proposal.uuid).panel.key,
+            "proposal_panel": present(
+                Proposal.objects.get(uuid=self.proposal.uuid).panel
+            ).key,
             "holders": sorted(
                 ProposalRoleAssignment.objects.filter(
                     proposal__uuid=self.proposal.uuid

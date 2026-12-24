@@ -3,6 +3,7 @@ from unittest import mock
 
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -16,9 +17,7 @@ from waldur_mastermind.marketplace_script.tasks import pull_resource
 from . import fixtures
 
 
-@mock.patch("waldur_mastermind.marketplace_script.utils.docker")
-@mock.patch("waldur_mastermind.marketplace_script.utils.check_docker_socket_access")
-class CreateOutputFormatTest(test.APITestCase):
+class CreateOutputTestBase(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.ScriptFixture()
         self.fixture.offering.secret_options = {
@@ -37,6 +36,10 @@ class CreateOutputFormatTest(test.APITestCase):
             state=OrderStates.EXECUTING,
         )
 
+
+@mock.patch("waldur_mastermind.marketplace_script.utils.docker")
+@mock.patch("waldur_mastermind.marketplace_script.utils.check_docker_socket_access")
+class CreateOutputFormatTest(CreateOutputTestBase):
     def test_output_is_blank(self, mock_check_access, mock_docker):
         fixtures.mock_docker_run(mock_docker, b"")
         orders_utils.process_order(self.order, self.fixture.staff)
@@ -148,9 +151,7 @@ class CreateOutputFormatTest(test.APITestCase):
 
 
 @mock.patch("waldur_mastermind.marketplace_script.utils.execute_script")
-class CreateOutputEndpointValidationTest(test.APITestCase):
-    setUp = CreateOutputFormatTest.setUp
-
+class CreateOutputEndpointValidationTest(CreateOutputTestBase):
     def test_endpoints_that_are_not_valid_backend_urls_are_dropped(
         self, execute_script
     ):
@@ -229,7 +230,9 @@ class PullOutputFormatTest(test.APITestCase):
         self.assertFalse(
             marketplace_models.ComponentUsage.objects.filter(
                 resource=self.resource,
-                component=self.resource.plan.components.first().component,
+                component=present(
+                    present(self.resource.plan).components.first()
+                ).component,
             ).exists()
         )
         fixtures.mock_docker_run(

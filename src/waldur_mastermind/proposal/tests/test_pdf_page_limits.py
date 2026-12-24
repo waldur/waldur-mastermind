@@ -17,6 +17,7 @@ from rest_framework import exceptions, status, test
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_mastermind.proposal import change_requests, models
 from waldur_mastermind.proposal.enums import ChangeRequestParts, ProposalStates
@@ -73,7 +74,7 @@ def content_reads(queries):
     ]
 
 
-class PageCountCacheMixin:
+class PageCountCacheMixin(ApiTestCaseHost):
     """Each test counts afresh: the page counts of a process are kept."""
 
     def setUp(self):

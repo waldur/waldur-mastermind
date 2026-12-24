@@ -35,6 +35,7 @@ from django.test import TestCase
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -660,7 +661,7 @@ class MatrixRoomAPIIntegrationTest(test.APITestCase):
 
         room = models.MatrixRoom.objects.get(uuid=room_uuid)
         self.assertEqual(room.state, models.RoomStates.ACTIVE)
-        self.assertTrue(room.room_id.startswith("!"))
+        self.assertTrue(present(room.room_id).startswith("!"))
 
     def test_room_visibility_staff_vs_unrelated_user(self):
         """Staff can see all rooms; unrelated users see none."""

@@ -1,5 +1,7 @@
 """Tests for OfferingQoS / PartitionQoS models, API actions and backfill."""
 
+from typing import Any, cast
+
 from django.apps import apps as live_apps
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, connection, transaction
@@ -42,7 +44,7 @@ class OfferingQoSModelTest(test.APITestCase):
         self.assertEqual(len(str(self.qos.uuid)), 32)
 
     def test_qos_belongs_to_offering(self):
-        self.assertIn(self.qos, self.offering.qos_profiles.all())
+        self.assertIn(self.qos, cast(Any, self.offering).qos_profiles.all())
 
     def test_str(self):
         self.assertEqual(str(self.qos), f"{self.offering.name} - boost")

@@ -21,11 +21,11 @@ import respx
 from django.core.cache import cache
 from rest_framework import status
 from rest_framework.test import APITestCase
-from reversion.models import Version
 
 from waldur_core.configuration import config
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import versions_of
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 
@@ -83,7 +83,7 @@ class OidcAccountAdoptionTest(APITestCase):
 
         # A reversion snapshot of the pre-adoption state exists and is
         # revertible back to the original registration_method.
-        versions = Version.objects.get_for_object(victim)
+        versions = versions_of(victim)
         self.assertTrue(versions.exists())
         comments = [v.revision.get_comment() for v in versions]
         self.assertTrue(
@@ -92,6 +92,7 @@ class OidcAccountAdoptionTest(APITestCase):
         snapshot = versions.filter(
             revision__comment__contains="Pre-OIDC-adoption snapshot"
         ).first()
+        assert snapshot is not None
         self.assertEqual(
             snapshot.field_dict["registration_method"],
             "default",
@@ -125,7 +126,7 @@ class OidcAccountAdoptionTest(APITestCase):
             registration_method=config.OIDC_REGISTRATION_METHOD,
             is_active=True,
         )
-        versions_before = Version.objects.get_for_object(user).count()
+        versions_before = versions_of(user).count()
 
         respx.post("http://oidc.example.com/introspect").mock(
             return_value=httpx.Response(
@@ -143,7 +144,7 @@ class OidcAccountAdoptionTest(APITestCase):
             "with a fresh token.",
         )
         # Already OIDC-tagged: no adoption, so no extra revision noise.
-        self.assertEqual(Version.objects.get_for_object(user).count(), versions_before)
+        self.assertEqual(versions_of(user).count(), versions_before)
 
     @respx.mock
     def test_inactive_user_is_rejected_and_not_adopted(self):
@@ -203,7 +204,7 @@ class OidcConfiguredRegistrationMethodTest(APITestCase):
             registration_method=config.OIDC_REGISTRATION_METHOD,
             is_active=True,
         )
-        versions_before = Version.objects.get_for_object(user).count()
+        versions_before = versions_of(user).count()
 
         respx.post("http://oidc.example.com/introspect").mock(
             return_value=httpx.Response(
@@ -219,7 +220,7 @@ class OidcConfiguredRegistrationMethodTest(APITestCase):
         user.refresh_from_db()
         self.assertEqual(user.registration_method, config.OIDC_REGISTRATION_METHOD)
         self.assertEqual(
-            Version.objects.get_for_object(user).count(),
+            versions_of(user).count(),
             versions_before,
             "Matching registration_method must not trigger adoption revisions.",
         )

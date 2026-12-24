@@ -7,6 +7,8 @@ uidNumbers put the site agents in conflict over the same entry. An offering with
 its own pool resolves elsewhere and keeps its own values.
 """
 
+from typing import Any, cast
+
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status, test
 
@@ -143,7 +145,7 @@ class SharedPosixIdentityTest(test.APITestCase):
         )
         self.assertIsNotNone(provider_identity.released_at)
         override_identity = models.PosixIdentity.objects.get(
-            user=self.user, pool=self.offering_b.posix_pool
+            user=self.user, pool=cast(Any, self.offering_b).posix_pool
         )
         self.assertIsNone(override_identity.released_at)
         self.assertEqual(account_b.backend_metadata["uidnumber"], override_identity.uid)

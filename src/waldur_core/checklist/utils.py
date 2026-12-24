@@ -292,7 +292,7 @@ def is_valid_operator_for_question_type(question_type, operator):
 
 
 def _is_valid_trigger_value(
-    answer_data: list[str] | str | int | float | bool | datetime.date | None,
+    answer_data: dict | list | str | int | float | bool | datetime.date | None,
     question_type: str,
 ) -> bool:
     """Internal validator that checks if answer data matches expected format for the question type."""
@@ -472,7 +472,7 @@ def is_valid_condition_value(
 
 
 def is_valid_answer(
-    answer_data: list[str] | str | int | float | bool | datetime.date | None,
+    answer_data: dict | list | str | int | float | bool | datetime.date | None,
     question_type: str,
 ) -> bool:
     """Validates user-submitted answers, ensuring strings for text inputs and proper formats for other types."""

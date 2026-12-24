@@ -4,6 +4,7 @@ call takes them up. The other forms the call uses they read there."""
 
 from datetime import timedelta
 from importlib import import_module
+from typing import Any, cast
 
 from django.apps import apps
 from django.db import connection
@@ -17,6 +18,7 @@ from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import PersonalAccessToken
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -42,7 +44,7 @@ def question_url(question):
     return checklist_factories.QuestionFactory.get_admin_url(question)
 
 
-class OwnedFormsMixin:
+class OwnedFormsMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
         self.customer = self.fixture.customer
@@ -258,8 +260,9 @@ class OwnedFormAccessTest(OwnedFormsMixin, test.APITestCase):
             self.call, "Copy", self.staff, sections={"copy_forms": True}
         )
         form = copy.workflow_steps.get(key="administrative_check").checklist
+        assert form is not None
         self.assertNotEqual(form, self.form)
-        self.assertEqual(form.call_ownership.call, copy)
+        self.assertEqual(cast(Any, form).call_ownership.call, copy)
         copy_manager = structure_factories.UserFactory()
         copy.add_user(copy_manager, CallRole.MANAGER)
         self.client.force_authenticate(copy_manager)

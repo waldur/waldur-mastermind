@@ -36,12 +36,12 @@ class InstanceTest(TestCase):
 class TenantAccessUrlTest(TestCase):
     def setUp(self):
         self.fixture = fixtures.OpenStackFixture()
-        self.settings = self.fixture.settings
-        self.settings.options.pop("access_url", None)
+        self.service_settings = self.fixture.settings
+        self.service_settings.options.pop("access_url", None)
 
     def _access_url(self, backend_url):
-        self.settings.backend_url = backend_url
-        self.settings.save()
+        self.service_settings.backend_url = backend_url
+        self.service_settings.save()
         return self.fixture.tenant.get_access_url()
 
     def test_ipv6_keystone_host_keeps_its_brackets(self):
@@ -83,7 +83,7 @@ class TenantAccessUrlTest(TestCase):
         )
 
     def test_access_url_option_overrides_keystone_url(self):
-        self.settings.options["access_url"] = "https://horizon.example.com/"
+        self.service_settings.options["access_url"] = "https://horizon.example.com/"
         self.assertEqual(
             self._access_url("https://[2001:db8::10]/identity/v3"),
             "https://horizon.example.com/",

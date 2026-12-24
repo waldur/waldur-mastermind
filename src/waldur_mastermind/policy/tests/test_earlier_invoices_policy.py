@@ -11,6 +11,7 @@ import decimal
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices import settlement
 from waldur_mastermind.invoices.tests import factories as invoices_factories
@@ -69,7 +70,7 @@ class EarlierInvoicesPolicyTest(test.APITestCase):
         self.credit.value = allocation
         self.credit.pay_earlier_invoices = True
         self.credit.save()
-        return settlement.pay_earlier_invoices(self.credit).total
+        return present(settlement.pay_earlier_invoices(self.credit)).total
 
     def test_paying_earlier_invoices_clears_total_policies(self):
         # The #784 example: 20 000 overspent earlier, the new month just begun.

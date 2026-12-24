@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 import httpx
@@ -22,6 +23,7 @@ from nio.crypto import OlmAccount, OlmDevice
 from nio.events.room_events import PowerLevels
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_mastermind.matrix_chat import (
     asks,
@@ -251,7 +253,7 @@ class TrustTest(TestCase):
         self.bot.client = mock.Mock()
 
     def _mark(self, devices):
-        self.bot.client.device_store = FakeDeviceStore(devices)
+        cast(Any, self.bot.client).device_store = FakeDeviceStore(devices)
         with mock.patch.object(
             self.bot, "query_keys", mock.AsyncMock(return_value=self.alice.response())
         ):
@@ -270,7 +272,9 @@ class TrustTest(TestCase):
     def test_no_other_device_of_the_bot_user_is_trusted(self):
         bots_own = _device(BOT_USER, "BOTDEVICE", "own")
         signed_by_anyone = _device(BOT_USER, "SECOND", "second")
-        self.bot.client.device_store = FakeDeviceStore([bots_own, signed_by_anyone])
+        cast(Any, self.bot.client).device_store = FakeDeviceStore(
+            [bots_own, signed_by_anyone]
+        )
         with mock.patch.object(self.bot, "query_keys", mock.AsyncMock()) as query:
             async_to_sync(self.bot.mark_trust)({BOT_USER})
         query.assert_not_called()
@@ -284,13 +288,13 @@ class TrustTest(TestCase):
         with mock.patch.object(self.bot, "mark_trust", mock.AsyncMock()) as mark:
             self.assertIs(async_to_sync(self.bot.client.keys_query)(), response)
         mark.assert_awaited_once()
-        self.assertEqual(set(mark.await_args.args[0]), {"@alice:test"})
+        self.assertEqual(set(present(mark.await_args).args[0]), {"@alice:test"})
 
     def test_a_failed_judgement_distrusts_and_queries_again(self):
         response = KeysQueryResponse({"@alice:test": {}}, {})
         self.bot.client.keys_query = mock.AsyncMock(return_value=response)
-        self.bot.client.device_store = FakeDeviceStore([self.signed])
-        self.bot.client.olm.users_for_key_query = set()
+        cast(Any, self.bot.client).device_store = FakeDeviceStore([self.signed])
+        present(self.bot.client.olm).users_for_key_query = set()
         self.bot._judge_after_every_keys_query()
         with mock.patch.object(
             self.bot, "query_keys", mock.AsyncMock(side_effect=bot.TransientError())
@@ -298,7 +302,9 @@ class TrustTest(TestCase):
             with self.assertRaises(bot.TransientError):
                 async_to_sync(self.bot.client.keys_query)()
         self.bot.client.blacklist_device.assert_called_once_with(self.signed)
-        self.assertEqual(self.bot.client.olm.users_for_key_query, {"@alice:test"})
+        self.assertEqual(
+            present(self.bot.client.olm).users_for_key_query, {"@alice:test"}
+        )
 
     def test_a_device_that_lost_its_signature_is_blacklisted(self):
         self.signed.trust_state = self.signed.trust_state.verified
@@ -408,9 +414,9 @@ class CrossSigningBootstrapTest(TestCase):
     async def _call(self, method, path, token, json=None):
         self.calls.append(path)
         if path.endswith("/keys/device_signing/upload"):
-            self.published.update(json)
+            self.published.update(present(json))
         if path.endswith("/keys/signatures/upload"):
-            self.device = json[BOT_USER][self.bot.identity.device_id]
+            self.device = present(json)[BOT_USER][self.bot.identity.device_id]
         return 200, {}
 
     def _ensure(self):

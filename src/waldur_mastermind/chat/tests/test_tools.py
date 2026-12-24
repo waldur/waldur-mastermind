@@ -1,3 +1,4 @@
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import jsonschema
@@ -5,6 +6,7 @@ from django.test import TestCase
 from pydantic import ValidationError
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.prompts.assembly import SYSTEM_PROMPT_TEMPLATE
@@ -86,6 +88,7 @@ class ToolRegistryTest(TestCase):
 
     def test_show_user_resources_has_correct_definition(self):
         tool = tool_registry.get(ToolName.DISPLAY_USER_RESOURCES)
+        assert tool is not None
 
         self.assertEqual(tool.name, ToolName.DISPLAY_USER_RESOURCES)
         self.assertIn("cloud resources", tool.definition.description.lower())
@@ -98,6 +101,7 @@ class ToolRegistryTest(TestCase):
 
     def test_show_user_resources_has_usage_instructions(self):
         tool = tool_registry.get(ToolName.DISPLAY_USER_RESOURCES)
+        assert tool is not None
         self.assertNotEqual(tool.definition.usage_instructions, "")
 
     def test_get_openai_tools_no_filter_returns_all(self):
@@ -149,6 +153,7 @@ class GetToolsPromptTest(TestCase):
         # "in prompt" to "accessible via the registry" — the search_tools
         # response copies this field verbatim.
         tool = tool_registry.get(ToolName.DISPLAY_USER_RESOURCES)
+        assert tool is not None
         self.assertTrue(tool.definition.usage_instructions.strip())
 
     def test_tool_with_parameters_shows_parameter_info(self):
@@ -314,7 +319,7 @@ class ToolCategoryEnumTest(TestCase):
 
 class ToolDefinitionCategoryFieldTest(TestCase):
     def _build(self, **overrides):
-        kwargs = dict(
+        kwargs: dict[str, Any] = dict(
             name=ToolName.PLAN_VM,
             description="desc",
             inputSchema={"type": "object", "properties": {}},
@@ -344,7 +349,7 @@ class VMToolsHaveVMCategoryTest(TestCase):
         }
         for name in vm_tool_names:
             tool = tool_registry.get(name)
-            self.assertIsNotNone(tool, f"{name} not registered")
+            assert tool is not None, f"{name} not registered"
             self.assertEqual(
                 tool.definition.category,
                 ToolCategory.VM,
@@ -359,7 +364,7 @@ class AccountToolsHaveAccountCategoryTest(TestCase):
         }
         for name in account_tool_names:
             tool = tool_registry.get(name)
-            self.assertIsNotNone(tool, f"{name} not registered")
+            assert tool is not None, f"{name} not registered"
             self.assertEqual(
                 tool.definition.category,
                 ToolCategory.ACCOUNT,
@@ -377,7 +382,7 @@ class MarketplaceToolsHaveMarketplaceCategoryTest(TestCase):
         }
         for name in marketplace_tool_names:
             tool = tool_registry.get(name)
-            self.assertIsNotNone(tool, f"{name} not registered")
+            assert tool is not None, f"{name} not registered"
             self.assertEqual(
                 tool.definition.category,
                 ToolCategory.MARKETPLACE,
@@ -394,7 +399,7 @@ class ProposalsResearcherToolsHaveCategoryTest(TestCase):
         }
         for name in names:
             tool = tool_registry.get(name)
-            self.assertIsNotNone(tool, f"{name} not registered")
+            assert tool is not None, f"{name} not registered"
             self.assertEqual(
                 tool.definition.category,
                 ToolCategory.PROPOSALS_RESEARCHER,
@@ -411,7 +416,7 @@ class ProposalsReviewerToolsHaveCategoryTest(TestCase):
         }
         for name in names:
             tool = tool_registry.get(name)
-            self.assertIsNotNone(tool, f"{name} not registered")
+            assert tool is not None, f"{name} not registered"
             self.assertEqual(
                 tool.definition.category,
                 ToolCategory.PROPOSALS_REVIEWER,
@@ -544,7 +549,7 @@ class RegistrationCategoryCheckTest(TestCase):
 
 class SearchToolsCategoriesTest(TestCase):
     def setUp(self):
-        self.tool = tool_registry.get(ToolName.SEARCH_TOOLS)
+        self.tool = present(tool_registry.get(ToolName.SEARCH_TOOLS))
         self.assertIsNotNone(self.tool)
 
     def test_input_schema_declares_categories(self):
@@ -629,7 +634,7 @@ class SearchToolsCategoriesTest(TestCase):
 
 class SearchToolsPermissionFilterTest(TestCase):
     def setUp(self):
-        self.tool = tool_registry.get(ToolName.SEARCH_TOOLS)
+        self.tool = present(tool_registry.get(ToolName.SEARCH_TOOLS))
 
     def _end_user(self):
         u = MagicMock()

@@ -16,9 +16,9 @@ from django.apps import apps as global_apps
 from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
-from reversion.models import Version
 
 from waldur_core.core import encryption
+from waldur_core.core.tests.helpers import present, versions_of
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import enums, models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -346,7 +346,7 @@ class SecretOptionsReversionTest(TestCase):
     def _make_version(self, offering):
         with reversion.create_revision():
             reversion.add_to_revision(offering)
-        return Version.objects.get_for_object(offering).first()
+        return versions_of(offering).first()
 
     def test_new_revisions_exclude_secret_options(self):
         offering = factories.OfferingFactory(secret_options={"password": "s3kret"})
@@ -382,7 +382,7 @@ class SecretOptionsReversionTest(TestCase):
 
         # Revert to the first version. It excludes secret_options, so a naive revert
         # would wipe the live credentials; the pre_save handler restores them.
-        Version.objects.get_for_object(offering).last().revision.revert()
+        present(versions_of(offering).last()).revision.revert()
 
         fresh = models.Offering.objects.get(pk=offering.pk)
         self.assertEqual(fresh.name, original_name)  # revert happened...

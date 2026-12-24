@@ -6,6 +6,7 @@ else travels in the URL, so a crafted link cannot make the portal show text of
 someone else's choosing.
 """
 
+from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
 from django.core.cache import cache
@@ -27,7 +28,9 @@ class LoginFailedRedirectTest(TestCase):
 
     def test_text_is_refused(self):
         with self.assertRaises(ValueError):
-            login_failed("Your account is locked, visit https://attacker.example")
+            login_failed(
+                cast(Any, "Your account is locked, visit https://attacker.example")
+            )
 
 
 class LoginFailedMessagesArePublicTest(test.APITestCase):

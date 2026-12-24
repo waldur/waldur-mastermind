@@ -16,6 +16,7 @@ from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status
 
 from waldur_core.configuration import config
+from waldur_core.core.tests.helpers import present, streamed_content
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -135,6 +136,7 @@ class PreviewTest(ConfirmationBaseTest):
     def test_token_is_in_the_live_frame_but_not_in_the_stored_block(self):
         streamer = LLMStreamer([], "https://example.com/v1", "tok", user=self.user)
         frame = streamer.parser.parse_tool_result(self.preview())
+        assert frame is not None
         stored = streamer._chunk_to_block(frame, "blk_0")
 
         self.assertTrue(frame["confirmation_token"])
@@ -183,6 +185,7 @@ class PreviewTest(ConfirmationBaseTest):
             result = self.preview()
         streamer = LLMStreamer([], "https://example.com/v1", "tok", user=self.user)
         frame = streamer.parser.parse_tool_result(result)
+        assert frame is not None
         stored = streamer._chunk_to_block(frame, "blk_0")
 
         for field in PREVIEW_CARD_FIELDS:
@@ -213,6 +216,7 @@ class PreviewTest(ConfirmationBaseTest):
                 "ui_data": {"name": "web", "status": "preview", "ssh_key_name": None},
             }
         )
+        assert vm_order is not None
         self.assertEqual(vm_order["k"], "vm_order")
         self.assertIsNone(vm_order["ssh_key_name"])
         # ...but another component's optional field still refuses it, and
@@ -225,6 +229,7 @@ class PreviewTest(ConfirmationBaseTest):
                 "ui_data": {"name": "job", "status": "preview", "partition": None},
             }
         )
+        assert hpc_job is not None
         self.assertEqual(hpc_job["k"], "markdown")
         # A vm_order field not declared nullable refuses it too.
         vm_order = parser.parse_tool_result(
@@ -235,6 +240,7 @@ class PreviewTest(ConfirmationBaseTest):
                 "ui_data": {"name": "web", "status": "preview", "network": None},
             }
         )
+        assert vm_order is not None
         self.assertEqual(vm_order["k"], "markdown")
 
     def test_preview_id_identifies_the_card(self):
@@ -243,7 +249,7 @@ class PreviewTest(ConfirmationBaseTest):
         preview_id = result["ui_data"]["preview_id"]
         streamer = LLMStreamer([], "https://example.com/v1", "tok", user=self.user)
         stored = streamer._chunk_to_block(
-            streamer.parser.parse_tool_result(result), "blk_0"
+            present(streamer.parser.parse_tool_result(result)), "blk_0"
         )
 
         self.assertEqual(preview_id, pending.uuid.hex)
@@ -729,7 +735,7 @@ class StreamConfirmationTest(ConfirmationBaseTest):
             return response, []
         frames = [
             json.loads(line)
-            for line in b"".join(response.streaming_content).decode().splitlines()
+            for line in streamed_content(response).decode().splitlines()
             if line
         ]
         return response, frames

@@ -14,6 +14,7 @@ from django.db.models.fields.files import FieldFile
 from django.test import SimpleTestCase, override_settings
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import streamed_content
 from waldur_core.media.storage import DatabaseStorage
 from waldur_mastermind.matrix_chat import bot_export, bot_state, models, tasks, views
 from waldur_mastermind.matrix_chat.crypto import export_files
@@ -228,12 +229,12 @@ class EncryptedExportTest(test.APITestCase):
         self.assertEqual(response["Content-Type"], "application/octet-stream")
         self.assertIn("attachment;", response["Content-Disposition"])
         self.assertIn(".json", response["Content-Disposition"])
-        data = json.loads(b"".join(response.streaming_content))
+        data = json.loads(streamed_content(response))
         self.assertEqual(data["messages"], MESSAGES)
 
         response = self._get("media")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as zf:
+        with zipfile.ZipFile(io.BytesIO(streamed_content(response))) as zf:
             self.assertEqual(zf.read("_1_photo.jpg"), b"decrypted photo")
 
     def _replace_stored(self, content):
@@ -274,7 +275,7 @@ class EncryptedExportTest(test.APITestCase):
 
         with mock.patch.object(FieldFile, "open", counting_open):
             response = self._get("export")
-            b"".join(response.streaming_content)
+            streamed_content(response)
         self.assertEqual(len(opened), 1)
 
     def test_a_file_gone_from_storage_is_not_found(self):
@@ -292,7 +293,7 @@ class EncryptedExportTest(test.APITestCase):
             with self.subTest(kind):
                 response = self._get(kind)
                 self.assertEqual(response["Cache-Control"], "no-store")
-                b"".join(response.streaming_content)
+                streamed_content(response)
 
     def test_downloads_are_throttled_per_user(self):
         self.assertEqual(
@@ -345,7 +346,7 @@ class EncryptedExportTest(test.APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response["Cache-Control"], "no-store")
-        self.assertEqual(b"".join(response.streaming_content), b'{"messages": []}')
+        self.assertEqual(streamed_content(response), b'{"messages": []}')
 
 
 OLD_KEY = Fernet.generate_key().decode()
@@ -372,5 +373,5 @@ class DataKeyRotationTest(test.APITestCase):
                 f"/api/matrix/exports/{export.uuid}/download/export/"
             )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        data = json.loads(b"".join(response.streaming_content))
+        data = json.loads(streamed_content(response))
         self.assertEqual(data["messages"], MESSAGES)

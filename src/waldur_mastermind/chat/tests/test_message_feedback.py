@@ -5,6 +5,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.models import ChatSession, Message, ThreadSession
@@ -275,7 +276,7 @@ class MessageFeedbackActionTest(test.APITestCase):
         self.assistant_msg.refresh_from_db()
         self.assertIsNotNone(self.assistant_msg.feedback_submitted_at)
         self.assertEqual(
-            self.assistant_msg.feedback_submitted_at.isoformat(),
+            present(self.assistant_msg.feedback_submitted_at).isoformat(),
             "2026-04-18T12:00:00+00:00",
         )
 
@@ -289,7 +290,9 @@ class MessageFeedbackActionTest(test.APITestCase):
             self.client.post(self.feedback_url, {"score": False}, format="json")
         self.assistant_msg.refresh_from_db()
 
-        self.assertGreater(self.assistant_msg.feedback_submitted_at, first_ts)
+        self.assertGreater(
+            present(self.assistant_msg.feedback_submitted_at), present(first_ts)
+        )
 
     def test_feedback_submission_emits_audit_event(self):
         response = self.client.post(
@@ -301,7 +304,7 @@ class MessageFeedbackActionTest(test.APITestCase):
 
         events = Event.objects.filter(event_type="chat_feedback_submitted")
         self.assertEqual(events.count(), 1)
-        ctx = events.first().context
+        ctx = present(events.first()).context
         self.assertEqual(ctx["score"], False)
         self.assertEqual(ctx["category"], "inaccurate")
         self.assertEqual(ctx["message_uuid"], self.assistant_msg.uuid.hex)

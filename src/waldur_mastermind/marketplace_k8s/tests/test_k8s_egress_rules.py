@@ -6,6 +6,7 @@ from django.apps import apps
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.tests.helpers import error_detail, present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -160,7 +161,7 @@ class ClusterConfigEgressRulesTest(test.APISimpleTestCase):
         with self.assertRaises(ValidationError) as cm:
             self.validate(config, **default_configs)
         self.assertIn("cluster_config", cm.exception.detail)
-        return cm.exception.detail["cluster_config"]
+        return error_detail(cm.exception)["cluster_config"]
 
     def test_rules_are_accepted_when_enabled(self):
         self.validate(
@@ -395,7 +396,7 @@ class EgressResourceOptionPairingTest(test.APITestCase):
             (changed, []),
         ):
             resource.refresh_from_db()
-            self.assertEqual(resource.options["egress"], expected)
+            self.assertEqual(present(resource.options)["egress"], expected)
 
     def test_existing_resources_get_their_ordered_rules_from_an_import(self):
         resource = factories.ResourceFactory(
@@ -453,7 +454,7 @@ class EgressResourceOptionUpdateTest(test.APITestCase):
         response = self.update([NETWORK_RULE])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["egress"], [NETWORK_RULE])
+        self.assertEqual(present(self.resource.options)["egress"], [NETWORK_RULE])
 
     def test_rule_outside_policy_is_rejected(self):
         response = self.update([DOMAIN_RULE])
@@ -511,7 +512,7 @@ class EgressRulesOrderTest(BaseOrderCreateTest):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         order = models.Order.objects.get(uuid=response.data["uuid"])
-        self.assertEqual(order.resource.options["egress"], [NETWORK_RULE])
+        self.assertEqual(present(order.resource.options)["egress"], [NETWORK_RULE])
 
     def test_order_with_egress_rules_is_rejected_when_disabled(self):
         response = self.create_k8s_order([NETWORK_RULE])

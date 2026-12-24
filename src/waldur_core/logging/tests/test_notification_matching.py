@@ -25,7 +25,9 @@ from waldur_core.core.enums import ReauthenticationAction
 from waldur_core.core.models import ChangeEmailRequest, User
 from waldur_core.core.tests.helpers import (
     override_waldur_core_settings,
+    present,
     reauthenticated,
+    versions_of,
 )
 from waldur_core.logging.models import (
     EmailLog,
@@ -687,7 +689,9 @@ class DeletedAccountTest(test.APITestCase):
         log = make_log(subject="Mail for the deleted account")
         make_delivery(user=victim, email=ADDRESS, email_log=log)
         # An account from before user history was recorded.
-        Version.objects.get_for_model(User).filter(object_id=str(victim.pk)).delete()
+        Version.objects.all().get_for_model(User).filter(
+            object_id=str(victim.pk)
+        ).delete()
         User.objects.filter(pk=other.pk).update(email_changed_at=None)
 
         victim.delete()
@@ -714,7 +718,9 @@ class SharedAddressHistoryTest(test.APITestCase):
         log = make_log(subject="Support mail for the visitor")
         visitor.email = "bob@example.com"
         visitor.save()
-        Version.objects.get_for_model(User).filter(object_id=str(visitor.pk)).delete()
+        Version.objects.all().get_for_model(User).filter(
+            object_id=str(visitor.pk)
+        ).delete()
 
         holder.refresh_from_db()
         self.assertGreater(holder.email_changed_at, log.sent_at)
@@ -898,11 +904,11 @@ class ReversionTest(test.APITestCase):
         user.refresh_from_db()
         user.email = "new@example.com"
         user.save()
-        first = Version.objects.get_for_object(user).order_by("revision__date_created")
+        first = versions_of(user).order_by("revision__date_created")
         log = make_log(sent_at=ago(days=10))
 
         with reversion.create_revision():
-            first.first().revert()
+            present(first.first()).revert()
 
         user.refresh_from_db()
         self.assertEqual(user.email, ADDRESS)
@@ -918,7 +924,9 @@ class ReversionTest(test.APITestCase):
         pk = user.pk
         user.delete()
         log = make_log(sent_at=ago(days=10))
-        version = Version.objects.get_deleted(User).filter(object_id=str(pk)).first()
+        version = (
+            Version.objects.all().get_deleted(User).filter(object_id=str(pk)).first()
+        )
         before = timezone.now()
 
         with reversion.create_revision():

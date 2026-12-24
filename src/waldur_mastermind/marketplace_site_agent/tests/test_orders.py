@@ -325,6 +325,7 @@ class AllocationCleanupTest(test.APITestCase):
 
         # Verify the error message
         order = termination_orders.first()
+        assert order is not None
         self.assertEqual(order.error_message, "Empty backend_id for allocation")
 
     def test_erred_resource_without_backend_id_with_failed_create_order_and_termination_order_is_deleted(

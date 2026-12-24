@@ -45,7 +45,7 @@ def _verdict_dict(**overrides):
 class ParseJudgeJsonTest(SimpleTestCase):
     def test_happy_path(self):
         v = judge.parse_judge_json(json.dumps(_verdict_dict()))
-        self.assertIsNotNone(v)
+        assert v is not None
         self.assertEqual(v.resolution_score, 4)
         self.assertEqual(v.intent_category, "compute")
         self.assertFalse(v.hallucination_detected)
@@ -74,7 +74,7 @@ class ParseJudgeJsonTest(SimpleTestCase):
         # short slug — the deployment-derived rubric is the source of
         # truth, and it's checked separately by passing valid_intents.
         v = judge.parse_judge_json(json.dumps(_verdict_dict(intent_category="lasagna")))
-        self.assertIsNotNone(v)
+        assert v is not None
         self.assertEqual(v.intent_category, "lasagna")
 
     def test_unknown_intent_coerced_to_unclear_when_rubric_provided(self):
@@ -86,7 +86,7 @@ class ParseJudgeJsonTest(SimpleTestCase):
             json.dumps(_verdict_dict(intent_category="lasagna")),
             valid_intents={"compute", "storage", "unclear"},
         )
-        self.assertIsNotNone(v)
+        assert v is not None
         self.assertEqual(v.intent_category, "unclear")
 
     def test_known_intent_passes_rubric_check(self):
@@ -94,7 +94,7 @@ class ParseJudgeJsonTest(SimpleTestCase):
             json.dumps(_verdict_dict(intent_category="compute")),
             valid_intents={"compute", "storage", "unclear"},
         )
-        self.assertIsNotNone(v)
+        assert v is not None
         self.assertEqual(v.intent_category, "compute")
 
     def test_returns_none_on_missing_summary(self):

@@ -13,6 +13,7 @@ from django.utils.dateparse import parse_datetime
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -710,7 +711,7 @@ class WorkingCalendarSettingsTest(test.APITestCase):
         calendar = WorkingCalendar.of(self.organisation)
         # Epiphany is a holiday in Bavaria, not in Germany as a whole.
         self.assertEqual(
-            calendar.day_off(datetime.date(2027, 1, 6))[0], "public_holiday"
+            present(calendar.day_off(datetime.date(2027, 1, 6)))[0], "public_holiday"
         )
 
 

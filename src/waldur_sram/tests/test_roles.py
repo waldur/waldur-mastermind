@@ -239,6 +239,7 @@ class SramGrantNotificationTest(SramScimTest):
         self.sbs.provision("Groups", body)
         group = models.SramGroup.objects.get()
         customer = group.customer
+        assert customer is not None
         add_user(customer, owner, CustomerRole.OWNER)
         mail.outbox = []
 

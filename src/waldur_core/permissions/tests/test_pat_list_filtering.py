@@ -14,6 +14,7 @@ from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import PersonalAccessToken
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -531,7 +532,9 @@ class PATListFilterPublicCatalogTest(test.APITestCase):
         self.use_token(self.bound_customer)
         counts = self.customer_facet()
         self.assertNotIn(other, counts)
-        self.assertEqual(counts.get(self.provider_offering.customer.uuid.hex), 1)
+        self.assertEqual(
+            counts.get(present(self.provider_offering.customer).uuid.hex), 1
+        )
 
     def test_resource_offering_details_are_not_narrowed(self):
         # Outside the public catalog the plans are the user's, as before.

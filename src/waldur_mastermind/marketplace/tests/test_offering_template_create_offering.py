@@ -1,11 +1,13 @@
 import copy
 from decimal import Decimal
+from typing import Any, cast
 
 from ddt import data, ddt
 from rest_framework import serializers, status, test
 from rest_framework.request import ForcedAuthentication, Request
 from rest_framework.test import APIRequestFactory
 
+from waldur_core.core.tests.helpers import error_detail
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -653,7 +655,7 @@ class ResolveParametersTest(test.APITestCase):
     def errors(self, values):
         with self.assertRaises(serializers.ValidationError) as context:
             offering_templates.resolve_parameters(self.PARAMETERS, values)
-        return context.exception.detail["parameters"]
+        return error_detail(context.exception)["parameters"]
 
     def test_defaults_fill_what_is_not_given(self):
         self.assertEqual(
@@ -927,7 +929,7 @@ class DocumentDiffTest(test.APITestCase):
 def actor_for(user):
     request = Request(
         APIRequestFactory().post("/"),
-        authenticators=[ForcedAuthentication(user, None)],
+        authenticators=cast(Any, [ForcedAuthentication(user, None)]),
     )
     return catalog_services.OfferingActor.from_request(request)
 
@@ -988,7 +990,9 @@ class NestedRequiredSettingParameterTest(BaseCreateOfferingTest):
     def rest_api_errors(self, document):
         with self.assertRaises(serializers.ValidationError) as context:
             offering_templates.check_document(document, SITE_AGENT_OFFERING)
-        return context.exception.detail["agent_configuration"]["backend_settings"]
+        return error_detail(context.exception)["agent_configuration"][
+            "backend_settings"
+        ]
 
     def test_nested_required_setting_no_parameter_fills_is_refused(self):
         document = rest_api_document()
@@ -1007,7 +1011,7 @@ class NestedRequiredSettingParameterTest(BaseCreateOfferingTest):
         index = len(document["parameters"]) - 1
         with self.assertRaises(serializers.ValidationError) as context:
             offering_templates.check_document(document, SITE_AGENT_OFFERING)
-        messages = context.exception.detail[f"parameters.{index}.required"]
+        messages = error_detail(context.exception)[f"parameters.{index}.required"]
         self.assertIn(
             "agent_configuration.backend_settings.rest_api.url", str(messages[0])
         )

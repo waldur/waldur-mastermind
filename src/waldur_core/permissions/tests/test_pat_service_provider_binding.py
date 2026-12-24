@@ -7,6 +7,7 @@ PAT checks, and the list filters match.
 """
 
 from datetime import timedelta
+from typing import Any
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -79,7 +80,7 @@ class PATServiceProviderBindingPermissionTest(ProviderSetup, test.APITestCase):
 
     def check(self, binding, permission, scope):
         pat = _create_pat(self.staff, scopes=[permission.value], bindings=[binding])
-        request = RequestFactory().get("/")
+        request: Any = RequestFactory().get("/")
         request.user = self.staff
         request.auth = pat
         return has_permission(request, permission, scope)
@@ -291,7 +292,7 @@ class PATServiceProviderNestedListTest(ProviderSetup, test.APITestCase):
     def test_filter_applies_the_rule_when_the_binding_misses_the_parent(self):
         other = marketplace_factories.ServiceProviderFactory()
         pat = _create_pat(self.staff, scopes=self.scopes, bindings=[self.provider])
-        request = RequestFactory().get("/")
+        request: Any = RequestFactory().get("/")
         request.user = self.staff
         request.auth = pat
         projects = structure_models.Project.objects.filter(id=self.consumer_project.id)

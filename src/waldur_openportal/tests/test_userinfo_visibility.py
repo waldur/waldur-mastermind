@@ -9,12 +9,16 @@ for a caller who may not see them.
 from django.urls import reverse
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_openportal import models
 
 
-class InfoVisibilityMixin:
+class InfoVisibilityMixin(ApiTestCaseHost):
+    basename: str
+    shortname: str
+
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
 
@@ -25,6 +29,9 @@ class InfoVisibilityMixin:
     def put(self, url, user, data):
         self.client.force_authenticate(user)
         return self.client.put(url, data)
+
+    def detail_url(self):
+        raise NotImplementedError
 
     def listed(self, user):
         response = self.get(reverse(f"{self.basename}-list"), user)

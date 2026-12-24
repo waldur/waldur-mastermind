@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -346,7 +347,7 @@ class OfferingRequestMailTest(test.APITestCase):
         self.call = self.fixture.call
         self.offering = marketplace_factories.OfferingFactory()
         self.owner = structure_factories.UserFactory(email="owner@provider.example.org")
-        self.offering.customer.add_user(self.owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(self.owner, CustomerRole.OWNER)
         structure_factories.NotificationFactory(
             key="proposal.requested_offering_created"
         )
@@ -377,7 +378,7 @@ class OfferingRequestMailTest(test.APITestCase):
         self.assertIn(self.offering.name, message.body)
         self.assertIn("Please join with your GPU partition.", message.body)
         self.assertIn(
-            f"providers/{self.offering.customer.uuid.hex}/offering-requests/",
+            f"providers/{present(self.offering.customer).uuid.hex}/offering-requests/",
             message.body,
         )
         self.assertNotIn("no offering manager yet", message.body)

@@ -4,6 +4,7 @@ evaluator role, and an evaluator role for the proposal's own reviewers."""
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.permissions.utils import get_users
@@ -210,7 +211,7 @@ class PanelChairCompleterTest(PanelChairMixin, test.APITestCase):
         self.call.save(update_fields=["panel_chair", "panel_vice_chair"])
         self.assign_rapporteurs(by=self.manager)
         instance = self.proposal.workflow_step_instances.get(call_step=self.step)
-        self.assertIn("panel chair", contributions.why_step_waits(instance))
+        self.assertIn("panel chair", present(contributions.why_step_waits(instance)))
 
 
 class VicePanelChairTest(EvaluatorRoleTestMixin, test.APITestCase):
@@ -510,7 +511,7 @@ class ProposalReviewersEligibilityTest(EvaluatorRoleTestMixin, test.APITestCase)
         instance = self.proposal.workflow_step_instances.get(call_step=self.step)
         self.assertIn(
             "no reviewer has submitted a review",
-            contributions.why_step_waits(instance, reads_as_manager=True),
+            present(contributions.why_step_waits(instance, reads_as_manager=True)),
         )
         self.client.force_authenticate(self.manager)
         response = self.client.get(

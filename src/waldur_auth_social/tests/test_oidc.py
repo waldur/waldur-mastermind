@@ -1,5 +1,6 @@
 import base64
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -35,6 +36,7 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core.authentication import AUTHENTICATION_METHOD_KEY
 from waldur_core.core.enums import LoginFailureCode
 from waldur_core.core.models import TokenExchangeCode, User
+from waldur_core.core.tests.helpers import redirect_url
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import ProjectRole
@@ -48,7 +50,7 @@ def assert_login_failed_redirect(test_case, response, expected_code):
     """Assert the response redirects to the Homeport login-failed page with
     the code, and with nothing else: no text travels in the URL."""
     test_case.assertEqual(response.status_code, status.HTTP_302_FOUND)
-    parsed_url = urlparse(response.url)
+    parsed_url = urlparse(redirect_url(response))
     test_case.assertEqual(parsed_url.path, "/login_failed/")
     query_params = parse_qs(parsed_url.query)
     test_case.assertEqual(query_params, {"code": [LoginFailureCode(expected_code)]})
@@ -77,7 +79,7 @@ class OAuthViewInitTest(test.APITestCase):
         self.assertIn(OIDC_STATE_KEY, self.client.session)
 
         # Check redirect URL
-        parsed_url = urlparse(response.url)
+        parsed_url = urlparse(redirect_url(response))
         self.assertEqual(parsed_url.scheme, "http")
         self.assertEqual(parsed_url.netloc, "keycloak.test")
         self.assertEqual(parsed_url.path, "/auth")
@@ -102,7 +104,7 @@ class OAuthViewInitTest(test.APITestCase):
         self.assertIn(OIDC_CODE_VERIFIER_KEY, self.client.session)
 
         # Check redirect URL params for PKCE
-        parsed_url = urlparse(response.url)
+        parsed_url = urlparse(redirect_url(response))
         query_params = parse_qs(parsed_url.query)
         self.assertIn("code_challenge", query_params)
         self.assertIn("code_challenge_method", query_params)
@@ -115,7 +117,7 @@ class OAuthViewInitTest(test.APITestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
 
-        parsed_url = urlparse(response.url)
+        parsed_url = urlparse(redirect_url(response))
         query_params = parse_qs(parsed_url.query)
         self.assertEqual(query_params["scope"], [f"openid {self.provider.extra_scope}"])
 
@@ -166,7 +168,7 @@ class OAuthViewDefaultInitTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertIn(OIDC_STATE_KEY, self.client.session)
 
-        parsed_url = urlparse(response.url)
+        parsed_url = urlparse(redirect_url(response))
         self.assertEqual(parsed_url.netloc, "keycloak.test")
         self.assertEqual(parsed_url.path, "/auth")
         query_params = parse_qs(parsed_url.query)
@@ -186,7 +188,7 @@ class OAuthViewDefaultInitTest(test.APITestCase):
         self.assertEqual(
             self.client.session[OIDC_RETURN_URL_KEY], "https://portal.example.com"
         )
-        query_params = parse_qs(urlparse(response.url).query)
+        query_params = parse_qs(urlparse(redirect_url(response)).query)
         self.assertEqual(query_params["ui_locales"], ["et"])
 
     @override_config(DEFAULT_IDP=ProviderChoices.KEYCLOAK)
@@ -196,7 +198,7 @@ class OAuthViewDefaultInitTest(test.APITestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertIn(OIDC_CODE_VERIFIER_KEY, self.client.session)
-        query_params = parse_qs(urlparse(response.url).query)
+        query_params = parse_qs(urlparse(redirect_url(response)).query)
         self.assertEqual(query_params["code_challenge_method"], ["S256"])
 
     @override_config(DEFAULT_IDP="")
@@ -379,7 +381,9 @@ class OAuthViewCompleteTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertTrue(
-            response.url.startswith("https://example.com/oauth_login_completed/")
+            redirect_url(response).startswith(
+                "https://example.com/oauth_login_completed/"
+            )
         )
 
         user = User.objects.get(username=user_info["sub"])
@@ -394,7 +398,7 @@ class OAuthViewCompleteTest(test.APITestCase):
         self.assertIsNotNone(user.last_login)
 
         # Check code in redirect URL
-        parsed_url = urlparse(response.url)
+        parsed_url = urlparse(redirect_url(response))
         exchange_code = parse_qs(parsed_url.query)["code"][0]
 
         # Exchange code for token
@@ -738,7 +742,7 @@ class OAuthViewCompleteTest(test.APITestCase):
         self._mock_userinfo_request({"sub": "reuse_sub", "email": "r@example.com"})
         first = self.client.get(self.url, {"state": self.state, "code": self.code})
         self.assertTrue(
-            first.url.startswith("https://example.com/oauth_login_completed/")
+            redirect_url(first).startswith("https://example.com/oauth_login_completed/")
         )
         self.assertNotIn(OIDC_STATE_KEY, self.client.session)
 
@@ -854,7 +858,7 @@ class OAuthViewCompleteTest(test.APITestCase):
 
     def test_tara_login_does_not_update_username_for_existing_user(self):
         # Configure provider for TARA
-        tara_defaults = PROVIDER_DEFAULTS[ProviderChoices.TARA]
+        tara_defaults: dict[str, Any] = PROVIDER_DEFAULTS[ProviderChoices.TARA]
         self.provider.provider = ProviderChoices.TARA
         self.provider.user_field = tara_defaults["user_field"]
         self.provider.user_claim = tara_defaults["user_claim"]
@@ -1348,7 +1352,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport1.example.com/oauth_login_completed/"
             )
         )
@@ -1376,7 +1380,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport2.example.com/oauth_login_completed/"
             )
         )
@@ -1427,7 +1431,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport1.example.com/oauth_login_completed/"
             )
         )
@@ -1479,7 +1483,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://fallback.example.com/oauth_login_completed/"
             )
         )
@@ -1508,7 +1512,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport1.example.com/oauth_login_completed/"
             )
         )
@@ -1537,7 +1541,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         # Should redirect to homeport2 base URL, not the deep path
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport2.example.com/oauth_login_completed/"
             )
         )
@@ -1595,7 +1599,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport2.example.com/oauth_login_completed/"
             )
         )
@@ -1648,7 +1652,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         # Should redirect to homeport1 base URL
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport1.example.com/oauth_login_completed/"
             )
         )
@@ -1726,7 +1730,7 @@ class MultiHomeportRedirectTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         # URL should be normalized to lowercase
         self.assertTrue(
-            response.url.startswith(
+            redirect_url(response).startswith(
                 "https://homeport1.example.com/oauth_login_completed/"
             )
         )
@@ -1845,7 +1849,7 @@ class IdentityProviderValidationTest(test.APITestCase):
         serializer = self.serializer_class()
 
         with self.assertRaises(ValidationError) as context:
-            serializer.validate_allowed_redirects("https://example.com")
+            serializer.validate_allowed_redirects(cast(Any, "https://example.com"))
         self.assertIn("must be a list", str(context.exception))
 
     def test_reject_non_string_urls(self):
@@ -1853,7 +1857,9 @@ class IdentityProviderValidationTest(test.APITestCase):
         serializer = self.serializer_class()
 
         with self.assertRaises(ValidationError) as context:
-            serializer.validate_allowed_redirects([123, "https://example.com"])
+            serializer.validate_allowed_redirects(
+                cast(Any, [123, "https://example.com"])
+            )
         self.assertIn("must be a string", str(context.exception))
 
     def test_url_normalization_lowercase(self):

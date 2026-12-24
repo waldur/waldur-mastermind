@@ -4,7 +4,7 @@ from django.db import IntegrityError
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.reverse import reverse
-from rest_framework.test import APIClient
+from rest_framework.test import APITestCase
 
 from waldur_auth_social.const import WRITABLE_USER_FIELDS
 from waldur_auth_social.serializers import (
@@ -27,9 +27,8 @@ BRIDGE_STATS_URL = reverse("auth_identity_bridge_stats")
 BRIDGE_ALLOWED_FIELDS_URL = reverse("auth_identity_bridge_allowed_fields")
 
 
-class IdentityBridgePermissionTest(TestCase):
+class IdentityBridgePermissionTest(APITestCase):
     def setUp(self):
-        self.client = APIClient()
         self.valid_payload = {
             "username": "newuser@myaccessid.org",
             "source": "isd:puhuri",
@@ -85,9 +84,8 @@ class IdentityBridgePermissionTest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
-class IdentityBridgeCreateTest(TestCase):
+class IdentityBridgeCreateTest(APITestCase):
     def setUp(self):
-        self.client = APIClient()
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(self.staff)
 
@@ -131,9 +129,8 @@ class IdentityBridgeCreateTest(TestCase):
         self.assertEqual(user.attribute_sources["email"]["source"], "isd:fenix")
 
 
-class IdentityBridgeUpdateTest(TestCase):
+class IdentityBridgeUpdateTest(APITestCase):
     def setUp(self):
-        self.client = APIClient()
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(self.staff)
 
@@ -473,9 +470,8 @@ class MultiISDDeactivationTest(TestCase):
         self.assertEqual(user.deactivation_reason, "")
 
 
-class IdentityBridgeSourceValidationTest(TestCase):
+class IdentityBridgeSourceValidationTest(APITestCase):
     def setUp(self):
-        self.client = APIClient()
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(self.staff)
 
@@ -551,9 +547,8 @@ class AuditLoggingTest(TestCase):
         self.assertTrue(found_source, "Audit log should contain the change source")
 
 
-class IdentityBridgeRemovePermissionTest(TestCase):
+class IdentityBridgeRemovePermissionTest(APITestCase):
     def setUp(self):
-        self.client = APIClient()
         self.valid_payload = {
             "username": "user@myaccessid.org",
             "source": "isd:puhuri",
@@ -602,9 +597,8 @@ class IdentityBridgeRemovePermissionTest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
-class IdentityBridgeRemoveTest(TestCase):
+class IdentityBridgeRemoveTest(APITestCase):
     def setUp(self):
-        self.client = APIClient()
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(self.staff)
 
@@ -682,11 +676,10 @@ class IdentityBridgeRemoveTest(TestCase):
         self.assertTrue(response.data["deactivated"])
 
 
-class IdentityBridgeRemoveOutsideIsdTest(TestCase):
+class IdentityBridgeRemoveOutsideIsdTest(APITestCase):
     """A user who is not in the ISD is not one the ISD can remove."""
 
     def setUp(self):
-        self.client = APIClient()
         self.manager = structure_factories.UserFactory(
             is_identity_manager=True,
             managed_isds=["isd:puhuri"],
@@ -743,11 +736,10 @@ class IdentityBridgeRemoveOutsideIsdTest(TestCase):
     FEDERATED_IDENTITY_SYNC_ENABLED=True,
     FEDERATED_IDENTITY_DEACTIVATION_POLICY="all_isds_removed",
 )
-class IdentityBridgePrivilegedAccountTest(TestCase):
+class IdentityBridgePrivilegedAccountTest(APITestCase):
     """An identity manager cannot claim a privileged account and then remove it."""
 
     def setUp(self):
-        self.client = APIClient()
         self.manager = structure_factories.UserFactory(
             is_identity_manager=True,
             managed_isds=["isd:puhuri"],
@@ -898,11 +890,10 @@ class IdentityBridgePrivilegedAccountTest(TestCase):
     ],
     ENABLED_USER_PROFILE_ATTRIBUTES=["civil_number"],
 )
-class IdentityBridgeCivilNumberMatchTest(TestCase):
+class IdentityBridgeCivilNumberMatchTest(APITestCase):
     """A push for a person known only by civil number reuses their account."""
 
     def setUp(self):
-        self.client = APIClient()
         self.manager = structure_factories.UserFactory(
             is_identity_manager=True,
             managed_isds=["isd:rancher"],
@@ -1119,11 +1110,8 @@ class IdentityBridgeCivilNumberMatchTest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
 
-class UserSerializerIdentityBridgeFieldsTest(TestCase):
+class UserSerializerIdentityBridgeFieldsTest(APITestCase):
     """Test that identity bridge fields are exposed to staff on /api/users/."""
-
-    def setUp(self):
-        self.client = APIClient()
 
     def test_staff_sees_identity_bridge_fields(self):
         target = structure_factories.UserFactory(
@@ -1175,11 +1163,10 @@ class UserSerializerIdentityBridgeFieldsTest(TestCase):
         self.assertNotIn("is_identity_manager", response.data)
 
 
-class IdentityBridgeUserStatusTest(TestCase):
+class IdentityBridgeUserStatusTest(APITestCase):
     """Test GET /api/users/{uuid}/identity_bridge_status/."""
 
     def setUp(self):
-        self.client = APIClient()
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(self.staff)
 
@@ -1245,11 +1232,8 @@ class IdentityBridgeUserStatusTest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
-class IdentityBridgeStatsTest(TestCase):
+class IdentityBridgeStatsTest(APITestCase):
     """Test GET /api/identity-bridge/stats/."""
-
-    def setUp(self):
-        self.client = APIClient()
 
     def test_staff_can_view_stats(self):
         structure_factories.UserFactory(
@@ -1335,10 +1319,7 @@ class LegacySourceMigrationTest(TestCase):
         self.assertIn("isd:eduteams", user.active_isds)
 
 
-class IdentityBridgeAllowedFieldsTest(TestCase):
-    def setUp(self):
-        self.client = APIClient()
-
+class IdentityBridgeAllowedFieldsTest(APITestCase):
     @override_config(FEDERATED_IDENTITY_SYNC_ENABLED=True)
     def test_anonymous_returns_401(self):
         response = self.client.get(BRIDGE_ALLOWED_FIELDS_URL)
@@ -1426,11 +1407,10 @@ class IdentityBridgeSerializerCoverageTest(TestCase):
     FEDERATED_IDENTITY_SYNC_ALLOWED_ATTRIBUTES=ALL_ATTRIBUTES,
     ENABLED_USER_PROFILE_ATTRIBUTES=ALL_ATTRIBUTES,
 )
-class IdentityBridgePosixAndOrganizationFieldsTest(TestCase):
+class IdentityBridgePosixAndOrganizationFieldsTest(APITestCase):
     """POSIX and organization registry attributes must survive the round trip."""
 
     def setUp(self):
-        self.client = APIClient()
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(self.staff)
         self.payload = {
@@ -1504,9 +1484,8 @@ class IdentityBridgePosixAndOrganizationFieldsTest(TestCase):
         self.assertFalse(User.objects.filter(username="posix@myaccessid.org").exists())
 
 
-class IdentityBridgeAllowListStillAppliesTest(TestCase):
+class IdentityBridgeAllowListStillAppliesTest(APITestCase):
     def setUp(self):
-        self.client = APIClient()
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(self.staff)
 

@@ -5,6 +5,7 @@ refused as the API refuses it.
 """
 
 from contextlib import contextmanager
+from typing import Any, cast
 from unittest import mock
 
 from django.core.files.base import ContentFile
@@ -13,9 +14,9 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import test
 from rest_framework.request import ForcedAuthentication, Request
 from rest_framework.test import APIRequestFactory
-from reversion.models import Version
 
 from waldur_core.core import events as domain_events
+from waldur_core.core.tests.helpers import error_detail, present, versions_of
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.fixtures import OfferingRole
@@ -96,7 +97,8 @@ class ChangeOfferingStateTest(test.APITestCase):
         self.offering.refresh_from_db()
         self.assertEqual(self.offering.state, OfferingStates.PAUSED)
         self.assertEqual(self.offering.paused_reason, "Maintenance")
-        version = Version.objects.get_for_object(self.offering).first()
+        version = versions_of(self.offering).first()
+        assert version is not None
         self.assertEqual(version.revision.user, self.user)
         self.assertIn("pause", version.revision.comment)
 
@@ -248,7 +250,9 @@ class MoveOfferingTest(test.APITestCase):
         self.assertTrue(self.offering.has_user(member, OfferingRole.MANAGER))
 
         catalog_services.move_offering(
-            offering=self.offering, customer=self.old_customer, actor=self.staff
+            offering=self.offering,
+            customer=present(self.old_customer),
+            actor=self.staff,
         )
         self.assertFalse(self.offering.has_user(member, OfferingRole.MANAGER))
 
@@ -276,7 +280,7 @@ class MoveOfferingTest(test.APITestCase):
                 self.assertRaises(rf_exceptions.ValidationError),
             ):
                 catalog_services.move_offering(
-                    offering=self.offering, customer=customer, actor=self.staff
+                    offering=self.offering, customer=present(customer), actor=self.staff
                 )
 
 
@@ -428,7 +432,8 @@ class OfferingSettingsTest(test.APITestCase):
 
         self.offering.refresh_from_db()
         self.assertEqual(self.offering.attributes, {"vendor": "ACME"})
-        version = Version.objects.get_for_object(self.offering).first()
+        version = versions_of(self.offering).first()
+        assert version is not None
         self.assertEqual(version.revision.user, user)
 
     def test_a_removed_image_leaves_storage_once_committed(self):
@@ -439,7 +444,7 @@ class OfferingSettingsTest(test.APITestCase):
         )
         self.offering.refresh_from_db()
         storage, name = self.offering.thumbnail.storage, self.offering.thumbnail.name
-        self.assertTrue(storage.exists(name))
+        self.assertTrue(storage.exists(present(name)))
 
         with self.captureOnCommitCallbacks(execute=True):
             catalog_services.remove_offering_image(
@@ -448,7 +453,7 @@ class OfferingSettingsTest(test.APITestCase):
 
         self.offering.refresh_from_db()
         self.assertFalse(self.offering.thumbnail)
-        self.assertFalse(storage.exists(name))
+        self.assertFalse(storage.exists(present(name)))
 
     def test_tags_and_organization_groups_are_replaced(self):
         kept, dropped = factories.TagFactory(), factories.TagFactory()
@@ -776,7 +781,7 @@ class RemoveOfferingComponentTest(test.APITestCase):
             self.assertRaises(rf_exceptions.ValidationError) as caught,
         ):
             catalog_services.remove_offering_component(component=self.component)
-        self.assertIn("builtin", str(caught.exception.detail["details"]))
+        self.assertIn("builtin", str(error_detail(caught.exception)["details"]))
         self.assertTrue(self.offering.components.exists())
 
     def test_removal_is_refused_while_a_dependent_forbids_it(self):
@@ -856,7 +861,9 @@ class MirroredOfferingWritesTest(test.APITestCase):
         resource = factories.ResourceFactory(offering=self.offering)
 
         with self.assertRaises(TypeError):
-            catalog_services.write_mirrored_fields(row=resource, values={"name": "new"})
+            catalog_services.write_mirrored_fields(
+                row=cast(Any, resource), values={"name": "new"}
+            )
 
     def test_an_offering_is_updated_and_re_read(self):
         catalog_services.update_mirrored_offering(
@@ -1103,7 +1110,8 @@ class ArchivePlanTest(test.APITestCase):
 
         self.plan.refresh_from_db()
         self.assertTrue(self.plan.archived)
-        version = Version.objects.get_for_object(self.plan).first()
+        version = versions_of(self.plan).first()
+        assert version is not None
         self.assertEqual(version.revision.user, self.user)
 
     def test_an_archived_plan_is_refused(self):
@@ -1158,7 +1166,9 @@ class UpdatePlanPricesTest(test.APITestCase):
         return self.plan.components.get(component=self.component)
 
     def test_a_plan_nobody_uses_gets_the_price_itself(self):
-        catalog_services.update_plan_prices(plan=self.plan, prices={"cpu": 7})
+        catalog_services.update_plan_prices(
+            plan=self.plan, prices=cast(Any, {"cpu": 7})
+        )
         row = self.price_row()
         self.assertEqual((row.price, row.future_price), (7, None))
 
@@ -1168,14 +1178,18 @@ class UpdatePlanPricesTest(test.APITestCase):
         )
         factories.ResourceFactory(offering=self.offering, plan=self.plan)
 
-        catalog_services.update_plan_prices(plan=self.plan, prices={"cpu": 7})
+        catalog_services.update_plan_prices(
+            plan=self.plan, prices=cast(Any, {"cpu": 7})
+        )
 
         row = self.price_row()
         self.assertEqual((row.price, row.future_price), (5, 7))
 
     def test_a_type_the_offering_lacks_is_refused(self):
         with self.assertRaises(rf_exceptions.ValidationError):
-            catalog_services.update_plan_prices(plan=self.plan, prices={"gpu": 1})
+            catalog_services.update_plan_prices(
+                plan=self.plan, prices=cast(Any, {"gpu": 1})
+            )
         self.assertFalse(self.plan.components.exists())
 
     def test_the_serializer_refuses_to_save(self):
@@ -1218,7 +1232,9 @@ class UpdatePlanDiscountsTest(test.APITestCase):
     def test_an_empty_formula_clears_the_discount_and_is_reported(self):
         updated = catalog_services.update_plan_discounts(
             plan=self.plan,
-            discounts={self.plan_component.component.type: {"discount_formula": ""}},
+            discounts={
+                present(self.plan_component.component).type: {"discount_formula": ""}
+            },
         )
         self.plan_component.refresh_from_db()
         self.assertEqual(self.plan_component.discount_formula, "")
@@ -1276,7 +1292,7 @@ def actor_for(user):
     """An actor whose request is ``user``'s, as a view would pass it."""
     request = Request(
         APIRequestFactory().post("/"),
-        authenticators=[ForcedAuthentication(user, None)],
+        authenticators=cast(Any, [ForcedAuthentication(user, None)]),
     )
     return catalog_services.OfferingActor.from_request(request)
 

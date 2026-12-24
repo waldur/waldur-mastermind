@@ -11,7 +11,10 @@ or Bearer), so removing the override does not affect normal frontend
 traffic. This test verifies that DRF's default enforcement now triggers.
 """
 
+from typing import Any, cast
+
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.http import HttpResponse
 from django.test import Client, RequestFactory
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APITestCase
@@ -28,12 +31,12 @@ class SessionAuthCsrfEnforcedTest(APITestCase):
             "/api/anything/", data={}, content_type="application/json"
         )
         # Attach an empty session so the auth machinery has somewhere to look.
-        SessionMiddleware(lambda r: None).process_request(request)
+        SessionMiddleware(lambda r: HttpResponse()).process_request(request)
         request.session.save()
 
         auth = SessionAuthentication()
         with self.assertRaises(PermissionDenied) as ctx:
-            auth.enforce_csrf(request)
+            auth.enforce_csrf(cast(Any, request))
         self.assertIn(
             "CSRF",
             str(ctx.exception),

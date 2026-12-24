@@ -192,7 +192,7 @@ class VirtualMachineLifecycleTest(VcsimTestCase):
             settings=self.service_settings,
             type=vim_utils.NETWORK_TYPE_DISTRIBUTED,
         ).first()
-        self.assertIsNotNone(distributed, "vcsim should provide a distributed switch")
+        assert distributed is not None, "vcsim should provide a distributed switch"
 
         vm = self._create_vm(template=None, cluster=self.cluster)
         self.backend.create_virtual_machine(vm)

@@ -8,6 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal import models
@@ -22,7 +23,7 @@ class CallProviderFilterTest(test.APITestCase):
     def setUp(self):
         self.call = factories.CallFactory(state=CallStates.ACTIVE)
         first = factories.RequestedOfferingFactory(call=self.call)
-        self.provider = first.offering.customer
+        self.provider = present(first.offering.customer)
         factories.RequestedOfferingFactory(
             call=self.call,
             offering=marketplace_factories.OfferingFactory(customer=self.provider),

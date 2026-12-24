@@ -14,6 +14,7 @@ from rest_framework import status, test
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.logging import event_logger
 from waldur_core.logging import models as logging_models
 from waldur_core.logging import tasks as logging_tasks
@@ -33,7 +34,7 @@ EVENTS_URL = "http://testserver" + reverse("event-list")
 EVENTS_COUNT_URL = "http://testserver" + reverse("event-count")
 
 
-class ApplicantIdentityTestMixin:
+class ApplicantIdentityTestMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
         self.call = self.fixture.call
@@ -539,7 +540,7 @@ class ProposalEventDeliveryApplicantIdentityTest(
     def setUp(self):
         super().setUp()
         self.conceal_identity()
-        self.event = (
+        self.event = present(
             logging_models.Event.objects.filter(
                 event_type=EventType.ROLE_GRANTED,
                 context__affected_user_uuid=self.co_applicant.uuid.hex,

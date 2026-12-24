@@ -1,5 +1,6 @@
 import json
 import unittest
+from typing import Any
 from unittest import mock
 
 from django.contrib.admin.sites import AdminSite
@@ -20,7 +21,7 @@ class MockSuperUser:
         return True
 
 
-request = MockRequest()
+request: Any = MockRequest()
 request.user = MockSuperUser()
 
 

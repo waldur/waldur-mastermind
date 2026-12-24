@@ -1,5 +1,6 @@
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import factory
@@ -14,6 +15,7 @@ from rest_framework import status, test
 
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import serialize_instance
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.common import utils as common_utils
@@ -255,7 +257,7 @@ class InstanceCreateTest(test.APITestCase):
         response = self.create_instance(post_data)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         instance = models.Instance.objects.get(uuid=response.data["uuid"])
-        self.assertEqual(instance.ports.first().fixed_ips, fixed_ips)
+        self.assertEqual(present(instance.ports.first()).fixed_ips, fixed_ips)
 
     def _create_unattached_port(self, status_value="DOWN"):
         return factories.PortFactory(
@@ -363,7 +365,7 @@ class InstanceCreateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         instance = models.Instance.objects.get(uuid=response.data["uuid"])
         port = instance.ports.first()
-        self.assertIsNotNone(port)
+        assert port is not None
         self.assertFalse(port.port_security_enabled)
 
     def test_port_security_cannot_be_disabled_on_another_tenants_network(self):
@@ -401,7 +403,7 @@ class InstanceCreateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         instance = models.Instance.objects.get(uuid=response.data["uuid"])
         port = instance.ports.first()
-        self.assertIsNotNone(port)
+        assert port is not None
         self.assertTrue(port.port_security_enabled)
 
     def test_security_groups_rejected_when_port_security_disabled(self):
@@ -875,8 +877,8 @@ class InstanceCreateTest(test.APITestCase):
         instance = models.Instance.objects.get(uuid=response.data["uuid"])
 
         self.assertEqual(instance.availability_zone, vm_az)
-        self.assertEqual(instance.volumes.first().availability_zone, volume_az)
-        self.assertEqual(instance.volumes.last().availability_zone, volume_az)
+        self.assertEqual(present(instance.volumes.first()).availability_zone, volume_az)
+        self.assertEqual(present(instance.volumes.last()).availability_zone, volume_az)
 
     @override_openstack_settings(REQUIRE_AVAILABILITY_ZONE=True)
     def test_when_availability_zone_is_mandatory_and_exists_validation_fails(self):
@@ -2136,6 +2138,11 @@ class InstanceBackupTest(test.APITestCase):
 
 @ddt
 class InstanceActionsTest(test.APITestCase):
+    # Set by the subclasses.
+    action: str
+    backend_method: str
+    backend_return_value: Any
+
     def setUp(self):
         self.fixture = fixtures.OpenStackFixture()
         self.fixture.tenant.service_settings.options = {

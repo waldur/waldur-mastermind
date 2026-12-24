@@ -12,6 +12,7 @@ import json
 import os
 import re
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 import psycopg
@@ -27,6 +28,7 @@ from rest_framework import status, test
 from waldur_core.checklist import models as checklist_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import OfferingRole, RoundRole
@@ -268,6 +270,7 @@ class TemplateSelectionTest(SimpleTestCase):
             for kind in ("rotating", "every"):
                 for name in (tonight, other):
                     result = Sweeps(f"test_{kind}__{name}").run()
+                    assert result is not None
                     self.assertTrue(result.wasSuccessful())
         self.assertEqual(
             ran, [("rotating", tonight), ("every", tonight), ("every", other)]
@@ -291,7 +294,7 @@ def relative(steps):
     return [{k: v for k, v in step.items() if k != "deadline"} for step in steps]
 
 
-class DryRunMixin:
+class DryRunMixin(ApiTestCaseHost):
     # The dry run's own wall-clock budget, in seconds. These tests check what
     # a run shows, not how long it takes, and a loaded runner can stretch a
     # long path past the shipped budget; a test of the budget itself sets
@@ -1415,8 +1418,11 @@ class RealCallRowsTest(DryRunMixin, test.APITransactionTestCase):
             ):
                 for pk in pks:
                     rows = other.execute(
-                        f"SELECT id FROM {model._meta.db_table} "
-                        "WHERE id = %s FOR UPDATE NOWAIT",
+                        cast(
+                            Any,
+                            f"SELECT id FROM {model._meta.db_table} "
+                            "WHERE id = %s FOR UPDATE NOWAIT",
+                        ),
                         [pk],
                     ).fetchall()
                     self.probed.append((model.__name__, rows))
@@ -1764,6 +1770,7 @@ class LaterFeaturesTest(DryRunMixin, test.APITestCase):
         call.budget_enforcement = enforcement
         call.save(update_fields=["budget_enforcement"])
         requested = models.RequestedOffering.objects.filter(call=call).first()
+        assert requested is not None
         marketplace_factories.OfferingComponentFactory(
             offering=requested.offering,
             type="cpu",

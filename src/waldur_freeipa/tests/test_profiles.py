@@ -8,6 +8,7 @@ from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_freeipa import tasks
 from waldur_freeipa.backend import FreeIPABackend
@@ -176,7 +177,7 @@ class ProfileSshKeysTest(test.APITestCase):
 
     def test_task_is_scheduled_when_key_is_deleted(self, mock_client):
         with mock.patch("waldur_freeipa.tasks.sync_profile_ssh_keys") as mock_task:
-            self.user.sshpublickey_set.first().delete()
+            present(self.user.sshpublickey_set.first()).delete()
             mock_task.delay.assert_called_once_with(self.profile.id)
 
     def test_profile_is_updated_when_task_is_called(self, mock_client):

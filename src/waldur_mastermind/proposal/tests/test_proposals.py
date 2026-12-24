@@ -11,7 +11,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import DESCRIPTION_LENGTH
-from waldur_core.core.tests.helpers import EXPANDING_DESCRIPTION
+from waldur_core.core.tests.helpers import EXPANDING_DESCRIPTION, present
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.permissions.utils import has_user
 from waldur_core.structure.tests import factories as structure_factories
@@ -451,6 +451,7 @@ class UpdateProposalProjectDetailsTest(test.APITestCase):
 
         # Then detach it
         doc = proposal.proposaldocumentation_set.first()
+        assert doc is not None
         response = self._detach_proposal_document([str(doc.uuid)])
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         proposal.refresh_from_db()
@@ -741,7 +742,9 @@ class ActionTest(test.APITestCase):
 
         utils.allocate_proposal(new_proposal, approved_by=self.fixture.staff)
         new_proposal.refresh_from_db()
-        self.assertEqual(new_proposal.project.start_date, allocation_date.date())
+        self.assertEqual(
+            present(new_proposal.project).start_date, allocation_date.date()
+        )
 
     def test_fixed_date_allocation_sets_project_start_date_as_a_date(self):
         # Regression: Project.start_date is a DateField but the round's
@@ -767,7 +770,7 @@ class ActionTest(test.APITestCase):
         utils.allocate_proposal(new_proposal)
 
         # Check the in-memory value (a reload would coerce it regardless).
-        start_date = new_proposal.project.start_date
+        start_date = present(new_proposal.project).start_date
         self.assertIsInstance(start_date, datetime.date)
         self.assertNotIsInstance(start_date, datetime.datetime)
 
@@ -1048,6 +1051,7 @@ class TaskTest(test.APITestCase):
                 break
 
         self.assertIsNotNone(proposal_email, "Email for self.proposal not found")
+        assert proposal_email is not None
         body = proposal_email.body
         self.assertIn(
             f'Your proposal "{self.proposal.name}" in call "{self.proposal.round.call.name}" has been canceled',

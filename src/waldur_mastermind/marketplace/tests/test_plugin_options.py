@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import types
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 from django.db import models
 from django.test import SimpleTestCase
@@ -162,7 +162,7 @@ class PluginOptionsValueObjectTest(SimpleTestCase):
         self.assertEqual(opts.mapping, {})
 
         with self.assertRaises(dataclasses.FrozenInstanceError):
-            opts.enabled = True  # type: ignore[misc]
+            cast(Any, opts).enabled = True
 
     def test_from_dict_coerces_valid_values_and_falls_back_on_legacy_garbage(self):
         raw = {
@@ -240,7 +240,8 @@ class PluginOptionsValueObjectTest(SimpleTestCase):
         # TextChoices preserves (value, label) pairs for OpenAPI.
         choice_field = SamplePluginOptionsSerializer().fields["choice_enum"]
         self.assertEqual(
-            dict(choice_field.choices), {"alpha": "Alpha label", "beta": "Beta label"}
+            dict(cast(Any, choice_field).choices),
+            {"alpha": "Alpha label", "beta": "Beta label"},
         )
 
     def test_unsupported_type_raises_type_error(self):
@@ -252,7 +253,7 @@ class PluginOptionsValueObjectTest(SimpleTestCase):
             serializer_from_options(BadOptions)
 
         with self.assertRaises(TypeError):
-            serializer_from_options(dict)  # type: ignore[arg-type]
+            serializer_from_options(dict)
 
 
 class InstalledPluginOptionsValueObjectsTest(SimpleTestCase):
@@ -287,7 +288,7 @@ class InstalledPluginOptionsValueObjectsTest(SimpleTestCase):
 
         metrics_field = OpenStackPluginOptionsSerializer().fields["instance_metrics"]
         self.assertEqual(
-            list(metrics_field.child.choices),
+            list(cast(Any, metrics_field).child.choices),
             list(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS),
         )
 
@@ -404,7 +405,7 @@ class CoreCatalogPluginOptionsValueObjectsTest(SimpleTestCase):
                 }
             },
         )
-        settings = ReleaseSettings.of(offering)  # type: ignore[arg-type]
+        settings = ReleaseSettings.of(cast(Any, offering))
         self.assertTrue(settings.enabled)
         self.assertEqual(settings.label, "Version")
         self.assertTrue(settings.required)
@@ -414,12 +415,15 @@ class CoreCatalogPluginOptionsValueObjectsTest(SimpleTestCase):
 
         # Invalid stored values fall back cleanly to defaults.
         fallback = ReleaseSettings.of(
-            types.SimpleNamespace(  # type: ignore[arg-type]
-                plugin_options={
-                    "release_upgrade_policy": "invalid",
-                    "release_minimum_stability": "invalid",
-                },
-                options={},
+            cast(
+                Any,
+                types.SimpleNamespace(
+                    plugin_options={
+                        "release_upgrade_policy": "invalid",
+                        "release_minimum_stability": "invalid",
+                    },
+                    options={},
+                ),
             )
         )
         self.assertEqual(fallback.upgrade_policy, ReleaseUpgradePolicies.ANY)
@@ -707,7 +711,7 @@ class SecretOptionsValueObjectTest(SimpleTestCase):
         glauth = GLAuthPluginOptions.from_dict({"resource_role_map": {"PI": "admin"}})
         self.assertEqual(glauth.resource_role_map, {"PI": "admin"})
         with self.assertRaises(TypeError):
-            glauth.resource_role_map["Other"] = "member"  # type: ignore[index]
+            cast(Any, glauth.resource_role_map)["Other"] = "member"
 
         # spec.choices is enforced during from_dict() coercion even on str fields.
         @dataclass(frozen=True)

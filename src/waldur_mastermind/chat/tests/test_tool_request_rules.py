@@ -10,6 +10,8 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import ApiTestCaseHost, streamed_content
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests.test_pat_list_filtering import (
@@ -183,7 +185,7 @@ def listed(result: dict, key: str) -> set[str]:
     return {row["uuid"] for row in rows}
 
 
-class NetworkRulesMixin:
+class NetworkRulesMixin(ApiTestCaseHost):
     """What REST hides from a caller outside the allowed networks, the tools
     hide too. Subclasses set the restriction up and say how a tool is called."""
 
@@ -279,8 +281,10 @@ class SubnetConcealmentMixin(NetworkRulesMixin):
         )
 
 
-class SessionCallMixin:
+class SessionCallMixin(ApiTestCaseHost):
     """The tool-execute endpoint, signed in."""
+
+    user: User
 
     def call(self, ip, tool, arguments):
         self.client.force_authenticate(self.user)
@@ -309,8 +313,10 @@ class TokenCallMixin(SessionCallMixin):
         return self.post_tool(ip, tool, arguments)
 
 
-class MCPCallMixin:
+class MCPCallMixin(ApiTestCaseHost):
     """The MCP server, with a personal access token."""
+
+    user: User
 
     def setUp(self):
         super().setUp()
@@ -517,7 +523,7 @@ class CreateVMOrderRulesTest(CreateVMBaseTest):
             self.assertEqual(response.status_code, status.HTTP_200_OK)
             frames = [
                 json.loads(line)
-                for line in b"".join(response.streaming_content).decode().splitlines()
+                for line in streamed_content(response).decode().splitlines()
             ]
         card = next(f for f in frames if f.get("k") == "vm_order")
         succeeded = card["status"] == "success"

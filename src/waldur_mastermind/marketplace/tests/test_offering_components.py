@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any, cast
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -560,6 +561,7 @@ class OfferingComponentUpdateTest(BaseOfferingUpdateTest):
         event = event_models.Event.objects.filter(
             event_type="marketplace_offering_component_updated"
         ).first()
+        assert event is not None
         self.assertIn("name: CPU -> NewName", event.message)
         self.assertIn("measured_unit:  -> hours", event.message)
 
@@ -1418,7 +1420,7 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
                 response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR
             )
             [record] = logs.records
-            self.assertIs(record.exc_info[0], RenamerError)
+            self.assertIs(cast(Any, record.exc_info)[0], RenamerError)
 
             # Check rollback occurred - component type should be unchanged
             self.component.refresh_from_db()

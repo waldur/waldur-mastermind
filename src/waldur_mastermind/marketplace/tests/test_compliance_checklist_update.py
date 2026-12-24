@@ -3,6 +3,7 @@ from rest_framework import status, test
 
 from waldur_core.checklist.enums import ChecklistTypes
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions import enums as permission_enums
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures
@@ -167,7 +168,9 @@ class OfferingComplianceChecklistUpdateTest(test.APITestCase):
         """Test that service provider can update compliance checklist."""
         # Create a service provider user
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
 
         url = factories.OfferingFactory.get_url(
             self.offering, "update_compliance_checklist"

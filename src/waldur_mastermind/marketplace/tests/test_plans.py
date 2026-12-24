@@ -1,5 +1,6 @@
 import uuid
 from decimal import Decimal
+from typing import Any, cast
 
 from ddt import data, ddt
 from django import template
@@ -9,6 +10,7 @@ from django.test import utils as django_test
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -342,24 +344,24 @@ class PlanRenderTest(test.APITestCase):
             "plan": self.plan,
             "components": [
                 {
-                    "name": self.component_fix.component.name,
+                    "name": present(self.component_fix.component).name,
                     "amount": self.component_fix.amount,
                     "price": self.component_fix.price,
                 },
                 {
-                    "name": self.component_one.component.name,
+                    "name": present(self.component_one.component).name,
                     "amount": _("one-time fee"),
                     "price": self.component_one.price,
                 },
                 {
-                    "name": self.component_one_switch.component.name,
+                    "name": present(self.component_one_switch.component).name,
                     "amount": _("one-time on plan switch"),
                     "price": self.component_one_switch.price,
                 },
             ],
         }
-        plan_template = get_template(
-            "marketplace/marketplace_plan_template.txt"
+        plan_template = cast(
+            Any, get_template("marketplace/marketplace_plan_template.txt")
         ).template
         rendered_plan_expected = plan_template.render(
             template.Context(context, autoescape=False)

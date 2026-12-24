@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions import tasks as permissions_tasks
@@ -31,7 +32,7 @@ MANAGER = RoleEnum.PROPOSAL_MANAGER
 MEMBER = RoleEnum.PROPOSAL_MEMBER
 
 
-class ProposalTeamMixin:
+class ProposalTeamMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         # Mirrors permissions.yaml.

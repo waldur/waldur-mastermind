@@ -1,6 +1,7 @@
 import datetime
 import json
 from decimal import Decimal
+from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.test import SimpleTestCase
@@ -9,6 +10,7 @@ from freezegun import freeze_time
 from rest_framework.test import APITestCase
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import add_user
 from waldur_core.structure.tests import factories as structure_factories
@@ -106,7 +108,7 @@ class LimitPeriodBoundsTest(SimpleTestCase):
 
 class ProjectExhaustionTest(SimpleTestCase):
     def run_projection(self, **kwargs):
-        arguments = {
+        arguments: dict[str, Any] = {
             "remaining": Decimal(3900),
             "daily_rate": Decimal(100),
             "observed_days": 51,
@@ -227,7 +229,7 @@ class ForecastAllocationToolTest(APITestCase):
 
     def test_registered_read_only_and_exposed(self):
         self.assertIn(ToolName.FORECAST_ALLOCATION, tool_registry)
-        definition = tool_registry.get(ToolName.FORECAST_ALLOCATION).definition
+        definition = present(tool_registry.get(ToolName.FORECAST_ALLOCATION)).definition
         self.assertEqual(definition.category, ToolCategory.ACCOUNT)
         self.assertTrue(definition.read_only)
         self.assertTrue(definition.mcp_exposed)

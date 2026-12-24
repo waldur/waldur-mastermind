@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
@@ -54,8 +55,8 @@ class GetCustomerCreditOverviewToolTest(TestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.GET_CUSTOMER_CREDIT_OVERVIEW, tool_registry)
         self.assertEqual(
-            tool_registry.get(
-                ToolName.GET_CUSTOMER_CREDIT_OVERVIEW
+            present(
+                tool_registry.get(ToolName.GET_CUSTOMER_CREDIT_OVERVIEW)
             ).definition.category,
             ToolCategory.ACCOUNT,
         )

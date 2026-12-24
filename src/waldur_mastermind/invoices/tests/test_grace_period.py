@@ -5,6 +5,7 @@ from django.test import TestCase, override_settings
 from freezegun import freeze_time
 
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models, tasks
 from waldur_mastermind.invoices.tests import factories
@@ -183,7 +184,7 @@ class GracePeriodFlowTest(TestCase):
             customer=fixture.customer, state=models.Invoice.States.PENDING
         )
         self.assertEqual(pending_invoices.count(), 1)
-        self.assertEqual(pending_invoices.first().month, 2)
+        self.assertEqual(present(pending_invoices.first()).month, 2)
 
     def test_finalize_is_idempotent(self):
         """Calling finalize_previous_invoices twice should be safe."""

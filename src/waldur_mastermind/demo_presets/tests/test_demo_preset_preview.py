@@ -13,6 +13,7 @@ from rest_framework import status, test
 from waldur_core.configuration.models import Setting, Source
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.demo_presets.manifest import DemoPresetManager
 
@@ -133,7 +134,7 @@ REJECTED = {
 }
 
 
-class PreviewTestMixin:
+class PreviewTestMixin(ApiTestCaseHost):
     deployment = {}
 
     def setUp(self):

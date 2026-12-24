@@ -10,6 +10,7 @@ order itself is allowed through `ORDER.CREATE`, which every token carries.
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.tests.pat_utils import STAFF, SUPPORT, use_pat
@@ -24,7 +25,7 @@ TERMINATE = PermissionEnum.TERMINATE_RESOURCE.value
 enabled = override_config(PAT_ENABLED=True, ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
 
 
-class OrderValidationTokenScopeMixin:
+class OrderValidationTokenScopeMixin(ApiTestCaseHost):
     """A subclass builds the offering and says how the limit refuses an order
     (``refused_status``) and whether support is exempt from it, as staff are."""
 

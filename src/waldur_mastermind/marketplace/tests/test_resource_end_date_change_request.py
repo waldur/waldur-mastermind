@@ -15,7 +15,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
-from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
+from waldur_core.core.tests.helpers import present, recorded_recipients, recorded_scopes
 from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
@@ -805,7 +805,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
             self.resource.name,
             self.fixture.project.name,
             self.fixture.customer.name,
-            self.resource.end_date.isoformat(),
+            present(self.resource.end_date).isoformat(),
             self.requested_end_date.isoformat(),
             "Thesis deadline moved",
             f"resource-details/{self.resource.uuid.hex}/?tab=end-date-change-requests",
@@ -874,7 +874,7 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
 
         self.assertEqual(self.recipients(), {self.fixture.member.email})
         body = mail.outbox[0].body
-        self.assertIn(self.resource.end_date.isoformat(), body)
+        self.assertIn(present(self.resource.end_date).isoformat(), body)
         self.assertIn("Budget ends earlier", body)
 
     def test_requester_with_notifications_disabled_is_not_emailed(self):

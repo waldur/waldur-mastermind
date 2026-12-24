@@ -2,6 +2,7 @@ import ast
 import hashlib
 import pathlib
 from datetime import timedelta
+from typing import Any
 
 from ddt import data, ddt, unpack
 from django.core.exceptions import ValidationError
@@ -293,7 +294,7 @@ class PersonalAccessTokenScopeEnforcementTest(test.APITestCase):
         from django.test import RequestFactory
 
         factory = RequestFactory()
-        request = factory.get("/")
+        request: Any = factory.get("/")
         request.user = self.user
         request.auth = pat
 
@@ -782,7 +783,7 @@ def _fake_request(user, pat=None):
     """A minimal request object suitable for permission-check helpers."""
     from django.test import RequestFactory
 
-    request = RequestFactory().get("/")
+    request: Any = RequestFactory().get("/")
     request.user = user
     request.auth = pat
     return request

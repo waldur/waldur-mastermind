@@ -181,6 +181,7 @@ class RegistrationTest(DispatcherTestCase):
         events.subscribe_in_transaction(Placed, self.recorder("h"), dispatch_uid="h")
 
         subscription = events.unsubscribe("h")
+        assert subscription is not None
         events.publish(Placed(name="x"))
         self.assertEqual(self.calls, [])
 

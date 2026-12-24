@@ -18,6 +18,7 @@ from rest_framework import status, test
 from saml2.pack import HTML_FORM_SPEC
 
 from waldur_auth_saml2.views import Saml2LogoutCompleteView
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.passkeys.tests.test_enforcement import _enrol_admin, enforce
 from waldur_core.server.urls import urlpatterns as server_urlpatterns
 from waldur_core.structure.tests import factories as structure_factories
@@ -88,7 +89,7 @@ class ApiResponseTest(test.APITestCase):
         self.assertEqual(policy["base-uri"], ["'none'"])
 
 
-class PagePolicyMixin:
+class PagePolicyMixin(ApiTestCaseHost):
     def assert_page_keeps_to_its_policy(self, response):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         policy = directives(response[HEADER])

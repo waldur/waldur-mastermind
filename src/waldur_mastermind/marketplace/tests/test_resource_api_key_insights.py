@@ -12,6 +12,7 @@ from rest_framework.reverse import reverse
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.chart_spec import MAX_SERIES, ChartSpecSerializer
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ServiceProviderRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -494,12 +495,17 @@ class ApiKeyInsightsTest(test.APITestCase):
         self.use(self.thesis, 0, token_cost=6)
         provider_user = structure_factories.UserFactory()
         ServiceProviderRole.MANAGER.add_permission(PermissionEnum.LIST_RESOURCES)
-        self.offering.customer.add_user(provider_user, ServiceProviderRole.MANAGER)
+        present(self.offering.customer).add_user(
+            provider_user, ServiceProviderRole.MANAGER
+        )
 
         for user, params in (
             (self.fixture.owner, {"customer_uuid": self.fixture.customer.uuid.hex}),
             (self.fixture.owner, {"offering_uuid": self.offering.uuid.hex}),
-            (provider_user, {"provider_uuid": self.offering.customer.uuid.hex}),
+            (
+                provider_user,
+                {"provider_uuid": present(self.offering.customer).uuid.hex},
+            ),
         ):
             response = self.get(user, **params)
             self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -509,7 +515,7 @@ class ApiKeyInsightsTest(test.APITestCase):
 
         # A consumer who is not a provider gets zeros when asking by provider_uuid.
         response = self.get(
-            self.fixture.owner, provider_uuid=self.offering.customer.uuid.hex
+            self.fixture.owner, provider_uuid=present(self.offering.customer).uuid.hex
         )
         self.assertEqual(Decimal(response.data["spent_this_month"]), Decimal("0"))
 

@@ -3,6 +3,7 @@ from unittest import mock
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.support import models
@@ -54,7 +55,9 @@ class RerouteActionTest(ProviderHelpdeskBaseTest):
         self.assertFalse(models.Issue.objects.filter(id=old_child.id).exists())
         children = models.Issue.objects.filter(parent_issue=self.issue)
         self.assertEqual(children.count(), 1)
-        self.assertEqual(children.first().provider_helpdesk, self.other_helpdesk)
+        self.assertEqual(
+            present(children.first()).provider_helpdesk, self.other_helpdesk
+        )
         # Old ticket torn down, new ticket created on the provider backend.
         mock_backend.delete_issue.assert_called_once()
         mock_backend.create_issue.assert_called_once()

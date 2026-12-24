@@ -16,6 +16,7 @@ from django.urls import reverse
 from rest_framework import test
 
 from waldur_core.core import access
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.media import models as media_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
@@ -37,7 +38,7 @@ VALID_PDF = (
 )
 
 
-class OrderResourceVisibilityMixin:
+class OrderResourceVisibilityMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.MarketplaceFixture()
         self.order = self.fixture.order

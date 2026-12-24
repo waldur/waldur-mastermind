@@ -5,6 +5,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
@@ -100,23 +101,25 @@ class ProcessorsTest(test.APITestCase):
         resource.options = {}
         for resource_option in offering.resource_options.get("options", {}).keys():
             if resource_option in order.attributes:
-                resource.options[resource_option] = order.attributes[resource_option]
+                present(resource.options)[resource_option] = order.attributes[
+                    resource_option
+                ]
         resource.save()
 
         # Verify options are set correctly before processing
         self.assertTrue(isinstance(order.resource.options, dict))
-        self.assertFalse("storage" in order.resource.options.keys())
-        self.assertTrue("cpu" in order.resource.options.keys())
-        self.assertEqual(order.resource.options["cpu"], 1)
+        self.assertFalse("storage" in present(order.resource.options).keys())
+        self.assertTrue("cpu" in present(order.resource.options).keys())
+        self.assertEqual(present(order.resource.options)["cpu"], 1)
 
         # Processing the order should not change the options (confirming processor no longer handles this)
         orders_utils.process_order(order, user)
         order.refresh_from_db()
 
         self.assertTrue(isinstance(order.resource.options, dict))
-        self.assertFalse("storage" in order.resource.options.keys())
-        self.assertTrue("cpu" in order.resource.options.keys())
-        self.assertEqual(order.resource.options["cpu"], 1)
+        self.assertFalse("storage" in present(order.resource.options).keys())
+        self.assertTrue("cpu" in present(order.resource.options).keys())
+        self.assertEqual(present(order.resource.options)["cpu"], 1)
 
 
 class UpdateResourceProcessorTest(test.APITestCase):

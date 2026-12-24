@@ -4,6 +4,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import utils
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
@@ -165,7 +166,7 @@ class ParentFeedRowFilterTest(TestCase):
         ours = Event.objects.filter(
             pk__in=[self.own.pk, self.others.pk, self.on_invitation.pk]
         )
-        return set(utils.filter_events_for_scope(user, self.invitation, ours))
+        return set(present(utils.filter_events_for_scope(user, self.invitation, ours)))
 
     def test_parent_feed_is_listed_whole_without_a_row_filter(self):
         self.assertEqual(

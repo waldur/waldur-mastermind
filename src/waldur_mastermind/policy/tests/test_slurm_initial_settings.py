@@ -1,6 +1,7 @@
 """Tests for periodic sync of grace-adjusted SLURM limits."""
 
 import json
+from typing import Any
 from unittest import mock
 
 from django.core.cache import cache
@@ -405,7 +406,7 @@ class TestSyncSlurmPeriodicSettingsUnifiedQueue(TestCase):
         other_offering = marketplace_factories.OfferingFactory(
             customer=self.fixture.offering_customer
         )
-        cases = {
+        cases: dict[str, dict[str, Any]] = {
             "queue not created": {"queue_created": False},
             "no rmq user": {"rmq_username": ""},
             "other object types": {"object_types": ["order"]},

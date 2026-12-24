@@ -1,6 +1,7 @@
 """An HPC workspace whose offering is connected to slurm-monitor only."""
 
 import time
+from typing import Any, cast
 
 import jwt
 import responses
@@ -12,6 +13,7 @@ from rest_framework import status, test
 from waldur_auth_social import oauth_tokens
 from waldur_auth_social.models import OAuthToken
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_firecrest import monitoring
 from waldur_firecrest.client import FirecrestException
@@ -188,7 +190,7 @@ class WorkspaceTest(MonitorOnlyTestBase):
         response = self.client.get(self.url("jobs"))
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
-            responses.calls[0].request.url.split("?")[0],
+            present(responses.calls[0].request.url).split("?")[0],
             f"{MONITOR_URL}/cluster/a%2F..%2Fb/jobs",
         )
 
@@ -248,7 +250,7 @@ class JobsTest(MonitorOnlyTestBase):
         # The largest step peak, as FirecREST reports it.
         self.assertEqual(job["max_rss_mb"], 7 * 1024)
         self.assertEqual(job["allocation_gpus"], 2)
-        params = responses.calls[0].request.params
+        params = cast(Any, responses.calls[0].request).params
         self.assertEqual(
             int(params["end_time_in_s"]) - int(params["start_time_in_s"]), 7 * 86400
         )
@@ -263,7 +265,7 @@ class JobsTest(MonitorOnlyTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(response.data["cpu_time_seconds"], 28800)
         # The list over the job's run, from its start to its end.
-        params = responses.calls[1].request.params
+        params = cast(Any, responses.calls[1].request).params
         self.assertEqual(int(params["start_time_in_s"]), 1793700300)
         self.assertEqual(int(params["end_time_in_s"]), 1793703900)
 

@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 from django.conf import settings
@@ -75,7 +76,7 @@ class SystemRoleDescriptionTest(TestCase):
             RoleEnum.CALL_PANEL_MEMBER, content_type=content_type
         )
 
-        self.assertEqual(role.description_en, "Call panel member")
+        self.assertEqual(cast(Any, role).description_en, "Call panel member")
         self.assertEqual(
             RoleDetailsSerializer(role).data["description"], "Call panel member"
         )

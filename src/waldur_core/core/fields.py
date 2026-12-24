@@ -184,7 +184,14 @@ class BackendURLField(models.URLField):
     default_validators = [core_validators.BackendURLValidator()]
 
 
-class JSONField(models.TextField):
+if TYPE_CHECKING:
+    # Holds any JSON value, not a string.
+    _JSONFieldBase = models.TextField[Any, Any]
+else:
+    _JSONFieldBase = models.TextField
+
+
+class JSONField(_JSONFieldBase):
     def __init__(self, *args, **kwargs):
         self.dump_kwargs = kwargs.pop(
             "dump_kwargs", {"cls": DjangoJSONEncoder, "separators": (",", ":")}

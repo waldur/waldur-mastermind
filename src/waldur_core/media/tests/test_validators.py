@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.media import validators
 from waldur_core.media.tests import ole
 from waldur_core.media.validators import CertificateValidator
@@ -201,7 +202,7 @@ class RealWordDocumentTest(TestCase):
 
     def test_its_root_holds_the_word_document_stream(self):
         with open(WORD_DOC, "rb") as f:
-            self.assertIn("WordDocument", validators.ole_root_entries(f))
+            self.assertIn("WordDocument", present(validators.ole_root_entries(f)))
 
     def test_it_is_a_doc(self):
         with open(WORD_DOC, "rb") as f:

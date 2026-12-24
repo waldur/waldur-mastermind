@@ -16,6 +16,10 @@ class TenantImageUploadTest(test.APITestCase):
     """Uploading an image puts it into the tenant's own OpenStack project, so it
     is for those who manage the tenant's project."""
 
+    # Patched by name in setUp.
+    create_image: mock.Mock
+    upload_image_data: mock.Mock
+
     def setUp(self):
         self.fixture = fixtures.OpenStackFixture()
         self.tenant = self.fixture.tenant

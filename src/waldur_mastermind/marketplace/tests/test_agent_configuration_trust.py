@@ -9,6 +9,7 @@ writes the configuration; the rest needs only that path's own permission.
 import copy
 import importlib
 from pathlib import Path
+from typing import Any, cast
 from unittest import mock
 
 import yaml
@@ -39,7 +40,7 @@ from waldur_mastermind.marketplace.tests import factories
 PERMISSIONS_YAML = Path(settings.BASE_DIR) / "docker/rootfs/etc/waldur/permissions.yaml"
 PERMISSION = PermissionEnum.UPDATE_OFFERING_AGENT_CONFIGURATION
 
-SLURM_SETTINGS = {
+SLURM_SETTINGS: dict[str, Any] = {
     "default_account": "root",
     "customer_prefix": "c_",
     "project_prefix": "p_",
@@ -52,7 +53,7 @@ SLURM_SETTINGS = {
         "token_file": "/etc/slurm/jwt",
     },
 }
-CONFIGURATION = {
+CONFIGURATION: dict[str, Any] = {
     "order_processing_backend": "slurm",
     "membership_sync_backend": "slurm",
     "reporting_backend": "slurm",
@@ -80,7 +81,7 @@ class TrustSensitiveChangesTest(test.APITestCase):
         self.assertEqual(self.changes(CONFIGURATION, copy.deepcopy(CONFIGURATION)), [])
 
     def test_role_backends_custom_backends_and_event_settings(self):
-        new = {
+        new: dict[str, Any] = {
             **CONFIGURATION,
             "reporting_backend": "cscs-dwdi-compute",
             "custom_backends": ["site-plugin"],
@@ -149,12 +150,15 @@ class TrustSensitiveChangesTest(test.APITestCase):
         # GET renders a field that was never set as null; posting it back
         # changes nothing.
         old = {"event_settings": {"stomp_enabled": True}}
-        new = {
-            "event_settings": {
-                "stomp_enabled": True,
-                "stomp_membership_sync_enabled": None,
-            }
-        }
+        new = cast(
+            Any,
+            {
+                "event_settings": {
+                    "stomp_enabled": True,
+                    "stomp_membership_sync_enabled": None,
+                }
+            },
+        )
 
         self.assertEqual(self.changes(old, new), [])
         new["event_settings"]["stomp_ws_port"] = 443
@@ -178,7 +182,7 @@ class TrustSensitiveChangesTest(test.APITestCase):
 
     def test_omitting_anomalous_usage_only_affects_billing(self):
         old = {**CONFIGURATION}
-        new = {
+        new: dict[str, Any] = {
             **CONFIGURATION,
             "agent_settings": {"omit_anomalous_usage_components": True},
         }
@@ -187,7 +191,7 @@ class TrustSensitiveChangesTest(test.APITestCase):
 
     def test_an_unset_agent_setting_rendered_as_null_is_unchanged(self):
         old = {"agent_settings": {"resource_import_enabled": True}}
-        new = {
+        new: dict[str, Any] = {
             "agent_settings": {
                 "resource_import_enabled": True,
                 "username_reconciliation_enabled": None,
@@ -252,7 +256,7 @@ class TrustSensitiveChangesTest(test.APITestCase):
         self.assertNotIn("backend_settings.ldap.waldur_username_attribute", found)
 
     def test_settings_of_a_custom_backend_are_sensitive(self):
-        custom = {
+        custom: dict[str, Any] = {
             "order_processing_backend": "site-plugin",
             "custom_backends": ["site-plugin"],
             "backend_settings": {"site_endpoint": "https://good.example.com"},
@@ -268,7 +272,7 @@ class TrustSensitiveChangesTest(test.APITestCase):
 
     def test_settings_that_grant_access_or_install_are_sensitive(self):
         # The cases the security review found unguarded.
-        old = {
+        old: dict[str, Any] = {
             "username_management_backend": "ldap",
             "backend_settings": {"ldap": {"uri": "ldaps://ok", "access_groups": []}},
         }
@@ -329,7 +333,7 @@ class TrustSensitiveChangesTest(test.APITestCase):
                 }
             ],
         }
-        old = {
+        old: dict[str, Any] = {
             "order_processing_backend": "fake",
             "backend_settings": {
                 "default_account": "root",
@@ -339,7 +343,7 @@ class TrustSensitiveChangesTest(test.APITestCase):
             },
             "backend_components": {"node": {"site_script": "a", "other": 1}},
         }
-        new = {
+        new: dict[str, Any] = {
             "order_processing_backend": "fake",
             "backend_settings": {
                 "default_account": "other",
@@ -738,7 +742,7 @@ class UpdateIntegrationTrustTest(AgentConfigurationTrustTestMixin, test.APITestC
         self.assertIn("project_directory.base_path", str(response.data))
 
     def test_settings_of_a_custom_backend_need_the_permission(self):
-        custom = {
+        custom: dict[str, Any] = {
             "order_processing_backend": "site-plugin",
             "membership_sync_backend": "site-plugin",
             "reporting_backend": "site-plugin",

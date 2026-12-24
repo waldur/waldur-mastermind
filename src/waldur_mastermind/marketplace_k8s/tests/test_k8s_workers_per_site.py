@@ -154,7 +154,7 @@ class WorkersPerSiteShapeTest(test.APISimpleTestCase):
         )
 
 
-class WorkersPerSiteChosenSitesTest(test.APITestCase):
+class WorkersPerSiteTestBase(test.APITestCase):
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
         self.project = self.fixture.project
@@ -214,6 +214,8 @@ class WorkersPerSiteChosenSitesTest(test.APITestCase):
             self.check(value, **overrides)
         self.assertIn(text, str(cm.exception.detail))
 
+
+class WorkersPerSiteChosenSitesTest(WorkersPerSiteTestBase):
     def test_each_sites_own_flavor_is_accepted(self):
         self.check(self.value())
 
@@ -244,12 +246,7 @@ class WorkersPerSiteChosenSitesTest(test.APITestCase):
         )
 
 
-class WorkersPerSiteReviewFixesTest(test.APITestCase):
-    setUp = WorkersPerSiteChosenSitesTest.setUp
-    value = WorkersPerSiteChosenSitesTest.value
-    check = WorkersPerSiteChosenSitesTest.check
-    assertRefused = WorkersPerSiteChosenSitesTest.assertRefused
-
+class WorkersPerSiteReviewFixesTest(WorkersPerSiteTestBase):
     def test_value_without_datacenters_is_refused(self):
         with self.assertRaises(ValidationError) as cm:
             validate({"kubernetes_version": "1.30.0"})

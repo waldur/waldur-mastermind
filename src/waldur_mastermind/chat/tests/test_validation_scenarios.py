@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.chat.validation.evaluators import PatternEvaluator
 from waldur_mastermind.chat.validation.scenarios import (
     EvaluationCriteria,
@@ -34,7 +35,7 @@ class ScenarioLoadingTest(unittest.TestCase):
             (s for s in scenarios if s.name == "greeting_no_tool"), None
         )
 
-        self.assertIsNotNone(greeting_scenario)
+        assert greeting_scenario is not None
         self.assertEqual(greeting_scenario.category, "tool_usage")
         self.assertIn("hello", greeting_scenario.inputs)
         self.assertGreater(len(greeting_scenario.evaluations), 0)
@@ -199,7 +200,7 @@ class ScenarioPatternGuardTest(unittest.TestCase):
         result = PatternEvaluator().evaluate(
             text, {"forbidden_patterns": criteria.config["forbidden_patterns"]}
         )
-        return result.details["violations"]
+        return present(result.details)["violations"]
 
     def assert_clean(self, scenario_name, text):
         violations = self._forbidden_violations(scenario_name, text)

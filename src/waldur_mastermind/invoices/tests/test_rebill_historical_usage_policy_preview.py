@@ -13,6 +13,7 @@ import datetime
 import decimal
 import io
 import re
+from typing import Any, cast
 
 from django.core.management import call_command
 from freezegun import freeze_time
@@ -145,7 +146,7 @@ class OfferingCostPolicyIsPreviewedTest(BasePolicyPreviewTest):
         print("is_triggered() after correction: ", triggered_after)
         print(
             "actions that would run:",
-            [action.method.__name__ for action in policy.get_all_actions()],
+            [cast(Any, action.method).__name__ for action in policy.get_all_actions()],
         )
 
         # The correction is what flips this policy on.

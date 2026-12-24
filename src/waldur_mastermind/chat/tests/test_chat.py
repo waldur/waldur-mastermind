@@ -8,6 +8,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import streamed_content
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.models import (
     ChatSession,
@@ -94,7 +95,7 @@ class StreamResponseTest(ChatBaseTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response["Content-Type"], "application/x-ndjson")
 
-        body = b"".join(chunk for chunk in response.streaming_content).decode("utf-8")
+        body = streamed_content(response).decode("utf-8")
         lines = [line for line in body.splitlines() if line.strip()]
 
         content_found = False
@@ -198,7 +199,7 @@ class StreamQuotaIntegrationTest(ChatBaseTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
         # Consume the streaming response to trigger _record_usage()
-        list(response.streaming_content)
+        streamed_content(response)
 
         # Verify quota was updated with actual token counts
         quota.refresh_from_db()
@@ -243,7 +244,7 @@ class StreamQuotaIntegrationTest(ChatBaseTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
         # Consume stream to record usage
-        list(response.streaming_content)
+        streamed_content(response)
 
         # Verify usage was recorded and now exceeds limit
         quota.refresh_from_db()
@@ -268,7 +269,7 @@ class StreamQuotaIntegrationTest(ChatBaseTest):
             self.stream_url,
             data={"input": "Question A", "thread_uuid": str(thread.uuid)},
         )
-        list(r1.streaming_content)
+        streamed_content(r1)
 
         mock_openai_cls.return_value = _mock_openai_client(
             [_make_content_chunk("Response B")]
@@ -277,7 +278,7 @@ class StreamQuotaIntegrationTest(ChatBaseTest):
             self.stream_url,
             data={"input": "Question B", "thread_uuid": str(thread.uuid)},
         )
-        list(r2.streaming_content)
+        streamed_content(r2)
 
         msgs = list(Message.objects.filter(thread=thread).order_by("sequence_index"))
         self.assertEqual(len(msgs), 4)
@@ -409,7 +410,7 @@ class StreamGlobalBudgetTest(ChatBaseTest):
             data={"input": "test", "thread_uuid": str(thread.uuid)},
         )
         # Drain the stream so post-stream accounting runs.
-        b"".join(response.streaming_content)
+        streamed_content(response)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         budget = GlobalAssistantBudget.get()

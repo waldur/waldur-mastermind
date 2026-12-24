@@ -18,6 +18,7 @@ from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 
 from waldur_core.core.models import Feature, User
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.utils import has_user
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
@@ -143,7 +144,7 @@ def deployment_settings(**values):
     return override_settings(WALDUR_CORE={**settings.WALDUR_CORE, **values})
 
 
-class DeploymentPresetsMixin:
+class DeploymentPresetsMixin(ApiTestCaseHost):
     """Built-in presets in one temporary directory and the deployment's in
     another, set as its extra directory."""
 
@@ -190,7 +191,10 @@ class ExtraDirectoriesTest(DeploymentPresetsMixin, TestCase):
             DemoPresetManager.get_preset_path("replaced"), self.extra / "replaced.json"
         )
         self.assertEqual(
-            DemoPresetManager.get_preset_info("replaced").entity_counts["customers"], 1
+            present(DemoPresetManager.get_preset_info("replaced")).entity_counts[
+                "customers"
+            ],
+            1,
         )
 
     def test_missing_directory_is_skipped(self):

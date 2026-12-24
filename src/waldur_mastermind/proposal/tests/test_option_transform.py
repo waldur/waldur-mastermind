@@ -7,6 +7,7 @@ from it store that value, as an order would.
 
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.proposal import utils
 from waldur_mastermind.proposal.tests import factories
 from waldur_mastermind.proposal.tests.test_awarded_resources import (
@@ -127,7 +128,8 @@ class AwardedResourceTransformTest(AwardedResourcesBase):
 
         self.requested_resource.refresh_from_db()
         self.assertEqual(
-            self.requested_resource.resource.attributes["bucket"], "acme-metrics-prod"
+            present(self.requested_resource.resource).attributes["bucket"],
+            "acme-metrics-prod",
         )
 
 

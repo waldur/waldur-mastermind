@@ -14,6 +14,7 @@ from rest_framework import status, test
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.enums import BillingTypes
@@ -45,7 +46,7 @@ def read_xlsx(response):
     }
 
 
-class PanelExportTestMixin:
+class PanelExportTestMixin(ApiTestCaseHost):
     """A call with two panels, physics and chemistry, each with a chair and a
     member. One proposal per panel. A blind step of individual reports by
     the panel members, a panel review chaired by the call's panel chair that

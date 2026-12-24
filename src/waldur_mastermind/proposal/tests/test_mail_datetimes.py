@@ -15,6 +15,7 @@ from django.test import TestCase, override_settings
 from rest_framework import test
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import html_body
 from waldur_mastermind.proposal import notification_overrides, tasks
 from waldur_mastermind.proposal.tests import fixtures
 
@@ -74,7 +75,7 @@ class AssignmentInvitationDeadlineTest(AssignmentBatchTestMixin, test.APITestCas
 
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
-        for body in (message.body, message.alternatives[0][0]):
+        for body in (message.body, html_body(message)):
             self.assertIn("2026-10-06 13:24 EEST", body)
             self.assertNotIn("a.m.", body)
             self.assertNotIn("p.m.", body)

@@ -21,9 +21,10 @@ from rest_framework.test import APITestCase
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 
 
-class _BaseWebhookAuthCases:
+class _BaseWebhookAuthCases(ApiTestCaseHost):
     """Shared test cases. Subclasses set `url_name` and `secret_setting`."""
 
     url_name = ""  # subclass override

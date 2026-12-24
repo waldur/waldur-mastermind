@@ -1,4 +1,5 @@
 import importlib
+from typing import Any, cast
 
 from celery import current_app
 from celery.schedules import crontab
@@ -44,4 +45,4 @@ class CeleryCurrentAppIdentityTest(SimpleTestCase):
         # module instead of creating a second Celery app that hijacks current_app.
         aliased = importlib.import_module("src.waldur_core.server")
         self.assertIs(aliased.celery_app, celeryconf.app)
-        self.assertIs(current_app._get_current_object(), celeryconf.app)
+        self.assertIs(cast(Any, current_app)._get_current_object(), celeryconf.app)

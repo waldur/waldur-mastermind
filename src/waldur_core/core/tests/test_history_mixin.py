@@ -4,8 +4,8 @@ from datetime import timedelta
 import reversion
 from django.utils import timezone
 from rest_framework import status, test
-from reversion.models import Version
 
+from waldur_core.core.tests.helpers import versions_of
 from waldur_core.structure.tests import factories, fixtures
 
 
@@ -297,7 +297,7 @@ class HistoryAtEndpointTest(HistoryViewSetMixinTest):
     def test_history_at_returns_400_when_object_has_no_versions(self):
         """history_at should return 400, not 404, for an object without history."""
         self.client.force_authenticate(self.fixture.staff)
-        Version.objects.get_for_object(self.customer).delete()
+        versions_of(self.customer).delete()
 
         response = self.client.get(
             self._get_history_at_url(),
@@ -313,9 +313,7 @@ class HistoryAtEndpointTest(HistoryViewSetMixinTest):
         """history_at should name the first version date for a too-early timestamp."""
         self.client.force_authenticate(self.fixture.staff)
 
-        first_version = Version.objects.get_for_object(self.customer).earliest(
-            "revision__date_created"
-        )
+        first_version = versions_of(self.customer).earliest("revision__date_created")
 
         past_time = timezone.now() - timedelta(days=365)
         response = self.client.get(
@@ -421,7 +419,8 @@ class VersionPayloadTest(test.APITestCase):
 
     def test_fields_added_after_the_snapshot_use_the_model_default(self):
         """Otherwise every field added since reads as a change in a diff."""
-        version = Version.objects.get_for_object(self.user).first()
+        version = versions_of(self.user).first()
+        assert version is not None
         payload = json.loads(version.serialized_data)
         del payload[0]["fields"]["job_title"]
         version.serialized_data = json.dumps(payload)

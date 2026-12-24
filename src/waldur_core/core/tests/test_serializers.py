@@ -3,6 +3,7 @@ import time
 import unittest
 from collections import namedtuple
 from datetime import timedelta
+from typing import Any, cast
 
 import ddt
 from django.utils import timezone
@@ -247,7 +248,7 @@ class UserListView(ListAPIView):
     serializer_class = ChildRestrictedSerializer
 
     # Create a fake queryset to avoid database setup
-    queryset = [
+    queryset: Any = [
         Child(id=1, name="Walter", url="http://example.com/Walter"),
         Child(id=2, name="Jesse", url="http://example.com/Jesse"),
     ]
@@ -666,7 +667,7 @@ class HTMLCleanFieldMaxLengthInferenceTest(APITestCase):
 
     def test_max_length_is_inferred_from_bounded_model_field(self):
         field = HTMLCleanFieldModelSerializer().fields["description"]
-        self.assertEqual(field.max_length, DESCRIPTION_LENGTH)
+        self.assertEqual(cast(Any, field).max_length, DESCRIPTION_LENGTH)
 
     def test_inferred_limit_rejects_plain_oversize_value(self):
         serializer = HTMLCleanFieldModelSerializer(
@@ -686,12 +687,14 @@ class HTMLCleanFieldMaxLengthInferenceTest(APITestCase):
         class ExplicitSerializer(HTMLCleanFieldModelSerializer):
             description = HTMLCleanField(required=False, max_length=10)
 
-        self.assertEqual(ExplicitSerializer().fields["description"].max_length, 10)
+        self.assertEqual(
+            cast(Any, ExplicitSerializer().fields["description"]).max_length, 10
+        )
 
     def test_unbounded_model_field_stays_unbounded(self):
         # TextField has no max_length, so nothing is inferred and long values pass.
         field = UnboundedHTMLCleanFieldModelSerializer().fields["content"]
-        self.assertIsNone(field.max_length)
+        self.assertIsNone(cast(Any, field).max_length)
         self.assertGreater(
             len(field.to_internal_value(EXPANDING_DESCRIPTION)),
             DESCRIPTION_LENGTH,
@@ -702,4 +705,4 @@ class HTMLCleanFieldMaxLengthInferenceTest(APITestCase):
         class PlainSerializer(serializers.Serializer):
             content = HTMLCleanField(required=False, allow_blank=True)
 
-        self.assertIsNone(PlainSerializer().fields["content"].max_length)
+        self.assertIsNone(cast(Any, PlainSerializer().fields["content"]).max_length)

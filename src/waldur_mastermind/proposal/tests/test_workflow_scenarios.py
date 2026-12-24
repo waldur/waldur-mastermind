@@ -7,6 +7,7 @@ no mail leaves.
 """
 
 import copy
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -36,7 +37,7 @@ from waldur_mastermind.proposal.tests.test_workflow_dry_run import (
 
 TEMPLATE = "benchmark_access"
 
-SCENARIO = {
+SCENARIO: dict[str, Any] = {
     "key": "accepted",
     "name": "Accepted",
     "description": "",
@@ -281,6 +282,7 @@ class CallChecksTest(ScenarioTestBase):
 
         # The paths proposals take are matched against what the scenarios walked.
         paths = workflow_observability.scenario_paths(self.call)
+        assert paths is not None
         self.assertEqual(paths[0][0], ("technical_assessment", "feasible"))
 
     def test_a_failing_assertion_names_the_first_that_failed(self):

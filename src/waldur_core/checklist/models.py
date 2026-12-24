@@ -1638,7 +1638,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
     def is_valid_answer(
         self,
-        answer_data: list[str] | str | int | float | bool | datetime.date | None,
+        answer_data: dict | list | str | int | float | bool | datetime.date | None,
         previous=None,
     ) -> bool:
         """Whether ``answer_data`` may be saved as the answer to this question.

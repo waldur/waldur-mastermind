@@ -1,6 +1,7 @@
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_openstack import models
 from waldur_openstack.diagnose import run_diagnose
 
@@ -104,7 +105,7 @@ class DiagnoseFailPathsTest(_BaseDiagnoseTest):
         # No router on the path — external traffic blocked.
         report = run_diagnose(self.instance, target="external")
         self.assertEqual(self._status_for(report, "subnet_on_router"), "fail")
-        self.assertIn("No subnet", report.root_cause)
+        self.assertIn("No subnet", present(report.root_cause))
 
     def test_internal_target_skips_router_checks(self):
         report = run_diagnose(self.instance, target="internal:10.0.0.42")

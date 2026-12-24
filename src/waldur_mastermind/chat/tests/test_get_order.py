@@ -4,6 +4,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import CustomerFixture, ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
@@ -46,7 +47,7 @@ class GetOrderToolTest(APITestCase):
 
     def test_registered_in_account_category_and_role_sets(self):
         self.assertEqual(
-            tool_registry.get(ToolName.GET_ORDER).definition.category,
+            present(tool_registry.get(ToolName.GET_ORDER)).definition.category,
             ToolCategory.ACCOUNT,
         )
         for tool_set in (END_USER_TOOLS, SUPPORT_TOOLS, STAFF_TOOLS):
@@ -76,7 +77,9 @@ class GetOrderToolTest(APITestCase):
         self.assertEqual(data["order"]["state"], "erred")
         self.assertEqual(data["order"]["error_message"], "Backend unreachable")
         self.assertIsNotNone(data["order"]["consumer_reviewed_at"])
-        self.assertEqual(data["created_by"]["uuid"], str(self.order.created_by.uuid))
+        self.assertEqual(
+            data["created_by"]["uuid"], str(present(self.order.created_by).uuid)
+        )
         self.assertEqual(data["consumer_reviewed_by"]["uuid"], str(self.reviewer.uuid))
         self.assertIsNone(data["provider_reviewed_by"])
         self.assertEqual(data["resource"]["uuid"], str(self.order.resource.uuid))

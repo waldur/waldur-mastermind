@@ -12,6 +12,7 @@ import pathlib
 from django.apps import apps as django_apps
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.invoices.models import PeriodMixin
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -28,8 +29,9 @@ def _load_migration_module():
     spec = importlib.util.spec_from_file_location(
         "_migration_0233_under_test", MIGRATION_PATH
     )
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    present(spec.loader).exec_module(module)
     return module
 
 

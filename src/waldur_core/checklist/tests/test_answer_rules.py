@@ -9,13 +9,14 @@ from rest_framework import exceptions, status, test
 from waldur_core.checklist import answered_changes, copying, enums, models, serializers
 from waldur_core.checklist.tests import factories
 from waldur_core.checklist.tests.test_repeating_group import RepeatingGroupMixin
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 
 Types = enums.QuestionTypes
 
 
-class FormMixin:
+class FormMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         self.checklist = factories.ChecklistFactory()

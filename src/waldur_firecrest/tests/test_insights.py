@@ -1,5 +1,6 @@
 import datetime
 import json
+from typing import cast
 
 import responses
 from django.test import TestCase
@@ -476,7 +477,7 @@ class InsightEndpointsTest(HpcWorkspaceTestBase):
             any("Maintenance 'maint'" in w for w in response.data["warnings"]),
             response.data["warnings"],
         )
-        job = json.loads(submit.calls[0].request.body)["job"]
+        job = json.loads(cast(str, submit.calls[0].request.body))["job"]
         self.assertEqual(job["nodes"], 4)
         self.assertNotIn("tasks", job)
         self.assertEqual(job["tasksPerNode"], 32)

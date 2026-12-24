@@ -256,7 +256,7 @@ class OrganizationGroup(
     into groups and sub-groups.
     """
 
-    customers: models.Manager["Customer"]
+    customers: "RelatedManager[Customer]"
 
     parent = models.ForeignKey["OrganizationGroup | None"](
         on_delete=models.CASCADE, to="OrganizationGroup", null=True, blank=True

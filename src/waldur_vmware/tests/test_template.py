@@ -1,3 +1,4 @@
+from typing import Any
 from unittest import mock
 
 from rest_framework import test
@@ -11,11 +12,11 @@ from . import factories
 class TemplatePullTest(test.APITestCase):
     def setUp(self):
         super().setUp()
-        self.settings = factories.VMwareServiceSettingsFactory()
-        self.backend = backend.VMwareBackend(self.settings)
+        self.service_settings = factories.VMwareServiceSettingsFactory()
+        self.backend = backend.VMwareBackend(self.service_settings)
         self.patcher = mock.patch("waldur_vmware.backend.VMwareClient")
         self.mock_client = self.patcher.start()
-        self.ALL_TEMPLATES = [
+        self.ALL_TEMPLATES: list[Any] = [
             {
                 "library_item": {
                     "creation_time": "2015-01-01T22:13:05.651Z",
@@ -67,8 +68,8 @@ class TemplatePullTest(test.APITestCase):
         mock.patch.stopall()
 
     def test_delete_old_templates(self):
-        factories.TemplateFactory(settings=self.settings)
-        factories.TemplateFactory(settings=self.settings)
+        factories.TemplateFactory(settings=self.service_settings)
+        factories.TemplateFactory(settings=self.service_settings)
         self.backend.pull_templates()
         self.assertEqual(models.Template.objects.count(), 0)
 
@@ -177,7 +178,7 @@ class TemplatePullTest(test.APITestCase):
 
     def test_nic_count_of_a_template_pulled_before_it_was_tracked_is_filled_in(self):
         template = factories.TemplateFactory(
-            settings=self.settings, backend_id="obj-103", nic_count=None
+            settings=self.service_settings, backend_id="obj-103", nic_count=None
         )
         client = mock.MagicMock()
         self.mock_client.return_value = client

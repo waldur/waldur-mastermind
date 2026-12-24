@@ -2,6 +2,8 @@
 request asks for it, English otherwise, and English always in what is sent
 to a DR service."""
 
+from typing import Any, cast
+
 from django.test import SimpleTestCase
 from django.utils import translation
 from rest_framework import status, test
@@ -134,18 +136,22 @@ class PlanApiTranslationTest(test_drim_recovery.RecoverBase):
 
 
 class SuggestionTranslationTest(test.APITestCase):
+    # Set by the borrowed setUp.
+    environment: Any
+    small: Any
+
     def setUp(self):
         # SuggestionsTest's freeze_time wraps its setUp to freeze the clock
         # and its tearDown to release it: borrowing one needs the other, or
         # every later test in the process runs on 2026-12-10.
-        test_suggestions.SuggestionsTest.setUp(self)
+        test_suggestions.SuggestionsTest.setUp(cast(Any, self))
         self.addCleanup(test_suggestions.SuggestionsTest.tearDown, self)
         deactivate_after(self)
 
-    _offering = test_suggestions.SuggestionsTest._offering
-    _plan = test_suggestions.SuggestionsTest._plan
-    _component = test_suggestions.SuggestionsTest._component
-    _resource = test_suggestions.SuggestionsTest._resource
+    _offering: Any = test_suggestions.SuggestionsTest._offering
+    _plan: Any = test_suggestions.SuggestionsTest._plan
+    _component: Any = test_suggestions.SuggestionsTest._component
+    _resource: Any = test_suggestions.SuggestionsTest._resource
 
     def test_a_suggestion_in_german(self):
         harku = self._offering("Harku", site="EE03")

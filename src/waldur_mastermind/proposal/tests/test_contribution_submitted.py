@@ -7,6 +7,7 @@ from django.test import override_settings
 from rest_framework import status
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.proposal import workflow_description
 from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
@@ -91,7 +92,7 @@ class PerOfferingContributionTest(WorkflowBase):
             recipient=NotificationRuleRecipients.APPLICANT,
         )
         self._submit(self.requested_a, self.manager_a)
-        applicant = self.proposal.created_by.email
+        applicant = present(self.proposal.created_by).email
         self.assertFalse(
             [m for m in mail.outbox if applicant in m.to or applicant in m.cc]
         )

@@ -3,6 +3,7 @@ submission (``submission_checks``): the submit validators, the re-check under
 the row lock, ``can_submit`` and the submission of requested changes all
 consult them."""
 
+from typing import Any, cast
 from unittest import mock
 
 from rest_framework import status, test
@@ -90,7 +91,7 @@ class RegistryTest(test.APITestCase):
         with self.assertRaises(ValueError):
             submission_checks.register_submission_check(KEY, lambda p: None, parts=[])
         with self.assertRaises(TypeError):
-            submission_checks.register_submission_check(KEY, "not callable")
+            submission_checks.register_submission_check(KEY, cast(Any, "not callable"))
         self.assertEqual(submission_checks.registered_checks(), [])
 
     def test_parts_must_be_ones_a_request_for_changes_unlocks(self):
@@ -129,6 +130,7 @@ class RegistryTest(test.APITestCase):
             failure = submission_checks.first_failure(proposal)
 
         self.assertEqual(failure, (KEY, submission_checks.CHECK_ERROR_MESSAGE))
+        assert failure is not None
         self.assertNotIn("internal detail", str(failure[1]))
         self.assertIn(repr(KEY), logs.output[0])
         self.assertIn("abc123", logs.output[0])

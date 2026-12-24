@@ -80,7 +80,7 @@ class LiveUnmanagedOwnerShareTest(TransactionTestCase):
         self.admin_project_id = cfg["WALDUR_LIVE_OS_PROJECT_ID"]
         self.suffix = uuid.uuid4().hex[:8]
         credentials = self.cloud_credentials(cfg)
-        self.settings = factories.SettingsFactory(
+        self.service_settings = factories.SettingsFactory(
             backend_url=cfg["WALDUR_LIVE_OS_AUTH_URL"],
             username=credentials["username"],
             password=credentials["password"],
@@ -90,7 +90,7 @@ class LiveUnmanagedOwnerShareTest(TransactionTestCase):
             shared=True,
             state=CoreStates.OK,
         )
-        self.backend = OpenStackBackend(self.settings)
+        self.backend = OpenStackBackend(self.service_settings)
         self.neutron = neutron_client.Client(session=self.backend.admin_session)
 
         self.backend_network = self.neutron.create_network(
@@ -140,7 +140,7 @@ class LiveUnmanagedOwnerShareTest(TransactionTestCase):
     def create_tenant(self, name, project):
         tenant = factories.TenantFactory(
             name=name,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=project,
             backend_id="",
             state=CoreStates.OK,
@@ -208,7 +208,7 @@ class LiveUnmanagedOwnerShareTest(TransactionTestCase):
 
     def owner(self):
         return models.Tenant.objects.get(
-            service_settings=self.settings, backend_id=self.admin_project_id
+            service_settings=self.service_settings, backend_id=self.admin_project_id
         )
 
     def consumer_client(self):
@@ -232,7 +232,7 @@ class LiveUnmanagedOwnerShareTest(TransactionTestCase):
         self.pull_consumer()
 
         owner = models.Tenant.objects.get(
-            service_settings=self.settings, backend_id=self.admin_project_id
+            service_settings=self.service_settings, backend_id=self.admin_project_id
         )
         self.assertFalse(owner.is_managed)
         self.assertEqual(owner.state, CoreStates.OK)
@@ -258,7 +258,7 @@ class LiveUnmanagedOwnerShareTest(TransactionTestCase):
         )
         self.assertFalse(
             models.Tenant.objects.filter(
-                service_settings=self.settings, is_managed=False
+                service_settings=self.service_settings, is_managed=False
             ).exists()
         )
         # Only the local rows go: the network is still the admin project's.

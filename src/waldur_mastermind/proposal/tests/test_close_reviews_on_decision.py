@@ -16,7 +16,11 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, test
 
-from waldur_core.core.tests.helpers import enable_notifications, recorded_recipients
+from waldur_core.core.tests.helpers import (
+    ApiTestCaseHost,
+    enable_notifications,
+    recorded_recipients,
+)
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
@@ -52,9 +56,11 @@ States = models.Review.States
 NOTIFY = "waldur_mastermind.proposal.tasks.notify_proposal_decision"
 
 
-class OpenReviewWork:
+class OpenReviewWork(ApiTestCaseHost):
     """A review being written, one submitted, an assignment not yet answered
     and one accepted, on ``self.proposal``."""
+
+    proposal: models.Proposal
 
     def add_review_work(self):
         call = self.proposal.round.call
@@ -337,6 +343,8 @@ class LaterReviewStepTest(ManualDecisionBase):
 
 class ConcurrentAnswerTest(ManualDecisionBase):
     """What a reviewer does while the proposal is being decided."""
+
+    late_review: models.Review
 
     def test_a_review_accepted_while_the_items_are_locked_is_closed(self):
         # An accept holding the item's lock commits its review before the

@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import html_body
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole
 from waldur_core.permissions.tests.pat_utils import use_pat
@@ -907,7 +908,7 @@ class ReviewCriteriaMailTest(test.APITestCase):
         body = mail.outbox[0].body
         self.assertIn("- Relevance: 5/5", body)
         self.assertIn("- Feasibility: not rated", body)
-        html = mail.outbox[0].alternatives[0][0]
+        html = html_body(mail.outbox[0])
         self.assertIn("Relevance: 5/5", html)
         # The submission date is filled in the HTML body too.
         self.assertNotIn("Submission date: <br>", html)

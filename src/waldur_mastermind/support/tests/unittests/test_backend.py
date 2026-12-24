@@ -1,6 +1,7 @@
 import base64
 import json
 from io import BytesIO
+from typing import Any, cast
 from unittest import mock, skip
 
 import responses
@@ -569,7 +570,9 @@ class DirectRestAuthTest(TestCase):
                 headers = rsps.calls[0].request.headers
                 self.assertEqual(headers["Authorization"], expected_auth)
                 self.assertEqual(headers["X-Atlassian-Token"], "no-check")
-                self.assertTrue(headers["Content-Type"].startswith("multipart/"))
+                self.assertTrue(
+                    cast(str, headers["Content-Type"]).startswith("multipart/")
+                )
 
     def test_service_account_gateway_url(self):
         gateway = "https://api.atlassian.com/ex/jira/cloud-id"
@@ -606,7 +609,7 @@ class DirectRestAuthTest(TestCase):
             backend._upload_file(mock.Mock(key="TST-1"), BytesIO(b"data"), "a.txt")
 
             for call in rsps.calls:
-                self.assertIs(call.request.req_kwargs["verify"], False)
+                self.assertIs(cast(Any, call.request).req_kwargs["verify"], False)
 
     def test_non_dict_error_body_raises_service_backend_error(self):
         """A list-shaped JSON error body must not surface as TypeError (CSCS-PY)."""

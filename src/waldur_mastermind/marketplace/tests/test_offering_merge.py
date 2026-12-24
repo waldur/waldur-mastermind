@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.middleware import skip_side_effects
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import factories as structure_factories
@@ -133,7 +134,7 @@ def snapshot(model_list=SNAPSHOT_MODELS):
     }
 
 
-class TwoSupportOfferingsScenario:
+class TwoSupportOfferingsScenario(ApiTestCaseHost):
     """Two Support offerings with differently named plans merged into a third."""
 
     def setUp(self):
@@ -284,7 +285,7 @@ class OfferingMergeExecuteTest(TwoSupportOfferingsScenario, TestCase):
         self.invoice_item.refresh_from_db()
         self.assertEqual(self.invoice_item.details, {"offering_component_type": "vcpu"})
         self.assertEqual(
-            self.invoice_item.plan_component.plan, self.target_plans["Tier 1"]
+            present(self.invoice_item.plan_component).plan, self.target_plans["Tier 1"]
         )
         self.assertTrue(merge.verification["passed"], merge.verification)
         self.assertTrue(merge.changes.exists())

@@ -44,6 +44,7 @@ from unittest import mock
 import pytest
 import requests
 import stomp
+import stomp.exception
 from django.core.management import call_command
 from django.test import override_settings
 from rest_framework import status, test

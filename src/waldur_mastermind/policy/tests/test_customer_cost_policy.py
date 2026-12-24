@@ -45,6 +45,7 @@ class ActionsFunctionsTest(test.APITestCase):
     def create_or_update_invoice_item(self, unit_price):
         if self.invoice.items.first():
             invoice_item = self.invoice.items.first()
+            assert invoice_item is not None
             invoice_item.unit_price = unit_price
             invoice_item.save()
         else:
@@ -149,6 +150,7 @@ class ActionsFunctionsTest(test.APITestCase):
         self.assertEqual(self.policy.has_fired, False)
 
         invoice_item = self.invoice.items.first()
+        assert invoice_item is not None
         invoice_item.resource = self.fixture.resource
         invoice_item.save()
 

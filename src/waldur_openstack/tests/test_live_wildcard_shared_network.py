@@ -100,7 +100,7 @@ class LiveWildcardSharedNetworkTest(TransactionTestCase):
         super().setUp()
         self.cfg = live_config()
         self.suffix = uuid.uuid4().hex[:8]
-        self.settings = factories.SettingsFactory(
+        self.service_settings = factories.SettingsFactory(
             backend_url=self.cfg["WALDUR_LIVE_OS_AUTH_URL"],
             username=self.cfg["WALDUR_LIVE_OS_USERNAME"],
             password=self.cfg["WALDUR_LIVE_OS_PASSWORD"],
@@ -110,18 +110,20 @@ class LiveWildcardSharedNetworkTest(TransactionTestCase):
             shared=True,
             state=CoreStates.OK,
         )
-        self.backend = OpenStackBackend(self.settings)
+        self.backend = OpenStackBackend(self.service_settings)
         self.neutron = neutron_client.Client(session=self.backend.admin_session)
 
         self.provider_network, self.provider_subnet = self.find_provider_network()
-        self.settings.options["external_network_id"] = self.provider_network["id"]
-        self.settings.save()
+        self.service_settings.options["external_network_id"] = self.provider_network[
+            "id"
+        ]
+        self.service_settings.save()
         # Service settings sync does this before any tenant is ordered.
         self.backend.pull_external_networks()
 
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.project = structure_factories.ProjectFactory(
-            customer=self.settings.customer
+            customer=self.service_settings.customer
         )
         self.key_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.key_dir, ignore_errors=True)
@@ -207,7 +209,7 @@ class LiveWildcardSharedNetworkTest(TransactionTestCase):
                 self.staff,
                 {
                     "service_settings": factories.SettingsFactory.get_url(
-                        self.settings
+                        self.service_settings
                     ),
                     "project": structure_factories.ProjectFactory.get_url(self.project),
                     "name": f"wal-live-{self.suffix}",
@@ -221,10 +223,10 @@ class LiveWildcardSharedNetworkTest(TransactionTestCase):
     def order_instance(self, tenant, subnets, ssh_key):
         cfg = self.cfg
         image = models.Image.objects.get(
-            settings=self.settings, name=cfg["WALDUR_LIVE_OS_IMAGE"]
+            settings=self.service_settings, name=cfg["WALDUR_LIVE_OS_IMAGE"]
         )
         flavor = models.Flavor.objects.get(
-            settings=self.settings, name=cfg["WALDUR_LIVE_OS_FLAVOR"]
+            settings=self.service_settings, name=cfg["WALDUR_LIVE_OS_FLAVOR"]
         )
         payload = {
             "tenant": factories.TenantFactory.get_url(tenant),
@@ -251,7 +253,9 @@ class LiveWildcardSharedNetworkTest(TransactionTestCase):
         volume_type = os.environ.get("WALDUR_LIVE_OS_VOLUME_TYPE")
         if volume_type:
             payload["system_volume_type"] = factories.VolumeTypeFactory.get_url(
-                models.VolumeType.objects.get(settings=self.settings, name=volume_type)
+                models.VolumeType.objects.get(
+                    settings=self.service_settings, name=volume_type
+                )
             )
         view = views.MarketplaceInstanceViewSet.as_view({"post": "create"})
         with mock.patch.object(executors.InstanceCreateExecutor, "execute"):

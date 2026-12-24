@@ -9,6 +9,7 @@ from django.db import IntegrityError
 from rest_framework import test
 
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.posix import ids as posix_ids
@@ -50,10 +51,10 @@ class PosixIdAllocatorTest(test.APITestCase):
             max_gid=6999,
             next_gid=6000,
         )
-        self.assertEqual(posix_ids.resolve(self.offering).pk, offering_pool.pk)
+        self.assertEqual(present(posix_ids.resolve(self.offering)).pk, offering_pool.pk)
 
     def test_resolve_falls_back_to_provider_pool(self):
-        self.assertEqual(posix_ids.resolve(self.offering).pk, self.pool.pk)
+        self.assertEqual(present(posix_ids.resolve(self.offering)).pk, self.pool.pk)
 
     def test_no_pool_returns_none(self):
         self.pool.delete()

@@ -2,15 +2,18 @@
 managers read it: in the review and in the email telling them."""
 
 import datetime
+from typing import cast
 from unittest import mock
 
 from ddt import data, ddt
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.test import override_settings
 from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, html_body
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -22,7 +25,7 @@ REASON = "Conflict of interest with the PI"
 States = models.Review.States
 
 
-class DeclineReasonTestMixin:
+class DeclineReasonTestMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
         self.review = self.fixture.review
@@ -230,7 +233,11 @@ class DeclineReasonMailTest(DeclineReasonTestMixin, test.APITestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.call_manager.email])
         message = mail.outbox[0]
-        html = message.alternatives[0][0] if message.alternatives else ""
+        html = (
+            html_body(message)
+            if cast(EmailMultiAlternatives, message).alternatives
+            else ""
+        )
         return message.body, html
 
     def test_the_mail_gives_the_reason(self):

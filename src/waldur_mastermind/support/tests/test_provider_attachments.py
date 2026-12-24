@@ -6,6 +6,7 @@ files have to come back, the way public comments already travel.
 """
 
 from datetime import timedelta
+from typing import Any
 from unittest import mock
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -633,7 +634,7 @@ class ProviderDeskTest(TestCase):
         )
 
     def test_zammad_desk_of_a_provider_files_attachments_under_its_own_name(self):
-        zammad = backend.get_backend_for_provider(self.helpdesk)
+        zammad: Any = backend.get_backend_for_provider(self.helpdesk)
         zammad.manager = mock.Mock()
         zammad.manager.add_attachment.return_value = mock.Mock(id="55")
         attachment = factories.AttachmentFactory(issue=self.child, backend_id="")
@@ -658,7 +659,7 @@ class ProviderDeskTest(TestCase):
             backend_id="901",
             backend_name="smax",
         )
-        smax = backend.get_backend_for_provider(helpdesk)
+        smax: Any = backend.get_backend_for_provider(helpdesk)
         smax.manager = mock.Mock()
         smax.manager.create_attachment.return_value = mock.Mock(id="88")
         smax.get_smax_user_id_for_support_user = mock.Mock(return_value="7")
@@ -687,7 +688,7 @@ class ProviderDeskTest(TestCase):
             backend_name="smax",
             reporter=reporter,
         )
-        smax = backend.get_backend_for_provider(helpdesk)
+        smax: Any = backend.get_backend_for_provider(helpdesk)
         smax.manager = mock.Mock()
         smax.manager.create_attachment.return_value = mock.Mock(id="89")
         smax.get_smax_user_id_for_support_user = mock.Mock(return_value="7")
@@ -712,7 +713,7 @@ class ProviderDeskTest(TestCase):
             backend_name="smax",
             reporter=None,
         )
-        smax = backend.get_backend_for_provider(helpdesk)
+        smax: Any = backend.get_backend_for_provider(helpdesk)
         smax.manager = mock.Mock()
         attachment = factories.AttachmentFactory(
             issue=child, author=None, backend_id="", file__data=b"order"
@@ -1064,7 +1065,7 @@ class SharedDeskSyncTest(TestCase):
         synced = factories.AttachmentFactory(
             issue=self.child, backend_id=remote_id, backend_name=backend_type
         )
-        desk = backend.get_backend_for_provider(self.helpdesk)
+        desk: Any = backend.get_backend_for_provider(self.helpdesk)
         desk.manager = mock.Mock()
         desk.manager.get_ticket_attachments.return_value = [
             mock.Mock(id=remote_id, article_id="9")

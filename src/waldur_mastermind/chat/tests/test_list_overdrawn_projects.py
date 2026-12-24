@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
@@ -53,7 +54,9 @@ class ListOverdrawnProjectsToolTest(TestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.LIST_OVERDRAWN_PROJECTS, tool_registry)
         self.assertEqual(
-            tool_registry.get(ToolName.LIST_OVERDRAWN_PROJECTS).definition.category,
+            present(
+                tool_registry.get(ToolName.LIST_OVERDRAWN_PROJECTS)
+            ).definition.category,
             ToolCategory.ACCOUNT,
         )
 

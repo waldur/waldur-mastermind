@@ -24,15 +24,17 @@ from waldur_openportal import events as openportal_events
 
 class OpenPortalOfferingUserCreationTest(test.APITestCase):
     def setUp(self):
-        self.settings = structure_factories.ServiceSettingsFactory()
-        self.offering = marketplace_factories.OfferingFactory(scope=self.settings)
+        self.service_settings = structure_factories.ServiceSettingsFactory()
+        self.offering = marketplace_factories.OfferingFactory(
+            scope=self.service_settings
+        )
         self.provider = marketplace_factories.ServiceProviderFactory(
             customer=self.offering.customer
         )
         self.user = structure_factories.UserFactory()
 
     def allocation(self, settings=None):
-        settings = settings or self.settings
+        settings = settings or self.service_settings
         return SimpleNamespace(
             service_settings=settings, service_settings_id=settings.id
         )

@@ -8,6 +8,7 @@ from unittest import mock
 from rest_framework import status, test
 from rest_framework.settings import api_settings
 
+from waldur_core.core.tests.helpers import error_detail
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BillingTypes
@@ -156,7 +157,7 @@ class DocumentBoundsTest(test.APITestCase):
         step["notification_rules"] = [rule] * (maximum + 1)
         with self.assertRaises(call_transfer.serializers.ValidationError) as raised:
             self.import_()
-        [context] = raised.exception.detail
+        [context] = error_detail(raised.exception)
         self.assertTrue(context.endswith(".notification_rules"), context)
 
     def test_duplicate_step_keys_are_named(self):

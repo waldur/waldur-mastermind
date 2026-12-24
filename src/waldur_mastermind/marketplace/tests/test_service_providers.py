@@ -4,6 +4,7 @@ from rest_framework import status, test
 from rest_framework.reverse import reverse
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.media.utils import dummy_image
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -200,7 +201,7 @@ class ServiceProviderUpdateTest(test.APITestCase):
         service_provider.refresh_from_db()
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertNotEqual(service_provider.api_secret_code, old_secret_code)
-        self.assertEqual(len(service_provider.api_secret_code), 48)
+        self.assertEqual(len(present(service_provider.api_secret_code)), 48)
 
     @data("user", "customer_support", "admin", "manager")
     def test_not_generate_api_secret_code(self, user):
@@ -815,7 +816,9 @@ class ServiceProviderCourseAccountsTest(test.APITestCase):
         self.assertEqual(len(response.json()), 1)
 
         course_account = response.json()[0]
-        self.assertEqual(course_account["username"], self.course_account.user.username)
+        self.assertEqual(
+            course_account["username"], present(self.course_account.user).username
+        )
         self.assertEqual(course_account["project_uuid"], self.resource.project.uuid.hex)
 
     def test_filter_course_accounts(self):
@@ -834,7 +837,9 @@ class ServiceProviderCourseAccountsTest(test.APITestCase):
         self.assertEqual(len(response.json()), 1)
 
         course_account = response.json()[0]
-        self.assertEqual(course_account["username"], new_course_account.user.username)
+        self.assertEqual(
+            course_account["username"], present(new_course_account.user).username
+        )
         self.assertEqual(course_account["project_uuid"], new_project.uuid.hex)
 
 
@@ -889,7 +894,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # Default attributes should be exposed
         self.assertIn("username", user_data)
@@ -917,7 +922,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # Exposed attributes should be present
         self.assertIn("username", user_data)
@@ -948,7 +953,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # All configured attributes should be present
         self.assertIn("username", user_data)
@@ -990,7 +995,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # Common attributes should be exposed
         self.assertIn("username", user_data)
@@ -1018,7 +1023,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # These fields should always be present regardless of GDPR config
         self.assertIn("uuid", user_data)
@@ -1051,7 +1056,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # Union of config1 and defaults: username, full_name, email, organization
         self.assertIn("username", user_data)
@@ -1077,7 +1082,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # first_name and last_name are linked to full_name via USER_ATTRIBUTE_EXTRA_FIELDS
         # When expose_full_name=False, all three should be filtered out
@@ -1103,7 +1108,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         self.assertNotIn("affiliations", user_data)
 
@@ -1124,7 +1129,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         self.assertIn("affiliations", user_data)
         self.assertEqual(user_data["affiliations"], ["Affiliation1"])
@@ -1162,7 +1167,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # phone_number should be exposed because offering2 is ignored
         self.assertIn("phone_number", user_data)
@@ -1183,7 +1188,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # Staff users should see is_active
         self.assertIn("is_active", user_data)
@@ -1204,7 +1209,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # Non-staff users should NOT see is_active
         self.assertNotIn("is_active", user_data)
@@ -1244,7 +1249,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
 
         # All configured fields should be present
         self.assertIn("username", user_data)
@@ -1302,7 +1307,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
         self.assertIn("active_isds", user_data)
         self.assertEqual(user_data["active_isds"], ["isd:puhuri", "isd:fenix"])
 
@@ -1326,7 +1331,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
         self.assertNotIn("active_isds", user_data)
 
     def test_organization_registry_code_exposed_when_enabled(self):
@@ -1349,7 +1354,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
         self.assertIn("organization_registry_code", user_data)
         self.assertEqual(user_data["organization_registry_code"], "12345678")
 
@@ -1373,7 +1378,7 @@ class ServiceProviderUsersGDPRFilteringTest(test.APITestCase):
         user_data = next(
             (u for u in response.data if u["uuid"] == str(self.user.uuid)), None
         )
-        self.assertIsNotNone(user_data)
+        assert user_data is not None
         self.assertNotIn("organization_registry_code", user_data)
 
 

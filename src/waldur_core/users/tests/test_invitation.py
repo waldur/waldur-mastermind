@@ -1,5 +1,6 @@
 import datetime
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 from uuid import uuid4
 
@@ -23,7 +24,11 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import models as core_models
 from waldur_core.core.enums import ReviewStates
-from waldur_core.core.tests.helpers import create_pat, override_waldur_core_settings
+from waldur_core.core.tests.helpers import (
+    create_pat,
+    override_waldur_core_settings,
+    present,
+)
 from waldur_core.logging import models as logging_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -1041,10 +1046,10 @@ class InvitationCreateTest(BaseInvitationTest):
 
     def test_state_is_pending_project_if_project_has_start_date(self):
         self.client.force_authenticate(user=self.staff)
-        self.project_invitation.scope.start_date = (
+        present(self.project_invitation.scope).start_date = (
             datetime.date.today() + datetime.timedelta(weeks=1)
         )
-        self.project_invitation.scope.save()
+        present(self.project_invitation.scope).save()
         payload = self._get_valid_project_invitation_payload(
             self.project_invitation,
             role=ProjectRole.ADMIN,
@@ -1058,6 +1063,7 @@ class InvitationCreateTest(BaseInvitationTest):
     def test_organisation_can_send_invitation_before_project_start(self):
         self.client.force_authenticate(user=self.staff)
         project = self.project_invitation.scope
+        assert project is not None
         project.customer.allow_project_invitations_before_start = True
         project.customer.save(update_fields=["allow_project_invitations_before_start"])
         project.start_date = datetime.date.today() + datetime.timedelta(weeks=1)
@@ -2271,7 +2277,9 @@ class InvitationAcceptTest(BaseInvitationTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         invitation.refresh_from_db()
         self.assertEqual(invitation.state, InvitationState.ACCEPTED)
-        self.assertTrue(invitation.scope.has_user(mixed_case_user, invitation.role))
+        self.assertTrue(
+            present(invitation.scope).has_user(mixed_case_user, invitation.role)
+        )
 
     @override_config(ENABLE_STRICT_CHECK_ACCEPTING_INVITATION=True)
     def test_user_cannot_accept_invitation_with_different_emails_despite_casefolding(
@@ -2290,7 +2298,7 @@ class InvitationAcceptTest(BaseInvitationTest):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         invitation.refresh_from_db()
         self.assertEqual(invitation.state, InvitationState.PENDING)
-        self.assertFalse(invitation.scope.has_user(self.user, invitation.role))
+        self.assertFalse(present(invitation.scope).has_user(self.user, invitation.role))
         # Check that the error message is about emails not being equal
         self.assertIn(
             "User’s email and email of the invitation are not equal",
@@ -2313,7 +2321,7 @@ class InvitationAcceptTest(BaseInvitationTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         invitation.refresh_from_db()
         self.assertEqual(invitation.state, InvitationState.ACCEPTED)
-        self.assertTrue(invitation.scope.has_user(self.user, invitation.role))
+        self.assertTrue(present(invitation.scope).has_user(self.user, invitation.role))
 
 
 OIDC_INTROSPECTION_URL = "http://oidc.example.com/introspect"
@@ -2433,7 +2441,7 @@ class InvitationAcceptOnBehalfTest(BaseInvitationTest):
         response = self.client.post(
             self.url,
             HTTP_AUTHORIZATION=f"Bearer {token}",
-            **{IMPERSONATED_USER_HEADER: self.invitee.uuid.hex},
+            **cast(dict[str, Any], {IMPERSONATED_USER_HEADER: self.invitee.uuid.hex}),
         )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -2449,7 +2457,7 @@ class InvitationAcceptOnBehalfTest(BaseInvitationTest):
         response = self.client.post(
             self.url,
             HTTP_AUTHORIZATION=f"Bearer {token}",
-            **{IMPERSONATED_USER_HEADER: self.invitee.uuid.hex},
+            **cast(dict[str, Any], {IMPERSONATED_USER_HEADER: self.invitee.uuid.hex}),
         )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -4010,8 +4018,8 @@ class InvitationResendStuckTaskTest(test.APITestCase):
             execution_state=models.Invitation.ExecutionState.SCHEDULED,
             created_by=self.sender,
         )
-        invitation.scope.delete()
-        self.assertTrue(invitation.scope.is_removed)
+        present(invitation.scope).delete()
+        self.assertTrue(present(invitation.scope).is_removed)
 
         with mock.patch("waldur_core.users.tasks.process_invitation") as process:
             tasks.resend_stuck_invitations()
@@ -4391,8 +4399,8 @@ class InvitationWebhookScopeTest(test.APITestCase):
             state=InvitationState.PENDING,
             created_by=self.sender,
         )
-        invitation.scope.delete()
-        self.assertTrue(invitation.scope.is_removed)
+        present(invitation.scope).delete()
+        self.assertTrue(present(invitation.scope).is_removed)
 
         with mock.patch("waldur_core.users.tasks.broadcast_mail") as mock_email:
             tasks.send_invitation_created(invitation.uuid.hex, self.sender.full_name)
@@ -4553,7 +4561,7 @@ class CallAndProposalInvitationTemplateTest(test.APITestCase):
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
         self.assertEqual(
-            f"Invitation to {invitation.scope.name} project", message.subject
+            f"Invitation to {present(invitation.scope).name} project", message.subject
         )
         self.assertIn("has invited you to join", message.body)
 

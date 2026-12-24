@@ -23,14 +23,16 @@ class MappedAddressesTest(test.APITestCase):
     def setUp(self):
         self.fixture = openstack_fixtures.OpenStackFixture()
         self.tenant = self.fixture.tenant
-        self.settings = self.fixture.settings
+        self.service_settings = self.fixture.settings
         self.subnet = openstack_factories.ExternalSubnetFactory(
-            network=openstack_factories.ExternalNetworkFactory(settings=self.settings),
+            network=openstack_factories.ExternalNetworkFactory(
+                settings=self.service_settings
+            ),
             cidr="10.80.0.0/24",
             public_ip_range="195.80.105.0/24",
         )
         self.tenant_offering = marketplace_factories.OfferingFactory(
-            type=OPENSTACK_TENANT_OFFERING, scope=self.settings
+            type=OPENSTACK_TENANT_OFFERING, scope=self.service_settings
         )
         self.tenant_resource = marketplace_factories.ResourceFactory(
             offering=self.tenant_offering,
@@ -40,7 +42,7 @@ class MappedAddressesTest(test.APITestCase):
         self.instance_resource = marketplace_factories.ResourceFactory(
             offering=marketplace_factories.OfferingFactory(
                 type=OPENSTACK_INSTANCE_OFFERING,
-                scope=self.settings,
+                scope=self.service_settings,
                 parent=self.tenant_offering,
             ),
             project=self.fixture.project,
@@ -52,7 +54,7 @@ class MappedAddressesTest(test.APITestCase):
     def _port(self, ip, **kwargs):
         return openstack_factories.PortFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             fixed_ips=[{"ip_address": ip, "subnet_id": "subnet"}],
             **kwargs,
@@ -61,7 +63,7 @@ class MappedAddressesTest(test.APITestCase):
     def _floating_ip(self, address, port=None):
         return openstack_factories.FloatingIPFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             address=address,
             port=port,
@@ -108,7 +110,7 @@ class MappedAddressesTest(test.APITestCase):
         lb_port = self._port("192.168.1.50", device_owner="Octavia")
         openstack_factories.LoadBalancerFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             vip_address="192.168.1.50",
             vip_port=lb_port,
@@ -246,7 +248,7 @@ class MappedAddressesTest(test.APITestCase):
         self._floating_ip("10.80.0.11", self.vm_port)
         other_vm = openstack_factories.InstanceFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
         )
         other_resource = marketplace_factories.ResourceFactory(
@@ -334,7 +336,7 @@ class MappedAddressesTest(test.APITestCase):
         lb_port = self._port("192.168.1.50", device_owner="Octavia")
         load_balancer = openstack_factories.LoadBalancerFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             name="web-lb",
             vip_address="192.168.1.50",
@@ -408,7 +410,7 @@ class MappedAddressesTest(test.APITestCase):
         self._floating_ip("10.80.0.14", port)
         load_balancer = openstack_factories.LoadBalancerFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             name="web-lb",
             vip_address="192.168.1.50",

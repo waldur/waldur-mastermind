@@ -1,5 +1,6 @@
 import re
 import unittest
+from typing import Any, cast
 from unittest import mock
 
 import django_filters
@@ -22,6 +23,7 @@ from waldur_core.core.schema_hooks import (
     validate_python_sdk_naming_collisions,
     validate_waldur_operation_ids,
 )
+from waldur_core.core.tests.helpers import present
 from waldur_core.server.openapi_settings import SPECTACULAR_SETTINGS
 from waldur_mastermind.marketplace.schema_hooks import (
     add_polymorphic_attributes_schema,
@@ -48,7 +50,7 @@ def test_remove_waldur_cookie_auth():
     }
 
     # Run the function
-    result = remove_waldur_cookie_auth(schema, None)
+    result: dict[str, Any] = remove_waldur_cookie_auth(schema, None)
 
     # Verify waldurCookieAuth was removed but other auth remains
     assert result["paths"]["/api/path1"]["get"]["security"] == [{"tokenAuth": []}]
@@ -65,7 +67,7 @@ def test_remove_waldur_cookie_auth_no_security():
     schema = {"paths": {"/api/path1": {"get": {"description": "test endpoint"}}}}
 
     # Run the function
-    result = remove_waldur_cookie_auth(schema, None)
+    result: dict[str, Any] = remove_waldur_cookie_auth(schema, None)
 
     # Verify schema is unchanged
     assert result == schema
@@ -138,7 +140,7 @@ def test_make_fields_optional():
         },
     }
 
-    result = make_fields_optional(schema.copy(), None)
+    result: dict[str, Any] = make_fields_optional(schema.copy(), None)
     assert result == expected_schema
 
 
@@ -212,14 +214,14 @@ def test_transform_paginated_arrays():
         },
     }
 
-    result = transform_paginated_arrays(schema.copy(), None)
+    result: dict[str, Any] = transform_paginated_arrays(schema.copy(), None)
     assert result == expected_schema
 
 
 class TestAddResultCountHeader(unittest.TestCase):
     def test_adds_header_to_list_operation_response(self):
         """Test header reference added to list operation responses"""
-        result = {
+        result: dict[str, Any] = {
             "paths": {
                 "/items/": {
                     "get": {
@@ -246,7 +248,7 @@ class TestAddResultCountHeader(unittest.TestCase):
 
     def test_skips_non_list_operations(self):
         """Test header not added to non-list operations"""
-        result = {
+        result: dict[str, Any] = {
             "paths": {
                 "/items/": {
                     "get": {
@@ -381,7 +383,7 @@ def test_inject_waldur_operation_ids():
         ("/api/test/", None, "GET", mock_view),
     ]
 
-    result = {
+    result: Any = {
         "paths": {
             "/api/customers/": {"get": {"operationId": "customers_list"}},
             "/api/test/": {
@@ -432,24 +434,27 @@ def test_inject_waldur_operation_ids_leaves_path_parameters_alone():
         ("/api/test/{user}/", None, "GET", mock_view),
     ]
 
-    result = {
-        "paths": {
-            "/api/users/": {"get": {"operationId": "users_list"}},
-            "/api/test/{user}/": {
-                "get": {
-                    "operationId": "test_retrieve",
-                    "parameters": [
-                        {
-                            "name": "user",
-                            "in": "path",
-                            "schema": {"type": "string", "format": "uuid"},
-                        },
-                        {"name": "user", "in": "query"},
-                    ],
-                }
-            },
-        }
-    }
+    result = cast(
+        Any,
+        {
+            "paths": {
+                "/api/users/": {"get": {"operationId": "users_list"}},
+                "/api/test/{user}/": {
+                    "get": {
+                        "operationId": "test_retrieve",
+                        "parameters": [
+                            {
+                                "name": "user",
+                                "in": "path",
+                                "schema": {"type": "string", "format": "uuid"},
+                            },
+                            {"name": "user", "in": "query"},
+                        ],
+                    }
+                },
+            }
+        },
+    )
 
     with mock.patch("waldur_core.core.schema_hooks.resolve") as mock_resolve:
 
@@ -488,14 +493,16 @@ def test_inject_waldur_operation_ids_reads_the_filterset_of_an_action():
 
     router = routers.SimpleRouter()
     router.register("test", ViewSet, basename="test")
-    item_view = next(u.callback for u in router.urls if u.name == "test-items")
+    item_view = next(
+        u.callback for u in router.urls if cast(Any, u).name == "test-items"
+    )
     generator = mock.Mock(
         endpoints=[
             ("/api/customers/", None, "GET", object()),
             ("/api/test/items/", None, "GET", item_view),
         ]
     )
-    result = {
+    result: Any = {
         "paths": {
             "/api/customers/": {"get": {"operationId": "customers_list"}},
             "/api/test/items/": {
@@ -572,14 +579,14 @@ def test_validate_go_sdk_naming_collisions_passes_for_safe_names():
         },
     }
     # Should not raise
-    result = validate_go_sdk_naming_collisions(schema, None)
+    result: dict[str, Any] = validate_go_sdk_naming_collisions(schema, None)
     assert result is schema
 
 
 def test_validate_go_sdk_naming_collisions_empty_schema():
     """Empty schemas and paths should pass without error."""
     schema = {"paths": {}, "components": {"schemas": {}}}
-    result = validate_go_sdk_naming_collisions(schema, None)
+    result: dict[str, Any] = validate_go_sdk_naming_collisions(schema, None)
     assert result is schema
 
 
@@ -740,9 +747,9 @@ def _python_sdk_collisions(schemas, capsys):
 @pytest.mark.parametrize("schemas, clashing_classes", PYTHON_SDK_NAMING_CASES)
 def test_validate_python_sdk_naming_collisions(schemas, clashing_classes, capsys):
     collisions = _python_sdk_collisions(schemas, capsys)
-    assert [re.search(r"class '(\w+)'", line).group(1) for line in collisions] == (
-        clashing_classes
-    )
+    assert [
+        present(re.search(r"class '(\w+)'", line)).group(1) for line in collisions
+    ] == (clashing_classes)
 
 
 def test_validate_python_sdk_naming_collisions_names_both_schemas(capsys):
@@ -757,7 +764,8 @@ def test_validate_python_sdk_naming_collisions_empty_schema(capsys):
 
 
 def test_validate_python_sdk_naming_collisions_runs_after_hooks_that_add_components():
-    hooks = SPECTACULAR_SETTINGS["POSTPROCESSING_HOOKS"]
+    hooks: Any = SPECTACULAR_SETTINGS["POSTPROCESSING_HOOKS"]
+    assert hooks is not None
     python_hook = hooks.index(
         "waldur_core.core.schema_hooks.validate_python_sdk_naming_collisions"
     )
@@ -796,7 +804,9 @@ class TestCreateOfferingAttributesSchema:
             fields = ("name", "flavor", "image")
 
         generator = _make_generator()
-        result = create_offering_attributes_schema(FakeProcessor, generator)
+        result: dict[str, Any] = create_offering_attributes_schema(
+            FakeProcessor, generator
+        )
 
         assert result is not None, (
             "create_offering_attributes_schema returned None — "
@@ -812,7 +822,9 @@ class TestCreateOfferingAttributesSchema:
             create_serializer_class = _DummySerializer
 
         generator = _make_generator()
-        result = create_offering_attributes_schema(FakeProcessor, generator)
+        result: dict[str, Any] = create_offering_attributes_schema(
+            FakeProcessor, generator
+        )
 
         assert result is not None
         assert isinstance(result, dict)
@@ -824,7 +836,9 @@ class TestCreateOfferingAttributesSchema:
             fields = ("flavor",)
 
         generator = _make_generator()
-        result = create_offering_attributes_schema(FakeProcessor, generator)
+        result: dict[str, Any] = create_offering_attributes_schema(
+            FakeProcessor, generator
+        )
 
         assert result is not None
         assert "flavor" in result["properties"]
@@ -835,7 +849,9 @@ class TestCreateOfferingAttributesSchema:
             pass
 
         generator = _make_generator()
-        result = create_offering_attributes_schema(FakeProcessor, generator)
+        result: dict[str, Any] = create_offering_attributes_schema(
+            FakeProcessor, generator
+        )
         assert result is None
 
 
@@ -849,18 +865,21 @@ def test_polymorphic_schema_includes_offering_specific_attributes():
     """
     generator = _make_generator()
 
-    result = {
-        "components": {
-            "schemas": {
-                "OrderCreateRequest": {
-                    "type": "object",
-                    "properties": {
-                        "attributes": {"type": "object"},
+    result = cast(
+        Any,
+        {
+            "components": {
+                "schemas": {
+                    "OrderCreateRequest": {
+                        "type": "object",
+                        "properties": {
+                            "attributes": {"type": "object"},
+                        },
                     },
-                },
+                }
             }
-        }
-    }
+        },
+    )
 
     add_polymorphic_attributes_schema(result, generator)
 
@@ -920,7 +939,7 @@ class TestPreprocessRequestBodies(unittest.TestCase):
         }
 
     def content(self, documents):
-        result = preprocess_request_bodies(self.spec(documents))
+        result: dict[str, Any] = preprocess_request_bodies(self.spec(documents))
         return result["paths"]["/api/notes/"]["post"]["requestBody"]["content"]
 
     def test_a_list_of_files_keeps_the_multipart_body(self):

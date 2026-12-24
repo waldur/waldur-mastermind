@@ -2,6 +2,7 @@ from rest_framework import status
 from rest_framework.reverse import reverse
 
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, InfosystemRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -203,7 +204,7 @@ class DrimProtocolTest(DrimApiBase):
         self.assertEqual(command["taskId"], self.operation.uuid.hex)
         self.assertEqual(command["operation"], "backup")
         self.assertIn("manifest", command)
-        self.assertEqual(command["store"]["bucket"], self.policy.store.bucket)
+        self.assertEqual(command["store"]["bucket"], present(self.policy.store).bucket)
         self.assertNotIn("secret_key", command["store"])
 
     def test_events_move_the_state_and_duplicates_are_ignored(self):

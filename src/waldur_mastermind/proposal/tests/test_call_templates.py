@@ -7,6 +7,7 @@ manager would, so a schema change that breaks one fails here first.
 import decimal
 import json
 import re
+from typing import Any
 from unittest import mock
 
 from rest_framework import status, test
@@ -920,7 +921,9 @@ class RegularAccessWalkTest(DryRunMixin, test.APITestCase):
 
     def test_the_lead_rapporteur_consolidates_after_both_reports(self):
         call = self.import_template("regular_access")
-        actions = [{"step": "administrative_check", "outcome": "eligible"}]
+        actions: list[dict[str, Any]] = [
+            {"step": "administrative_check", "outcome": "eligible"}
+        ]
         data = self.ok(call, actions)
         self.assertEqual(
             self.step(data, "domain_panel_chair_assignment")["status"], "active"

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from typing import Any
 from unittest import mock
 
 from ddt import data, ddt
@@ -585,7 +586,9 @@ class UserUpdateTest(test.APITestCase):
         self.url = factories.UserFactory.get_url(self.user)
 
         self.invalid_payload = {"phone_number": "123456789"}
-        self.valid_payload = dict(agree_with_policy=True, **self.invalid_payload)
+        self.valid_payload: dict[str, Any] = dict(
+            agree_with_policy=True, **self.invalid_payload
+        )
 
     def test_if_user_did_not_accept_policy_he_can_not_update_his_profile(self):
         response = self.client.put(self.url, self.invalid_payload)
@@ -1731,12 +1734,12 @@ class UserPermissionsFieldTest(test.APITestCase):
         users_by_uuid = {u["uuid"]: u for u in response.data}
 
         owner_data = users_by_uuid.get(self.owner.uuid.hex)
-        self.assertIsNotNone(owner_data)
+        assert owner_data is not None
         self.assertIn("permissions", owner_data)
         self.assertEqual(len(owner_data["permissions"]), 1)
 
         multi_role_data = users_by_uuid.get(self.user_with_multiple_roles.uuid.hex)
-        self.assertIsNotNone(multi_role_data)
+        assert multi_role_data is not None
         self.assertEqual(len(multi_role_data["permissions"]), 2)
 
 

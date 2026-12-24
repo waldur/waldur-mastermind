@@ -8,6 +8,7 @@ checked against a scope the template carries.
 
 import textwrap
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from ddt import data, ddt
@@ -19,7 +20,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReauthenticationAction
 from waldur_core.core.models import PersonalAccessToken, User
-from waldur_core.core.tests.helpers import create_pat, reauthenticated
+from waldur_core.core.tests.helpers import ApiTestCaseHost, create_pat, reauthenticated
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions import pat_templates
@@ -62,7 +63,7 @@ def grant_template_permissions():
             role.add_permission(permission)
 
 
-class SiteAgentFixtureMixin:
+class SiteAgentFixtureMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = marketplace_fixtures.MarketplaceFixture()
         self.offering = self.fixture.offering
@@ -1112,7 +1113,7 @@ class MultiOfferingAgentUserTest(MultiOfferingAgentMixin, test.APITestCase):
             offering.name = "E2E Cluster Monthly"
             offering.save(update_fields=["name"])
         names = ", ".join(offering.name for offering in offerings)
-        max_length = User._meta.get_field("last_name").max_length
+        max_length = cast(Any, User._meta.get_field("last_name")).max_length
         self.assertGreater(len(names), max_length)
 
         response = self.create_agent(*offerings)

@@ -4,6 +4,7 @@ The frontend shows its own text for each code, so a crafted link cannot make
 the portal show text of someone else's choosing.
 """
 
+from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
 from django.test import TestCase
@@ -22,4 +23,6 @@ class LogoutFailedRedirectTest(TestCase):
 
     def test_text_is_refused(self):
         with self.assertRaises(ValueError):
-            logout_failed("Your session expired, sign in at https://attacker.example")
+            logout_failed(
+                cast(Any, "Your session expired, sign in at https://attacker.example")
+            )

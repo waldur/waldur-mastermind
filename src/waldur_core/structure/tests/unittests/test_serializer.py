@@ -4,6 +4,7 @@ from django.test import TestCase
 from django.urls import resolve
 from rest_framework.test import APIRequestFactory
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 
 from ...serializers import BasicUserSerializer
@@ -25,4 +26,4 @@ class UUIDSerializerTest(TestCase):
 
         value = match.kwargs.get("uuid")
         self.assertEqual(value, self.data["uuid"])
-        self.assertTrue("-" not in value)
+        self.assertTrue("-" not in present(value))

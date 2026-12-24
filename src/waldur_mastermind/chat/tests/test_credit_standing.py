@@ -15,6 +15,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from freezegun import freeze_time
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.explain_project_credit_balance import (
@@ -167,11 +168,11 @@ class PolicyParityTest(CreditToolsBase):
         balance, source = policy._live_credit_balance_with_source()
         figures = self.explain()
         self.assertEqual(
-            Decimal(figures["balance_remaining"]), max(Decimal(0), balance)
+            Decimal(figures["balance_remaining"]), max(Decimal(0), present(balance))
         )
         self.assertEqual(
             figures["limited_by_organization_credit"],
-            self.SOURCES[source] == "organization",
+            self.SOURCES[present(source)] == "organization",
         )
         return figures
 

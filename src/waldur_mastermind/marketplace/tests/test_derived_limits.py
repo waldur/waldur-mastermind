@@ -1,6 +1,7 @@
 import copy
 import json
 from fractions import Fraction
+from typing import Any
 
 from ddt import data, ddt, unpack
 from django.test import SimpleTestCase
@@ -8,6 +9,7 @@ from rest_framework import exceptions, status, test
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -34,7 +36,7 @@ STORAGE_COMPONENTS = ("data_primary", "wal_primary", "data_replica", "wal_replic
 
 # Net database storage entered once; the gross storage layout and a full
 # backup covering all of it are derived.
-DATABASE_OPTIONS = {
+DATABASE_OPTIONS: dict[str, Any] = {
     "order": ["storage", "backup"],
     "options": {
         "storage": {
@@ -74,7 +76,7 @@ DERIVED_AT_200 = {
 
 
 # Lets the customer change the net storage after ordering.
-PAIRED_RESOURCE_OPTIONS = {
+PAIRED_RESOURCE_OPTIONS: dict[str, Any] = {
     "order": ["storage"],
     "options": {
         "storage": {
@@ -422,7 +424,7 @@ class OrderDerivedLimitsTest(DerivedLimitsOrderMixin, BaseOrderCreateTest):
         self.assertEqual(
             order.cost, models.Order.objects.get(uuid=plain.data["uuid"]).cost
         )
-        self.assertGreater(order.cost, 0)
+        self.assertGreater(present(order.cost), 0)
 
     def test_client_values_for_derived_limits_are_replaced(self):
         offering, plan = self.build_offering()
@@ -1447,7 +1449,7 @@ class HiddenFormulaFieldIncreaseOnlyTest(test.APITestCase):
             order.save()
         orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
-        self.assertNotIn("volume_2_size", self.resource.options)
+        self.assertNotIn("volume_2_size", present(self.resource.options))
         self.assertEqual(self.resource.limits["volume_2"], 50)
 
     def test_hidden_size_field_with_a_default_cannot_lower_the_limit(self):

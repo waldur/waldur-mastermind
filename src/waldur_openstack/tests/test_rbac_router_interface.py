@@ -23,6 +23,9 @@ from . import factories, fixtures
 
 
 class SharedSubnetRouterInterfaceTest(test.APITestCase):
+    # Patched by name in setUp.
+    mock_add_router_interface: mock.Mock
+
     def setUp(self):
         self.fixture = fixtures.OpenStackFixture()
         self.client.force_authenticate(user=self.fixture.owner)

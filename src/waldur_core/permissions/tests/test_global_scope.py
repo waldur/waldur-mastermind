@@ -3,6 +3,7 @@ import io
 import tempfile
 from datetime import timedelta
 from pathlib import Path
+from typing import Any, cast
 from unittest import mock
 from unittest.mock import Mock
 
@@ -676,7 +677,9 @@ class GlobalUserRoleApiTest(test.APITestCase):
     def test_staff_token_without_the_staff_scope_is_rejected(self):
         self.client.force_authenticate(
             self.staff,
-            token=PersonalAccessToken(scopes=[PermissionEnum.LIST_ORDERS.value]),
+            token=cast(
+                Any, PersonalAccessToken(scopes=[PermissionEnum.LIST_ORDERS.value])
+            ),
         )
         self.assertEqual(self.grant().status_code, status.HTTP_403_FORBIDDEN)
 

@@ -16,6 +16,7 @@ from unittest import mock
 from django.test import TestCase
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -26,7 +27,7 @@ DOWNSCALE = "request_slurm_resource_downscaling"
 PAUSE = "request_slurm_resource_pausing"
 
 
-class SlurmFlagTestMixin:
+class SlurmFlagTestMixin(ApiTestCaseHost):
     """A resource on an offering that pauses and downscales, with SLURM usage per policy."""
 
     def setUp(self):

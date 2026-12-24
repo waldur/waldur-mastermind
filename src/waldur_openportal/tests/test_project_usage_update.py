@@ -9,7 +9,11 @@ from django.utils import timezone
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
-from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
+from waldur_core.core.tests.helpers import (
+    html_body,
+    recorded_recipients,
+    recorded_scopes,
+)
 from waldur_core.structure.notifications import NOTIFICATIONS
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -62,7 +66,7 @@ class ProjectUsageUpdateTest(TestCase):
         self.assertEqual(self.send(), 1)
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
-        return message, message.body, message.alternatives[0][0]
+        return message, message.body, html_body(message)
 
     def test_it_is_a_registered_notification(self):
         paths = [item["path"] for item in NOTIFICATIONS["openportal"]]

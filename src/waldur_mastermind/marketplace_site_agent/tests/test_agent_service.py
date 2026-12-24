@@ -1,6 +1,7 @@
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.marketplace import enums
@@ -300,6 +301,7 @@ class AgentServiceRegisterProcessorTest(test.APITestCase):
         # Verify processor was created
         self.assertEqual(self.agent_service.agentprocessor_set.count(), 1)
         processor = self.agent_service.agentprocessor_set.first()
+        assert processor is not None
         self.assertEqual(processor.name, payload["name"])
         self.assertEqual(processor.backend_type, payload["backend_type"])
         self.assertEqual(processor.backend_version, payload["backend_version"])
@@ -331,6 +333,7 @@ class AgentServiceRegisterProcessorTest(test.APITestCase):
 
         # Verify processor was created without backend_version
         processor = self.agent_service.agentprocessor_set.first()
+        assert processor is not None
         self.assertEqual(processor.name, payload["name"])
         self.assertEqual(processor.backend_type, payload["backend_type"])
         self.assertIsNone(processor.backend_version)
@@ -464,7 +467,7 @@ class AgentServiceRegisterProcessorTest(test.APITestCase):
         # Verify only one processor exists
         self.assertEqual(self.agent_service.agentprocessor_set.count(), 1)
         self.assertEqual(
-            self.agent_service.agentprocessor_set.first().backend_version,
+            present(self.agent_service.agentprocessor_set.first()).backend_version,
             payload["backend_version"],
         )
 

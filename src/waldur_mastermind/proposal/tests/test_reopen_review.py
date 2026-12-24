@@ -3,12 +3,12 @@ reviews, and without moving the proposal back."""
 
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING
 
 from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core.tests.concurrency import capture_row_locks
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
@@ -36,14 +36,7 @@ COMPLETED = WorkflowStepInstanceStatuses.COMPLETED
 MESSAGE = "Score the feasibility on the scale of the call."
 
 
-# What the mixin is mixed into, for the type checker.
-if TYPE_CHECKING:
-    ApiTestCase = test.APITestCase
-else:
-    ApiTestCase = object
-
-
-class ReopenReviewMixin(StepInputsTestMixin, ApiTestCase):
+class ReopenReviewMixin(StepInputsTestMixin, ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         self.review_step.duration_in_days = 10

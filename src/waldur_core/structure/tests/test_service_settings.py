@@ -29,7 +29,7 @@ class ServiceSettingsListTest(test.APITestCase):
 
         self.customers["owned"].add_user(self.users["owner"], CustomerRole.OWNER)
 
-        self.settings = {
+        self.stored_settings = {
             "shared": factories.ServiceSettingsFactory(shared=True),
             "inaccessible": factories.ServiceSettingsFactory(
                 customer=self.customers["inaccessible"]
@@ -50,7 +50,9 @@ class ServiceSettingsListTest(test.APITestCase):
         self.assertEqual(len(response.data), 1)
         self.assert_credentials_hidden(response.data[0])
         self.assertEqual(
-            response.data[0]["uuid"], self.settings["shared"].uuid.hex, response.data
+            response.data[0]["uuid"],
+            self.stored_settings["shared"].uuid.hex,
+            response.data,
         )
 
     def test_user_can_see_shared_and_own_settings(self):
@@ -58,7 +60,7 @@ class ServiceSettingsListTest(test.APITestCase):
 
         response = self.client.get(factories.ServiceSettingsFactory.get_list_url())
         uuids_received = {d["uuid"] for d in response.data}
-        uuids_expected = {self.settings[s].uuid.hex for s in ("shared", "owned")}
+        uuids_expected = {self.stored_settings[s].uuid.hex for s in ("shared", "owned")}
         self.assertEqual(uuids_received, uuids_expected, response.data)
 
     def test_admin_can_see_all_settings(self):
@@ -66,14 +68,14 @@ class ServiceSettingsListTest(test.APITestCase):
 
         response = self.client.get(factories.ServiceSettingsFactory.get_list_url())
         uuids_received = {d["uuid"] for d in response.data}
-        uuids_expected = {s.uuid.hex for s in self.settings.values()}
+        uuids_expected = {s.uuid.hex for s in self.stored_settings.values()}
         self.assertEqual(uuids_received, uuids_expected, uuids_received)
 
     def test_user_can_see_credentials_of_own_settings(self):
         self.client.force_authenticate(user=self.users["owner"])
 
         response = self.client.get(
-            factories.ServiceSettingsFactory.get_url(self.settings["owned"])
+            factories.ServiceSettingsFactory.get_url(self.stored_settings["owned"])
         )
         self.assert_credentials_visible(response.data)
 
@@ -81,7 +83,7 @@ class ServiceSettingsListTest(test.APITestCase):
         self.client.force_authenticate(user=self.users["not_owner"])
 
         response = self.client.get(
-            factories.ServiceSettingsFactory.get_url(self.settings["owned"])
+            factories.ServiceSettingsFactory.get_url(self.stored_settings["owned"])
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
@@ -89,7 +91,7 @@ class ServiceSettingsListTest(test.APITestCase):
         self.client.force_authenticate(user=self.users["staff"])
 
         response = self.client.get(
-            factories.ServiceSettingsFactory.get_url(self.settings["owned"])
+            factories.ServiceSettingsFactory.get_url(self.stored_settings["owned"])
         )
         self.assert_credentials_visible(response.data)
 
@@ -97,7 +99,7 @@ class ServiceSettingsListTest(test.APITestCase):
         self.client.force_authenticate(user=self.users["owner"])
 
         response = self.client.get(
-            factories.ServiceSettingsFactory.get_url(self.settings["shared"])
+            factories.ServiceSettingsFactory.get_url(self.stored_settings["shared"])
         )
         self.assert_credentials_hidden(response.data)
 
@@ -121,7 +123,7 @@ class ServiceSettingsTokenCredentialsTest(test.APITestCase):
     def setUp(self):
         self.customer = factories.CustomerFactory()
         self.other_customer = factories.CustomerFactory()
-        self.settings = factories.ServiceSettingsFactory(
+        self.stored_settings = factories.ServiceSettingsFactory(
             customer=self.customer, backend_url="bk.url", password="123"
         )
         self.staff = self.token_user(is_staff=True)
@@ -138,7 +140,7 @@ class ServiceSettingsTokenCredentialsTest(test.APITestCase):
         pat = _create_pat(user, scopes=scopes, bindings=list(bindings))
         self.client.credentials(HTTP_AUTHORIZATION=_auth_header(pat))
         return self.client.get(
-            factories.ServiceSettingsFactory.get_url(settings or self.settings)
+            factories.ServiceSettingsFactory.get_url(settings or self.stored_settings)
         )
 
     def get_options(self, user, scopes, bindings=(), settings=None):
@@ -152,8 +154,8 @@ class ServiceSettingsTokenCredentialsTest(test.APITestCase):
         # shared ones come without their credentials.
         response = self.get(self.staff, scopes)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.settings.shared = True
-        self.settings.save(update_fields=["shared"])
+        self.stored_settings.shared = True
+        self.stored_settings.save(update_fields=["shared"])
         self.assertNotIn("password", self.get_options(self.staff, scopes))
 
     def test_staff_token_needs_the_staff_scope(self):
@@ -193,8 +195,8 @@ class ServiceSettingsTokenCredentialsTest(test.APITestCase):
 
     def test_non_owner_token_with_the_permission_does_not_see_credentials(self):
         stranger = self.token_user()
-        self.settings.shared = True
-        self.settings.save()
+        self.stored_settings.shared = True
+        self.stored_settings.save()
 
         self.assertNotIn("password", self.get_options(stranger, self.INTEGRATION))
 
@@ -234,7 +236,7 @@ class ServiceSettingsTokenCredentialsTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         rows = {row["uuid"]: row["options"] for row in response.data}
-        self.assertEqual(rows[self.settings.uuid.hex]["password"], "123")
+        self.assertEqual(rows[self.stored_settings.uuid.hex]["password"], "123")
         self.assertNotIn("password", rows[foreign.uuid.hex])
 
 

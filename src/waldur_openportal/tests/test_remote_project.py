@@ -1,4 +1,5 @@
 import datetime
+from typing import Any, cast
 from unittest import mock
 
 from django.test import TestCase
@@ -291,6 +292,9 @@ class UnsupportedCommandTest(TestCase):
     raises AttributeError while handling the original error.
     """
 
+    # The mocked portal client, not Django's.
+    client: Any
+
     def setUp(self):
         config_patcher = mock.patch(
             "waldur_openportal.config.ensure_config_loaded", return_value=True
@@ -321,7 +325,7 @@ class UnsupportedCommandTest(TestCase):
         )
 
         with self.assertRaises(exceptions.OpenPortalUnsupportedCommandError):
-            self.board.refetch_award("someproject.someportal")
+            self.board.refetch_award(cast(Any, "someproject.someportal"))
 
     def test_other_errors_are_not_translated(self):
         self.client.get_award.side_effect = exceptions.OpenPortalOtherError(
@@ -329,7 +333,7 @@ class UnsupportedCommandTest(TestCase):
         )
 
         with self.assertRaises(exceptions.OpenPortalOtherError) as cm:
-            self.board.refetch_award("someproject.someportal")
+            self.board.refetch_award(cast(Any, "someproject.someportal"))
 
         self.assertNotIsInstance(
             cm.exception, exceptions.OpenPortalUnsupportedCommandError

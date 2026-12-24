@@ -1,6 +1,5 @@
 """Test that customer user count is accurate and handles overlapping roles correctly."""
 
-from django.test import TestCase
 from django.test.utils import override_settings
 from rest_framework import test
 
@@ -9,7 +8,7 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 
 
 @override_settings(DEBUG=True)
-class CustomerUserCountAccuracyTest(TestCase):
+class CustomerUserCountAccuracyTest(test.APITestCase):
     """Test that customer user counting handles role overlap correctly."""
 
     def setUp(self):
@@ -46,8 +45,6 @@ class CustomerUserCountAccuracyTest(TestCase):
         # Multi-project user (admin in project1, manager in project2)
         self.project1.add_user(self.multi_project_user, ProjectRole.ADMIN)
         self.project2.add_user(self.multi_project_user, ProjectRole.MANAGER)
-
-        self.client = test.APIClient()
 
     def test_customer_user_count_no_double_counting(self):
         """Test that users with multiple roles are counted only once."""
@@ -86,6 +83,7 @@ class CustomerUserCountAccuracyTest(TestCase):
         # - multi_project_user: 1 (counted once despite having roles in multiple projects)
         # Total: 4 unique users
         expected_count = 4
+        assert customer_data is not None
         actual_count = customer_data["users_count"]
 
         self.assertEqual(
@@ -147,6 +145,7 @@ class CustomerUserCountAccuracyTest(TestCase):
 
         # Should still be 4 (inactive user should not be counted)
         expected_count = 4
+        assert customer_data is not None
         actual_count = customer_data["users_count"]
 
         self.assertEqual(

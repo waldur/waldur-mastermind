@@ -97,6 +97,7 @@ class RemoteOfferingInvoiceLocalCalculationTest(test.APITestCase):
         )
         self.assertEqual(items.count(), 1)
         item = items.first()
+        assert item is not None
         self.assertEqual(item.unit_price, 10)
         # Full month on 1st: quantity=1, total=10
         self.assertEqual(item.quantity, 1)

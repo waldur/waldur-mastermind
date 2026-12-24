@@ -1,4 +1,5 @@
 import base64
+from typing import Any, cast
 
 from ddt import data, ddt
 from django.urls import reverse
@@ -221,7 +222,7 @@ class ProposalComplianceFileAccessTest(test.APITestCase):
     def _test_proposal_compliance_cross_project_security_DISABLED(self):
         """Test that proposal compliance files maintain security boundaries between projects."""
         # Create two separate projects
-        project1 = self.proposal_fixture.project
+        project1 = cast(Any, self.proposal_fixture).project
         project2_fixture = structure_fixtures.ProjectFixture()
         project2 = project2_fixture.project
 

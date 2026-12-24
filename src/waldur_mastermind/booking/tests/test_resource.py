@@ -4,6 +4,7 @@ from ddt import data, ddt
 from rest_framework import status, test
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -22,7 +23,7 @@ class MarketplaceFixture(fixtures.BookingFixture):
         )
 
     @cached_property
-    def plan(self) -> marketplace_models.PlanComponent:
+    def plan(self) -> marketplace_models.Plan:
         return marketplace_factories.PlanFactory(offering=self.offering)
 
     @cached_property
@@ -75,10 +76,11 @@ class OrderGetTest(test.APITestCase):
         )
         response = self.client.get(url)
         self.assertTrue(
-            self.fixture.order.created_by.uuid.hex in response.data["created_by"]
+            present(self.fixture.order.created_by).uuid.hex
+            in response.data["created_by"]
         )
         self.assertTrue(
-            self.fixture.order.consumer_reviewed_by.uuid.hex
+            present(self.fixture.order.consumer_reviewed_by).uuid.hex
             in response.data["consumer_reviewed_by"]
         )
         self.assertEqual("Description", response.data["description"])
@@ -266,13 +268,17 @@ class ResourceGetTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
         response = self.client.get(
             self.url,
-            {"connected_customer_uuid": self.resource_1.offering.customer.uuid.hex},
+            {
+                "connected_customer_uuid": present(
+                    self.resource_1.offering.customer
+                ).uuid.hex
+            },
         )
         self.assertEqual(status.HTTP_200_OK, response.status_code)
         self.assertEqual(1, len(response.data))
         self.assertEqual(self.resource_1.uuid.hex, response.data[0]["uuid"])
         self.assertEqual(
-            self.resource_1.offering.customer.uuid.hex,
+            present(self.resource_1.offering.customer).uuid.hex,
             response.data[0]["provider_uuid"],
         )
 

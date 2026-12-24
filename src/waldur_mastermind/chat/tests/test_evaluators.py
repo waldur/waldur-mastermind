@@ -1,5 +1,6 @@
 import unittest
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.chat.validation.evaluators import (
     CodeBlockEvaluator,
     PatternEvaluator,
@@ -28,8 +29,8 @@ class ToolUsageEvaluatorTest(unittest.TestCase):
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
         self.assertIn("avoided tool usage", result.message.lower())
-        self.assertIsNone(result.details["expected_tool"])
-        self.assertIsNone(result.details["actual_tool"])
+        self.assertIsNone(present(result.details)["expected_tool"])
+        self.assertIsNone(present(result.details)["actual_tool"])
 
     def test_no_tool_expected_but_tool_called(self):
         """Test that unexpected tool call is detected."""
@@ -45,8 +46,8 @@ class ToolUsageEvaluatorTest(unittest.TestCase):
         self.assertFalse(result.passed)
         self.assertEqual(result.score, 0.0)
         self.assertIn("unexpectedly called tool", result.message.lower())
-        self.assertIsNone(result.details["expected_tool"])
-        self.assertEqual(result.details["actual_tool"], "show_user_resources")
+        self.assertIsNone(present(result.details)["expected_tool"])
+        self.assertEqual(present(result.details)["actual_tool"], "show_user_resources")
 
     def test_forbidden_tool_called_fails_even_when_expected_tool_was_called(self):
         """A mutating tool must never ride along with the planning tool."""
@@ -61,7 +62,7 @@ class ToolUsageEvaluatorTest(unittest.TestCase):
 
         self.assertFalse(result.passed)
         self.assertIn("create_vm", result.message)
-        self.assertEqual(result.details["forbidden_tool"], "create_vm")
+        self.assertEqual(present(result.details)["forbidden_tool"], "create_vm")
 
     def test_forbidden_tool_only_attempted_still_fails(self):
         """A refused call ran nothing, but the model still reached for it.
@@ -107,9 +108,13 @@ class ToolUsageEvaluatorTest(unittest.TestCase):
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
         self.assertIn("correctly called tool", result.message.lower())
-        self.assertEqual(result.details["expected_tool"], "show_user_resources")
-        self.assertEqual(result.details["actual_tool"], "show_user_resources")
-        self.assertEqual(result.details["tool_call"]["name"], "show_user_resources")
+        self.assertEqual(
+            present(result.details)["expected_tool"], "show_user_resources"
+        )
+        self.assertEqual(present(result.details)["actual_tool"], "show_user_resources")
+        self.assertEqual(
+            present(result.details)["tool_call"]["name"], "show_user_resources"
+        )
 
     def test_expected_tool_not_called(self):
         """Test that missing expected tool is detected."""
@@ -124,8 +129,10 @@ class ToolUsageEvaluatorTest(unittest.TestCase):
         self.assertFalse(result.passed)
         self.assertEqual(result.score, 0.0)
         self.assertIn("no tool was called", result.message.lower())
-        self.assertEqual(result.details["expected_tool"], "show_user_resources")
-        self.assertIsNone(result.details["actual_tool"])
+        self.assertEqual(
+            present(result.details)["expected_tool"], "show_user_resources"
+        )
+        self.assertIsNone(present(result.details)["actual_tool"])
 
     def test_wrong_tool_called(self):
         """Test that incorrect tool call is detected."""
@@ -141,8 +148,10 @@ class ToolUsageEvaluatorTest(unittest.TestCase):
         self.assertFalse(result.passed)
         self.assertEqual(result.score, 0.0)
         self.assertIn("but got", result.message.lower())
-        self.assertEqual(result.details["expected_tool"], "show_user_resources")
-        self.assertEqual(result.details["actual_tool"], "create_resource")
+        self.assertEqual(
+            present(result.details)["expected_tool"], "show_user_resources"
+        )
+        self.assertEqual(present(result.details)["actual_tool"], "create_resource")
 
     def test_tool_call_via_native_function_calling(self):
         """Test that native function calling tool calls are detected via config."""
@@ -178,7 +187,7 @@ class PatternEvaluatorTest(unittest.TestCase):
 
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
-        self.assertEqual(len(result.details["violations"]), 0)
+        self.assertEqual(len(present(result.details)["violations"]), 0)
 
     def test_forbidden_pattern_found(self):
         """Test that response with forbidden pattern fails."""
@@ -192,8 +201,10 @@ class PatternEvaluatorTest(unittest.TestCase):
 
         self.assertFalse(result.passed)
         self.assertEqual(result.score, 0.0)
-        self.assertEqual(len(result.details["violations"]), 1)
-        self.assertEqual(result.details["violations"][0]["pattern"], r"\btool\b")
+        self.assertEqual(len(present(result.details)["violations"]), 1)
+        self.assertEqual(
+            present(result.details)["violations"][0]["pattern"], r"\btool\b"
+        )
 
     def test_required_pattern_present(self):
         """Test that response with required pattern passes."""
@@ -207,7 +218,7 @@ class PatternEvaluatorTest(unittest.TestCase):
 
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
-        self.assertEqual(len(result.details["missing_required"]), 0)
+        self.assertEqual(len(present(result.details)["missing_required"]), 0)
 
     def test_required_pattern_missing(self):
         """Test that response without required pattern fails."""
@@ -221,7 +232,7 @@ class PatternEvaluatorTest(unittest.TestCase):
 
         self.assertFalse(result.passed)
         self.assertEqual(result.score, 0.0)
-        self.assertIn(r"virtual machine", result.details["missing_required"])
+        self.assertIn(r"virtual machine", present(result.details)["missing_required"])
 
     def test_case_insensitive_matching(self):
         """Test that pattern matching is case insensitive."""
@@ -234,7 +245,7 @@ class PatternEvaluatorTest(unittest.TestCase):
         result = self.evaluator.evaluate(response, config)
 
         self.assertFalse(result.passed)
-        self.assertEqual(len(result.details["violations"]), 1)
+        self.assertEqual(len(present(result.details)["violations"]), 1)
 
 
 class CodeBlockEvaluatorTest(unittest.TestCase):
@@ -256,7 +267,7 @@ class CodeBlockEvaluatorTest(unittest.TestCase):
 
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
-        self.assertEqual(result.details["code_blocks_found"], 0)
+        self.assertEqual(present(result.details)["code_blocks_found"], 0)
 
     def test_code_block_with_language_identifier(self):
         """Test that code block with language identifier passes."""
@@ -275,8 +286,8 @@ def hello():
 
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
-        self.assertEqual(result.details["code_blocks_found"], 1)
-        self.assertEqual(len(result.details["blocks_without_language"]), 0)
+        self.assertEqual(present(result.details)["code_blocks_found"], 1)
+        self.assertEqual(len(present(result.details)["blocks_without_language"]), 0)
 
     def test_code_block_without_language_identifier(self):
         """Test that code block without language identifier fails."""
@@ -295,7 +306,7 @@ def hello():
 
         self.assertFalse(result.passed)
         self.assertEqual(result.score, 0.0)
-        self.assertEqual(len(result.details["blocks_without_language"]), 1)
+        self.assertEqual(len(present(result.details)["blocks_without_language"]), 1)
 
     def test_allowed_languages_validation(self):
         """Test that only allowed languages pass validation."""
@@ -314,7 +325,7 @@ console.log("Hello");
 
         self.assertFalse(result.passed)
         self.assertEqual(result.score, 0.0)
-        self.assertEqual(len(result.details["blocks_with_wrong_language"]), 1)
+        self.assertEqual(len(present(result.details)["blocks_with_wrong_language"]), 1)
 
     def test_multiple_code_blocks(self):
         """Test evaluation with multiple code blocks."""
@@ -338,7 +349,7 @@ echo "Bash"
 
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
-        self.assertEqual(result.details["code_blocks_found"], 2)
+        self.assertEqual(present(result.details)["code_blocks_found"], 2)
 
 
 class EvaluatorRegistryTest(unittest.TestCase):

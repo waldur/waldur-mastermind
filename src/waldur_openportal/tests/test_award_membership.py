@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_openportal.board import OpenPortalBoard
 
 IDENTIFIER = "someproject.someportal"
@@ -27,7 +28,7 @@ def build_details(membership_control=None, members=None):
     return openportal.AwardDetails(json.dumps(payload))
 
 
-class MembershipSyncFixture:
+class MembershipSyncFixture(ApiTestCaseHost):
     """
     Stands up update_award with everything before the membership block mocked
     out: which members are added and removed is the point, not how the

@@ -3,7 +3,7 @@ from unittest import mock
 from django.urls import reverse
 from rest_framework import status, test
 
-from waldur_core.core.tests.helpers import NonObjectBodyMixin
+from waldur_core.core.tests.helpers import NonObjectBodyMixin, present
 from waldur_rancher import models
 
 from . import factories, fixtures
@@ -59,7 +59,7 @@ class WorkloadUpdateTest(NonObjectBodyMixin, test.APITestCase):
     def assert_in_place(self):
         self.workload.refresh_from_db()
         self.assertEqual(self.workload.cluster, self.fixture.cluster)
-        self.assertEqual(self.workload.project.backend_id, "p-own")
+        self.assertEqual(present(self.workload.project).backend_id, "p-own")
         self.assertNotEqual(self.workload.namespace, self.other_namespace)
 
     def test_patch_cannot_move_the_workload(self):

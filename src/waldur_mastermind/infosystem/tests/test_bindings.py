@@ -8,6 +8,7 @@ from rest_framework import status, test
 from waldur_core.core import events as domain_events
 from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -401,7 +402,7 @@ class AnalysisTest(BindingTestBase):
                 {
                     "offering": "EE02 (Tallinn)",
                     "offering_uuid": self.offering.uuid.hex,
-                    "customer_uuid": self.offering.customer.uuid.hex,
+                    "customer_uuid": present(self.offering.customer).uuid.hex,
                     "components": ["web"],
                 }
             ],

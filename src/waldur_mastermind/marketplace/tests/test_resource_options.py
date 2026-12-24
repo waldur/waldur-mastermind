@@ -1,6 +1,7 @@
 from ddt import data, ddt, unpack
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.marketplace import models
@@ -65,9 +66,9 @@ class ResourceUpdateOptionsTest(test.APITestCase):
         response = self.make_request(getattr(self.fixture, user))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["storage"], 1024)
-        self.assertEqual(self.resource.options["soft_limit"], 100)
-        self.assertEqual(self.resource.options["hard_limit"], 200)
+        self.assertEqual(present(self.resource.options)["storage"], 1024)
+        self.assertEqual(present(self.resource.options)["soft_limit"], 100)
+        self.assertEqual(present(self.resource.options)["hard_limit"], 200)
 
     def test_create_order_when_offering_requires_order_for_option_change(self):
         self.fixture.offering.plugin_options = {
@@ -91,7 +92,7 @@ class ResourceUpdateOptionsTest(test.APITestCase):
         order.save()
         orders_utils.process_order(order, self.fixture.owner)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["storage"], 1024)
+        self.assertEqual(present(self.resource.options)["storage"], 1024)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.DONE)
         self.assertEqual(self.resource.state, models.Resource.States.OK)
@@ -110,7 +111,7 @@ class ResourceUpdateOptionsTest(test.APITestCase):
         response = self.make_request(getattr(self.fixture, user), custom_url=url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["storage"], 1024)
+        self.assertEqual(present(self.resource.options)["storage"], 1024)
 
     def test_update_options_fails_for_erred_resource(self):
         self.resource.state = ResourceStates.ERRED
@@ -185,7 +186,7 @@ class ResourceUpdateOptionsTest(test.APITestCase):
         orders_utils.process_order(order, self.fixture.offering_owner)
 
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["hard_limit"], 300)
+        self.assertEqual(present(self.resource.options)["hard_limit"], 300)
 
     def test_service_provider_can_not_update_resource_options_with_invalid_data(self):
         # 1. Offering requires order for option change

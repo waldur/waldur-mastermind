@@ -9,6 +9,7 @@ was granted only the resource permission cannot mint orders through it.
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -22,7 +23,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
-class LimitActionPermissionMixin:
+class LimitActionPermissionMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.MarketplaceFixture()
         # The fixture already ships one component on the offering; make it a

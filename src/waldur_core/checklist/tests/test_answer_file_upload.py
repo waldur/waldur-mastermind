@@ -15,6 +15,7 @@ from waldur_core.checklist import models, tasks
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories
 from waldur_core.checklist.tests.test_pdf_page_limit import pdf
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.media import models as media_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -37,7 +38,7 @@ def _pdf(name="plan.pdf"):
     return SimpleUploadedFile(name, _pdf_bytes(), content_type="application/pdf")
 
 
-class AnswerFileUploadMixin:
+class AnswerFileUploadMixin(ApiTestCaseHost):
     def setUp(self):
         self.checklist = factories.ChecklistFactory(
             checklist_type=ChecklistTypes.PROJECT_METADATA

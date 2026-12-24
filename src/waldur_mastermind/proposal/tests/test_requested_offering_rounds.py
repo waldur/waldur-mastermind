@@ -6,6 +6,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal import call_transfer, models, utils
@@ -425,8 +426,8 @@ class ProviderReadsRoundsTest(RoundsTestMixin, test.APITestCase):
         # Created last, so newest-first would list it before round_b.
         round_c = factories.RoundFactory(
             call=self.call,
-            start_time=self.round_b.cutoff_time + datetime.timedelta(days=5),
-            cutoff_time=self.round_b.cutoff_time + datetime.timedelta(days=10),
+            start_time=present(self.round_b.cutoff_time) + datetime.timedelta(days=5),
+            cutoff_time=present(self.round_b.cutoff_time) + datetime.timedelta(days=10),
         )
         self.requested_offering.rounds.set([round_c, self.round_b])
 

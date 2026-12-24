@@ -13,6 +13,7 @@ from rest_framework import status, test
 
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -286,7 +287,7 @@ class RoundStepEngineTest(RoundStepTestBase):
         self.assertFalse(instance.contributions.exists())
         # Not opened yet: its duration does not run.
         self.assertIsNone(instance.deadline)
-        self.assertIn("open this step", contributions.why_step_waits(instance))
+        self.assertIn("open this step", present(contributions.why_step_waits(instance)))
 
     def first_parked(self):
         self.pass_check(self.first)
@@ -428,7 +429,7 @@ class OpenRoundStepTest(RoundStepTestBase):
         round_step = models.RoundStep.objects.get(round=self.round)
         self.assertEqual(
             self.instance(self.first).deadline,
-            round_step.opened_at + timedelta(days=10),
+            present(round_step.opened_at) + timedelta(days=10),
         )
 
 
@@ -617,6 +618,7 @@ class RoundReportTest(RoundStepTestBase):
         reason = contributions.why_step_waits(
             self.instance(fourth), reads_as_manager=True
         )
+        assert reason is not None
         self.assertIn("reopen it", reason)
         # The report's author reads none of it: the managers reopen it.
         self.assertIsNone(self.waiting_for(fourth, self.chair_b))
@@ -1169,7 +1171,7 @@ class ReviewDeadlineTest(RoundStepTestBase):
         )
         self.round.review_duration_in_days = 5
         self.round.save(update_fields=["review_duration_in_days"])
-        self.instance = factories.ProposalWorkflowStepInstanceFactory(
+        self.step_instance = factories.ProposalWorkflowStepInstanceFactory(
             proposal=self.first,
             call_step=self.review_step,
             step=self.review_step.key,
@@ -1184,20 +1186,22 @@ class ReviewDeadlineTest(RoundStepTestBase):
 
     def link(self):
         # A review taken on joins the proposal's review step as its slot.
-        self.assertEqual(self.review.contribution.proposal_step, self.instance)
+        self.assertEqual(self.review.contribution.proposal_step, self.step_instance)
         self.review.refresh_from_db()
 
     def without_step_deadline(self):
-        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
-            deadline=None
-        )
+        models.ProposalWorkflowStepInstance.objects.filter(
+            pk=self.step_instance.pk
+        ).update(deadline=None)
         self.review.refresh_from_db()
 
     def test_review_is_due_with_its_step(self):
         self.link()
-        self.assertEqual(self.review.review_end_date, self.instance.deadline)
+        self.assertEqual(self.review.review_end_date, self.step_instance.deadline)
         due = models.Review.objects.with_deadline().filter(pk=self.review.pk)
-        self.assertTrue(due.filter(review_deadline=self.instance.deadline).exists())
+        self.assertTrue(
+            due.filter(review_deadline=self.step_instance.deadline).exists()
+        )
 
     def test_round_due_date_moves_the_review_deadline(self):
         self.link()
@@ -1215,7 +1219,7 @@ class ReviewDeadlineTest(RoundStepTestBase):
 
     def test_a_round_due_date_leaves_an_extended_review_its_own_date(self):
         self.link()
-        extended = self.instance.deadline + timedelta(days=10)
+        extended = present(self.step_instance.deadline) + timedelta(days=10)
         self.extend_review(extended)
         round_steps.set_due_date(
             self.round, self.review_step, timezone.now() + timedelta(days=2)
@@ -1226,8 +1230,8 @@ class ReviewDeadlineTest(RoundStepTestBase):
 
     def test_a_later_round_due_date_overtakes_an_extension(self):
         self.link()
-        self.extend_review(self.instance.deadline + timedelta(days=2))
-        due = self.instance.deadline + timedelta(days=10)
+        self.extend_review(present(self.step_instance.deadline) + timedelta(days=2))
+        due = present(self.step_instance.deadline) + timedelta(days=10)
         round_steps.set_due_date(self.round, self.review_step, due)
         self.review.refresh_from_db()
         self.assertEqual(self.review.contribution.due_at, due)
@@ -1236,9 +1240,9 @@ class ReviewDeadlineTest(RoundStepTestBase):
     def test_an_extended_review_is_not_cancelled_at_its_steps_deadline(self):
         self.link()
         self.extend_review(timezone.now() + timedelta(days=3))
-        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
-            deadline=timezone.now() - timedelta(minutes=1)
-        )
+        models.ProposalWorkflowStepInstance.objects.filter(
+            pk=self.step_instance.pk
+        ).update(deadline=timezone.now() - timedelta(minutes=1))
         tasks.expired_reviews_should_be_cancelled()
         self.review.refresh_from_db()
         self.assertEqual(self.review.state, models.Review.States.IN_REVIEW)
@@ -1252,9 +1256,9 @@ class ReviewDeadlineTest(RoundStepTestBase):
         tasks.expired_reviews_should_be_cancelled()
         self.review.refresh_from_db()
         self.assertEqual(self.review.state, models.Review.States.IN_REVIEW)
-        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
-            deadline=timezone.now() - timedelta(minutes=1)
-        )
+        models.ProposalWorkflowStepInstance.objects.filter(
+            pk=self.step_instance.pk
+        ).update(deadline=timezone.now() - timedelta(minutes=1))
         tasks.expired_reviews_should_be_cancelled()
         self.review.refresh_from_db()
         self.assertEqual(self.review.state, models.Review.States.REJECTED)

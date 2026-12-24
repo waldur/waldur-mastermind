@@ -8,6 +8,7 @@ from rest_framework import serializers, status, test
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import error_detail
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models, permissions, utils
@@ -101,6 +102,7 @@ class StartStepFormTest(test.APITestCase):
         step = step or self.step
         step.refresh_from_db()
         form = step.checklist
+        assert form is not None
         self.assertTrue(
             models.CallOwnedForm.objects.filter(call=self.call, checklist=form).exists()
         )
@@ -403,7 +405,9 @@ class StartStepFormTest(test.APITestCase):
         current = own_form(self.call, "Current")
         with self.assertRaises(serializers.ValidationError) as caught:
             utils.start_step_form(self.step, None, "Late", current.pk)
-        self.assertIn("changed meanwhile", str(caught.exception.detail["replacing"]))
+        self.assertIn(
+            "changed meanwhile", str(error_detail(caught.exception)["replacing"])
+        )
         self.step.refresh_from_db()
         self.assertIsNone(self.step.checklist)
 

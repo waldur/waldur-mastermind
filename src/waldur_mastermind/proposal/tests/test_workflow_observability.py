@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.fixtures import CallRole
@@ -66,7 +67,7 @@ class Base(test.APITestCase):
             "outcome": outcome,
         }
         if status == COMPLETED:
-            values["completed_at"] = started + datetime.timedelta(days=days)
+            values["completed_at"] = started + datetime.timedelta(days=present(days))
         values.update(kwargs)
         return factories.ProposalWorkflowStepInstanceFactory(**values)
 

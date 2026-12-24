@@ -11,6 +11,7 @@ import logging
 import tempfile
 import uuid
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from django.core.cache import cache
@@ -121,7 +122,7 @@ class TestEvaluationScoringTest(TestCase):
         # (call_command args, streamers built so far) per preset load.
         self.preset_loads = []
         self.presets_loaded = set(presets_loaded)
-        config_attrs = {
+        config_attrs: dict[str, Any] = {
             "AI_ASSISTANT_API_URL": "https://example.com/v1",
             "AI_ASSISTANT_API_TOKEN": "tok",
             "AI_ASSISTANT_STREAM_TIMEOUT_SECONDS": 123,

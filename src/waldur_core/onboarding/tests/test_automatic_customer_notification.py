@@ -7,6 +7,7 @@ from rest_framework.test import APITestCase
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import html_body
 from waldur_core.onboarding import enums, tasks
 from waldur_core.structure.tests import factories as structure_factories
 
@@ -61,7 +62,7 @@ class AutomaticCustomerNotificationTest(APITestCase):
         self.create_customer()
 
         message = mail.outbox[0]
-        html = message.alternatives[0][0]
+        html = html_body(message)
         for content in (message.subject, message.body, html):
             for secret in (
                 "Alice Applicant",

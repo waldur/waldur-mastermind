@@ -1,4 +1,5 @@
 import copy
+from typing import Any
 
 import yaml
 from ddt import data, ddt, unpack
@@ -8,6 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -29,7 +31,7 @@ from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
 
 # A quota the provider's backend enforces for a component Waldur only meters.
-QUOTA_RESOURCE_OPTIONS = {
+QUOTA_RESOURCE_OPTIONS: dict[str, Any] = {
     "order": ["inode_quota", "note"],
     "options": {
         "inode_quota": {
@@ -418,14 +420,14 @@ class ResourceDisplayLimitTest(test.APITestCase):
         models.OfferingComponent.objects.filter(
             offering=self.offering, type="inodes"
         ).update(billed_per_plan=True)
-        models.Plan.objects.filter(pk=self.resource.plan.pk).update(
+        models.Plan.objects.filter(pk=present(self.resource.plan).pk).update(
             billing_mode=BillingModes.LIMIT
         )
         self.assertEqual(self.get_display_limits(), {})
 
     def test_listing_does_not_query_per_resource(self):
         # Resolving an overriding plan has to reuse the prefetched components.
-        models.Plan.objects.filter(pk=self.resource.plan.pk).update(
+        models.Plan.objects.filter(pk=present(self.resource.plan).pk).update(
             billing_mode=BillingModes.LIMIT
         )
         url = factories.ResourceFactory.get_list_url()

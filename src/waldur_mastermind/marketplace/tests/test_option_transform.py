@@ -1,7 +1,9 @@
 import copy
+from typing import Any, cast
 
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -18,7 +20,7 @@ from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateT
 
 TRANSFORM = {"prefix": "acme-", "suffix": "-prod", "case": "lower"}
 
-TRANSFORM_OPTIONS = {
+TRANSFORM_OPTIONS: dict[str, Any] = {
     "order": ["bucket", "notes"],
     "options": {
         "bucket": {
@@ -229,7 +231,7 @@ class ResourceOptionsTransformTest(test.APITestCase):
         response = self.update({"bucket": "Logs"})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["bucket"], "acme-logs-prod")
+        self.assertEqual(present(self.resource.options)["bucket"], "acme-logs-prod")
 
     def test_resubmitted_stored_value_is_not_transformed_twice(self):
         response = self.update({"bucket": "acme-archive-prod", "notes": "changed"})
@@ -275,7 +277,7 @@ class OrderApproveByProviderTransformTest(test.APITestCase):
             type=OrderTypes.UPDATE,
             state=OrderStates.PENDING_PROVIDER,
             attributes={
-                "old_options": dict(self.resource.options),
+                "old_options": dict(cast(Any, self.resource.options)),
                 "new_options": {"bucket": "acme-logs-prod"},
             },
         )

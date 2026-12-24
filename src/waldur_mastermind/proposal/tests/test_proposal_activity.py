@@ -9,6 +9,7 @@ from django.urls import reverse
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging import tasks as logging_tasks
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
@@ -42,7 +43,9 @@ EVALUATION_EVENTS = {
 }
 
 
-class ActivityReaderMixin:
+class ActivityReaderMixin(ApiTestCaseHost):
+    proposal: models.Proposal
+
     def read(self, user, scope_url):
         self.client.force_authenticate(user)
         response = self.client.get(EVENTS_URL, {"scope": scope_url, "page_size": 200})
@@ -264,6 +267,7 @@ class ProposalWorkflowActivityTest(
             (self.rapporteur_1, submitted, False),
             (self.rapporteur_2, contribution, False),
         ):
+            assert event is not None
             hook = logging_factories.WebHookFactory(
                 user=user, event_types=[event.event_type]
             )

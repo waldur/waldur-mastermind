@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from django.core.exceptions import ImproperlyConfigured
@@ -19,13 +20,13 @@ class PluginSpecRegistrationTest(SimpleTestCase):
 
     def test_register_takes_a_spec_not_keywords(self):
         with self.assertRaises(TypeError):
-            self.manager.register("Test.Dummy")  # type: ignore[arg-type]
+            self.manager.register(cast(Any, "Test.Dummy"))
 
     def test_misspelt_capability_is_rejected(self):
         # Keywords used to land in a dict that nothing read, so a typo
         # silently left the capability at its default.
         with self.assertRaises(TypeError):
-            plugins.PluginSpec(  # type: ignore[call-arg]
+            cast(Any, plugins.PluginSpec)(
                 offering_type="Test.Dummy", can_terminate=True
             )
 
@@ -116,11 +117,11 @@ class PluginSpecRegistrationTest(SimpleTestCase):
             self.manager.register(
                 plugins.PluginSpec(
                     offering_type="Test.Bad",
-                    plugin_options_serializer=dict,  # type: ignore[arg-type]
+                    plugin_options_serializer=cast(Any, dict),
                 )
             )
         with self.assertRaises(TypeError):
-            self.manager.register_plugin_options("not-a-serializer")  # type: ignore[arg-type]
+            self.manager.register_plugin_options(cast(Any, "not-a-serializer"))
 
     def test_secret_options_serializers_are_collected_and_deduplicated(self):
         class SecretSliceA(serializers.Serializer):
@@ -152,11 +153,11 @@ class PluginSpecRegistrationTest(SimpleTestCase):
             self.manager.register(
                 plugins.PluginSpec(
                     offering_type="Test.Bad",
-                    secret_options_serializer=dict,  # type: ignore[arg-type]
+                    secret_options_serializer=cast(Any, dict),
                 )
             )
         with self.assertRaises(TypeError):
-            self.manager.register_secret_options("not-a-serializer")  # type: ignore[arg-type]
+            self.manager.register_secret_options(cast(Any, "not-a-serializer"))
 
 
 class MergedPluginOptionsRegistryTest(SimpleTestCase):

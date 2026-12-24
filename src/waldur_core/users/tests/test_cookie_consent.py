@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from freezegun import freeze_time
@@ -149,7 +151,7 @@ class CookieConsentTest(test.APITestCase):
     def test_another_applications_token_cannot_decide(self):
         # An OIDC access token, which may belong to another client of the
         # identity provider, arrives as its claims.
-        self.client.force_authenticate(self.user, token={"sub": "someone"})
+        self.client.force_authenticate(self.user, token=cast(Any, {"sub": "someone"}))
 
         response = self.decide(True)
 

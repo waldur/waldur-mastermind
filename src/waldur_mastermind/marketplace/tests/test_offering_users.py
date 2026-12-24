@@ -13,6 +13,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.checklist.tests.factories import ChecklistFactory, QuestionFactory
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -178,7 +179,7 @@ class ListOfferingUsersTest(test.APITestCase):
 
         response = self.client.get(
             OfferingUserFactory.get_list_url(),
-            {"provider_uuid": self.offering.customer.uuid.hex},
+            {"provider_uuid": present(self.offering.customer).uuid.hex},
         )
         self.assertEqual(1, len(response.data))
         self.assertEqual("user", response.data[0]["username"])
@@ -737,7 +738,7 @@ class OfferingUsersHandlerTest(test.APITestCase):
             .order_by("-created")
             .first()
         )
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertEqual(event.context["old_username"], "initial")
         self.assertEqual(event.context["new_username"], "new_username")
         self.assertEqual(
@@ -753,7 +754,7 @@ class OfferingUsersHandlerTest(test.APITestCase):
             .order_by("-created")
             .first()
         )
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertEqual(event.context["old_username"], "new_username")
         self.assertEqual(event.context["new_username"], "")
         self.assertEqual(
@@ -1323,6 +1324,7 @@ class OfferingUserStateTransitionTest(test.APITestCase):
         ServiceProviderRole.MANAGER.add_permission(PermissionEnum.UPDATE_OFFERING_USER)
 
         service_provider = self.offering.customer
+        assert service_provider is not None
         service_provider_user = UserFactory()
         service_provider.add_user(service_provider_user, ServiceProviderRole.MANAGER)
 
@@ -1349,7 +1351,7 @@ class OfferingUserStateTransitionTest(test.APITestCase):
         ServiceProviderRole.MANAGER.add_permission(PermissionEnum.UPDATE_OFFERING_USER)
 
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(
+        present(self.offering.customer).add_user(
             service_provider_user, ServiceProviderRole.MANAGER
         )
 
@@ -2201,7 +2203,9 @@ class OfferingUserChecklistTest(test.APITestCase):
         """Test that service providers can access review endpoints."""
         # Create service provider user
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
 
         self.client.force_authenticate(user=service_provider_user)
 
@@ -2219,7 +2223,9 @@ class OfferingUserChecklistTest(test.APITestCase):
         """Test that service providers can access completion review status."""
         # Create service provider user
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
 
         self.client.force_authenticate(user=service_provider_user)
 
@@ -2292,7 +2298,7 @@ class OfferingUserChecklistTest(test.APITestCase):
             checklist=self.checklist,
         ).first()
 
-        self.assertIsNotNone(completion)
+        assert completion is not None
         self.assertEqual(completion.checklist, self.checklist)
 
     def test_checklist_completion_deleted_when_offering_user_deleted(self):
@@ -2404,7 +2410,7 @@ class ServiceProviderComplianceTest(test.APITestCase):
             ),
             None,
         )
-        self.assertIsNotNone(offering_with_checklist_data)
+        assert offering_with_checklist_data is not None
         self.assertEqual(offering_with_checklist_data["total_users"], 2)
         self.assertEqual(offering_with_checklist_data["users_with_completions"], 2)
         self.assertEqual(
@@ -2696,7 +2702,7 @@ class ServiceProviderComplianceTest(test.APITestCase):
             ),
             None,
         )
-        self.assertIsNotNone(offering_data)
+        assert offering_data is not None
         self.assertEqual(offering_data["total_users"], 2)
         self.assertEqual(offering_data["users_with_completions"], 2)
         self.assertEqual(offering_data["completed_users"], 1)
@@ -3140,7 +3146,7 @@ class OfferingUserSignalTest(test.APITestCase):
             username="testuser",
         )
 
-        self.offering.project.add_user(self.user, ProjectRole.ADMIN)
+        present(self.offering.project).add_user(self.user, ProjectRole.ADMIN)
 
         # Create event subscription for the offering user
         from waldur_core.logging import enums as logging_enums
@@ -4377,7 +4383,7 @@ class OfferingUserRuntimeMetadataAuditLogTest(test.APITestCase):
             .order_by("-created")
             .first()
         )
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertEqual(
             event.context["changed_fields"],
             [
@@ -4414,7 +4420,7 @@ class OfferingUserRuntimeStateStompTest(test.APITestCase):
             user=self.user,
             username="testuser",
         )
-        self.offering.project.add_user(self.user, ProjectRole.ADMIN)
+        present(self.offering.project).add_user(self.user, ProjectRole.ADMIN)
 
         from waldur_core.logging import enums as logging_enums
         from waldur_core.logging.tests import factories as logging_factories

@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -77,7 +78,7 @@ class TestIsMockedSkipsPolicyCheck(test.APITestCase):
             resource = marketplace_models.Resource(
                 project=self.project, offering=marketplace_factories.OfferingFactory()
             )
-            resource.is_mocked = True
+            cast(Any, resource).is_mocked = True
             resource.save()
             actions_mock.assert_not_called()
 

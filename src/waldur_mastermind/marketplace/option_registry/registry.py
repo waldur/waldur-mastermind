@@ -454,7 +454,7 @@ def all_types() -> tuple[OptionType, ...]:
     return tuple(_types().values())
 
 
-def names(where: Callable[[OptionType], bool] = lambda t: True) -> tuple[str, ...]:
+def names(where: Callable[[OptionType], object] = lambda t: True) -> tuple[str, ...]:
     """The names of the declared types for which ``where`` holds, in order."""
     return tuple(name for name, t in _types().items() if where(t))
 

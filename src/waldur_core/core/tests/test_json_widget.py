@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from typing import Any
 
 from django import forms
 from django.contrib import admin
@@ -490,7 +491,7 @@ class AdminJsonFieldCoverageTest(TestCase):
                         continue
                     if db_field.choices or not db_field.editable:
                         continue
-                    form_field = owner.formfield_for_dbfield(db_field, request)
+                    form_field: Any = owner.formfield_for_dbfield(db_field, request)
                     label = f"{type(owner).__name__}.{db_field.name}"
                     with self.subTest(field=label):
                         self.assertIsInstance(form_field, AdminJsonField)

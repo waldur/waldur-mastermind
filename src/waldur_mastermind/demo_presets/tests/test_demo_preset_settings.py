@@ -18,6 +18,7 @@ from waldur_core.configuration import config, registry
 from waldur_core.configuration.models import Setting, Source
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.demo_presets.management.commands import cleanup_structure
@@ -78,7 +79,7 @@ PRESETS = {
 
 # Transaction tests: inside a test case's transaction the cleanup cannot
 # TRUNCATE tables with pending foreign key checks, so it would delete nothing.
-class PresetSettingsTestMixin:
+class PresetSettingsTestMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         directory = tempfile.TemporaryDirectory()
@@ -262,7 +263,7 @@ class ShippedPresetsTest(TestCase):
         system_roles = {
             row["role"]
             for row in yaml.safe_load(
-                DemoPresetManager._get_permissions_file().read_text()
+                present(DemoPresetManager._get_permissions_file()).read_text()
             )
         }
         for path in sorted(DemoPresetManager.PRESETS_DIR.glob("*.json")):

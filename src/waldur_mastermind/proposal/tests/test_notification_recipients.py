@@ -11,6 +11,7 @@ from rest_framework import test
 from waldur_core.core.tests.helpers import (
     enable_notifications,
     mailed_addresses,
+    present,
     recorded_recipients,
     recorded_scopes,
 )
@@ -136,7 +137,7 @@ class AssignmentBatchRecipientTest(test.APITestCase):
 
         self.send(pool_entry)
 
-        user = pool_entry.reviewer.user
+        user = present(pool_entry.reviewer).user
         self.assertEqual(mailed_addresses(mail.outbox), [user.email])
         self.assertEqual(recorded_recipients(self.key), {(user, user.email)})
         self.assertEqual(recorded_scopes(self.key), {None})

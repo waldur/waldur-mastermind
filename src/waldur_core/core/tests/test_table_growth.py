@@ -212,6 +212,7 @@ class TableGrowthStatsAPITest(APITestCase):
 
         self.assertIsNotNone(growing_table)
         # Weekly growth: (2MB - 1MB) / 1MB * 100 = 100%
+        assert growing_table is not None
         self.assertEqual(growing_table["weekly_growth_percent"], 100.0)
         # Monthly growth: (2MB - 0.5MB) / 0.5MB * 100 = 300%
         self.assertEqual(growing_table["monthly_growth_percent"], 300.0)

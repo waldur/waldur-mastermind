@@ -12,13 +12,15 @@ import pytest
 from django.core.management import call_command
 from django.test import override_settings
 
+from waldur_core.core.tests.helpers import present
+
 
 def _run() -> tuple[int, str]:
     """Invoke the command, returning (exit_code, stdout)."""
     out = StringIO()
     with pytest.raises(SystemExit) as exc_info:
         call_command("audit_broker_config", stdout=out)
-    return int(exc_info.value.code), out.getvalue()
+    return int(present(exc_info.value.code)), out.getvalue()
 
 
 @override_settings(

@@ -14,6 +14,7 @@ from django.utils.module_loading import import_string
 from rest_framework import test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.models import Event
 from waldur_core.permissions import global_scope
 from waldur_core.permissions.enums import PermissionEnum
@@ -187,7 +188,7 @@ class World(test.APITestCase):
 
 class RegistrationTest(World):
     def test_registered_read_only_and_exposed(self):
-        definition = tool_registry.get("explain_access").definition
+        definition = present(tool_registry.get("explain_access")).definition
         self.assertTrue(definition.read_only)
         self.assertTrue(definition.mcp_exposed)
         self.assertIsNotNone(definition.output_schema)
@@ -725,6 +726,7 @@ class AuditTest(World):
         events = Event.objects.filter(event_type="chat_access_explained")
         self.assertEqual(events.count(), 2)
         event = events.first()
+        assert event is not None
         self.assertEqual(event.context["user_uuid"], self.owner.uuid.hex)
         self.assertEqual(event.context["affected_user_uuid"], self.manager.uuid.hex)
         self.assertEqual(event.context["target_uuid"], self.project.uuid.hex)
@@ -787,7 +789,7 @@ class DeclarationDriftTest(World):
         [rule] = [r for r in rules.RULES if r.key == "offering.manage"]
         [check] = provider_offerings.ProviderOfferingViewSet.update_overview_permissions
         described = check.access_entries[0]
-        self.assertEqual(rule.permission.value, described["permission"])
+        self.assertEqual(present(rule.permission).value, described["permission"])
         self.assertEqual(list(rule.sources), described["scopes"])
 
     def test_team_rules_use_the_scope_team_permission(self):

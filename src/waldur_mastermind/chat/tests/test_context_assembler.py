@@ -10,6 +10,7 @@ from rest_framework.exceptions import PermissionDenied
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import streamed_content
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.context_assembler import build_context
 from waldur_mastermind.chat.models import ChatSession, Message, ThreadSession
@@ -339,7 +340,7 @@ class ChatStreamIntegrationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response["Content-Type"], "application/x-ndjson")
 
-        body = b"".join(response.streaming_content).decode()
+        body = streamed_content(response).decode()
         lines = [line for line in body.splitlines() if line.strip()]
 
         content_found = False
@@ -370,7 +371,7 @@ class ChatStreamIntegrationTest(test.APITestCase):
             data={"input": "Test message", "thread_uuid": str(thread.uuid)},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        list(response.streaming_content)
+        streamed_content(response)
 
         # Only one client instantiated (main stream) — no title generation for existing thread
         mock_openai_cls.assert_called_once()
@@ -399,11 +400,11 @@ class ChatStreamIntegrationTest(test.APITestCase):
 
         response = self.client.post(self.stream_url, data={"input": "My raw question"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        list(response.streaming_content)
+        streamed_content(response)
 
         # The persisted user message should be the raw message, not the full context
         user_msg = Message.objects.filter(role="user").first()
-        self.assertIsNotNone(user_msg)
+        assert user_msg is not None
         self.assertEqual(user_msg.blocks[0]["content"], "My raw question")
 
     @override_constance_config(

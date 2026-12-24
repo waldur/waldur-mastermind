@@ -20,6 +20,7 @@ import re
 import threading
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from typing import Any, cast
 
 from django.db import connections, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
@@ -254,7 +255,7 @@ def detect_signal_lock_inversions(
                 tx_stack.pop()
                 signal_stack.extend(saved_signals)
 
-        isolated._waldur_signal_lock_isolated = True  # type: ignore[attr-defined]
+        cast(Any, isolated)._waldur_signal_lock_isolated = True
         return isolated
 
     def patched_on_commit(func, using=None, robust=False):
@@ -340,8 +341,8 @@ def detect_signal_lock_inversions(
         return result
 
     transaction.Atomic.__enter__ = patched_atomic_enter
-    transaction.Atomic.__exit__ = patched_atomic_exit
-    transaction.on_commit = patched_on_commit
+    cast(Any, transaction.Atomic).__exit__ = patched_atomic_exit
+    cast(Any, transaction).on_commit = patched_on_commit
     BaseDatabaseWrapper.on_commit = patched_db_on_commit
     for (sig_name, sig), (_, orig_send) in zip(
         signal_specs, original_sends, strict=True

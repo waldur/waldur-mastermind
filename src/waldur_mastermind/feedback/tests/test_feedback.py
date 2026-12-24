@@ -10,6 +10,7 @@ from rest_framework import serializers, status, test
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.tests import factories as structure_factories
@@ -22,7 +23,7 @@ from waldur_mastermind.proposal.tests import factories as proposal_factories
 States = models.FeedbackRequest.States
 
 
-class FeedbackTestMixin:
+class FeedbackTestMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer

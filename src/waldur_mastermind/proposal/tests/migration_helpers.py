@@ -21,8 +21,10 @@ from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.recorder import MigrationRecorder
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 
-class OneMigrationRun:
+
+class OneMigrationRun(ApiTestCaseHost):
     """Run every ``check_*`` method of the class as a subtest of one test.
 
     Each check runs in a savepoint that is rolled back, so a check that

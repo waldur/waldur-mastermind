@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
@@ -113,7 +114,7 @@ class CarryOverTaskTest(CarryOverTestBase):
         # late: the draft goes to the round still ahead.
         ended_too = factories.RoundFactory(
             call=self.call,
-            start_time=self.ended_round.cutoff_time + timedelta(seconds=1),
+            start_time=present(self.ended_round.cutoff_time) + timedelta(seconds=1),
             cutoff_time=timezone.now() - timedelta(seconds=1),
         )
         ahead = self.add_round(timedelta(days=5), timedelta(days=35))
@@ -226,7 +227,7 @@ class CarryOverEmailTest(CarryOverTestBase):
 
         self.assertEqual(len(mail.outbox), 1)
         email = mail.outbox[0]
-        self.assertEqual(email.to, [self.draft.created_by.email])
+        self.assertEqual(email.to, [present(self.draft.created_by).email])
         self.assertIn(self.draft.name, email.subject)
         self.assertIn(next_round.name, email.body)
         self.assertIn(self.ended_round.name, email.body)

@@ -12,6 +12,7 @@ from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -960,7 +961,7 @@ class ResplitTest(BaseLotTest):
         )
 
 
-class PaidCreditAffiliateMixin:
+class PaidCreditAffiliateMixin(ApiTestCaseHost):
     """The referred customer's invoice is 300; the affiliate earns 10%."""
 
     def setUp(self):

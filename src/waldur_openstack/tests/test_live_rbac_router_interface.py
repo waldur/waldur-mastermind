@@ -27,7 +27,6 @@ import os
 import unittest
 import uuid
 
-from django.test import TransactionTestCase
 from keystoneclient import exceptions as keystone_exceptions
 from neutronclient.common import exceptions as neutron_exceptions
 from neutronclient.v2_0 import client as neutron_client
@@ -60,10 +59,10 @@ def live_config():
     all(os.environ.get(name) for name in LIVE_ENV),
     "live OpenStack credentials not configured; set %s" % ", ".join(LIVE_ENV),
 )
-class LiveSharedSubnetRouterInterfaceTest(TransactionTestCase):
+class LiveSharedSubnetRouterInterfaceTest(test.APITransactionTestCase):
     """The consumer routes a subnet the owner shared with it.
 
-    TransactionTestCase because the action's own pull re-reads rows it wrote.
+    APITransactionTestCase required: the action's own pull re-reads rows it wrote.
     """
 
     @classmethod
@@ -116,7 +115,7 @@ class LiveSharedSubnetRouterInterfaceTest(TransactionTestCase):
     def setUp(self):
         super().setUp()
         cfg = live_config()
-        self.settings = factories.SettingsFactory(
+        self.service_settings = factories.SettingsFactory(
             backend_url=cfg["WALDUR_LIVE_OS_AUTH_URL"],
             username=cfg["WALDUR_LIVE_OS_USERNAME"],
             password=cfg["WALDUR_LIVE_OS_PASSWORD"],
@@ -124,14 +123,14 @@ class LiveSharedSubnetRouterInterfaceTest(TransactionTestCase):
             shared=True,
             state=CoreStates.OK,
         )
-        self.backend = OpenStackBackend(self.settings)
+        self.backend = OpenStackBackend(self.service_settings)
         credentials = {
             "user_username": cfg["WALDUR_LIVE_OS_USERNAME"],
             "user_password": cfg["WALDUR_LIVE_OS_PASSWORD"],
         }
 
         self.owner_tenant = factories.TenantFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             backend_id=self.owner_project_id,
             state=CoreStates.OK,
             **credentials,
@@ -140,7 +139,7 @@ class LiveSharedSubnetRouterInterfaceTest(TransactionTestCase):
         # as they are in Waldur.
         self.consumer_tenant = factories.TenantFactory(
             name=f"wal-394-consumer-{self.suffix}",
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.owner_tenant.project,
             backend_id="",
             state=CoreStates.OK,
@@ -156,7 +155,7 @@ class LiveSharedSubnetRouterInterfaceTest(TransactionTestCase):
         self.addCleanup(self.drop_tenant, self.consumer_tenant.backend_id)
 
         self.network = factories.NetworkFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.owner_tenant.project,
             tenant=self.owner_tenant,
             state=CoreStates.OK,
@@ -165,7 +164,7 @@ class LiveSharedSubnetRouterInterfaceTest(TransactionTestCase):
         self.subnet = factories.SubNetFactory(
             network=self.network,
             tenant=self.owner_tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.owner_tenant.project,
             state=CoreStates.OK,
             backend_id=self.backend_subnet["id"],
@@ -199,13 +198,12 @@ class LiveSharedSubnetRouterInterfaceTest(TransactionTestCase):
         self.addCleanup(self.drop_router, backend_router["id"])
         self.router = factories.RouterFactory(
             tenant=self.consumer_tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.owner_tenant.project,
             state=CoreStates.OK,
             backend_id=backend_router["id"],
         )
 
-        self.client = test.APIClient()
         self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
         self.url_add = factories.RouterFactory.get_url(
             self.router, action="add_router_interface"

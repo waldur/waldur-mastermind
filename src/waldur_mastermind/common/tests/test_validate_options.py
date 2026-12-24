@@ -1,6 +1,7 @@
 from rest_framework import test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.tests.helpers import error_detail
 from waldur_mastermind.marketplace.option_registry import validate_options
 
 
@@ -32,7 +33,8 @@ class OptionsValidationTest(test.APITestCase):
 
         self.assertIn("hard_limit", cm.exception.detail)
         self.assertIn(
-            "must be greater than soft_limit", str(cm.exception.detail["hard_limit"])
+            "must be greater than soft_limit",
+            str(error_detail(cm.exception)["hard_limit"]),
         )
 
     def test_greater_than_or_equal_validator(self):
@@ -64,7 +66,7 @@ class OptionsValidationTest(test.APITestCase):
             validate_options(options, attributes)
         self.assertIn(
             "must be greater than or equal to soft_limit",
-            str(cm.exception.detail["hard_limit"]),
+            str(error_detail(cm.exception)["hard_limit"]),
         )
 
     def test_less_than_validator(self):
@@ -88,7 +90,8 @@ class OptionsValidationTest(test.APITestCase):
         with self.assertRaises(ValidationError) as cm:
             validate_options(options, attributes)
         self.assertIn(
-            "must be less than hard_limit", str(cm.exception.detail["soft_limit"])
+            "must be less than hard_limit",
+            str(error_detail(cm.exception)["soft_limit"]),
         )
 
     def test_less_than_or_equal_validator(self):
@@ -120,5 +123,5 @@ class OptionsValidationTest(test.APITestCase):
             validate_options(options, attributes)
         self.assertIn(
             "must be less than or equal to hard_limit",
-            str(cm.exception.detail["soft_limit"]),
+            str(error_detail(cm.exception)["soft_limit"]),
         )

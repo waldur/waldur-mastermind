@@ -33,6 +33,7 @@ from waldur_core.core.tests.helpers import (
     EXPANDING_DESCRIPTION,
     load_json_resource,
     override_waldur_core_settings,
+    present,
 )
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
@@ -830,8 +831,8 @@ class OfferingFilterTest(test.APITestCase):
         factories.OfferingFactory(name="name keyword")
         factories.OfferingFactory(description="description Keyword")
         offering = factories.OfferingFactory()
-        offering.customer.name = "name keyword"
-        offering.customer.save()
+        present(offering.customer).name = "name keyword"
+        present(offering.customer).save()
         url = factories.OfferingFactory.get_list_url()
         self.client.force_authenticate(self.fixture.staff)
         response = self.client.get(url)
@@ -2055,7 +2056,7 @@ class OfferingPartialUpdateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
         self.offering.refresh_from_db()
-        self.assertEqual(self.offering.scope.password, "new_password")
+        self.assertEqual(present(self.offering.scope).password, "new_password")
 
     def test_update_openstack_tenant_password_keeps_backend_url(self):
         # Arrange
@@ -2075,9 +2076,9 @@ class OfferingPartialUpdateTest(test.APITestCase):
 
         # Assert
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.offering.scope.refresh_from_db()
-        self.assertEqual(self.offering.scope.password, "new_password")
-        self.assertEqual(self.offering.scope.backend_url, backend_url)
+        present(self.offering.scope).refresh_from_db()
+        self.assertEqual(present(self.offering.scope).password, "new_password")
+        self.assertEqual(present(self.offering.scope).backend_url, backend_url)
 
     def test_update_openstack_tenant_verify_ssl(self):
         # Arrange
@@ -2092,14 +2093,14 @@ class OfferingPartialUpdateTest(test.APITestCase):
 
         # Assert
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.offering.scope.refresh_from_db()
-        self.assertEqual(self.offering.scope.options.get("verify_ssl"), False)
+        present(self.offering.scope).refresh_from_db()
+        self.assertEqual(present(self.offering.scope).options.get("verify_ssl"), False)
 
         # Test updating to True
         response = self.client.post(url, {"service_attributes": {"verify_ssl": True}})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.offering.scope.refresh_from_db()
-        self.assertEqual(self.offering.scope.options.get("verify_ssl"), True)
+        present(self.offering.scope).refresh_from_db()
+        self.assertEqual(present(self.offering.scope).options.get("verify_ssl"), True)
 
     def test_update_openstack_tenant_certificate(self):
         self.offering.type = "OpenStack.Tenant"
@@ -2154,7 +2155,7 @@ class OfferingPartialUpdateTest(test.APITestCase):
         self.assertTrue(
             self.offering.secret_options.get("openstack_api_tls_certificate")
         )
-        self.assertTrue(self.offering.scope.options["certificate"])
+        self.assertTrue(present(self.offering.scope).options["certificate"])
 
         response = self.client.post(
             url,
@@ -2166,7 +2167,7 @@ class OfferingPartialUpdateTest(test.APITestCase):
         self.assertFalse(
             self.offering.secret_options.get("openstack_api_tls_certificate")
         )
-        self.assertFalse(self.offering.scope.options.get("certificate"))
+        self.assertFalse(present(self.offering.scope).options.get("certificate"))
 
     @data("staff", "owner")
     def test_update_location(self, user):
@@ -2234,7 +2235,7 @@ class OfferingPartialUpdateTest(test.APITestCase):
         event = Event.objects.filter(
             event_type=EventType.MARKETPLACE_OFFERING_OPTIONS_UPDATED
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn(self.offering.name, event.message)
         self.assertIn("email", event.message)
         self.assertIn("Details:", event.message)
@@ -2267,7 +2268,7 @@ class OfferingPartialUpdateTest(test.APITestCase):
         event = Event.objects.filter(
             event_type=EventType.MARKETPLACE_OFFERING_RESOURCE_OPTIONS_UPDATED
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn(self.offering.name, event.message)
         self.assertIn("storageRequest", event.message)
         self.assertIn("Details:", event.message)
@@ -4466,6 +4467,7 @@ class OfferingComplianceChecklistSerializerTest(test.APITestCase):
 
         # Verify offering with checklist
         self.assertIsNotNone(offering_with_checklist_data)
+        assert offering_with_checklist_data is not None
         self.assertIn("compliance_checklist", offering_with_checklist_data)
         self.assertIsNotNone(offering_with_checklist_data["compliance_checklist"])
         # Check that URL contains the checklist UUID
@@ -4477,6 +4479,7 @@ class OfferingComplianceChecklistSerializerTest(test.APITestCase):
 
         # Verify offering without checklist
         self.assertIsNotNone(offering_without_checklist_data)
+        assert offering_without_checklist_data is not None
         self.assertIn("compliance_checklist", offering_without_checklist_data)
         self.assertIsNone(offering_without_checklist_data["compliance_checklist"])
         self.assertFalse(offering_without_checklist_data["has_compliance_requirements"])

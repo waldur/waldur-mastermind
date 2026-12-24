@@ -9,6 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -138,7 +139,7 @@ class ProviderVisibilityTest(test.APITestCase):
         self.assertEqual(row["customer_name"], resource.project.customer.name)
         self.assertEqual(row["project_uuid"], resource.project.uuid)
         self.assertEqual(row["project_name"], resource.project.name)
-        self.assertEqual(row["resource_plan_uuid"], resource.plan.uuid)
+        self.assertEqual(row["resource_plan_uuid"], present(resource.plan).uuid)
         self.assertEqual(row["resource_spending_limits"], {})
 
     def test_rows_carry_the_resource_limits_that_cap_the_key(self):
@@ -283,7 +284,7 @@ class EstimatedCostTest(ApiKeyManagementTestBase):
 
     def test_a_price_change_shows_at_the_next_report(self):
         self.report(self.key, {"tokens": 1000})
-        self.resource.plan.components.filter(component=self.tokens).update(
+        present(self.resource.plan).components.filter(component=self.tokens).update(
             price=Decimal("0.01")
         )
         self.report(self.key, {"tokens": 1000})

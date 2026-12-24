@@ -26,7 +26,7 @@ class ParseRowLockTest(TestCase):
             'ORDER BY "core_user"."id" ASC FOR UPDATE OF "core_user"',
             rowcount=2,
         )
-        self.assertIsNotNone(ordered)
+        assert ordered is not None
         self.assertEqual(ordered.table, "core_user")
         self.assertEqual(ordered.mode, "FOR UPDATE")
         self.assertTrue(ordered.ordered)
@@ -38,7 +38,7 @@ class ParseRowLockTest(TestCase):
             'WHERE "core_user"."id" = 1 FOR NO KEY UPDATE NOWAIT',
             rowcount=1,
         )
-        self.assertIsNotNone(no_key)
+        assert no_key is not None
         self.assertEqual(no_key.mode, "FOR NO KEY UPDATE")
         self.assertFalse(no_key.ordered)
 
@@ -50,7 +50,7 @@ class ParseRowLockTest(TestCase):
             "FOR UPDATE",
             rowcount=2,
         )
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertFalse(event.ordered)
 
     def test_parses_cte_and_for_update_of_joined_table(self):
@@ -60,7 +60,7 @@ class ParseRowLockTest(TestCase):
             'ORDER BY "core_user"."id" FOR UPDATE',
             rowcount=2,
         )
-        self.assertIsNotNone(cte)
+        assert cte is not None
         self.assertEqual(cte.table, "core_user")
         self.assertTrue(cte.ordered)
 
@@ -70,20 +70,20 @@ class ParseRowLockTest(TestCase):
             'FOR UPDATE OF "structure_customer"',
             rowcount=1,
         )
-        self.assertIsNotNone(of_joined)
+        assert of_joined is not None
         self.assertEqual(of_joined.table, "structure_customer")
 
     def test_parses_implicit_update_and_delete(self):
         upd = parse_row_lock(
             'UPDATE "structure_customer" SET "name" = %s WHERE "id" = 1', rowcount=1
         )
-        self.assertIsNotNone(upd)
+        assert upd is not None
         self.assertEqual(upd.table, "structure_customer")
         self.assertEqual(upd.mode, "UPDATE")
         self.assertFalse(upd.is_select_lock)
 
         delete = parse_row_lock('DELETE FROM "structure_project" WHERE "id" = 1', 1)
-        self.assertIsNotNone(delete)
+        assert delete is not None
         self.assertEqual(delete.table, "structure_project")
         self.assertEqual(delete.mode, "DELETE")
 

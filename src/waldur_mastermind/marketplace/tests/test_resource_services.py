@@ -3,6 +3,7 @@
 import datetime
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -15,6 +16,7 @@ from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.tests.concurrency import capture_row_locks, stale_instance
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace import models
@@ -550,7 +552,7 @@ class RenewalCommandTest(test.APITestCase):
         self.assertEqual(order.attributes["action"], "renew")
         self.assertEqual(order.attributes["extension_months"], 12)
         self.assertEqual(set(order.attributes["unit_prices"]), {"storage"})
-        self.assertGreater(order.cost, 0)
+        self.assertGreater(present(order.cost), 0)
         reminder.refresh_from_db()
         self.assertTrue(reminder.is_silenced)
 
@@ -605,7 +607,7 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
 
         self.assertIsNone(order)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["ram"], 4)
+        self.assertEqual(present(self.resource.options)["ram"], 4)
 
     def test_no_options_change_nothing(self):
         self.resource.options = {"ram": 4}
@@ -724,7 +726,7 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
         self.write_options({"ram": 8})
 
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["ram"], 8)
+        self.assertEqual(present(self.resource.options)["ram"], 8)
 
     def test_provider_write_without_options_changes_nothing(self):
         self.resource.options = {"ram": 4}
@@ -1050,7 +1052,12 @@ class DirectCommandsTest(test.APITestCase):
 
         with self.captureOnCommitCallbacks(execute=True):
             # Left out, set again as it is, then cleared.
-            for change in ({}, {"end_date": end_date}, {"end_date": None}):
+            changes: tuple[dict[str, Any], ...] = (
+                {},
+                {"end_date": end_date},
+                {"end_date": None},
+            )
+            for change in changes:
                 services.set_end_date(
                     resource=self.stale(),
                     actor=self.staff,

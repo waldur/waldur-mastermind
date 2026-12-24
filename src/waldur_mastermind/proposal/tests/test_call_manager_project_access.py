@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -565,7 +567,7 @@ class CallManagerAllocationIsolationTest(test.APITestCase):
             type=component_type,
             billing_type=BillingTypes.LIMIT,
         )
-        resource = marketplace_factories.ResourceFactory(
+        resource: Any = marketplace_factories.ResourceFactory(
             project=self.project,
             offering=offering,
             state=marketplace_models.Resource.States.OK,

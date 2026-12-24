@@ -9,6 +9,7 @@ from ddt import data, ddt
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
@@ -205,8 +206,8 @@ class SupportListsCallManagementDataTest(SupportReadAccessBase):
 
     def test_reviewer_profiles_are_limited_to_accepted_pool_members(self):
         uuids = self.uuids("/api/reviewer-profiles/")
-        self.assertIn(self.pool_member.reviewer.uuid.hex, uuids)
-        self.assertNotIn(self.pending_member.reviewer.uuid.hex, uuids)
+        self.assertIn(present(self.pool_member.reviewer).uuid.hex, uuids)
+        self.assertNotIn(present(self.pending_member.reviewer).uuid.hex, uuids)
 
 
 class AssignmentConfigurationWriteTest(SupportReadAccessBase):

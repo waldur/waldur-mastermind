@@ -1,5 +1,7 @@
 """Tests for the shared permission helper function get_allowed_offering_users_for_user."""
 
+from typing import Any
+
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
@@ -175,7 +177,7 @@ class SharedPermissionHelperIntegrationTest(TestCase):
         from waldur_mastermind.marketplace.accounts.views import OfferingUsersViewSet
 
         factory = APIRequestFactory()
-        request = factory.get("/")
+        request: Any = factory.get("/")
         request.user = self.user
 
         # Test OfferingUsersViewSet

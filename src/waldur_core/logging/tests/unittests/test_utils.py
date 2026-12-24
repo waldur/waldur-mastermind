@@ -8,7 +8,7 @@ class ParseSubscriptionQueueNameTest(unittest.TestCase):
         queue_name = "subscription_abc123def456_offering_789abc123456_resource"
         result = parse_subscription_queue_name(queue_name)
 
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertEqual(result["subscription_uuid"], "abc123def456")
         self.assertEqual(result["offering_uuid"], "789abc123456")
         self.assertEqual(result["object_type"], "resource")
@@ -17,7 +17,7 @@ class ParseSubscriptionQueueNameTest(unittest.TestCase):
         queue_name = "subscription_aabbccdd_offering_11223344_order"
         result = parse_subscription_queue_name(queue_name)
 
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertEqual(result["subscription_uuid"], "aabbccdd")
         self.assertEqual(result["offering_uuid"], "11223344")
         self.assertEqual(result["object_type"], "order")
@@ -26,7 +26,7 @@ class ParseSubscriptionQueueNameTest(unittest.TestCase):
         queue_name = "subscription_a1b2c3d4_offering_e5f6a7b8_user_role"
         result = parse_subscription_queue_name(queue_name)
 
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertEqual(result["subscription_uuid"], "a1b2c3d4")
         self.assertEqual(result["offering_uuid"], "e5f6a7b8")
         self.assertEqual(result["object_type"], "user_role")
@@ -35,7 +35,7 @@ class ParseSubscriptionQueueNameTest(unittest.TestCase):
         queue_name = "subscription_c4fa3bccc0284e14ad9821e42f0fbaa4_offering_a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6_resource"
         result = parse_subscription_queue_name(queue_name)
 
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertEqual(
             result["subscription_uuid"], "c4fa3bccc0284e14ad9821e42f0fbaa4"
         )

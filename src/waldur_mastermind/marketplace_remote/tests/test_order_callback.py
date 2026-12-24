@@ -3,6 +3,7 @@
 import logging
 import socket
 import uuid
+from typing import Any
 from unittest import mock
 from urllib.parse import urlsplit
 
@@ -104,7 +105,7 @@ def dns(mapping):
             for address in answer
         ]
 
-    patcher = mock.patch("socket.getaddrinfo", side_effect=getaddrinfo)
+    patcher: Any = mock.patch("socket.getaddrinfo", side_effect=getaddrinfo)
     patcher.calls = calls
     return patcher
 

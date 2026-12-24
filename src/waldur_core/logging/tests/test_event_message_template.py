@@ -1,3 +1,5 @@
+from typing import cast
+
 from ddt import data, ddt, unpack
 from django.test import SimpleTestCase
 from rest_framework import test
@@ -127,7 +129,10 @@ class LiteralUserTest(test.APITestCase):
         # whom readers of most events may not learn.
         staff = factories.UserFactory(is_staff=True, username="the-staff")
         user = factories.UserFactory(username="the-user")
-        impersonated = core_models.ImpersonatedUser.all_objects.get(pk=user.pk)
+        impersonated = cast(
+            core_models.ImpersonatedUser,
+            core_models.ImpersonatedUser.all_objects.get(pk=user.pk),
+        )
         impersonated.impersonator = staff
 
         self.assertIn("the-staff", str(impersonated))

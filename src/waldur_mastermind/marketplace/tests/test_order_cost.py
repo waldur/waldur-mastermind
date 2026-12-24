@@ -12,6 +12,7 @@ from django.test import TestCase
 from django.utils import timezone
 from freezegun import freeze_time
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import calculate_duration_months, calendar_months
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderTypes
@@ -311,7 +312,7 @@ class OldCostEstimateTest(TestCase):
         self.assertEqual(order.cost, Decimal("107.40"))
         self.assertEqual(order.old_cost_estimate, Decimal("0"))
         self.assertEqual(
-            order.cost - order.old_cost_estimate,
+            present(order.cost) - order.old_cost_estimate,
             Decimal("107.40"),
         )
 
@@ -434,7 +435,9 @@ class OldCostEstimateSnapshotTest(TestCase):
             # 3 remaining months -- 2 * 1 * 3 = 6 -- and a shrinking cost
             # change. The snapshot must still read back 0.
             self.assertEqual(reread.old_cost_estimate, Decimal("0"))
-            self.assertEqual(reread.cost - reread.old_cost_estimate, Decimal("105.60"))
+            self.assertEqual(
+                present(reread.cost) - reread.old_cost_estimate, Decimal("105.60")
+            )
 
     def test_legacy_order_without_a_snapshot_falls_back_to_live_computation(self):
         """Orders created before the old_cost field existed have no snapshot.

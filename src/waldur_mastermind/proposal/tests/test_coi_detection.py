@@ -1,6 +1,7 @@
 """Tests for COI (Conflict of Interest) detection functionality."""
 
 from datetime import date, timedelta
+from typing import Any, cast
 from unittest.mock import patch
 
 from django.db import connection
@@ -50,7 +51,7 @@ class NameMatchingTest(TestCase):
         self.assertEqual(normalize_name("John  Smith"), "john smith")
         self.assertEqual(normalize_name("  Jane   Doe  "), "jane doe")
         self.assertEqual(normalize_name(""), "")
-        self.assertEqual(normalize_name(None), "")
+        self.assertEqual(normalize_name(cast(Any, None)), "")
 
     def test_exact_match(self):
         self.assertTrue(fuzzy_name_match("John Smith", "john smith"))
@@ -69,7 +70,7 @@ class NameMatchingTest(TestCase):
     def test_empty_names(self):
         self.assertFalse(fuzzy_name_match("", "John Smith"))
         self.assertFalse(fuzzy_name_match("John Smith", ""))
-        self.assertFalse(fuzzy_name_match(None, "John Smith"))
+        self.assertFalse(fuzzy_name_match(cast(Any, None), "John Smith"))
 
 
 class CoauthorshipConflictDetectionTest(TestCase):
@@ -167,6 +168,7 @@ class CoauthorshipConflictDetectionTest(TestCase):
 
     def test_the_author_removed_from_the_team_is_not_matched(self):
         author = self.proposal.created_by
+        assert author is not None
         author.full_name = "Bob Author"
         author.save()
         self.publish(coauthors=[{"name": "Bob Author", "orcid": None}])

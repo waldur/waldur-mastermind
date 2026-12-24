@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from ddt import data, ddt, unpack
@@ -23,8 +24,8 @@ class AttachmentTest(base.BaseTest):
     def setUp(self):
         super().setUp()
         self.issue = self.fixture.issue
-        self.fixture.caller = self.fixture.issue.caller
-        self.fixture.unrelated = structure_factories.UserFactory()
+        cast(Any, self.fixture).caller = self.fixture.issue.caller
+        cast(Any, self.fixture).unrelated = structure_factories.UserFactory()
         self.attachment = factories.AttachmentFactory(issue=self.issue)
         self.file_path = self.attachment.file.file.name
         self.url = factories.AttachmentFactory.get_url(self.attachment)

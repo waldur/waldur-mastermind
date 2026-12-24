@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
@@ -68,4 +70,4 @@ class MaintenanceAndTemplatesDomainModuleTest(SimpleTestCase):
         field = template_serializers.OfferingTemplateCreateOfferingSerializer().fields[
             "category"
         ]
-        self.assertIs(field.queryset.model, models.Category)
+        self.assertIs(cast(Any, field).queryset.model, models.Category)

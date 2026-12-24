@@ -8,11 +8,14 @@ subnets, security groups, floating IPs and routers. An instance or volume is a
 resource of its own and follows its own resource, not its tenant's.
 """
 
+from typing import Any
+
 from django.db.models.constants import LOOKUP_SEP
 from django.test import SimpleTestCase
 from django.urls import reverse
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import utils as common_utils
@@ -28,7 +31,7 @@ DENIED_IP = "203.0.113.7"
 FLAG = "conceal_subnet_restricted_resources"
 
 
-class ConcealmentMixin:
+class ConcealmentMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.OpenStackFixture()
         self.offering = factories.OfferingFactory(plugin_options={FLAG: True})
@@ -159,7 +162,7 @@ class ConcealedInstanceTest(ConcealmentMixin, test.APITestCase):
 
     def test_shown_to_a_caller_who_provides_the_offering(self):
         # As with orders: the provider resource view applies no network rule.
-        self.offering.customer.add_user(self.fixture.owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(self.fixture.owner, CustomerRole.OWNER)
         for basename, obj in self.objects():
             self.assert_shown(basename, obj)
 
@@ -257,7 +260,7 @@ class ConcealmentParentsTest(SimpleTestCase):
         self.assertTrue(registered)
         for model, parents in registered.items():
             for path, scope_model in parents:
-                target = model
+                target: Any = model
                 for part in path.split(LOOKUP_SEP):
                     target = target._meta.get_field(part).related_model
                 self.assertIs(target, scope_model, f"{model.__name__}.{path}")

@@ -10,6 +10,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices.tests import factories as invoices_factories
@@ -677,7 +678,8 @@ class ExportStructureCommandTest(TestCase):
 
         exported_resource = self._load_exported_json()["resources"][0]
         self.assertEqual(
-            exported_resource["terminated_at"], resource.terminated_at.isoformat()
+            exported_resource["terminated_at"],
+            present(resource.terminated_at).isoformat(),
         )
 
     def test_export_resources(self):

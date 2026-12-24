@@ -5,6 +5,7 @@ exported, when the step ends."""
 import json
 from datetime import timedelta
 from pathlib import Path
+from typing import Any, cast
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -17,6 +18,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.tests.concurrency import capture_row_locks
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.tests.test_access_coverage import unexplained_routes
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -388,7 +390,7 @@ class ParticipantsTest(DiscussionTestBase):
         )
 
     def test_never_the_applicant(self):
-        self.assertNotIn(self.applicant.pk, self.participants())
+        self.assertNotIn(present(self.applicant).pk, self.participants())
 
     def test_call_managers_only_when_the_step_includes_them(self):
         self.assessment.discussion_call_managers = False
@@ -577,11 +579,9 @@ class ResyncTest(DiscussionTestBase):
     def test_on_a_contribution_slot_created_or_declined(self):
         contribution = self.instance.contributions.get(contributor=self.alice)
         self.assert_resynced(
-            lambda: (
-                models.StepContribution.objects.filter(pk=contribution.pk)
-                .first()
-                .save()
-            )
+            lambda: present(
+                models.StepContribution.objects.filter(pk=contribution.pk).first()
+            ).save()
         )
         self.assert_resynced(
             lambda: factories.StepContributionFactory(
@@ -2090,7 +2090,7 @@ class SecondReviewRoundBase(RoundDiscussionBase):
         return models.StepDiscussion.objects.get(uuid=response.data["uuid"])
 
     def activate(self, discussion, *users):
-        return DiscussionTestBase.activate_room(self, discussion, *users)
+        return DiscussionTestBase.activate_room(cast(Any, self), discussion, *users)
 
     def move(self, proposal, panel):
         proposal.refresh_from_db()
@@ -2557,7 +2557,7 @@ class DiscussionRoomKindTest(DiscussionTestBase):
 
 @override_config(**MATRIX)
 class DiscussionRoomListCostTest(DiscussionTestBase):
-    add_proposal = StartableCostTest.add_proposal
+    add_proposal: Any = StartableCostTest.add_proposal
 
     def test_their_names_cost_no_query_per_room(self):
         url = "http://testserver" + reverse("matrix-room-list")
@@ -2724,7 +2724,7 @@ class MemberRoleTest(DiscussionTestBase):
         self.assertEqual(roles[self.bob.pk], "Rapporteur")
         self.assertEqual(roles[self.manager.pk], "Call manager")
         self.assertEqual(roles[self.outsider.pk], "Panel member")
-        self.assertNotIn(self.applicant.pk, roles)
+        self.assertNotIn(present(self.applicant).pk, roles)
 
     def test_the_panel_chair_first(self):
         self.call.panel_chair = self.outsider

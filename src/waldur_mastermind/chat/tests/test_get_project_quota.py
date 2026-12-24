@@ -1,5 +1,6 @@
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
@@ -21,7 +22,7 @@ class GetProjectQuotaToolTest(TestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.GET_PROJECT_QUOTA, tool_registry)
         self.assertEqual(
-            tool_registry.get(ToolName.GET_PROJECT_QUOTA).definition.category,
+            present(tool_registry.get(ToolName.GET_PROJECT_QUOTA)).definition.category,
             ToolCategory.ACCOUNT,
         )
 

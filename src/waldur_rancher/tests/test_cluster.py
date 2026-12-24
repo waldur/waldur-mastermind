@@ -5,6 +5,7 @@ from ddt import data, ddt
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests.factories import (
@@ -220,7 +221,9 @@ class ClusterCreateTest(BaseClusterCreateTest):
         )
         self.assertTrue(models.Cluster.objects.filter(name="new-cluster").exists())
         cluster = models.Cluster.objects.get(name="new-cluster")
-        self.assertEqual(len(cluster.node_set.first().initial_data["data_volumes"]), 1)
+        self.assertEqual(
+            len(present(cluster.node_set.first()).initial_data["data_volumes"]), 1
+        )
 
     def test_node_name_uniqueness(self):
         self.client.force_authenticate(self.fixture.owner)
@@ -415,7 +418,7 @@ class ClusterCreateTest(BaseClusterCreateTest):
         self._create_order_and_process("new-cluster", add_payload=payload)
         cluster = models.Cluster.objects.get(name="new-cluster")
         self.assertEqual(
-            cluster.node_set.first().initial_data["ssh_public_key"],
+            present(cluster.node_set.first()).initial_data["ssh_public_key"],
             ssh_public_key.uuid.hex,
         )
 
@@ -466,7 +469,7 @@ class ClusterCreateTest(BaseClusterCreateTest):
         self._create_order_and_process("new-cluster")
         cluster = models.Cluster.objects.get(name="new-cluster")
         self.assertEqual(
-            cluster.node_set.first().initial_data["security_groups"],
+            present(cluster.node_set.first()).initial_data["security_groups"],
             [self.default_security_group.uuid.hex],
         )
 
@@ -478,6 +481,7 @@ class ClusterCreateTest(BaseClusterCreateTest):
         )
         cluster = models.Cluster.objects.get(name="new-cluster")
         node = cluster.node_set.first()
+        assert node is not None
         self.assertEqual(cluster.vm_project, project)
         self.assertEqual(
             node.initial_data["project"],
@@ -527,6 +531,7 @@ class ClusterCreateTest(BaseClusterCreateTest):
         process_order(order, self.fixture.owner)
         cluster = models.Cluster.objects.get(name="new-cluster")
         node = cluster.node_set.first()
+        assert node is not None
         self.assertEqual(
             node.initial_data["tenant"],
             self.fixture.tenant.uuid.hex,
@@ -554,7 +559,7 @@ class ClusterCreateTest(BaseClusterCreateTest):
 
         cluster = models.Cluster.objects.get(name="new-cluster")
         self.assertEqual(
-            cluster.node_set.first().initial_data["security_groups"],
+            present(cluster.node_set.first()).initial_data["security_groups"],
             [security_group1.uuid.hex, security_group2.uuid.hex],
         )
 
@@ -568,7 +573,9 @@ class ClusterCreateTest(BaseClusterCreateTest):
         }
         self._create_order_and_process("new-cluster", add_payload=payload)
         cluster = models.Cluster.objects.get(name="new-cluster")
-        self.assertTrue("ssh_public_key" not in cluster.node_set.first().initial_data)
+        self.assertTrue(
+            "ssh_public_key" not in present(cluster.node_set.first()).initial_data
+        )
 
     @utils.override_plugin_settings(DISABLE_DATA_VOLUME_CREATION=True)
     @mock.patch("waldur_rancher.executors.core_tasks")
@@ -595,7 +602,9 @@ class ClusterCreateTest(BaseClusterCreateTest):
         )
         self.assertTrue(models.Cluster.objects.filter(name="new-cluster").exists())
         cluster = models.Cluster.objects.get(name="new-cluster")
-        self.assertEqual(len(cluster.node_set.first().initial_data["data_volumes"]), 0)
+        self.assertEqual(
+            len(present(cluster.node_set.first()).initial_data["data_volumes"]), 0
+        )
 
 
 @ddt
@@ -619,14 +628,16 @@ class ClusterGroupCreateTest(BaseClusterCreateTest):
         group_uuid = response.data["security_group_uuid"]
         group = openstack_models.SecurityGroup.objects.get(uuid=group_uuid)
         self.assertEqual(
-            group.rules.first().direction, openstack_models.SecurityGroupRule.INGRESS
+            present(group.rules.first()).direction,
+            openstack_models.SecurityGroupRule.INGRESS,
         )
         self.assertEqual(
-            group.rules.first().ethertype, openstack_models.SecurityGroupRule.IPv4
+            present(group.rules.first()).ethertype,
+            openstack_models.SecurityGroupRule.IPv4,
         )
-        self.assertEqual(group.rules.first().cidr, "192.168.77.0/24")
-        self.assertEqual(group.rules.first().to_port, 443)
-        self.assertEqual(group.rules.first().from_port, 443)
+        self.assertEqual(present(group.rules.first()).cidr, "192.168.77.0/24")
+        self.assertEqual(present(group.rules.first()).to_port, 443)
+        self.assertEqual(present(group.rules.first()).from_port, 443)
 
     def test_group_creating_is_not_available_if_management_tenant_is_not_set(self):
         self.client.force_authenticate(self.fixture.staff)

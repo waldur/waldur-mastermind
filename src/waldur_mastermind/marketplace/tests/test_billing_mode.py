@@ -443,6 +443,7 @@ class SwitchAppliesToPlansTest(test.APITestCase):
         self.plan.refresh_from_db()
         self.assertEqual(self.plan.billing_mode, BillingModes.USAGE)
         effective = billing_mode.resolve_plan(self.plan).get("cores")
+        assert effective is not None
         self.assertEqual(effective.billing_type, BillingTypes.USAGE)
 
     def test_switch_to_prepaid_leaves_the_plan_inherit(self):
@@ -453,6 +454,7 @@ class SwitchAppliesToPlansTest(test.APITestCase):
         self.plan.refresh_from_db()
         self.assertEqual(self.plan.billing_mode, BillingModes.INHERIT)
         effective = billing_mode.resolve_plan(self.plan).get("cores")
+        assert effective is not None
         self.assertEqual(effective.billing_type, BillingTypes.ONE_TIME)
         self.assertTrue(effective.is_prepaid)
 

@@ -2,6 +2,7 @@ import copy
 import hashlib
 import hmac
 import json
+from typing import Any
 from unittest import mock
 
 import vodozemac
@@ -25,6 +26,7 @@ from nio.crypto import (
 from rest_framework import test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_mastermind.matrix_chat import (
@@ -471,7 +473,7 @@ class FakeHomeserver:
         if path.startswith("room_keys/keys/") and method == "PUT":
             if self.wrong_version:
                 return 403, {"errcode": "M_WRONG_ROOM_KEYS_VERSION"}
-            self.written.update(json["sessions"])
+            self.written.update(present(json)["sessions"])
             return 200, {"count": len(self.written), "etag": "1"}
         raise AssertionError(f"unexpected {method} {path}")
 
@@ -604,8 +606,8 @@ class FillerTest(TestCase):
         return identity
 
     def _signed_by(self, signing_key):
-        self.homeserver.version_info["auth_data"] = signing_key.sign(
-            self.homeserver.version_info["auth_data"], USER
+        present(self.homeserver.version_info)["auth_data"] = signing_key.sign(
+            present(self.homeserver.version_info)["auth_data"], USER
         )
 
     def test_without_a_key_waldur_holds_the_pinned_identity_decides(self):
@@ -667,7 +669,7 @@ class FillerTest(TestCase):
         self.assertEqual(member.history_backup_version, "")
 
     def test_an_unreadable_escrowed_key_or_account_data_gets_nothing(self):
-        garbled = copy.deepcopy(BACKUP_SECRET)
+        garbled: Any = copy.deepcopy(BACKUP_SECRET)
         garbled["encrypted"]["KEYID"] = {"iv": 1, "ciphertext": None, "mac": []}
         cases = (
             ("garbled key", "not a recovery key", None, None),
@@ -796,7 +798,10 @@ class FillerTest(TestCase):
         self._check()  # ends the pass
         self._check()  # the next pass waits for its time
         self.assertIsNone(self._member().history_due_at)
-        self.filler._check_started_at -= history_filler.VERSION_CHECK_SECONDS
+        self.filler._check_started_at = (
+            present(self.filler._check_started_at)
+            - history_filler.VERSION_CHECK_SECONDS
+        )
         self._check()
         self.assertIsNotNone(self._member().history_due_at)
 

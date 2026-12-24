@@ -236,6 +236,7 @@ class ChatToolLeakCanaryTest(TwoProviderProposalBase):
         }
         call = {"uuid": self.call.uuid.hex, "name": self.call.name}
         project = self.proposal.project
+        assert project is not None
         project_args = [
             {"project_uuid": project.uuid.hex},
             {"project_name": project.name},

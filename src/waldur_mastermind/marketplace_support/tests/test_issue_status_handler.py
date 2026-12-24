@@ -74,6 +74,8 @@ class SupportFixture:
 
 
 class IssueStatusHandlerTest(BaseTest):
+    fixture: SupportFixture
+
     def setUp(self):
         super().setUp()
         self.fixture = SupportFixture()

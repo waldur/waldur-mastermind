@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.core.exceptions import ValidationError
 from rest_framework import test
 
@@ -89,7 +91,7 @@ class NormalizeNetworkAclTest(test.APITestCase):
 
     def test_non_list_is_rejected(self):
         with self.assertRaises(ValidationError):
-            validators.normalize_network_acl("203.0.113.0/24")
+            validators.normalize_network_acl(cast(Any, "203.0.113.0/24"))
 
     def test_empty_list_is_allowed(self):
         self.assertEqual(validators.normalize_network_acl([]), [])

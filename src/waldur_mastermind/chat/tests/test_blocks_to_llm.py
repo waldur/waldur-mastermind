@@ -6,6 +6,7 @@ def _mk(blocks):
 
     class _M:
         role = "assistant"
+        blocks: list
 
     m = _M()
     m.blocks = blocks
@@ -162,6 +163,7 @@ def test_tool_without_trailing_text_still_emits_both_entries():
 def test_user_role_with_markdown_block():
     class _M:
         role = "user"
+        blocks: list
 
     m = _M()
     m.blocks = [

@@ -1,4 +1,5 @@
 import importlib
+from typing import cast
 
 from django.apps import apps
 from django.test import TestCase
@@ -47,7 +48,10 @@ class UnescapeHTMLCleanedTextMigrationTest(TestCase):
         self.migrate()
 
         self.assertEqual(
-            models.Project.all_objects.get(pk=project.pk).description, "R&D"
+            cast(
+                models.Project, models.Project.all_objects.get(pk=project.pk)
+            ).description,
+            "R&D",
         )
         agreement.refresh_from_db()
         self.assertEqual(agreement.content, "Terms & conditions")

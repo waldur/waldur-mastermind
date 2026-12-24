@@ -14,6 +14,7 @@ from rest_framework import serializers, status
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import streamed_content
 from waldur_core.logging.models import MatchedNotificationSeen, NotificationDelivery
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProposalRole
@@ -380,7 +381,7 @@ class ExportTest(Base):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertTrue(response["Content-Type"].startswith("text/csv"))
         self.assertIn("sent-emails.csv", response["Content-Disposition"])
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
         header, *rows = list(csv.reader(io.StringIO(content)))
         self.assertEqual(
             header[:4], ["Sent at", "Proposal", "Proposal slug", "Template"]
@@ -461,7 +462,7 @@ class ReadStateTest(Base):
         self.client.force_authenticate(self.call_manager)
         response = self.client.get(self.url(action="export-sent-emails"))
 
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
         header, *rows = list(csv.reader(io.StringIO(content)))
         self.assertEqual(header[-1], "Read at")
         read_at = {

@@ -173,7 +173,7 @@ class MaintenanceAnnouncementSyncTest(testcases.TransactionTestCase):
             service_provider=self.service_provider, name="Database Maintenance"
         )
         affected_offering_rel = local_maintenance.affected_offerings.first()
-        self.assertIsNotNone(affected_offering_rel)
+        assert affected_offering_rel is not None
         self.assertEqual(affected_offering_rel.offering, affected_offering)
         self.assertEqual(affected_offering_rel.impact_level, ImpactLevel.PARTIAL_OUTAGE)
         self.assertEqual(

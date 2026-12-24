@@ -13,6 +13,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole
 from waldur_core.permissions.models import Role
@@ -37,7 +38,7 @@ class ReviewerBidWritesTest(test.APITestCase):
         self.call = factories.CallFactory()
         self.proposal = factories.ProposalFactory(round__call=self.call)
         self.pool_entry = factories.CallReviewerPoolFactory(call=self.call)
-        self.reviewer = self.pool_entry.reviewer
+        self.reviewer = present(self.pool_entry.reviewer)
         self.bid = models.ReviewerBid.objects.create(
             call=self.call,
             reviewer=self.reviewer,

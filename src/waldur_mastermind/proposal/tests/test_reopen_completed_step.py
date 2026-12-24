@@ -3,7 +3,7 @@ contribution goes back to its contributor while the step stays completed and
 the proposal where it is."""
 
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest import mock
 
 from django.core import mail
@@ -15,6 +15,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tasks import cleanup_unclaimed_answer_files
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.media import models as media_models
@@ -45,14 +46,7 @@ COMPLETED = WorkflowStepInstanceStatuses.COMPLETED
 MESSAGE = "Table 2 is wrong."
 
 
-# What the mixin is mixed into, for the type checker.
-if TYPE_CHECKING:
-    ApiTestCase = test.APITestCase
-else:
-    ApiTestCase = object
-
-
-class ReopenMixin(ApiTestCase):
+class ReopenMixin(ApiTestCaseHost):
     proposal: Any
     manager: Any
 

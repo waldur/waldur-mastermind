@@ -1,6 +1,7 @@
 import datetime
 import uuid
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from ddt import data, ddt
@@ -15,6 +16,7 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core.tests.helpers import (
     EXPANDING_DESCRIPTION,
     override_waldur_core_settings,
+    present,
 )
 from waldur_core.media.utils import dummy_image
 from waldur_core.permissions.enums import PermissionEnum
@@ -1289,7 +1291,7 @@ class ProjectListFilterTest(test.APITestCase):
     def test_filter_projects_by_uuid_like_resource_effective_id(self):
         self.client.force_authenticate(self.user_fixture.staff)
         response = self.client.get(
-            self.url, {"query": ProjectListFilterTest._valid_effective_id}
+            self.url, cast(Any, {"query": ProjectListFilterTest._valid_effective_id})
         )
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["name"], self.project1.name)
@@ -1297,7 +1299,7 @@ class ProjectListFilterTest(test.APITestCase):
     def test_filter_projects_by_uuid_like_resource_backend_id(self):
         self.client.force_authenticate(self.user_fixture.staff)
         response = self.client.get(
-            self.url, {"query": ProjectListFilterTest._valid_backend_id}
+            self.url, cast(Any, {"query": ProjectListFilterTest._valid_backend_id})
         )
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["name"], self.project1.name)
@@ -1676,7 +1678,7 @@ class ProjectRecoveryTest(test.APITestCase):
             content_type=project_ct, object_id=self.project.id
         )
         self.assertEqual(invitations.count(), 1)
-        self.assertEqual(invitations.first().email, self.team_user2.email)
+        self.assertEqual(present(invitations.first()).email, self.team_user2.email)
 
     def test_duplicate_invitations_not_sent(self):
         self.client.force_authenticate(self.staff_user)

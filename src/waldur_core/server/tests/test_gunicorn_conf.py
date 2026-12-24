@@ -36,6 +36,8 @@ from gunicorn.glogging import Logger
 from gunicorn.http import wsgi
 from gunicorn.http.parser import RequestParser
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
+
 ROOTFS = pathlib.Path(__file__).parents[4] / "docker" / "rootfs"
 IMAGE_CONF_PATH = "/etc/waldur/gunicorn.conf.py"
 CONF_FILE = ROOTFS / IMAGE_CONF_PATH.lstrip("/")
@@ -195,7 +197,7 @@ def stop(process):
         process.wait()
 
 
-class ErrorPageTests:
+class ErrorPageTests(ApiTestCaseHost):
     """gunicorn's own error pages carry the policy Django sends on API responses.
 
     gunicorn answers these requests before the WSGI app sees them, so they are

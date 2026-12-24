@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory, APITestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.user_actions.providers import (
@@ -89,7 +90,7 @@ class ConfigurableExpiringResourceTest(APITestCase):
         terminate_action = next(
             (a for a in actions if a.category == ActionCategory.TERMINATE), None
         )
-        self.assertIsNotNone(terminate_action)
+        assert terminate_action is not None
         self.assertEqual(terminate_action.label, "Terminate Resource")
         self.assertTrue(terminate_action.api_endpoint)
 
@@ -115,13 +116,13 @@ class ConfigurableExpiringResourceTest(APITestCase):
         # Execute
         result = self.provider.execute_action(
             self.fixture.user,
-            terminate_action,
+            present(terminate_action),
             resource,
             request=request,
             user_action=user_action,
         )
 
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertEqual(result["action"], "completed")
         self.assertIn("acknowledged", result["message"])
 

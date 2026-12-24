@@ -3,6 +3,7 @@ import datetime
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -13,7 +14,7 @@ from waldur_mastermind.proposal.tests import factories, fixtures
 LIMIT = 4
 
 
-class ApplicantCapacityMixin:
+class ApplicantCapacityMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         self.fixture = fixtures.ProposalFixture()

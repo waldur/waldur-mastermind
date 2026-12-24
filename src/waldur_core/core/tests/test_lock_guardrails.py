@@ -1,5 +1,7 @@
 """Unit tests for ``waldur_core.core.tests.lock_guardrails``."""
 
+from typing import Any, cast
+
 from django.db import connection, transaction
 from django.db.models.signals import post_save, pre_delete
 from django.test import TestCase
@@ -220,7 +222,7 @@ class SignalLockInversionDetectorTest(TestCase):
                 # Simulate pytest-django entering TestCase._enter_atomics()
                 # after the autouse fixture has already started.
                 tc_atomic = transaction.atomic()
-                tc_atomic._from_testcase = True  # type: ignore[attr-defined]
+                cast(Any, tc_atomic)._from_testcase = True
                 with tc_atomic:
                     # Earlier lock in setUp or a previous transaction must not
                     # mask a later signal inversion in a separate transaction.

@@ -3,17 +3,23 @@ import copy
 import importlib.resources
 import io
 import json
+from collections.abc import Iterable
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import psycopg
 import pypdf
 from django.apps import apps
 from django.conf import settings
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import DEFAULT_DB_ALIAS, connections
+from django.db.models import Model
+from django.http import HttpResponseBase, HttpResponseRedirect, StreamingHttpResponse
 from django.test.utils import override_settings
 from django.utils import timezone
+from rest_framework.exceptions import APIException
 from rest_framework.test import APITestCase
+from reversion.models import Version, VersionQuerySet
 
 from waldur_core.core.enums import ReauthenticationMethod
 from waldur_core.core.models import (
@@ -33,15 +39,51 @@ assert len(EXPANDING_DESCRIPTION) < DESCRIPTION_LENGTH
 
 
 if TYPE_CHECKING:
-    _ApiTestCase = APITestCase
+    # What a test mixin is mixed into. A mixin that names it as its base may use
+    # the client and the assertions; at run time it adds nothing.
+    ApiTestCaseHost = APITestCase
 else:
-    _ApiTestCase = object
+    ApiTestCaseHost = object
+
+
+def present[T](value: T | None) -> T:
+    """The value, which the test relies on being there."""
+    assert value is not None
+    return value
+
+
+def streamed_content(response: HttpResponseBase) -> bytes:
+    """The whole body of a streaming response."""
+    streaming = cast(StreamingHttpResponse, response)
+    return b"".join(cast("Iterable[bytes]", streaming.streaming_content))
+
+
+def redirect_url(response: HttpResponseBase) -> str:
+    """Where a redirect response points to."""
+    return cast(HttpResponseRedirect, response).url
+
+
+def html_body(message: EmailMessage) -> str:
+    """The first alternative of a sent message, which is its HTML version."""
+    return str(cast(EmailMultiAlternatives, message).alternatives[0][0])
+
+
+def error_detail(error: APIException) -> Any:
+    """The detail of an API error, whose shape the test knows and the stubs do not."""
+    return error.detail
+
+
+def versions_of(instance: Model) -> VersionQuerySet:
+    """The recorded versions of an object, latest first."""
+    # Through all(): ty does not see the queryset's methods on the manager itself.
+    return Version.objects.all().get_for_object(instance)
+
 
 # Valid JSON, but not the object an endpoint expects.
 NON_OBJECT_BODIES = ([], ["x"], [{}], "x", "", 1, True, None)
 
 
-class NonObjectBodyMixin(_ApiTestCase):
+class NonObjectBodyMixin(ApiTestCaseHost):
     """For the tests of an endpoint that reads the body before a serializer does."""
 
     def send_json(self, url, body, method="post"):
@@ -163,7 +205,7 @@ def assert_uses_bundled_font(testcase, content: bytes):
     fonts = {
         str(font["/BaseFont"])
         for page in reader.pages
-        for font in page["/Resources"]["/Font"].values()
+        for font in cast(Any, page["/Resources"])["/Font"].values()
     }
     testcase.assertTrue(fonts)
     for font in fonts:

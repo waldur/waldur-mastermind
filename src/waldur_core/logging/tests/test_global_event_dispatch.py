@@ -14,6 +14,7 @@ from rest_framework import test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import SshPublicKey
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -169,7 +170,7 @@ class GlobalEventDispatchTest(test.APITestCase):
         self.assertEqual(added[0]["user_uuid"], user.uuid.hex)
 
         mock_delay.reset_mock()
-        SshPublicKey.objects.filter(pk=key.pk).first().delete()
+        present(SshPublicKey.objects.filter(pk=key.pk).first()).delete()
         removed = [
             p for p in _payloads(mock_delay) if p["object_type"] == "user_ssh_key"
         ]

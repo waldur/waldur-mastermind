@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from rest_framework.authtoken.models import Token
 
+from waldur_core.core.models import User
 from waldur_core.structure.tests import factories as structure_factories
 
 
-def make_staff_token() -> tuple[str, object]:
+def make_staff_token() -> tuple[str, User]:
     """Create a staff service-account user + AuthToken and return the token key.
 
     Uses ``get_or_create`` because some Waldur code paths create a token as a

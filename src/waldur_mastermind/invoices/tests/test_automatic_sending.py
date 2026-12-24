@@ -9,6 +9,7 @@ from rest_framework import test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.models import NotificationDelivery
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -301,7 +302,7 @@ class ManualSendingTest(TestCase):
             self.invoice.refresh_from_db()
             first = self.invoice.notification_sent_at
             self.assertIsNotNone(first)
-            self.assertLessEqual(first, timezone.now())
+            self.assertLessEqual(present(first), timezone.now())
 
             tasks.send_invoice_notification(self.invoice.uuid.hex)
         self.assertEqual(len(mail.outbox), 2)

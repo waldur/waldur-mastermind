@@ -5,6 +5,7 @@ import socket
 import time
 import tracemalloc
 import zlib
+from typing import Any, cast
 from unittest import mock
 
 import httpx
@@ -214,14 +215,16 @@ class RemoteCallBoundsTest(SimpleTestCase):
                     },
                 )
                 with self.assertRaises(EncodedResponseRefused) as caught:
-                    marketplace_categories_list.sync(client=self.client)
+                    marketplace_categories_list.sync(client=cast(Any, self.client))
                 self.assertIsInstance(caught.exception, httpx.TransportError)
 
     def test_identity_encoding_is_accepted(self):
         self.respx.get(url__startswith=CATEGORIES).respond(
             200, json=[], headers={"Content-Encoding": "identity"}
         )
-        self.assertEqual(marketplace_categories_list.sync(client=self.client), [])
+        self.assertEqual(
+            marketplace_categories_list.sync(client=cast(Any, self.client)), []
+        )
 
     def test_oversized_answer_is_refused(self):
         with mock.patch("waldur_core.core.client.MAX_RESPONSE_BYTES", 1024):

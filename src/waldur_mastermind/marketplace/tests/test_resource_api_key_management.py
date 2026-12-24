@@ -3,6 +3,7 @@ delete — each a command the site agent carries out and acknowledges."""
 
 import datetime
 from importlib import import_module
+from typing import Any, cast
 from unittest import mock
 
 from django.conf import settings
@@ -30,6 +31,7 @@ from waldur_mastermind.marketplace import (
 from waldur_mastermind.marketplace.api_keys import agent as api_keys_agent
 from waldur_mastermind.marketplace.api_keys import serializers as api_keys_serializers
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
+from waldur_mastermind.marketplace.api_keys.models import ResourceApiKey
 from waldur_mastermind.marketplace.enums import API_KEY_ACTIONS_WITH_SETTINGS
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace.tests import factories
@@ -156,7 +158,10 @@ class RequestKeyTest(ApiKeyManagementTestBase):
                 self.fixture.owner, list_url(), {"resource": self.resource.uuid.hex}
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(self.resource.api_keys.filter(client_id="").count(), 2)
+        self.assertEqual(
+            ResourceApiKey.objects.filter(resource=self.resource, client_id="").count(),
+            2,
+        )
 
     def test_member_without_permission_cannot_request(self):
         response, prepare = self.post(
@@ -214,7 +219,9 @@ class RequestKeyTest(ApiKeyManagementTestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("cid-1", str(response.data["user"]))
         prepare.assert_not_called()
-        self.assertEqual(self.resource.api_keys.count(), 1)
+        self.assertEqual(
+            ResourceApiKey.objects.filter(resource=self.resource).count(), 1
+        )
 
     def test_a_requested_key_holds_its_assignee_too(self):
         self.make_key("", state=States.CREATING, user=self.fixture.admin)
@@ -302,7 +309,9 @@ class RequestKeyTest(ApiKeyManagementTestBase):
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         prepare.assert_not_called()
         self.assertFalse(
-            self.resource.api_keys.filter(pending_action=Actions.CREATE).exists()
+            ResourceApiKey.objects.filter(
+                resource=self.resource, pending_action=Actions.CREATE
+            ).exists()
         )
 
     def test_agent_reports_the_requested_key_with_its_client_id(self):
@@ -738,7 +747,7 @@ class ModelListTest(ApiKeyManagementTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["allowed_models"], ALL_MODELS)
-        key = self.resource.api_keys.get(client_id="cid-9")
+        key = ResourceApiKey.objects.get(resource=self.resource, client_id="cid-9")
         self.assertEqual(key.allowed_models, ALL_MODELS)
 
     def test_a_report_for_a_key_already_held_leaves_its_models_alone(self):
@@ -3018,7 +3027,8 @@ class DescriptionTest(ApiKeyManagementTestBase):
 
     def test_a_description_over_the_limit_is_refused(self):
         too_long = "x" * (
-            models.ResourceApiKey._meta.get_field("description").max_length + 1
+            cast(Any, models.ResourceApiKey._meta.get_field("description")).max_length
+            + 1
         )
         response, _ = self.patch(
             self.fixture.owner, self.key, {"description": too_long}

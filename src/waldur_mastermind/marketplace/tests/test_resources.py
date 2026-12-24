@@ -15,6 +15,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import access
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import month_start
 from waldur_core.logging import models as logging_models
 from waldur_core.permissions.enums import PermissionEnum
@@ -318,7 +319,7 @@ class ResourceGetTest(test.APITestCase):
 
     def test_service_provider_can_get_resource_data(self):
         owner = UserFactory()
-        self.offering.customer.add_user(owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(owner, CustomerRole.OWNER)
 
         response = self.get_resource()
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -327,7 +328,7 @@ class ResourceGetTest(test.APITestCase):
         self.project.start_date = datetime.date(2024, 1, 15)
         self.project.save()
         owner = UserFactory()
-        self.offering.customer.add_user(owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(owner, CustomerRole.OWNER)
 
         self.client.force_authenticate(owner)
         url = factories.ResourceFactory.get_provider_resource_url(self.resource)
@@ -861,7 +862,7 @@ class ResourceRenewTest(test.APITestCase):
 
         order = models.Order.objects.get(uuid=response.data["order_uuid"])
         self.assertTrue(order.attachment)
-        self.assertIn("renewal_request.pdf", order.attachment.name)
+        self.assertIn("renewal_request.pdf", present(order.attachment.name))
 
     def test_user_can_renew_with_both_comment_and_attachment(self):
         # Arrange
@@ -885,7 +886,7 @@ class ResourceRenewTest(test.APITestCase):
         order = models.Order.objects.get(uuid=response.data["order_uuid"])
         self.assertEqual(order.request_comment, "Annual renewal with increased storage")
         self.assertTrue(order.attachment)
-        self.assertIn("renewal_documentation.pdf", order.attachment.name)
+        self.assertIn("renewal_documentation.pdf", present(order.attachment.name))
 
     def _purchase_order(self):
         return SimpleUploadedFile(
@@ -1107,7 +1108,7 @@ class ResourceTerminateTest(test.APITestCase):
     def test_service_provider_can_terminate_resource(self, mocked_approve):
         # Arrange
         owner = UserFactory()
-        self.offering.customer.add_user(owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(owner, CustomerRole.OWNER)
 
         # Act
         response = self.terminate_by_provider(owner)
@@ -1411,7 +1412,8 @@ class PlanUsageTest(test.APITestCase):
         response = self.get_stats()
         self.assertEqual(response.data[0]["offering_uuid"], self.offering.uuid.hex)
         self.assertEqual(
-            response.data[0]["customer_provider_uuid"], self.offering.customer.uuid.hex
+            response.data[0]["customer_provider_uuid"],
+            present(self.offering.customer).uuid.hex,
         )
         self.assertEqual(response.data[0]["plan_uuid"], self.plan1.uuid.hex)
         self.assertEqual(response.data[0]["usage"], 3)
@@ -1474,13 +1476,14 @@ class PlanUsageTest(test.APITestCase):
         )
 
         response = self.get_stats(
-            {"customer_provider_uuid": plan.offering.customer.uuid.hex},
+            {"customer_provider_uuid": present(plan.offering.customer).uuid.hex},
             user=self.fixture.staff,
         )
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["usage"], 4)
         self.assertEqual(
-            response.data[0]["customer_provider_uuid"], plan.offering.customer.uuid.hex
+            response.data[0]["customer_provider_uuid"],
+            present(plan.offering.customer).uuid.hex,
         )
 
 
@@ -3532,13 +3535,15 @@ class ResourceReportTest(test.APITestCase):
         self.valid_report = [{"header": "Section header", "body": "Section body"}]
 
         service_manager = UserFactory()
-        self.resource.offering.customer.add_user(
+        present(self.resource.offering.customer).add_user(
             service_manager, role=ServiceProviderRole.MANAGER
         )
         setattr(self.fixture, "service_manager", service_manager)
 
         service_owner = UserFactory()
-        self.resource.offering.customer.add_user(service_owner, role=CustomerRole.OWNER)
+        present(self.resource.offering.customer).add_user(
+            service_owner, role=CustomerRole.OWNER
+        )
         setattr(self.fixture, "service_owner", service_manager)
         CustomerRole.OWNER.add_permission(PermissionEnum.SUBMIT_RESOURCE_REPORT)
         ServiceProviderRole.MANAGER.add_permission(

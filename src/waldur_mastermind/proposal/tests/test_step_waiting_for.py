@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CallRole, OfferingRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.tests import factories as structure_factories
@@ -96,10 +97,12 @@ def assert_manager_completion_offered_only_when_possible(testcase, instance, way
     stop them too, only ``way`` is."""
     give_form(instance.call_step, required=False)
     reason = contributions.why_step_waits(instance)
+    assert reason is not None
     testcase.assertIn("nobody but a call manager can complete this step", reason)
     testcase.assertTrue(reason.endswith(f": {way}, or {MANAGER_COMPLETES}."), reason)
     give_form(instance.call_step, required=True)
     reason = contributions.why_step_waits(instance)
+    assert reason is not None
     testcase.assertNotIn("nobody but a call manager", reason)
     testcase.assertNotIn(MANAGER_COMPLETES, reason)
     testcase.assertTrue(reason.endswith(f": {way}. {ONCE_ANSWERED}"), reason)
@@ -280,7 +283,7 @@ class ManagerCompletionOfferTest(test.APITestCase):
             "reaches 3.00.",
         )
         self.assertTrue(
-            contributions.why_step_waits(instance).endswith(
+            present(contributions.why_step_waits(instance)).endswith(
                 f"in the Team tab, or {MANAGER_COMPLETES}."
             )
         )
@@ -358,7 +361,7 @@ class OfferingsToAssessTest(PerOfferingAssessmentBase):
         self.call_step.save()
         self.assertTrue(contributions.open_offering_slots(self.instance))
         self.assertTrue(
-            contributions.why_step_waits(self.instance).endswith(
+            present(contributions.why_step_waits(self.instance)).endswith(
                 "in the call's Team tab, or complete this step as a call "
                 "manager once the requested offerings are assessed."
             ),

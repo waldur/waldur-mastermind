@@ -8,6 +8,7 @@ there is one, and `initiated_by_*` for the request user.
 
 import datetime
 import decimal
+from typing import Any, cast
 from unittest import mock
 
 from django.core.cache import cache
@@ -425,7 +426,7 @@ class EvaluationTriggerTest(test.APITestCase):
 
     def _impersonated_context(self, impersonator, user):
         impersonated = core_models.ImpersonatedUser.all_objects.get(pk=user.pk)
-        impersonated.impersonator = impersonator
+        cast(Any, impersonated).impersonator = impersonator
         return impersonated._get_log_context("user")
 
     def test_impersonation_records_the_impersonator_beside_the_account(self):

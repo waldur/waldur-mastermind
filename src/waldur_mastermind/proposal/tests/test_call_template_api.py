@@ -10,6 +10,7 @@ from rest_framework import status, test
 from rest_framework.validators import UniqueValidator
 
 from waldur_core.checklist import models as checklist_models
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
@@ -551,7 +552,7 @@ class CallTemplatePresetInfoTest(CallTemplateTestBase):
     def test_every_shipped_preset_describes_its_process(self):
         for name in call_templates.names():
             block = call_templates.preset_block(name)
-            self.assertIsNotNone(block, name)
+            assert block is not None, name
             self.assertEqual(call_templates.check_preset(block), block)
             if block["category"] == "programme":
                 self.assertIn("programme", block, name)
@@ -566,7 +567,7 @@ class CallTemplatePresetInfoTest(CallTemplateTestBase):
             self.assertEqual(call_templates.check_programme(key, entry), entry)
         # Every programme has a preset; the registry is no template.
         used = {
-            call_templates.preset_block(name).get("programme")
+            present(call_templates.preset_block(name)).get("programme")
             for name in call_templates.names()
         }
         self.assertEqual(set(programmes), used - {None})
@@ -594,16 +595,17 @@ class CallTemplatePresetInfoTest(CallTemplateTestBase):
             {
                 name
                 for name, info in infos.items()
-                if info["programme"] and info["programme"]["key"] == "eurohpc-ju-access"
+                if present(info)["programme"]
+                and present(info)["programme"]["key"] == "eurohpc-ju-access"
             },
             eurohpc,
         )
-        programme = infos["extreme_scale"]["programme"]
+        programme = present(infos["extreme_scale"])["programme"]
         self.assertEqual(programme["name"], "EuroHPC JU access calls")
         self.assertEqual(programme["organization"], "EuroHPC Joint Undertaking")
         # The process takes the programme's organisation.
         self.assertEqual(
-            infos["extreme_scale"]["organization"], "EuroHPC Joint Undertaking"
+            present(infos["extreme_scale"])["organization"], "EuroHPC Joint Undertaking"
         )
 
     def test_generic_presets_name_no_programme(self):
@@ -611,11 +613,13 @@ class CallTemplatePresetInfoTest(CallTemplateTestBase):
             name: call_templates.preset_info(name) for name in call_templates.names()
         }
         generic = [
-            name for name, info in infos.items() if info["category"] == "generic"
+            name
+            for name, info in infos.items()
+            if present(info)["category"] == "generic"
         ]
         self.assertTrue(generic)
         for name in generic:
-            self.assertIsNone(infos[name]["programme"], name)
+            self.assertIsNone(present(infos[name])["programme"], name)
 
     def test_the_template_document_leaves_the_block_out(self):
         self.assertNotIn(call_templates.PRESET_KEY, call_templates.load(TEMPLATE))
@@ -807,6 +811,7 @@ class CallTemplatePresetInfoTest(CallTemplateTestBase):
         response = self.client.get(detail_url(template))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         info = call_templates.preset_info(TEMPLATE)
+        assert info is not None
         self.assertEqual(
             response.data["origin"],
             {

@@ -19,6 +19,7 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core import models as core_models
 from waldur_core.core.tests.concurrency import capture_row_locks
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
@@ -2169,7 +2170,7 @@ class ExtendedReviewDeadlineTest(test.APITestCase):
 
     def test_a_date_earlier_than_the_steps_is_the_steps(self):
         models.StepContribution.objects.filter(pk=self.contribution.pk).update(
-            due_at=self.instance.deadline - timedelta(days=1)
+            due_at=present(self.instance.deadline) - timedelta(days=1)
         )
         review = models.Review.objects.get(pk=self.review.pk)
         self.assertEqual(review.review_end_date, self.instance.deadline)

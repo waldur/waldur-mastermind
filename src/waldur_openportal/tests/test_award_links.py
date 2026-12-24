@@ -10,6 +10,7 @@ import json
 import openportal
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_openportal import models
 
@@ -72,4 +73,4 @@ class MergeKeepsAwardLinksTest(TestCase):
             )
 
         self.managed_project.refresh_from_db()
-        self.assertEqual(self.managed_project.details["award"], AWARD)
+        self.assertEqual(present(self.managed_project.details)["award"], AWARD)

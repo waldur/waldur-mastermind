@@ -4,6 +4,7 @@ from django.urls import reverse
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
@@ -225,7 +226,9 @@ class ProviderOfferingFacetsTest(test.APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(values(response, "customer"), {mine.customer.uuid.hex: 1})
+        self.assertEqual(
+            values(response, "customer"), {present(mine.customer).uuid.hex: 1}
+        )
 
 
 class ServiceProviderOfferingFacetsTest(test.APITestCase):

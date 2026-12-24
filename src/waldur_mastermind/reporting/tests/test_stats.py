@@ -12,6 +12,7 @@ from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.quotas.tests import factories as quotas_factories
@@ -293,16 +294,16 @@ class ComponentStatsTest(StatsBaseTest):
             {
                 "resource_name": item.resource.name,
                 "resource_uuid": item.resource.uuid.hex,
-                "service_provider_name": self.resource.offering.customer.name,
+                "service_provider_name": present(self.resource.offering.customer).name,
                 "service_provider_uuid": sp.uuid.hex,
                 "offering_name": self.offering.name,
                 "offering_type": OPENSTACK_TENANT_OFFERING,
                 "offering_uuid": self.offering.uuid.hex,
-                "plan_name": self.resource.plan.name,
-                "plan_uuid": self.resource.plan.uuid.hex,
+                "plan_name": present(self.resource.plan).name,
+                "plan_uuid": present(self.resource.plan).uuid.hex,
                 "plan_component_id": self.plan_component.id,
-                "offering_component_type": self.plan_component.component.type,
-                "offering_component_name": self.plan_component.component.name,
+                "offering_component_type": present(self.plan_component.component).type,
+                "offering_component_name": present(self.plan_component.component).name,
                 "discount_usage": 1.0,
                 "resource_limit_periods": [
                     {
@@ -606,8 +607,8 @@ class LimitsStatsTest(test.APITestCase):
         self.resource_1.offering.country = "EE"
         self.resource_1.offering.save()
 
-        self.resource_2.offering.customer.country = "FI"
-        self.resource_2.offering.customer.save()
+        present(self.resource_2.offering.customer).country = "FI"
+        present(self.resource_2.offering.customer).save()
 
     @data(
         # skipping because it is not stable now 'staff',
@@ -1748,7 +1749,7 @@ class ResourcesMissingUsageTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
 
         # Filter by correct provider
-        provider_uuid = self.offering_with_usage.customer.uuid
+        provider_uuid = present(self.offering_with_usage.customer).uuid
         response = self.client.get(self.url, {"provider_uuid": str(provider_uuid)})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
@@ -1910,7 +1911,7 @@ class OrderStatsTest(test.APITestCase):
 
         # Filter by correct provider
         response = self.client.get(
-            self.url, {"provider_uuid": str(offering.customer.uuid)}
+            self.url, {"provider_uuid": str(present(offering.customer).uuid)}
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["summary"]["total"], 1)

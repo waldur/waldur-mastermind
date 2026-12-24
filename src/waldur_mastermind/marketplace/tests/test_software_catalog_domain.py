@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from django.apps import apps
@@ -63,13 +64,15 @@ class SoftwareCatalogDomainModuleTest(SimpleTestCase):
     def test_lazy_model_slug_related_field_resolves_and_fails_closed(self):
         ser = sc_serializers.OfferingSoftwareCatalogSerializer()
         self.assertIs(
-            ser.fields["offering"].queryset.model, marketplace_models.Offering
+            cast(Any, ser.fields["offering"]).queryset.model,
+            marketplace_models.Offering,
         )
         self.assertIs(
-            ser.fields["partition"].queryset.model, marketplace_models.OfferingPartition
+            cast(Any, ser.fields["partition"]).queryset.model,
+            marketplace_models.OfferingPartition,
         )
 
-        missing_field = shared_fields.LazyModelSlugRelatedField(
+        missing_field: Any = shared_fields.LazyModelSlugRelatedField(
             "marketplace", "NoSuchModel", slug_field="uuid"
         )
         self.assertIsNone(missing_field.get_queryset())
@@ -80,7 +83,7 @@ class SoftwareCatalogDomainModuleTest(SimpleTestCase):
             missing_field.to_internal_value("00000000-0000-0000-0000-000000000000")
 
         with mock.patch.object(apps, "ready", False):
-            field = shared_fields.LazyModelSlugRelatedField(
+            field: Any = shared_fields.LazyModelSlugRelatedField(
                 "marketplace", "Offering", slug_field="uuid"
             )
             self.assertIsNone(field.get_queryset())

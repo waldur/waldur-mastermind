@@ -1,3 +1,5 @@
+from typing import Any
+
 from freezegun import freeze_time
 from rest_framework import test
 
@@ -39,7 +41,7 @@ class AdminAnnouncementCreateTest(test.APITestCase):
 
     @freeze_time("2025-01-01")
     def test_support_can_create_admin_announcement(self):
-        payload = self.payload.copy()
+        payload: Any = self.payload.copy()
         payload["active_from"] = "2025-01-01T00:00:00Z"
         response = self.create_admin_announcement(self.fixture.global_support, payload)
         self.assertEqual(response.status_code, 201)
@@ -48,7 +50,7 @@ class AdminAnnouncementCreateTest(test.APITestCase):
 
     @freeze_time("2025-01-01")
     def test_announcement_is_hidden_from_anonymous_users_by_default(self):
-        payload = self.payload.copy()
+        payload: Any = self.payload.copy()
         payload["active_from"] = "2025-01-01T00:00:00Z"
         response = self.create_admin_announcement(self.fixture.staff, payload)
         self.assertEqual(response.status_code, 201)
@@ -60,7 +62,7 @@ class AdminAnnouncementCreateTest(test.APITestCase):
         self.assertTrue(response.data["visible_to_anonymous_users"])
 
     def test_user_cannot_create_admin_announcement(self):
-        payload = {
+        payload: Any = {
             "description": "admin announcement",
             "type": "information",
             "active_from": "2025-01-01T00:00:00Z",

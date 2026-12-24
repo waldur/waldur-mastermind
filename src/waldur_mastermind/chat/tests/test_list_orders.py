@@ -3,6 +3,7 @@ from uuid import UUID
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests.fixtures import CustomerFixture, ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -56,7 +57,7 @@ class ListOrdersToolTest(APITestCase):
 
     def test_registered_in_account_category_and_role_sets(self):
         self.assertEqual(
-            tool_registry.get(ToolName.LIST_ORDERS).definition.category,
+            present(tool_registry.get(ToolName.LIST_ORDERS)).definition.category,
             ToolCategory.ACCOUNT,
         )
         for tool_set in (END_USER_TOOLS, SUPPORT_TOOLS, STAFF_TOOLS):

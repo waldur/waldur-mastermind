@@ -1,9 +1,13 @@
 """Tests for reviewer pool invitation email sending."""
 
+from typing import cast
+
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.test import override_settings
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -105,8 +109,8 @@ class InviteByEmailSendsEmailTest(test.APITestCase):
         self.assertEqual(entry.max_assignments, 2)
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn("Two proposals at most.", mail.outbox[0].body)
-        html, _mimetype = mail.outbox[0].alternatives[0]
-        self.assertIn("Two proposals at most.", html)
+        html, _mimetype = cast(EmailMultiAlternatives, mail.outbox[0]).alternatives[0]
+        self.assertIn("Two proposals at most.", str(html))
 
     def test_over_long_message_is_rejected(self):
         self.client.force_authenticate(self.manager)
@@ -450,7 +454,7 @@ class AcceptReviewerInvitationByTokenTest(test.APITestCase):
         self.assert_status(ReviewerPoolInvitationStatuses.PENDING)
 
     def test_reviewer_can_accept(self):
-        self.client.force_authenticate(self.invitation.reviewer.user)
+        self.client.force_authenticate(present(self.invitation.reviewer).user)
 
         response = self.client.post(self.url)
 

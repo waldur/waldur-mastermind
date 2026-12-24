@@ -3,6 +3,7 @@ from unittest import mock
 from ddt import data, ddt, unpack
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.enums import PermissionEnum
@@ -49,6 +50,7 @@ class BackendResourcePermissionsTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(models.BackendResource.objects.count(), 1)
         backend_resource = models.BackendResource.objects.first()
+        assert backend_resource is not None
         self.assertEqual(backend_resource.backend_id, test_backend_id)
 
     @data("owner", "customer_support", "admin", "manager")
@@ -135,7 +137,7 @@ class BackendResourcePermissionsTest(test.APITestCase):
         offering_manager = structure_factories.UserFactory()
         other_offering.add_user(offering_manager, OfferingRole.MANAGER)
         customer_owner = structure_factories.UserFactory()
-        other_offering.customer.add_user(customer_owner, CustomerRole.OWNER)
+        present(other_offering.customer).add_user(customer_owner, CustomerRole.OWNER)
         factories.BackendResourceFactory(
             project=self.fixture.project,
             offering=self.fixture.offering,

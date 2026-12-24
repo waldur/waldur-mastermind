@@ -1,6 +1,7 @@
 from django.test import TestCase
 from django.utils import timezone
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.billing_limit import LimitPeriodProcessor
@@ -48,8 +49,9 @@ class InvoiceItemCreationWithPlanComponentTest(TestCase):
         self.assertEqual(invoice_items.count(), 1)
 
         item = invoice_items.first()
+        assert item is not None
         self.assertEqual(item.plan_component, plan_component)
-        self.assertEqual(item.plan_component.component.type, "cpu")
+        self.assertEqual(present(present(item.plan_component).component).type, "cpu")
 
     def test_one_time_billing_creates_invoice_item_with_plan_component(self):
         """Test ONE_TIME billing component creates item with plan_component"""
@@ -78,8 +80,9 @@ class InvoiceItemCreationWithPlanComponentTest(TestCase):
         self.assertEqual(invoice_items.count(), 1)
 
         item = invoice_items.first()
+        assert item is not None
         self.assertEqual(item.plan_component, plan_component)
-        self.assertEqual(item.plan_component.component.type, "setup")
+        self.assertEqual(present(present(item.plan_component).component).type, "setup")
         self.assertEqual(item.unit_price, 50.0)
 
     def test_on_plan_switch_billing_creates_invoice_item_with_plan_component(self):
@@ -109,8 +112,11 @@ class InvoiceItemCreationWithPlanComponentTest(TestCase):
         self.assertEqual(invoice_items.count(), 1)
 
         item = invoice_items.first()
+        assert item is not None
         self.assertEqual(item.plan_component, plan_component)
-        self.assertEqual(item.plan_component.component.type, "migration")
+        self.assertEqual(
+            present(present(item.plan_component).component).type, "migration"
+        )
 
 
 class LimitPeriodProcessorPlanComponentTest(TestCase):
@@ -208,7 +214,9 @@ class BillingUsageProcessorPlanComponentTest(TestCase):
         # Verify the plan_component relationship works
         self.assertEqual(invoice_item.plan_component, plan_component)
         self.assertEqual(invoice_item.get_plan_component(), plan_component)
-        self.assertEqual(invoice_item.plan_component.component.type, "network")
+        self.assertEqual(
+            present(present(invoice_item.plan_component).component).type, "network"
+        )
 
 
 class InvoiceItemFactoryTest(TestCase):
@@ -230,7 +238,7 @@ class InvoiceItemFactoryTest(TestCase):
 
         # Verify the plan_component is set correctly
         self.assertEqual(item.plan_component, plan_component)
-        self.assertEqual(item.plan_component.component.type, "cpu")
+        self.assertEqual(present(present(item.plan_component).component).type, "cpu")
 
         # Verify get_plan_component() returns the direct relationship
         self.assertEqual(item.get_plan_component(), plan_component)

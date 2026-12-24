@@ -12,6 +12,7 @@ import openai
 from django.utils import timezone
 from rest_framework import test as drf_test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.llm_streamer import (
     _CANCEL_CHECK_INTERVAL,
@@ -65,7 +66,7 @@ def _messages(text="hi"):
     return [{"role": "user", "content": text}]
 
 
-class _LLMStreamerTestBase:
+class _LLMStreamerTestBase(ApiTestCaseHost):
     """Shared setUp and helpers for LLM streamer tests."""
 
     def setUp(self):
@@ -544,8 +545,8 @@ class LLMStreamerDisconnectTest(_LLMStreamerTestBase, unittest.TestCase):
         gate.set()
 
         self.assertIsNotNone(streamer._worker_thread)
-        streamer._worker_thread.join(timeout=5)
-        self.assertFalse(streamer._worker_thread.is_alive())
+        present(streamer._worker_thread).join(timeout=5)
+        self.assertFalse(present(streamer._worker_thread).is_alive())
 
         # All content accumulated — disconnect doesn't freeze content
         self.assertEqual(
@@ -599,7 +600,7 @@ class LLMStreamerDisconnectTest(_LLMStreamerTestBase, unittest.TestCase):
 
         gate.set()
 
-        streamer._worker_thread.join(timeout=5)
+        present(streamer._worker_thread).join(timeout=5)
 
         # All content accumulated — disconnect doesn't freeze content
         self.assertEqual(
@@ -650,7 +651,7 @@ class LLMStreamerDisconnectTest(_LLMStreamerTestBase, unittest.TestCase):
             gen.close()
 
             gate.set()
-            streamer._worker_thread.join(timeout=5)
+            present(streamer._worker_thread).join(timeout=5)
 
             mock_exec.assert_not_called()
 
@@ -769,8 +770,8 @@ class LLMStreamerDisconnectTest(_LLMStreamerTestBase, unittest.TestCase):
         next(gen)
         gen.close()
 
-        streamer._worker_thread.join(timeout=5)
-        self.assertFalse(streamer._worker_thread.is_alive())
+        present(streamer._worker_thread).join(timeout=5)
+        self.assertFalse(present(streamer._worker_thread).is_alive())
         self.assertEqual(text_from_blocks(streamer.accumulated_blocks), "partial")
 
     def test_enqueue_returns_when_client_gone(self):
@@ -2729,7 +2730,9 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
         streamer._sent_tools = [{"type": "function", "function": {"name": "x" * 400}}]
         streamer._estimate_usage(_messages(), 0)
 
-        self.assertGreaterEqual(streamer.input_tokens, without_tools + 100)
+        self.assertGreaterEqual(
+            present(streamer.input_tokens), present(without_tools) + 100
+        )
 
     def test_tool_call_markup_stays_out_of_narration(self):
         streamer = LLMStreamer(_messages(), "https://example.com/v1", "dummy-token")
@@ -2936,8 +2939,8 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
 
         self.assertIn({"e": "Request timed out. Please try again."}, output)
         # No usage chunk arrives, so the tokens are estimated.
-        self.assertGreater(streamer.input_tokens, 0)
-        self.assertGreater(streamer.output_tokens, 0)
+        self.assertGreater(present(streamer.input_tokens), 0)
+        self.assertGreater(present(streamer.output_tokens), 0)
 
     @patch("waldur_mastermind.chat.llm_streamer._MAX_REQUEST_TIMEOUTS", 0.0017)
     def test_request_limit_after_stop_ends_without_an_error(self):
@@ -2955,7 +2958,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
 
         self.assertNotIn("e", {key for e in output for key in e})
         self.assertIsNone(streamer.error)
-        self.assertGreater(streamer.output_tokens, 0)
+        self.assertGreater(present(streamer.output_tokens), 0)
 
     def test_usage_estimate_counts_what_is_generated_after_stop(self):
         streamer = LLMStreamer(_messages(), "https://example.com/v1", "dummy-token")
@@ -2977,7 +2980,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
         # Each chunk is 100 tokens, and all of them came after the Stop.
         # Every chunk before the limit must be counted.
         self.assertGreaterEqual(yielded, 3)
-        self.assertGreaterEqual(streamer.output_tokens, (yielded - 1) * 100)
+        self.assertGreaterEqual(present(streamer.output_tokens), (yielded - 1) * 100)
 
     def test_usage_estimate_counts_tool_call_arguments(self):
         delta = (

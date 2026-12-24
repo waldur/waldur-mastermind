@@ -88,7 +88,7 @@ class ResourceProject(
     # Mirrors classic Project (waldur_core/structure/models.py): objects returns
     # all rows (including soft-removed) so audit/admin code can resolve them;
     # available_objects is the active-only manager that viewsets use.
-    objects = models.Manager()
+    objects: models.Manager["ResourceProject"] = models.Manager["ResourceProject"]()
     available_objects: models.Manager["ResourceProject"] = cast(
         models.Manager["ResourceProject"], SoftDeletableManager()
     )

@@ -3,6 +3,7 @@
 import json
 from decimal import Decimal
 from importlib import import_module
+from typing import Any
 from unittest import mock
 
 from django.apps import apps as django_apps
@@ -26,7 +27,8 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal.enums import OutcomeSets, ProposalStates, StepKinds
 from waldur_mastermind.proposal.tests import factories, fixtures
 
-ReviewScale = review_scale.ReviewScale
+# It turns whatever numbers it is given into decimals.
+ReviewScale: Any = review_scale.ReviewScale
 ReviewStates = models.Review.States
 HALF_POINTS = {
     "review_score_min": 0,

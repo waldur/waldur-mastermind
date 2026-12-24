@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 from django.core.management import get_commands
@@ -236,15 +237,17 @@ class KernelDecouplingHooksTest(SimpleTestCase):
                 "customer"
             ]
         )
-        self.assertIs(clone_field.queryset.model, structure_models.Customer)
-        self.assertIs(conceal_field.queryset.model, structure_models.Customer)
+        self.assertIs(cast(Any, clone_field).queryset.model, structure_models.Customer)
+        self.assertIs(
+            cast(Any, conceal_field).queryset.model, structure_models.Customer
+        )
 
         with mock.patch.object(core_hooks, "_tenancy_provider", None):
             lazy_field = permission_serializers.CustomerSlugRelatedField(
                 slug_field="uuid"
             )
-            self.assertIsNone(lazy_field.get_queryset())
-            self.assertIsNone(lazy_field.queryset)
+            self.assertIsNone(cast(Any, lazy_field).get_queryset())
+            self.assertIsNone(cast(Any, lazy_field).queryset)
             serializer = permission_serializers.RoleCloneSerializer(
                 data={"customer": "00000000-0000-0000-0000-000000000000"}
             )

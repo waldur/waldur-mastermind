@@ -9,10 +9,7 @@ from waldur_mastermind.proposal.enums import (
 from waldur_mastermind.proposal.tests import factories, fixtures
 
 
-class StepChecklistApiTest(test.APITestCase):
-    """The step-parameterized checklist read/answer API (WAL-9484): a step's
-    responsible role fills the checklist attached to that workflow step."""
-
+class StepChecklistTestBase(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
         self.call = self.fixture.call
@@ -48,6 +45,11 @@ class StepChecklistApiTest(test.APITestCase):
             )
             + "?step=expert_review"
         )
+
+
+class StepChecklistApiTest(StepChecklistTestBase):
+    """The step-parameterized checklist read/answer API (WAL-9484): a step's
+    responsible role fills the checklist attached to that workflow step."""
 
     def _answer_payload(self):
         return [{"question_uuid": str(self.question.uuid), "answer_data": "looks good"}]
@@ -237,6 +239,7 @@ class StepChecklistCatalogueTest(test.APITestCase):
                 organization=call.manager.customer,
             )
             step = call.workflow_steps.order_by("order").first()
+            assert step is not None
             step.checklist = form
             step.save()
         names = self.names(self.fixture.call_manager)

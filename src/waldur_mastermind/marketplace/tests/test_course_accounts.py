@@ -8,7 +8,11 @@ from ddt import data, ddt
 from django.core.exceptions import ValidationError
 from rest_framework import status, test
 
-from waldur_core.core.tests.helpers import create_pat, override_waldur_core_settings
+from waldur_core.core.tests.helpers import (
+    create_pat,
+    override_waldur_core_settings,
+    present,
+)
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -129,10 +133,10 @@ class CourseAccountPermissionTest(test.APITestCase):
             project=self.course_project,
             email="test@example.com",
         ).first()
-        self.assertIsNotNone(account)
+        assert account is not None
         # Check that user was created from API response
-        self.assertEqual(account.user.username, self.test_username)
-        self.assertEqual(account.user.email, self.test_email)
+        self.assertEqual(present(account.user).username, self.test_username)
+        self.assertEqual(present(account.user).email, self.test_email)
 
     @data("user", "customer_support", "member")
     def test_unauthorized_user_can_not_create_course_account(self, user):
@@ -642,24 +646,26 @@ class CourseAccountHandlerTest(test.APITestCase):
         )
 
         # Mock GET requests to check if accounts exist
-        respx.get(COURSE_ACCOUNT_URL + f"/{account1.user.username}").mock(
+        respx.get(COURSE_ACCOUNT_URL + f"/{present(account1.user).username}").mock(
             return_value=httpx.Response(
-                200, json={"tempAccounts": [{"username": account1.user.username}]}
+                200,
+                json={"tempAccounts": [{"username": present(account1.user).username}]},
             )
         )
-        respx.get(COURSE_ACCOUNT_URL + f"/{account2.user.username}").mock(
+        respx.get(COURSE_ACCOUNT_URL + f"/{present(account2.user).username}").mock(
             return_value=httpx.Response(
-                200, json={"tempAccounts": [{"username": account2.user.username}]}
+                200,
+                json={"tempAccounts": [{"username": present(account2.user).username}]},
             )
         )
 
         # Mock successful close account calls
-        respx.put(COURSE_ACCOUNT_URL + f"/{account1.user.username}/close").mock(
-            return_value=httpx.Response(200, json={})
-        )
-        respx.put(COURSE_ACCOUNT_URL + f"/{account2.user.username}/close").mock(
-            return_value=httpx.Response(200, json={})
-        )
+        respx.put(
+            COURSE_ACCOUNT_URL + f"/{present(account1.user).username}/close"
+        ).mock(return_value=httpx.Response(200, json={}))
+        respx.put(
+            COURSE_ACCOUNT_URL + f"/{present(account2.user).username}/close"
+        ).mock(return_value=httpx.Response(200, json={}))
 
         # Delete the project - this schedules one batch close task for the
         # whole project, via transaction.on_commit, to run after the
@@ -741,7 +747,7 @@ class CourseAccountHandlerTest(test.APITestCase):
         )
 
         # Mock GET request to return 404 (account not found)
-        respx.get(COURSE_ACCOUNT_URL + f"/{account.user.username}").mock(
+        respx.get(COURSE_ACCOUNT_URL + f"/{present(account.user).username}").mock(
             return_value=httpx.Response(404, json={"error": "Account not found"})
         )
 
@@ -767,8 +773,8 @@ class CourseAccountHandlerTest(test.APITestCase):
         self.assertEqual(account.state, CourseAccountState.CLOSED)
 
         # Verify the user is deactivated
-        account.user.refresh_from_db()
-        self.assertFalse(account.user.is_active)
+        present(account.user).refresh_from_db()
+        self.assertFalse(present(account.user).is_active)
 
     def test_course_accounts_handler_only_processes_project_accounts(self):
         """Test that handler only processes accounts belonging to the deleted project"""
@@ -786,19 +792,20 @@ class CourseAccountHandlerTest(test.APITestCase):
         )
 
         # Mock GET request for the account that will be processed
-        respx.get(COURSE_ACCOUNT_URL + f"/{account1.user.username}").mock(
+        respx.get(COURSE_ACCOUNT_URL + f"/{present(account1.user).username}").mock(
             return_value=httpx.Response(
-                200, json={"tempAccounts": [{"username": account1.user.username}]}
+                200,
+                json={"tempAccounts": [{"username": present(account1.user).username}]},
             )
         )
 
         # Mock close account calls
-        respx.put(COURSE_ACCOUNT_URL + f"/{account1.user.username}/close").mock(
-            return_value=httpx.Response(200, json={})
-        )
-        respx.put(COURSE_ACCOUNT_URL + f"/{account2.user.username}/close").mock(
-            return_value=httpx.Response(200, json={})
-        )
+        respx.put(
+            COURSE_ACCOUNT_URL + f"/{present(account1.user).username}/close"
+        ).mock(return_value=httpx.Response(200, json={}))
+        respx.put(
+            COURSE_ACCOUNT_URL + f"/{present(account2.user).username}/close"
+        ).mock(return_value=httpx.Response(200, json={}))
 
         # Delete only the first project
         with patch.object(
@@ -816,7 +823,9 @@ class CourseAccountHandlerTest(test.APITestCase):
             if call.request.method == "PUT" and "/close" in str(call.request.url)
         ]
         self.assertEqual(len(close_requests), 1)
-        self.assertIn(account1.user.username, str(close_requests[0].request.url))
+        self.assertIn(
+            present(account1.user).username, str(close_requests[0].request.url)
+        )
 
     def test_hard_delete_captures_account_details_for_the_task(self):
         """Test that the handler passes uuid/username/user_id, not just uuid.
@@ -1239,7 +1248,7 @@ class CourseAccountBulkCreateTest(test.APITestCase):
         # Account is created in PENDING state (external API call deferred to task)
         accounts = models.CourseAccount.objects.filter(project=self.course_project)
         self.assertEqual(accounts.count(), 1)
-        self.assertEqual(accounts.first().state, CourseAccountState.PENDING)
+        self.assertEqual(present(accounts.first()).state, CourseAccountState.PENDING)
 
         # Response contains the pending account
         self.assertEqual(len(response.data), 1)

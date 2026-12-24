@@ -25,11 +25,12 @@ class VMwareInventoryVisibilityTest(test.APITestCase):
 
     def setUp(self):
         self.provider = structure_fixtures.ProjectFixture()
-        self.settings = factories.VMwareServiceSettingsFactory(
+        self.service_settings = factories.VMwareServiceSettingsFactory(
             shared=False, customer=self.provider.customer
         )
         self.rows = {
-            factory: factory(settings=self.settings) for factory in INVENTORY_FACTORIES
+            factory: factory(settings=self.service_settings)
+            for factory in INVENTORY_FACTORIES
         }
 
     def _visible(self, user):
@@ -38,7 +39,8 @@ class VMwareInventoryVisibilityTest(test.APITestCase):
         visible = []
         for factory, row in self.rows.items():
             listed = self.client.get(
-                factory.get_list_url(), {"settings_uuid": self.settings.uuid.hex}
+                factory.get_list_url(),
+                {"settings_uuid": self.service_settings.uuid.hex},
             )
             self.assertEqual(listed.status_code, status.HTTP_200_OK)
             uuids = [item["uuid"] for item in listed.json()]
@@ -61,7 +63,7 @@ class VMwareInventoryVisibilityTest(test.APITestCase):
 
     def test_consumer_who_may_order_sees_the_inventory(self):
         offering = marketplace_factories.OfferingFactory(
-            scope=self.settings,
+            scope=self.service_settings,
             shared=True,
             state=OfferingStates.ACTIVE,
             customer=self.provider.customer,
@@ -73,7 +75,7 @@ class VMwareInventoryVisibilityTest(test.APITestCase):
 
     def test_consumer_who_may_order_sees_no_other_settings_inventory(self):
         offering = marketplace_factories.OfferingFactory(
-            scope=self.settings,
+            scope=self.service_settings,
             shared=True,
             state=OfferingStates.ACTIVE,
             customer=self.provider.customer,
@@ -99,7 +101,7 @@ class VMwareInventoryVisibilityTest(test.APITestCase):
         # same object id as these settings.
         offering = marketplace_factories.OfferingFactory(
             content_type=ContentType.objects.get_for_model(structure_models.Customer),
-            object_id=self.settings.id,
+            object_id=self.service_settings.id,
             shared=True,
             state=OfferingStates.ACTIVE,
         )
@@ -109,7 +111,7 @@ class VMwareInventoryVisibilityTest(test.APITestCase):
 
     def test_consumer_of_an_archived_offering_sees_nothing(self):
         offering = marketplace_factories.OfferingFactory(
-            scope=self.settings,
+            scope=self.service_settings,
             shared=True,
             state=OfferingStates.ARCHIVED,
             customer=self.provider.customer,
@@ -121,7 +123,7 @@ class VMwareInventoryVisibilityTest(test.APITestCase):
     def test_user_who_sees_a_vm_on_the_settings_sees_the_inventory(self):
         consumer = structure_fixtures.ProjectFixture()
         factories.VirtualMachineFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=consumer.project,
             template=self.rows[factories.TemplateFactory],
             cluster=self.rows[factories.ClusterFactory],

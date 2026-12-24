@@ -90,7 +90,7 @@ class LiveBackgroundImportTest(TransactionTestCase):
         super().setUp()
         cfg = live_config()
         self.suffix = uuid.uuid4().hex[:8]
-        self.settings = openstack_factories.SettingsFactory(
+        self.service_settings = openstack_factories.SettingsFactory(
             backend_url=cfg["WALDUR_LIVE_OS_AUTH_URL"],
             username=cfg["WALDUR_LIVE_OS_USERNAME"],
             password=cfg["WALDUR_LIVE_OS_PASSWORD"],
@@ -99,10 +99,10 @@ class LiveBackgroundImportTest(TransactionTestCase):
             shared=True,
             state=CoreStates.OK,
         )
-        self.backend = OpenStackBackend(self.settings)
+        self.backend = OpenStackBackend(self.service_settings)
         self.tenant = openstack_factories.TenantFactory(
             name=f"background-import-{self.suffix}",
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=structure_factories.ProjectFactory(),
             backend_id="",
             state=CoreStates.OK,
@@ -219,9 +219,11 @@ class LiveBackgroundImportTest(TransactionTestCase):
                 }
             }
         )
-        image = openstack_models.Image.objects.get(settings=self.settings, name=IMAGE)
+        image = openstack_models.Image.objects.get(
+            settings=self.service_settings, name=IMAGE
+        )
         flavor = openstack_models.Flavor.objects.get(
-            Q(name=FLAVOR) | Q(backend_id=FLAVOR), settings=self.settings
+            Q(name=FLAVOR) | Q(backend_id=FLAVOR), settings=self.service_settings
         )
         server = self.nova.servers.create(
             name=name or f"horizon-server-{self.suffix}",

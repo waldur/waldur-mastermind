@@ -12,6 +12,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
@@ -53,7 +54,7 @@ class OrgAggregatedVolumeDiscountTest(test.APITestCase):
         plan_component = plan_component or self.plan_component
         project = project or structure_factories.ProjectFactory(customer=self.customer)
         resource = marketplace_factories.ResourceFactory(
-            offering=plan_component.component.offering,
+            offering=present(plan_component.component).offering,
             plan=plan_component.plan,
             project=project,
         )
@@ -69,7 +70,7 @@ class OrgAggregatedVolumeDiscountTest(test.APITestCase):
             start=now,
             end=now,
             details={
-                "offering_component_type": plan_component.component.type,
+                "offering_component_type": present(plan_component.component).type,
                 billing_discount.DISCOUNT_USAGE_KEY: float(usage),
             },
         )

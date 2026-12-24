@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.onboarding.enums import VerificationStatus
 from waldur_core.onboarding.tests.factories import OnboardingVerificationFactory
 from waldur_core.permissions.enums import PermissionEnum
@@ -250,7 +251,7 @@ class DashboardGeneralStatsTest(test.APITestCase):
         )
 
 
-class DashboardFeedHelpersMixin:
+class DashboardFeedHelpersMixin(ApiTestCaseHost):
     """Helpers for driving the dashboard feed from throwaway providers.
 
     Shared rather than copied: _item encodes the eight-key feed contract, so

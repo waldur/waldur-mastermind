@@ -12,6 +12,7 @@ from rest_framework.test import APITestCase
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests.test_pat_list_filtering import (
@@ -78,7 +79,9 @@ class PendingActionsTestBase(APITestCase):
 
 class RegistrationTest(PendingActionsTestBase):
     def test_registered_read_only_and_exposed_in_account_category(self):
-        definition = tool_registry.get(ToolName.LIST_MY_PENDING_ACTIONS).definition
+        definition = present(
+            tool_registry.get(ToolName.LIST_MY_PENDING_ACTIONS)
+        ).definition
         self.assertEqual(definition.category, ToolCategory.ACCOUNT)
         self.assertTrue(definition.read_only)
         self.assertTrue(definition.mcp_exposed)
@@ -214,7 +217,7 @@ class OrdersTest(PendingActionsTestBase):
         self.assertEqual(item["summary"], "Approve a Create order as the consumer.")
         self.assertEqual(item["offering_name"], self.offering.name)
         self.assertEqual(item["resource_name"], order.resource.name)
-        self.assertEqual(item["person_name"], order.created_by.full_name)
+        self.assertEqual(item["person_name"], present(order.created_by).full_name)
         self.assertEqual(item["project_name"], self.fixture.project.name)
         self.assertEqual(item["project_uuid"], self.fixture.project.uuid.hex)
         self.assertEqual(item["organization_uuid"], self.fixture.customer.uuid.hex)

@@ -10,6 +10,7 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.onboarding import enums, models
 from waldur_core.onboarding.backends.base import ErrorCode, ValidationRequest
 from waldur_core.onboarding.backends.estonia import EstonianAriregisterBackend
@@ -611,6 +612,7 @@ class EstonianAriregisterAPITest(APITestCase):
         # Answer only INTENT checklist questions
         # NOTE: We intentionally do NOT answer the CUSTOMER checklist required question
         # to verify that automatic validation bypasses CUSTOMER checklist completion check
+        assert intent_question is not None
         answers = [
             {
                 "question_uuid": questions[0]["uuid"],
@@ -789,6 +791,7 @@ class EstonianAriregisterAPITest(APITestCase):
                 break
 
         self.assertIsNotNone(intent_question, "Intent question should be visible")
+        assert intent_question is not None
         self.assertEqual(intent_question["question_type"], "multi_select")
         self.assertEqual(len(intent_question["question_options"]), 3)
 
@@ -954,7 +957,9 @@ class EstonianAriregisterBackendTest(TestCase):
         self.assertEqual(result.method_used, "ariregister")
         self.assertEqual(result.user_roles, [])
         self.assertEqual(result.error_code, ErrorCode.NOT_AUTHORIZED)
-        self.assertIn("not listed as authorized representative", result.error_message)
+        self.assertIn(
+            "not listed as authorized representative", present(result.error_message)
+        )
 
     @override_config(
         ONBOARDING_ARIREGISTER_BASE_URL="https://demo-ariregxmlv6.rik.ee/",
@@ -982,7 +987,9 @@ class EstonianAriregisterBackendTest(TestCase):
         self.assertEqual(result.method_used, "ariregister")
         self.assertEqual(result.user_roles, ["KOAS"])
         self.assertEqual(result.error_code, ErrorCode.NOT_AUTHORIZED)
-        self.assertIn("not listed as authorized representative", result.error_message)
+        self.assertIn(
+            "not listed as authorized representative", present(result.error_message)
+        )
 
     @override_config(
         ONBOARDING_ARIREGISTER_BASE_URL="https://demo-ariregxmlv6.rik.ee/",
@@ -1006,7 +1013,7 @@ class EstonianAriregisterBackendTest(TestCase):
         self.assertFalse(result.is_valid)
         self.assertEqual(result.method_used, "ariregister")
         self.assertEqual(result.error_code, ErrorCode.API_ERROR)
-        self.assertIn("Äriregister API error", result.error_message)
+        self.assertIn("Äriregister API error", present(result.error_message))
 
     @override_config(
         ONBOARDING_ARIREGISTER_BASE_URL="https://demo-ariregxmlv6.rik.ee/",
@@ -1031,4 +1038,4 @@ class EstonianAriregisterBackendTest(TestCase):
         self.assertFalse(result.is_valid)
         self.assertEqual(result.method_used, "ariregister")
         self.assertEqual(result.error_code, ErrorCode.COMPANY_NOT_FOUND)
-        self.assertIn("not found", result.error_message)
+        self.assertIn("not found", present(result.error_message))

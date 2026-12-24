@@ -260,6 +260,7 @@ class MixedRolesVisibilityTest(test.APITestCase):
                 break
 
         self.assertIsNotNone(customer_a_data)
+        assert customer_a_data is not None
         self.assertEqual(customer_a_data["projects_count"], 2)
 
     def test_restricted_visibility_on_customer_b(self):
@@ -276,4 +277,5 @@ class MixedRolesVisibilityTest(test.APITestCase):
                 break
 
         self.assertIsNotNone(customer_b_data)
+        assert customer_b_data is not None
         self.assertEqual(customer_b_data["projects_count"], 1)

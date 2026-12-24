@@ -12,6 +12,7 @@ from django.core.management import call_command
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole, ProposalRole
 from waldur_core.permissions.models import Role
@@ -42,7 +43,7 @@ class AwardedProjectTeamTest(test.APITestCase):
     def test_a_new_call_maps_to_the_original_project_roles(self):
         call = factories.CallFactory()
         mapping = {
-            row.proposal_role.name: row.project_role.name
+            row.proposal_role.name: present(row.project_role).name
             for row in call.proposalprojectrolemapping_set.all()
         }
         self.assertEqual(

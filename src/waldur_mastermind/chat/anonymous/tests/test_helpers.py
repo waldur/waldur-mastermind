@@ -1,5 +1,6 @@
 """Tests for the anonymous-chat helpers (slug + feedback token)."""
 
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -48,7 +49,7 @@ class UserSlugTest(TestCase):
     @override_config(ANONYMOUS_CHAT_USER_SLUG_SALT="test-salt")
     def test_returns_empty_for_empty_ip(self):
         self.assertEqual(compute_user_slug(""), "")
-        self.assertEqual(compute_user_slug(None), "")
+        self.assertEqual(compute_user_slug(cast(Any, None)), "")
 
 
 @override_config(ANONYMOUS_CHAT_FEEDBACK_TOKEN_SECRET="test-secret-please-rotate")

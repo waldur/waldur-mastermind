@@ -9,6 +9,7 @@ configuration. See #1073.
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -104,7 +105,9 @@ class AgentConfigVisibilityTest(_Base):
         other = factories.AgentIdentityFactory(config_file_content="other secret")
         other.offering.type = enums.SITE_AGENT_OFFERING
         other.offering.save()
-        other.offering.customer.add_user(self.offering_manager, CustomerRole.SUPPORT)
+        present(other.offering.customer).add_user(
+            self.offering_manager, CustomerRole.SUPPORT
+        )
 
         self.client.force_authenticate(self.offering_manager)
         rows = self.client.get(factories.AgentIdentityFactory.get_list_url()).json()

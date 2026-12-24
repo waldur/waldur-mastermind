@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any
 from urllib.parse import urlencode
 
 import factory.fuzzy
@@ -46,7 +47,7 @@ class UserFactory(
                 self.customers.add(customer)
 
     @factory.post_generation
-    def query_field(self, create, extracted, **kwargs):
+    def query_field(self: Any, create, extracted, **kwargs):
         self.query_field = normalize_unicode(self.first_name + " " + self.last_name)
         if create:
             self.save(update_fields=["query_field"])
@@ -392,7 +393,7 @@ class NotificationFactory(
         return "http://testserver" + reverse("notification-messages-list")
 
     @factory.post_generation
-    def templates(self, create, extracted, **kwargs):
+    def templates(self: Any, create, extracted, **kwargs):
         if not create:
             return
 

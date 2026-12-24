@@ -1,6 +1,7 @@
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 
 
@@ -9,7 +10,7 @@ class RelatedCustomersTest(test.APITestCase):
     def setUp(self):
         self.fixture = marketplace_fixtures.MarketplaceFixture()
         self.resource = self.fixture.resource
-        self.url = f"/api/marketplace-related-customers/{self.resource.offering.customer.uuid.hex}/"
+        self.url = f"/api/marketplace-related-customers/{present(self.resource.offering.customer).uuid.hex}/"
 
     def get_response(self, user):
         user = getattr(self.fixture, user)

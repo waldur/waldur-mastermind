@@ -87,6 +87,7 @@ class StartApplicationFormTest(test.APITestCase):
     def own_form(self):
         self.call.refresh_from_db()
         form = self.call.compliance_checklist
+        assert form is not None
         self.assertTrue(
             models.CallOwnedForm.objects.filter(call=self.call, checklist=form).exists()
         )
@@ -241,6 +242,7 @@ class StartApplicationFormTest(test.APITestCase):
         self.start(source="blank", name="First")
         first = self.own_form()
         step = self.call.workflow_steps.first()
+        assert step is not None
         step.checklist = first
         step.save(update_fields=["checklist"])
         self.start(source="blank", name="Second", replace=True)

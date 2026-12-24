@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.apps import apps
 from django.test import SimpleTestCase
 
@@ -70,8 +72,10 @@ class OfferingMergeDomainModuleTest(SimpleTestCase):
 
     def test_serializer_lazy_fields_resolve_offering(self):
         ser = om_serializers.OfferingMergeSerializer()
-        self.assertIs(ser.fields["target"].queryset.model, marketplace_models.Offering)
         self.assertIs(
-            ser.fields["sources"].child_relation.queryset.model,
+            cast(Any, ser.fields["target"]).queryset.model, marketplace_models.Offering
+        )
+        self.assertIs(
+            cast(Any, ser.fields["sources"]).child_relation.queryset.model,
             marketplace_models.Offering,
         )

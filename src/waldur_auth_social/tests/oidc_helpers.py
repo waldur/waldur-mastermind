@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import jwt
 import responses
 from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
 from rest_framework import status
 
 from waldur_auth_social.const import TokenEndpointAuthMethod
@@ -27,7 +28,7 @@ POST_AND_BASIC = [
 
 
 def public_jwk(private_key=SIGNING_KEY, kid=SIGNING_KEY_ID):
-    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+    jwk = json.loads(RSAAlgorithm.to_jwk(private_key.public_key()))
     jwk.update({"kid": kid, "use": "sig", "alg": "RS256"})
     return jwk
 

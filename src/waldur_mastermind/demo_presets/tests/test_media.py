@@ -24,6 +24,7 @@ from waldur_core.checklist.models import Answer, ChecklistCompletion
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import streamed_content, versions_of
 from waldur_core.media import utils as media_utils
 from waldur_core.media.models import File
 from waldur_core.structure.models import Customer, ExternalLink
@@ -217,11 +218,7 @@ class MediaRoundTripTest(MediaTestMixin, APITestCase):
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
-        content = (
-            b"".join(response.streaming_content)
-            if response.streaming
-            else response.content
-        )
+        content = streamed_content(response) if response.streaming else response.content
         self.assertEqual(content, PNG)
 
     def test_only_referenced_files_are_exported(self):
@@ -523,7 +520,7 @@ class HistoryCleanupTest(MediaTestMixin, APITestCase):
             instance.save()
 
     def versions_of(self, instance):
-        return Version.objects.get_for_object(instance).count()
+        return versions_of(instance).count()
 
     def test_the_history_of_deleted_rows_goes_and_of_kept_rows_stays(self):
         customer = structure_factories.CustomerFactory()

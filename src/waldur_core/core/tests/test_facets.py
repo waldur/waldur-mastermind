@@ -1,4 +1,5 @@
 import uuid
+from typing import Any, cast
 
 from django.test import SimpleTestCase
 from django.urls import URLPattern, URLResolver, get_resolver, reverse
@@ -80,7 +81,7 @@ def facet_routes(patterns=None, groups=frozenset()):
         if isinstance(entry, URLResolver):
             yield from facet_routes(entry.url_patterns, names)
         elif isinstance(entry, URLPattern) and (entry.name or "").endswith("-facets"):
-            yield entry.name, names - {"format"}, entry.callback.cls
+            yield entry.name, names - {"format"}, cast(Any, entry.callback).cls
 
 
 def facet_urls():

@@ -12,6 +12,7 @@ import datetime
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_mastermind.proposal import models
@@ -75,7 +76,7 @@ class WorkflowStepsReadTest(test.APITestCase):
         )
 
 
-class HeldDecisionMixin:
+class HeldDecisionMixin(ApiTestCaseHost):
     """A proposal whose approved allocation decision is held for the round's
     publication, applied for by one of the call's managers."""
 
@@ -101,6 +102,7 @@ class HeldDecisionMixin:
         step = models.CallWorkflowStep.objects.filter(
             call=self.call, is_allocation_decision=True
         ).first()
+        assert step is not None
         factories.ProposalWorkflowStepInstanceFactory(
             proposal=self.proposal,
             call_step=step,

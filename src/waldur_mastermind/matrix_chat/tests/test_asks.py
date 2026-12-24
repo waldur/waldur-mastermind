@@ -98,7 +98,13 @@ class RecordEventsTest(TestCase):
         )
         return user
 
-    def _event(self, user_ids=(), room_wide=False, event_id="$ask", age=None):
+    def _event(
+        self,
+        user_ids=(),
+        room_wide=False,
+        event_id="$ask",
+        age: timedelta | None = None,
+    ):
         origin = self.now - (age or timedelta(minutes=5))
         return asks.AskEvent(
             room_id=self.room.room_id,

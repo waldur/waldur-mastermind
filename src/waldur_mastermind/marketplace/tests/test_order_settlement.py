@@ -8,6 +8,7 @@ from waldur_core.core import events as domain_events
 from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
+from waldur_mastermind.marketplace.api_keys.models import ResourceApiKey
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OrderStates,
@@ -133,7 +134,7 @@ class CallbacksTest(test.APITestCase):
             order_or_resource=resource, order_type=OrderTypes.TERMINATE
         )
 
-        self.assertEqual(resource.api_keys.count(), 0)
+        self.assertEqual(ResourceApiKey.objects.filter(resource=resource).count(), 0)
 
     def test_when_resource_is_terminated_directly_old_period_is_closed(self):
         # Arrange

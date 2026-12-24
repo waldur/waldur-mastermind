@@ -1,7 +1,9 @@
 import copy
+from typing import Any, cast
 
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -17,7 +19,7 @@ from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
 
-UNIQUE_OPTIONS = {
+UNIQUE_OPTIONS: dict[str, Any] = {
     "order": ["custom_bucket", "bucket", "port", "notes"],
     "options": {
         "custom_bucket": {"type": "boolean", "label": "Custom bucket"},
@@ -304,7 +306,7 @@ class OrderUpdateUniqueTest(test.APITestCase):
         order_checks.check_unique_order_values(self.offering, {"bucket": "archive"})
 
 
-RESOURCE_OPTIONS = {
+RESOURCE_OPTIONS: dict[str, Any] = {
     "order": ["namespace", "label"],
     "options": {
         "namespace": {"type": "string", "label": "Namespace", "unique": True},
@@ -350,7 +352,7 @@ class ResourceOptionsUniqueTest(test.APITestCase):
         response = self.update({"namespace": "team-c"})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["namespace"], "team-c")
+        self.assertEqual(present(self.resource.options)["namespace"], "team-c")
 
     def test_other_options_can_change_while_an_old_duplicate_exists(self):
         # Two resources may already share a value from before the flag was set.
@@ -380,7 +382,7 @@ class ResourceOptionsUniqueTest(test.APITestCase):
             type=OrderTypes.UPDATE,
             state=state,
             attributes={
-                "old_options": dict(self.other.options),
+                "old_options": dict(cast(Any, self.other.options)),
                 "new_options": new_options,
             },
         )
@@ -439,7 +441,7 @@ class OrderApproveByProviderUniqueTest(test.APITestCase):
             type=OrderTypes.UPDATE,
             state=OrderStates.PENDING_PROVIDER,
             attributes={
-                "old_options": dict(self.resource.options),
+                "old_options": dict(cast(Any, self.resource.options)),
                 "new_options": {"namespace": "team-c"},
             },
         )

@@ -43,11 +43,10 @@ class RecoveryResult:
 def _lock_resource_project(
     resource_project: models.ResourceProject,
 ) -> models.ResourceProject:
-    return cast(
-        models.ResourceProject,
+    return (
         models.ResourceProject.objects.select_for_update(of=("self",))
         .select_related("resource")
-        .get(pk=resource_project.pk),
+        .get(pk=resource_project.pk)
     )
 
 

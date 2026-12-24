@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.test import SimpleTestCase
 from pydantic.v1 import ValidationError
 
@@ -25,7 +27,9 @@ class SamlAttributeMappingValidationTest(SimpleTestCase):
 
     def test_tuple_of_destination_fields_is_accepted(self):
         # djangosaml2 documents the mapping with tuples.
-        config = WaldurAuthSAML2(SAML_ATTRIBUTE_MAPPING={"uid": ("username",)})
+        config = WaldurAuthSAML2(
+            SAML_ATTRIBUTE_MAPPING=cast(Any, {"uid": ("username",)})
+        )
         self.assertEqual(config.SAML_ATTRIBUTE_MAPPING, {"uid": ["username"]})
 
     def test_multiple_destination_fields_are_preserved(self):
@@ -38,7 +42,7 @@ class SamlAttributeMappingValidationTest(SimpleTestCase):
 
     def test_bare_string_is_rejected(self):
         with self.assertRaises(ValidationError) as context:
-            WaldurAuthSAML2(SAML_ATTRIBUTE_MAPPING={"mail": "email"})
+            WaldurAuthSAML2(SAML_ATTRIBUTE_MAPPING=cast(Any, {"mail": "email"}))
         errors = context.exception.errors()
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0]["loc"], ("SAML_ATTRIBUTE_MAPPING", "mail"))

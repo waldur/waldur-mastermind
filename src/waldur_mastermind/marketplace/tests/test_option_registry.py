@@ -1,5 +1,6 @@
 import datetime
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 from django.core.exceptions import ImproperlyConfigured
@@ -7,6 +8,7 @@ from django.test import SimpleTestCase
 from django.utils import formats
 from rest_framework import serializers
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.common.cidr import CIDR_POLICY_KEYS, CidrOptionPolicySerializer
 from waldur_mastermind.common.ipsec import IPSEC_POLICY_KEYS, IpsecPolicySerializer
 from waldur_mastermind.common.secrets import SECRET_POLICY_KEYS, SecretPolicySerializer
@@ -61,7 +63,8 @@ class BuiltinOptionTypesTest(SimpleTestCase):
     def test_declarable_types_are_the_api_enum_in_its_order(self):
         self.assertEqual(option_types.declarable_names(), API_TYPE_ENUM)
         self.assertEqual(
-            tuple(OptionFieldSerializer().fields["type"].choices), API_TYPE_ENUM
+            tuple(cast(Any, OptionFieldSerializer().fields["type"]).choices),
+            API_TYPE_ENUM,
         )
 
     def test_legacy_type_is_checked_but_not_offered(self):
@@ -196,7 +199,7 @@ class OptionTypeDeclarationTest(SimpleTestCase):
             with self.assertRaisesMessage(ImproperlyConfigured, "value_field"):
 
                 class Wrong(option_types.OptionType, name="test_wrong"):
-                    value_field = dict
+                    value_field = cast(Any, dict)
 
     def test_abstract_type_is_not_declared(self):
         with option_types.temporary():
@@ -276,16 +279,18 @@ class OptionTypeHooksTest(SimpleTestCase):
                 def backfill(self, offering):
                     return lambda attributes: {"r": "backfilled"}
 
-            option_types.run_offering_checks({}, "customer", resource_options=True)
+            option_types.run_offering_checks(
+                {}, cast(Any, "customer"), resource_options=True
+            )
             option_types.run_order_option_checks({"a": {}})
             self.assertEqual(
                 option_types.run_project_checks(
                     {},
                     {"x": 1},
-                    "project",
+                    cast(Any, "project"),
                     enforce_limits=False,
-                    provider="cust",
-                    user="alice",
+                    provider=cast(Any, "cust"),
+                    user=cast(Any, "alice"),
                 ),
                 {"x": 1, "checked": True},
             )
@@ -298,8 +303,10 @@ class OptionTypeHooksTest(SimpleTestCase):
                 option_types.ordered_resource_values({}, {"source": "v"}), {"r": "v"}
             )
             self.assertEqual(
-                option_types.resource_backfill(
-                    mock.Mock(resource_options={"options": {}})
+                present(
+                    option_types.resource_backfill(
+                        mock.Mock(resource_options={"options": {}})
+                    )
                 )({}),
                 {"r": "backfilled"},
             )
@@ -534,6 +541,7 @@ class OptionTypeVisibilityTest(SimpleTestCase):
                     return value in values
 
             size = option_types.get("test_size")
+            assert size is not None
             option = {"type": "test_size"}
             self.assertIsNone(size.visible_if_error(option, "in", (), [1, 2]))
             self.assertIsNotNone(size.visible_if_error(option, "in", (), ["big"]))
@@ -550,11 +558,13 @@ class OptionTypeVisibilityTest(SimpleTestCase):
 
     def test_a_type_that_does_not_control_visibility_refuses_a_rule(self):
         string = option_types.get("string")
+        assert string is not None
         self.assertIsNotNone(string.visible_if_error({}, "in", (), ["a"]))
         self.assertFalse(string.visible_if_matches({}, "a", ["a"]))
 
     def test_a_switch_refuses_not_empty_and_reads_missing_as_unticked(self):
         boolean = option_types.get("boolean")
+        assert boolean is not None
         self.assertIsNotNone(boolean.visible_if_error({}, "not_empty", (), []))
         self.assertTrue(boolean.visible_if_matches({}, None, [False]))
         self.assertTrue(boolean.visible_if_matches({}, "true", [True]))

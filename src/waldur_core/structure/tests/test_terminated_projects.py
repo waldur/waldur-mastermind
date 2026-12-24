@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.test import TestCase
 from rest_framework.test import APIRequestFactory, APITestCase
 
@@ -33,7 +35,7 @@ class TerminatedProjectsTest(TestCase):
         viewset = views.ProjectViewSet()
 
         # Without include_terminated
-        request = self.factory.get("/api/projects/")
+        request: Any = self.factory.get("/api/projects/")
         request.user = unrelated_user
         viewset.request = request
 
@@ -41,7 +43,7 @@ class TerminatedProjectsTest(TestCase):
         self.assertNotIn(self.project.id, queryset.values_list("id", flat=True))
 
         # With include_terminated=true
-        request = self.factory.get("/api/projects/?include_terminated=true")
+        request: Any = self.factory.get("/api/projects/?include_terminated=true")
         request.user = unrelated_user
         viewset.request = request
 
@@ -56,7 +58,7 @@ class TerminatedProjectsTest(TestCase):
         viewset = views.ProjectViewSet()
 
         # Without include_terminated - should not see
-        request = self.factory.get("/api/projects/")
+        request: Any = self.factory.get("/api/projects/")
         request.user = self.staff_user
         viewset.request = request
 
@@ -64,7 +66,7 @@ class TerminatedProjectsTest(TestCase):
         self.assertNotIn(self.project.id, queryset.values_list("id", flat=True))
 
         # With include_terminated=true - should see
-        request = self.factory.get("/api/projects/?include_terminated=true")
+        request: Any = self.factory.get("/api/projects/?include_terminated=true")
         request.user = self.staff_user
         viewset.request = request
 
@@ -79,7 +81,7 @@ class TerminatedProjectsTest(TestCase):
         viewset = views.ProjectViewSet()
 
         # Without include_terminated - should not see
-        request = self.factory.get("/api/projects/")
+        request: Any = self.factory.get("/api/projects/")
         request.user = self.support_user
         viewset.request = request
 
@@ -87,7 +89,7 @@ class TerminatedProjectsTest(TestCase):
         self.assertNotIn(self.project.id, queryset.values_list("id", flat=True))
 
         # With include_terminated=true - should see
-        request = self.factory.get("/api/projects/?include_terminated=true")
+        request: Any = self.factory.get("/api/projects/?include_terminated=true")
         request.user = self.support_user
         viewset.request = request
 
@@ -99,7 +101,7 @@ class TerminatedProjectsTest(TestCase):
         viewset = views.ProjectViewSet()
 
         # Test with regular user
-        request = self.factory.get("/api/projects/")
+        request: Any = self.factory.get("/api/projects/")
         request.user = self.regular_user
         viewset.request = request
 
@@ -107,7 +109,7 @@ class TerminatedProjectsTest(TestCase):
         self.assertIn(self.project.id, queryset.values_list("id", flat=True))
 
         # Test with include_terminated=true
-        request = self.factory.get("/api/projects/?include_terminated=true")
+        request: Any = self.factory.get("/api/projects/?include_terminated=true")
         request.user = self.regular_user
         viewset.request = request
 
@@ -160,7 +162,7 @@ class TerminatedProjectsRoleVisibilityTest(TestCase):
         url = "/api/projects/"
         if include_terminated:
             url += "?include_terminated=true"
-        request = self.factory.get(url)
+        request: Any = self.factory.get(url)
         request.user = user
         viewset.request = request
 
@@ -173,7 +175,7 @@ class TerminatedProjectsRoleVisibilityTest(TestCase):
         url = "/api/projects/"
         if include_terminated:
             url += "?include_terminated=true"
-        request = self.factory.get(url)
+        request: Any = self.factory.get(url)
         request.user = user
         viewset.request = request
 

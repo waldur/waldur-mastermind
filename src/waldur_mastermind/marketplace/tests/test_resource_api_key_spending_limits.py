@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace.api_keys import (
 from waldur_mastermind.marketplace.api_keys import (
     service as resource_api_keys,
 )
+from waldur_mastermind.marketplace.api_keys.models import ResourceApiKey
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.extension import MarketplaceExtension
 from waldur_mastermind.marketplace.shared import fields as shared_fields
@@ -434,7 +435,9 @@ class ConcurrentEditTest(KeySpendingLimitsTestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("spending_limits", response.data)
         prepare.assert_not_called()
-        self.assertEqual(self.resource.api_keys.count(), 2)
+        self.assertEqual(
+            ResourceApiKey.objects.filter(resource=self.resource).count(), 2
+        )
 
 
 class DailyUsageReportTest(KeySpendingLimitsTestBase):

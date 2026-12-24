@@ -10,7 +10,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from waldur_core.configuration.forms import SettingsForm
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
-from waldur_core.core.tests.helpers import recorded_recipients
+from waldur_core.core.tests.helpers import html_body, recorded_recipients
 from waldur_core.onboarding import enums, tasks, views
 from waldur_core.structure.tests import factories as structure_factories
 
@@ -82,7 +82,7 @@ class JustificationSubmittedNotificationTest(APITestCase):
         self.submit(user_justification="We are a research group at the university")
 
         message = mail.outbox[0]
-        html = message.alternatives[0][0]
+        html = html_body(message)
         for content in (message.subject, message.body, html):
             for secret in (
                 "Alice Applicant",

@@ -6,6 +6,7 @@ from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
 from waldur_lexis import models, serializers
@@ -194,7 +195,7 @@ class LexisLinkCreateTest(test.APITestCase):
             call
             for call in responses.calls
             if call.request.method == "DELETE"
-            and call.request.url.endswith("/heappe/Management/Project")
+            and present(call.request.url).endswith("/heappe/Management/Project")
         ]
 
     def test_heappe_project_of_the_links_resource_is_deleted(self):

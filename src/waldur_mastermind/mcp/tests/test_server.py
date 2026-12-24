@@ -2,6 +2,7 @@ import asyncio
 import json
 import threading
 from datetime import timedelta
+from typing import Any
 from unittest import mock
 
 import httpx
@@ -17,6 +18,7 @@ from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import PersonalAccessToken
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.tests import factories, fixtures
@@ -27,7 +29,7 @@ MCP_HEADERS = {
     "Content-Type": "application/json",
     "MCP-Protocol-Version": "2025-06-18",
 }
-INITIALIZE = {
+INITIALIZE: dict[str, Any] = {
     "jsonrpc": "2.0",
     "id": 1,
     "method": "initialize",
@@ -38,7 +40,7 @@ INITIALIZE = {
     },
 }
 TOOLS_LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
-CALL_LIST_ORGANIZATIONS = {
+CALL_LIST_ORGANIZATIONS: dict[str, Any] = {
     "jsonrpc": "2.0",
     "id": 3,
     "method": "tools/call",
@@ -55,7 +57,7 @@ PREFLIGHT_HEADERS = {
 def create_pat(user, scopes=None, expires_at=None, **kwargs):
     expires_at = expires_at or timezone.now() + timedelta(days=30)
     full_token, prefix, token_hash = PersonalAccessToken.generate_token(expires_at)
-    pat = PersonalAccessToken.objects.create(
+    pat: Any = PersonalAccessToken.objects.create(
         user=user,
         name="mcp-pat",
         token_prefix=prefix,
@@ -86,7 +88,7 @@ async def _request(method, path, body, headers, client_ip):
             return await client.request(method, path, json=body, headers=headers)
 
 
-class CorsAssertionsMixin:
+class CorsAssertionsMixin(ApiTestCaseHost):
     def assert_readable_from_any_origin(self, response):
         self.assertEqual(response.headers["access-control-allow-origin"], "*")
         self.assertNotIn("access-control-allow-credentials", response.headers)

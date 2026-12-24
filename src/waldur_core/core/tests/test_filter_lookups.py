@@ -17,6 +17,7 @@ model, a URL of another view), leaves that case unchecked rather than failing.
 """
 
 import uuid
+from typing import Any
 
 import django_filters
 from django.core.exceptions import FieldError
@@ -108,7 +109,7 @@ def sample_value(f):
     if isinstance(
         f, (django_filters.ChoiceFilter, django_filters.MultipleChoiceFilter)
     ):
-        choices = f.extra.get("choices") or ()
+        choices: Any = f.extra.get("choices") or ()
         choices = list(choices() if callable(choices) else choices)
         # Grouped choices nest a list of pairs under a group label.
         while choices and isinstance(choices[0][1], (list, tuple)):

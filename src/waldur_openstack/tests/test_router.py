@@ -762,27 +762,27 @@ class ExternalGatewayTenantScopeTest(test.APITestCase):
         )
 
         # Service settings owned by the provider, shared with consumers.
-        self.settings = factories.SettingsFactory(
+        self.service_settings = factories.SettingsFactory(
             customer=self.provider_customer,
             shared=True,
             state=CoreStates.OK,
         )
         self.tenant = factories.TenantFactory(
-            service_settings=self.settings, project=self.consumer_project
+            service_settings=self.service_settings, project=self.consumer_project
         )
         self.router = factories.RouterFactory(
             tenant=self.tenant,
             project=self.consumer_project,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
         )
 
         # Two global external networks on the provider's deployment:
         # one explicitly shared with tenants, one provider-internal.
         self.shared_net = factories.ExternalNetworkFactory(
-            settings=self.settings, backend_id="shared-ext", is_shared=True
+            settings=self.service_settings, backend_id="shared-ext", is_shared=True
         )
         self.private_net = factories.ExternalNetworkFactory(
-            settings=self.settings, backend_id="private-ext", is_shared=False
+            settings=self.service_settings, backend_id="private-ext", is_shared=False
         )
 
         self.set_url = factories.RouterFactory.get_url(

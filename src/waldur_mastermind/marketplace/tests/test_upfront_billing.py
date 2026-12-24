@@ -17,6 +17,7 @@ from django.test import TestCase
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tasks import create_monthly_invoices
@@ -168,7 +169,9 @@ class MonthlyLimitBillingTest(test.APITestCase):
             component=self.component,
             price=Decimal("10"),
         )
-        self.project = self.offering.customer.projects.create(name="test-project")
+        self.project = present(self.offering.customer).projects.create(
+            name="test-project"
+        )
 
     def test_monthly_billing_creates_invoice_item(self):
         """Resource with LIMIT component gets monthly invoice items."""
@@ -237,7 +240,9 @@ class PrepaidOneTimeBillingTest(test.APITestCase):
             component=self.component,
             price=Decimal("10"),
         )
-        self.project = self.offering.customer.projects.create(name="test-project")
+        self.project = present(self.offering.customer).projects.create(
+            name="test-project"
+        )
 
     def test_prepaid_creates_single_upfront_item(self):
         """ONE_TIME + is_prepaid creates one invoice item on resource creation."""
@@ -257,6 +262,7 @@ class PrepaidOneTimeBillingTest(test.APITestCase):
         items = invoice.items.filter(resource=resource)
         self.assertEqual(items.count(), 1)
         item = items.first()
+        assert item is not None
         # quantity = limit × months = 4 × 3 = 12
         self.assertEqual(item.quantity, 12)
         self.assertEqual(item.unit_price, Decimal("10"))
@@ -284,6 +290,7 @@ class PrepaidOneTimeBillingTest(test.APITestCase):
             customer=self.project.customer, year=2024, month=1
         )
         item = invoice.items.filter(resource=resource).first()
+        assert item is not None
         # quantity = limit x months = 0.5 x 3, not 0 and not 3.
         self.assertEqual(item.quantity, Decimal("1.5"))
         self.assertEqual(float(item.total), 15.0)
@@ -332,7 +339,7 @@ class PrepaidOneTimeBillingTest(test.APITestCase):
         )
         items = invoice.items.filter(resource=resource)
         self.assertEqual(items.count(), 1)
-        self.assertEqual(items.first().quantity, 4)
+        self.assertEqual(present(items.first()).quantity, 4)
 
     def test_prepaid_not_rebilled_on_new_month(self):
         """ONE_TIME components are NOT re-billed on subsequent months."""
@@ -405,7 +412,9 @@ class MixedBillingTest(test.APITestCase):
         factories.PlanComponentFactory(
             plan=self.plan, component=self.fee, price=Decimal("50"), amount=1
         )
-        self.project = self.offering.customer.projects.create(name="test-project")
+        self.project = present(self.offering.customer).projects.create(
+            name="test-project"
+        )
 
     def test_mixed_billing_on_creation(self):
         """Each component type creates the correct invoice item."""
@@ -459,7 +468,7 @@ class MixedBillingTest(test.APITestCase):
             # Only FIXED management fee recurs
             self.assertEqual(feb_items.count(), 1)
             self.assertEqual(
-                feb_items.first().details.get("offering_component_type"),
+                present(feb_items.first()).details.get("offering_component_type"),
                 "management_fee",
             )
 

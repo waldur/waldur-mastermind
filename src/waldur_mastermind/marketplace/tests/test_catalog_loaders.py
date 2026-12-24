@@ -217,6 +217,7 @@ class EESSICatalogLoaderTest(BaseLoaderTestCase):
 
         # Verify target structure
         target = targets.first()
+        assert target is not None
         self.assertEqual(target.target_type, "cpu_architecture")
         self.assertIn(target.target_name, ["x86_64", "aarch64"])
 
@@ -436,6 +437,7 @@ class SpackCatalogLoaderTest(BaseLoaderTestCase):
         self.assertGreater(packages.count(), 0)
 
         package = packages.first()
+        assert package is not None
         self.assertIsInstance(package.categories, list)
         self.assertIsInstance(package.licenses, list)
         self.assertFalse(package.is_extension)
@@ -445,6 +447,7 @@ class SpackCatalogLoaderTest(BaseLoaderTestCase):
         self.assertGreater(versions.count(), 0)
 
         version = versions.first()
+        assert version is not None
         self.assertIsInstance(version.dependencies, list)
         self.assertIsInstance(version.metadata, dict)
 
@@ -453,6 +456,7 @@ class SpackCatalogLoaderTest(BaseLoaderTestCase):
         self.assertGreater(targets.count(), 0)
 
         target = targets.first()
+        assert target is not None
         self.assertIn(
             target.target_type,
             ["build_variant", "platform", "external", "build_system"],

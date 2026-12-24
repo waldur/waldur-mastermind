@@ -1,5 +1,6 @@
 """A call can require a minimum number of supporting documents (#1222)."""
 
+from typing import Any, cast
 from unittest import mock
 
 import yaml
@@ -343,8 +344,8 @@ class ListQueriesTest(test.APITestCase):
             **models.can_submit_annotations()
         ).get(pk=proposal.pk)
 
-        self.assertEqual(annotated._minimum_supporting_documents, 0)
-        self.assertEqual(annotated._supporting_documents_count, 0)
+        self.assertEqual(cast(Any, annotated)._minimum_supporting_documents, 0)
+        self.assertEqual(cast(Any, annotated)._supporting_documents_count, 0)
         self.assertIsNone(annotated.supporting_documents_shortfall())
 
 

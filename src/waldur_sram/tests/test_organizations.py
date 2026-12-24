@@ -3,6 +3,7 @@ from io import StringIO
 from django.core.management import call_command
 from rest_framework import status
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.models import Event
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
@@ -57,6 +58,7 @@ class OrganizationMappingTest(SramScimTest):
         other = structure_factories.CustomerFactory(name="uuc", backend_id="crm-1")
         self.push_group(urn="uuc:research")
         customer = models.SramGroup.objects.get().customer
+        assert customer is not None
         self.assertNotEqual(customer, other)
         self.assertEqual(customer.backend_id, "uuc")
 
@@ -103,7 +105,7 @@ class ResyncCommandTest(SramScimTest):
 
         self.assertIn("Re-applied 1 SRAM groups, 0 failed.", out.getvalue())
         group = models.SramGroup.objects.get()
-        self.assertEqual(group.customer.backend_id, "uuc")
+        self.assertEqual(present(group.customer).backend_id, "uuc")
         self.assertEqual(Customer.objects.filter(name="uuc").count(), 1)
 
     def test_resync_reports_failures(self):

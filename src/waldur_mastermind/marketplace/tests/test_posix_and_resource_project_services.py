@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import types
-from typing import cast
+from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.test import SimpleTestCase, TestCase
@@ -69,45 +69,45 @@ class PosixAndResourceProjectPureChecksTest(SimpleTestCase):
             posix_services.update_pool(pool=pool, updates={"offering": None})
 
     def test_check_recoverable_validates_soft_deleted_parent_state_and_metadata(self):
-        active_rp = types.SimpleNamespace(
+        active_rp: Any = types.SimpleNamespace(
             is_removed=False,
             resource=types.SimpleNamespace(state=ResourceStates.OK),
             termination_metadata=None,
         )
         with self.assertRaises(rf_exceptions.ValidationError):
             rp_services._check_recoverable(
-                active_rp,  # type: ignore[arg-type]
+                active_rp,
                 restore_team_members=False,
                 send_invitations=False,
             )
 
-        terminated_parent_rp = types.SimpleNamespace(
+        terminated_parent_rp: Any = types.SimpleNamespace(
             is_removed=True,
             resource=types.SimpleNamespace(state=ResourceStates.TERMINATED),
             termination_metadata={"user_roles": []},
         )
         with self.assertRaises(rf_exceptions.ValidationError):
             rp_services._check_recoverable(
-                terminated_parent_rp,  # type: ignore[arg-type]
+                terminated_parent_rp,
                 restore_team_members=False,
                 send_invitations=False,
             )
 
-        no_meta_rp = types.SimpleNamespace(
+        no_meta_rp: Any = types.SimpleNamespace(
             is_removed=True,
             resource=types.SimpleNamespace(state=ResourceStates.OK),
             termination_metadata=None,
         )
         # Bare recovery succeeds without termination_metadata.
         rp_services._check_recoverable(
-            no_meta_rp,  # type: ignore[arg-type]
+            no_meta_rp,
             restore_team_members=False,
             send_invitations=False,
         )
         # Team restoration requires metadata.
         with self.assertRaises(rf_exceptions.ValidationError):
             rp_services._check_recoverable(
-                no_meta_rp,  # type: ignore[arg-type]
+                no_meta_rp,
                 restore_team_members=True,
                 send_invitations=False,
             )
@@ -226,13 +226,10 @@ class ResourceProjectServicesTest(TestCase):
         self.resource = self.fixture.resource
         self.resource.state = ResourceStates.OK
         self.resource.save()
-        self.rp = cast(
-            rp_models.ResourceProject,
-            rp_models.ResourceProject.objects.create(
-                resource=self.resource,
-                name="subproj-a",
-                state=rp_models.ResourceProject.States.CREATING,
-            ),
+        self.rp = rp_models.ResourceProject.objects.create(
+            resource=self.resource,
+            name="subproj-a",
+            state=rp_models.ResourceProject.States.CREATING,
         )
 
     def test_backend_id_and_fsm_state_transitions(self):
@@ -307,12 +304,9 @@ class ResourceProjectServicesTest(TestCase):
         rp_services.delete_resource_project(
             resource_project=self.rp, actor=self.fixture.staff, force=False
         )
-        replacement = cast(
-            rp_models.ResourceProject,
-            rp_models.ResourceProject.objects.create(
-                resource=self.resource,
-                name="subproj-a",
-            ),
+        replacement = rp_models.ResourceProject.objects.create(
+            resource=self.resource,
+            name="subproj-a",
         )
         with self.assertRaises(rf_exceptions.ValidationError):
             rp_services.recover_resource_project(

@@ -12,6 +12,7 @@ from rest_framework import status, test
 from waldur_core.checklist import enums, models, pdf_pages, serializers
 from waldur_core.checklist.enums import ChecklistTypes
 from waldur_core.checklist.tests import factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 
@@ -31,7 +32,7 @@ def upload(content, name="plan.pdf"):
     return {"name": name, "content": base64.b64encode(content).decode()}
 
 
-class PageCountCacheMixin:
+class PageCountCacheMixin(ApiTestCaseHost):
     """Each test counts afresh: the page counts of a process are kept."""
 
     def setUp(self):

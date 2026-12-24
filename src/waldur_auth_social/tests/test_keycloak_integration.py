@@ -12,6 +12,7 @@ from waldur_auth_social import models
 from waldur_auth_social.const import PROVIDER_DEFAULTS, ProviderChoices
 from waldur_auth_social.tests.oidc_helpers import mock_token_endpoint
 from waldur_core.core.models import TokenExchangeCode, User
+from waldur_core.core.tests.helpers import redirect_url
 
 
 class KeycloakTokenExchangeTest(test.APITestCase):
@@ -67,7 +68,7 @@ class KeycloakTokenExchangeTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
 
         # 2. Extract exchange code from redirect URL
-        parsed_url = urlparse(response.url)
+        parsed_url = urlparse(redirect_url(response))
         exchange_code_uuid = parse_qs(parsed_url.query)["code"][0]
 
         # Verify it's in the DB

@@ -19,6 +19,7 @@ from waldur_core.permissions.fixtures import (
 )
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.api_keys.models import ResourceApiKey
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
@@ -54,7 +55,7 @@ class ResourceApiKeyModelTest(test.APITestCase):
         resource = factories.ResourceFactory()
         models.ResourceApiKey.objects.create(resource=resource, client_id="cid-1")
         models.ResourceApiKey.objects.create(resource=resource, client_id="cid-2")
-        self.assertEqual(resource.api_keys.count(), 2)
+        self.assertEqual(ResourceApiKey.objects.filter(resource=resource).count(), 2)
 
     def test_client_id_is_unique_per_resource(self):
         resource = factories.ResourceFactory()
@@ -320,7 +321,9 @@ class ProviderApiKeyTest(test.APITestCase):
                     "api_key": f"sk-{cid}",
                 },
             )
-        self.assertEqual(self.resource.api_keys.count(), 2)
+        self.assertEqual(
+            ResourceApiKey.objects.filter(resource=self.resource).count(), 2
+        )
 
     def test_an_unknown_resource_looks_like_a_forbidden_one(self):
         # A 400 for a resource that does not exist against a 403 for one that
@@ -503,8 +506,10 @@ class ProviderApiKeyTest(test.APITestCase):
                 },
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(self.resource.api_keys.count(), 1)
-        key = self.resource.api_keys.get()
+        self.assertEqual(
+            ResourceApiKey.objects.filter(resource=self.resource).count(), 1
+        )
+        key = ResourceApiKey.objects.get(resource=self.resource)
         self.assertEqual(encryption.decrypt_value(key.key_ciphertext), "sk-second")
 
     def test_report_created_rejected_for_dead_resource(self):
@@ -526,7 +531,9 @@ class ProviderApiKeyTest(test.APITestCase):
                 },
             )
             self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
-            self.assertFalse(self.resource.api_keys.exists())
+            self.assertFalse(
+                ResourceApiKey.objects.filter(resource=self.resource).exists()
+            )
 
 
 class ProviderApiKeyScopeTest(test.APITestCase):

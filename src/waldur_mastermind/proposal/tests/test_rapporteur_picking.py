@@ -267,6 +267,7 @@ class CandidateAvailabilityTest(RapporteurStepMixin, test.APITestCase):
         self.set_call(evaluators_need_availability=True)
         self.answer(self.p_1, True)
         reason = proposal_roles.missing_holders(self.proposal, self.rapporteur_step)
+        assert reason is not None
         self.assertIn("available for the round", reason)
 
 
@@ -482,6 +483,7 @@ class PickApprovalTest(RapporteurStepMixin, test.APITestCase):
         # Counted against the holders, and the step waits for the approval.
         self.pick(self.p_2)
         reason = proposal_roles.missing_holders(self.proposal, self.rapporteur_step)
+        assert reason is not None
         self.assertIn("await a call manager's approval", reason)
 
         # The office lists what waits.

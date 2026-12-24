@@ -44,7 +44,8 @@ class Scenario:
     category: str
     description: str
     inputs: list[str]
-    evaluations: list[EvaluationCriteria | dict] = field(default_factory=list)
+    # A scenario file gives them as dicts, which __post_init__ converts.
+    evaluations: list[EvaluationCriteria] = field(default_factory=list)
     # Demo preset this scenario's assertions were written against. The
     # harness skips the scenario when that data is absent rather than
     # scoring the assistant on values it was never given.
@@ -78,7 +79,7 @@ class Scenario:
                 raise ValueError(
                     f"site_config {term!r} must be 'on' or 'off', not {wanted!r}"
                 )
-        converted_evaluations: list[EvaluationCriteria | dict] = []
+        converted_evaluations: list[EvaluationCriteria] = []
         for ev in self.evaluations:
             if isinstance(ev, dict):
                 converted_evaluations.append(

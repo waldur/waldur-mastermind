@@ -2,6 +2,7 @@
 
 import datetime
 import importlib
+from typing import Any, cast
 from unittest import mock
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -271,13 +272,15 @@ class OfferingUserCreationFailureTest(APITestCase):
             accounts_tasks.create_offering_users_for_offering_in_project,
         ):
             self.assertEqual(
-                tuple(task.autoretry_for),
+                tuple(cast(Any, task).autoretry_for),
                 (accounts_utils.TransientOfferingUserSyncError,),
                 task.name,
             )
             # Five retries span minutes, not the ~31 s of retry_backoff=True.
-            self.assertEqual(task.retry_backoff, 30, task.name)
-            self.assertEqual(task.retry_kwargs, {"max_retries": 5}, task.name)
+            self.assertEqual(cast(Any, task).retry_backoff, 30, task.name)
+            self.assertEqual(
+                cast(Any, task).retry_kwargs, {"max_retries": 5}, task.name
+            )
             self.assertFalse(
                 issubclass(
                     accounts_utils.OfferingUserSyncError,

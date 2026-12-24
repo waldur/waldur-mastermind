@@ -1,4 +1,5 @@
 import pickle  # noqa: S403
+from typing import Any
 from unittest.mock import Mock
 
 from celery.exceptions import Retry
@@ -13,7 +14,7 @@ from waldur_core.structure.exceptions import (
 
 class PollBackendCheckTaskRateLimitTest(SimpleTestCase):
     def setUp(self):
-        self.task = PollBackendCheckTask()
+        self.task: Any = PollBackendCheckTask()
         self.task.retry = Mock(side_effect=Retry())
         self.backend = Mock()
         self.instance = Mock(pk=1)

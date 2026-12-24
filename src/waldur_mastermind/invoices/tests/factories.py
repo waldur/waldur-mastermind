@@ -1,6 +1,8 @@
 import decimal
+from typing import Any, cast
 
 import factory
+import factory.fuzzy
 from django.utils import timezone
 from rest_framework.reverse import reverse
 
@@ -69,7 +71,7 @@ class PaymentProfileFactory(
     @classmethod
     def get_url(cls, profile=None, action=None):
         if profile is None:
-            profile = cls()
+            profile = cast(Any, cls())
         url = "http://testserver" + reverse(
             "payment-profile-detail", kwargs={"uuid": profile.uuid.hex}
         )
@@ -93,7 +95,7 @@ class PaymentFactory(
     @classmethod
     def get_url(cls, payment=None, action=None):
         if payment is None:
-            payment = cls()
+            payment = cast(Any, cls())
         url = "http://testserver" + reverse(
             "payment-detail", kwargs={"uuid": payment.uuid.hex}
         )
@@ -116,7 +118,7 @@ class CustomerCreditFactory(
     @classmethod
     def get_url(cls, credit=None, action=None):
         if credit is None:
-            credit = cls()
+            credit = cast(Any, cls())
         url = "http://testserver" + reverse(
             "customer-credit-detail", kwargs={"uuid": credit.uuid.hex}
         )
@@ -139,7 +141,7 @@ class ProjectCreditFactory(
     @classmethod
     def get_url(cls, credit=None, action=None):
         if credit is None:
-            credit = cls()
+            credit = cast(Any, cls())
         url = "http://testserver" + reverse(
             "project-credit-detail", kwargs={"uuid": credit.uuid.hex}
         )
@@ -164,7 +166,7 @@ class CustomerAffiliateFactory(
     @classmethod
     def get_url(cls, link=None, action=None):
         if link is None:
-            link = cls()
+            link = cast(Any, cls())
         url = "http://testserver" + reverse(
             "customer-affiliate-detail", kwargs={"uuid": link.uuid.hex}
         )

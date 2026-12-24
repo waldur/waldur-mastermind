@@ -1,5 +1,7 @@
 """Tests for OfferingPartition model and related functionality."""
 
+from typing import Any, cast
+
 from rest_framework import test
 
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -28,7 +30,7 @@ class OfferingPartitionModelTest(test.APITestCase):
     def test_partition_belongs_to_offering(self):
         """Test that partition is linked to an offering."""
         self.assertEqual(self.partition.offering, self.offering)
-        self.assertIn(self.partition, self.offering.partitions.all())
+        self.assertIn(self.partition, cast(Any, self.offering).partitions.all())
 
     def test_partition_str_representation(self):
         """Test string representation of partition."""

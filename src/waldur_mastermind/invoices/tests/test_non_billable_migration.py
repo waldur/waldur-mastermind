@@ -250,7 +250,7 @@ class NonBillableOfferingMigrationTest(TestCase):
             unit_price__lt=0,
         ).first()
 
-        self.assertIsNotNone(compensation_item, "Compensation item should exist")
+        assert compensation_item is not None, "Compensation item should exist"
         self.assertEqual(compensation_item.unit_price, Decimal("-150.00"))
         self.assertIn("Billing correction:", compensation_item.name)
         self.assertEqual(
@@ -398,7 +398,7 @@ class NonBillableOfferingMigrationTest(TestCase):
         # Verify: created item has compensation
         created_item.refresh_from_db()
         compensation = created_invoice.items.filter(unit_price__lt=0).first()
-        self.assertIsNotNone(compensation)
+        assert compensation is not None
         self.assertEqual(compensation.unit_price, Decimal("-200.00"))
         self.assertEqual(result["compensations"], 1)
 

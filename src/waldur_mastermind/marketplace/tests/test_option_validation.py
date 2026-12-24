@@ -1,9 +1,11 @@
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 from django.test import SimpleTestCase
 from rest_framework import serializers
 
+from waldur_core.core.tests.helpers import error_detail, present
 from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.orders import option_validation
 from waldur_mastermind.marketplace.orders import services as orders_services
@@ -174,8 +176,8 @@ class ValidateOrderOptionsTest(SimpleTestCase):
                 "project_checked": (
                     proj.uuid,
                     enforce_limits,
-                    provider.uuid,
-                    user.username,
+                    present(provider).uuid,
+                    present(user).username,
                     stored,
                 ),
             }
@@ -189,8 +191,8 @@ class ValidateOrderOptionsTest(SimpleTestCase):
                 offering,
                 {"name": "demo"},
                 stored={"old": 1},
-                project=project,
-                user=user,
+                project=cast(Any, project),
+                user=cast(Any, user),
                 enforce_limits=False,
             )
         self.assertEqual(
@@ -208,7 +210,7 @@ class ValidateResourceOptionsTest(SimpleTestCase):
         offering = _offering(resource_options={})
         with self.assertRaises(serializers.ValidationError):
             option_validation.validate_resource_options(
-                offering, {"a": "1"}, project=SimpleNamespace()
+                offering, {"a": "1"}, project=cast(Any, SimpleNamespace())
             )
 
     def test_validates_hidden_references_and_unique_on_changed_keys_only(self):
@@ -249,7 +251,7 @@ class ValidateResourceOptionsTest(SimpleTestCase):
             result = option_validation.validate_resource_options(
                 offering,
                 {"host": "new-host", "unchanged": "same"},
-                project=project,
+                project=cast(Any, project),
                 current_options={"host": "old-host", "unchanged": "same"},
                 resource_attributes={"cluster_cidr": "10.0.0.0/16"},
                 lock_unique=True,
@@ -284,7 +286,7 @@ class ValidateDeferredOrderOptionsTest(SimpleTestCase):
                 offering, {"count": "not-an-int"}
             )
         self.assertIn("attributes", caught.exception.detail)
-        self.assertIn("count", caught.exception.detail["attributes"])
+        self.assertIn("count", error_detail(caught.exception)["attributes"])
 
     def test_drops_unpublished_release_and_strips_secrets(self):
         offering = _offering(
@@ -324,7 +326,7 @@ class ValidateDeferredOrderOptionsTest(SimpleTestCase):
                 offering, {"other": "value"}
             )
         self.assertIn("attributes", caught.exception.detail)
-        self.assertIn("ref", caught.exception.detail["attributes"])
+        self.assertIn("ref", error_detail(caught.exception)["attributes"])
 
         with option_types.temporary():
 
@@ -346,4 +348,4 @@ class ValidateDeferredOrderOptionsTest(SimpleTestCase):
                 option_validation.validate_deferred_order_options(
                     proj_offering, {"site": "chosen"}
                 )
-            self.assertIn("site", caught2.exception.detail["attributes"])
+            self.assertIn("site", error_detail(caught2.exception)["attributes"])

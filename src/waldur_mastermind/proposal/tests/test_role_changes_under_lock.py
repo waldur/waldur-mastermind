@@ -40,15 +40,16 @@ class PeerStandingLapsesTest(PanelsTestMixin, test.APITestCase):
         lock = proposal_roles.lock_role_holders
         chair_assignment = self.chair_assignment()
 
+        raced = []
+
         def racing(*args, **kwargs):
             # The first lock taken for the assignment: the chair's role is
             # revoked by a request that committed just before.
-            if not racing.done:
-                racing.done = True
+            if not raced:
+                raced.append(True)
                 proposal_roles.revoke(chair_assignment, revoked_by=self.manager)
             return lock(*args, **kwargs)
 
-        racing.done = False
         with mock.patch.object(proposal_roles, "lock_role_holders", racing):
             response = self.assign(self.p_1, self.rapporteur, by=self.p_chair)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

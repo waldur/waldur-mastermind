@@ -1,4 +1,5 @@
 import json
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from django.urls import reverse
@@ -498,7 +499,7 @@ class ThreadTitleGenerationTest(test.APITestCase):
         self.thread = ThreadSession.objects.create(chat_session=self.session)
 
     def _make_streamer(self, is_new_thread=False, **kwargs):
-        defaults = dict(
+        defaults: dict[str, Any] = dict(
             messages=[{"role": "user", "content": "How do I manage VMs?"}],
             url="https://example.com/stream",
             token="dummy-token",
@@ -693,7 +694,7 @@ class ThreadTitleGenerationTest(test.APITestCase):
         assistant_msg = Message.objects.filter(
             thread=self.thread, role=Message.Role.ASSISTANT
         ).first()
-        self.assertIsNotNone(assistant_msg)
+        assert assistant_msg is not None
         self.assertEqual(assistant_msg.input_tokens, 80)
         self.assertEqual(assistant_msg.output_tokens, 30)
 

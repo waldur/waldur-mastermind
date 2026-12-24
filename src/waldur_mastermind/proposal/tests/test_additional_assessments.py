@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
@@ -411,7 +412,9 @@ class AdditionalAssessmentTest(PerOfferingAssessmentBase):
         due_at = now + timedelta(days=5)
         self.assertIn(
             "does not hold its step",
-            contribution_deadlines.extension_refusal(self.proposal, extra, due_at),
+            present(
+                contribution_deadlines.extension_refusal(self.proposal, extra, due_at)
+            ),
         )
         self.assertIsNone(
             contribution_deadlines.extension_refusal(

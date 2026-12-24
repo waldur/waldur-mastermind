@@ -37,7 +37,7 @@ def export(*rows):
 class ArrowBillingTestBase(TestCase):
     def setUp(self):
         self.fixture = ArrowFixture()
-        self.settings = self.fixture.arrow_settings
+        self.service_settings = self.fixture.arrow_settings
         self.mapping = self.fixture.customer_mapping
         self.company = self.mapping.arrow_company_name
         self.project = structure_factories.ProjectFactory(

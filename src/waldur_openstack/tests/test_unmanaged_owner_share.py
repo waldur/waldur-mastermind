@@ -13,6 +13,7 @@ from neutronclient.common import exceptions as neutron_exceptions
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
@@ -71,21 +72,21 @@ def policy(policy_id=POLICY_ID, target=None, object_id=NETWORK_ID, action=None):
     }
 
 
-class UnmanagedOwnerShareMixin:
+class UnmanagedOwnerShareMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         self.fixture = fixtures.OpenStackFixture()
-        self.settings = self.fixture.settings
+        self.service_settings = self.fixture.settings
         # The consumer lives in another organization than the provider, so that
         # nothing it sees comes from sharing a customer with the settings.
         self.consumer_project = structure_factories.ProjectFactory()
         self.consumer = factories.TenantFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.consumer_project,
             backend_id="consumer-project-id",
             state=CoreStates.OK,
         )
-        self.backend = OpenStackBackend(self.settings)
+        self.backend = OpenStackBackend(self.service_settings)
 
         mock_session()
         self.neutron = (
@@ -117,7 +118,7 @@ class UnmanagedOwnerShareMixin:
 
     def owner(self):
         return models.Tenant.objects.get(
-            service_settings=self.settings, backend_id=OWNER_ID
+            service_settings=self.service_settings, backend_id=OWNER_ID
         )
 
 
@@ -130,7 +131,7 @@ class ImportTest(UnmanagedOwnerShareMixin, TestCase):
         self.assertEqual(owner.state, CoreStates.OK)
         self.assertEqual(owner.name, "admin")
         self.assertEqual(owner.user_username, "")
-        self.assertEqual(owner.project.customer, self.settings.customer)
+        self.assertEqual(owner.project.customer, self.service_settings.customer)
 
         network = models.Network.objects.get(backend_id=NETWORK_ID)
         self.assertEqual(network.tenant, owner)
@@ -168,7 +169,7 @@ class ImportTest(UnmanagedOwnerShareMixin, TestCase):
 
     def test_owners_of_one_settings_share_one_project(self):
         other_consumer = factories.TenantFactory(
-            service_settings=self.settings, backend_id="other-consumer-id"
+            service_settings=self.service_settings, backend_id="other-consumer-id"
         )
         self.pull()
         self.backend_network = dict(
@@ -199,7 +200,9 @@ class ImportTest(UnmanagedOwnerShareMixin, TestCase):
         self.assertEqual(self.owner().project, project)
 
     def test_share_from_a_managed_tenant_is_left_to_its_own_pull(self):
-        factories.TenantFactory(service_settings=self.settings, backend_id=OWNER_ID)
+        factories.TenantFactory(
+            service_settings=self.service_settings, backend_id=OWNER_ID
+        )
 
         self.pull()
 
@@ -217,8 +220,8 @@ class ImportTest(UnmanagedOwnerShareMixin, TestCase):
         self.neutron.show_network.assert_not_called()
 
     def test_settings_without_an_organization_skip_the_share(self):
-        self.settings.customer = None
-        self.settings.save()
+        self.service_settings.customer = None
+        self.service_settings.save()
 
         self.pull()
 
@@ -228,10 +231,12 @@ class ImportTest(UnmanagedOwnerShareMixin, TestCase):
     def test_settings_without_an_organization_use_their_provider(self):
         provider = structure_factories.CustomerFactory()
         marketplace_factories.OfferingFactory(
-            scope=self.settings, type=OPENSTACK_TENANT_OFFERING, customer=provider
+            scope=self.service_settings,
+            type=OPENSTACK_TENANT_OFFERING,
+            customer=provider,
         )
-        self.settings.customer = None
-        self.settings.save()
+        self.service_settings.customer = None
+        self.service_settings.save()
 
         self.pull()
 
@@ -240,10 +245,10 @@ class ImportTest(UnmanagedOwnerShareMixin, TestCase):
     def test_tenant_offerings_of_different_providers_skip_the_share(self):
         for _ in range(2):
             marketplace_factories.OfferingFactory(
-                scope=self.settings, type=OPENSTACK_TENANT_OFFERING
+                scope=self.service_settings, type=OPENSTACK_TENANT_OFFERING
             )
-        self.settings.customer = None
-        self.settings.save()
+        self.service_settings.customer = None
+        self.service_settings.save()
 
         self.pull()
 
@@ -252,15 +257,17 @@ class ImportTest(UnmanagedOwnerShareMixin, TestCase):
     def test_archived_tenant_offering_of_another_provider_is_ignored(self):
         provider = structure_factories.CustomerFactory()
         marketplace_factories.OfferingFactory(
-            scope=self.settings, type=OPENSTACK_TENANT_OFFERING, customer=provider
+            scope=self.service_settings,
+            type=OPENSTACK_TENANT_OFFERING,
+            customer=provider,
         )
         marketplace_factories.OfferingFactory(
-            scope=self.settings,
+            scope=self.service_settings,
             type=OPENSTACK_TENANT_OFFERING,
             state=marketplace_models.Offering.States.ARCHIVED,
         )
-        self.settings.customer = None
-        self.settings.save()
+        self.service_settings.customer = None
+        self.service_settings.save()
 
         self.pull()
 
@@ -317,7 +324,7 @@ class CleanupTest(UnmanagedOwnerShareMixin, TestCase):
         port = factories.PortFactory(
             network=network,
             tenant=self.consumer,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.consumer_project,
         )
         self.share([])
@@ -329,7 +336,7 @@ class CleanupTest(UnmanagedOwnerShareMixin, TestCase):
 
     def test_network_still_shared_with_another_tenant_is_kept(self):
         other_consumer = factories.TenantFactory(
-            service_settings=self.settings, backend_id="other-consumer-id"
+            service_settings=self.service_settings, backend_id="other-consumer-id"
         )
         both = [
             policy(target=self.consumer.backend_id),
@@ -414,11 +421,11 @@ class ApiTest(UnmanagedOwnerShareMixin, test.APITestCase):
         own = factories.SubNetFactory(
             network=factories.NetworkFactory(
                 tenant=self.consumer,
-                service_settings=self.settings,
+                service_settings=self.service_settings,
                 project=self.consumer_project,
             ),
             tenant=self.consumer,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.consumer_project,
         )
         self.client.force_authenticate(self.consumer_admin)
@@ -482,7 +489,7 @@ class ApiTest(UnmanagedOwnerShareMixin, test.APITestCase):
         self.assert_refused("delete", factories.SubNetFactory.get_url(self.subnet))
 
     def test_its_sharing_cannot_be_changed_from_waldur(self):
-        other_consumer = factories.TenantFactory(service_settings=self.settings)
+        other_consumer = factories.TenantFactory(service_settings=self.service_settings)
         self.client.force_authenticate(self.staff)
 
         response = self.client.post(
@@ -506,7 +513,7 @@ class ApiTest(UnmanagedOwnerShareMixin, test.APITestCase):
     def test_it_cannot_be_the_target_of_a_share(self):
         own_network = factories.NetworkFactory(
             tenant=self.consumer,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.consumer_project,
         )
         self.client.force_authenticate(self.staff)
@@ -589,7 +596,7 @@ class ApiTest(UnmanagedOwnerShareMixin, test.APITestCase):
             network=self.network,
             subnet=self.subnet,
             tenant=self.consumer,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.consumer_project,
             state=CoreStates.OK,
         )
@@ -628,7 +635,7 @@ class ApiTest(UnmanagedOwnerShareMixin, test.APITestCase):
     def test_consumer_sees_only_its_own_share_of_it(self):
         """Every tenant of the cloud may have a share of a provider network."""
         other_customer_tenant = factories.TenantFactory(
-            service_settings=self.settings, backend_id="other-customer-tenant"
+            service_settings=self.service_settings, backend_id="other-customer-tenant"
         )
         models.NetworkRBACPolicy.objects.create(
             network=self.network,
@@ -658,7 +665,9 @@ class ProvisionedProjectTest(UnmanagedOwnerShareMixin, TestCase):
         self.pull()
 
         project = self.owner().project
-        self.assertEqual(project.name, f"{self.settings.name} provider networks")
+        self.assertEqual(
+            project.name, f"{self.service_settings.name} provider networks"
+        )
         self.assertTrue(
             structure_models.Project.available_objects.filter(pk=project.pk).exists()
         )
@@ -670,7 +679,7 @@ class WildcardShareTest(UnmanagedOwnerShareMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.other_consumer = factories.TenantFactory(
-            service_settings=self.settings, backend_id="other-consumer-id"
+            service_settings=self.service_settings, backend_id="other-consumer-id"
         )
         self.share([policy(target="*")])
 
@@ -734,7 +743,7 @@ class WildcardShareTest(UnmanagedOwnerShareMixin, TestCase):
         """Revoking one of its rows from Waldur would unshare it for everyone."""
         network = factories.NetworkFactory(
             tenant=self.consumer,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             backend_id=NETWORK_ID,
         )
 
@@ -804,7 +813,7 @@ class CloudRefreshTest(UnmanagedOwnerShareMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.other_consumer = factories.TenantFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             backend_id="other-consumer-project-id",
             state=CoreStates.OK,
         )

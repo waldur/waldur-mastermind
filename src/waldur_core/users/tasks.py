@@ -355,7 +355,7 @@ def send_reminder_for_pending_invitations():
         invitation.save(update_fields=["reminder_sent_at"])
 
 
-def is_permanent_webhook_error(error_message: str) -> bool:
+def is_permanent_webhook_error(error_message: str | None) -> bool:
     """
     Check if the error message indicates a permanent failure that shouldn't be retried.
 

@@ -16,8 +16,8 @@ from django.core.cache import cache
 from django.db import transaction
 from django.test import TestCase
 from rest_framework import status, test
-from reversion.models import Version
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present, versions_of
 from waldur_core.core.utils import get_system_robot
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging.models import Event
@@ -35,7 +35,7 @@ PAUSE = "request_slurm_resource_pausing"
 DOWNSCALE = "request_slurm_resource_downscaling"
 
 
-class CoverageTestMixin:
+class CoverageTestMixin(ApiTestCaseHost):
     """An offering whose SLURM policy names one group: ``covered`` belongs to an
     organisation in it, ``uncovered`` to one outside. Usage is set per resource
     with ``self.usage``."""
@@ -211,7 +211,7 @@ class TestPerResourceEvaluation(CoverageTestMixin, TestCase):
         self.assertEqual(attribution["downscaled"]["policy_uuid"], self.policy.uuid.hex)
         self.assertEqual(attribution["paused"]["action"], "reset_pausing")
         self.assertEqual(attribution["downscaled"]["action"], "reset_downscaling")
-        revision = Version.objects.get_for_object(self.uncovered).first().revision
+        revision = present(versions_of(self.uncovered).first()).revision
         self.assertEqual(revision.user, get_system_robot())
         self.assertIn("does not cover", revision.comment)
         event = Event.objects.filter(event_type="slurm_policy_evaluation").latest(

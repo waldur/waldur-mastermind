@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from waldur_core.core.tests.helpers import create_pat
+from waldur_core.core.tests.helpers import create_pat, present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import CREATE_PERMISSIONS, PermissionEnum
@@ -140,7 +140,7 @@ class FootprintWorld(TestCase):
 
 class RegistrationTest(TestCase):
     def test_registered_read_only_and_exposed(self):
-        definition = tool_registry.get(ToolName.LIST_USER_FOOTPRINT).definition
+        definition = present(tool_registry.get(ToolName.LIST_USER_FOOTPRINT)).definition
         self.assertEqual(definition.category, ToolCategory.ACCOUNT)
         self.assertTrue(definition.read_only)
         self.assertTrue(definition.mcp_exposed)

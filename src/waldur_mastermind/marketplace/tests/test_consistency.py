@@ -1,6 +1,7 @@
 import copy
 import json
 from pathlib import Path
+from typing import Any, cast
 
 from django.test import SimpleTestCase
 from rest_framework import status, test
@@ -91,7 +92,7 @@ class ConsistencyBasicsTest(SimpleTestCase):
             {"components": [{"type": None}], "parameters": [None, {"paths": 3}]},
             [],
         ):
-            consistency.check_document(document)
+            consistency.check_document(cast(Any, document))
 
     def test_errors_come_first_and_has_errors(self):
         document = slurm_document()

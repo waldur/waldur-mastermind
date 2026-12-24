@@ -9,6 +9,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import html_body
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.structure.notifications import NOTIFICATIONS
@@ -279,7 +280,7 @@ class AssignmentReminderTasksTest(AssignmentBatchTestMixin, test.APITestCase):
         self.assertEqual(len(mail.outbox), 3)
         for message in mail.outbox:
             self.assertNotIn("..", message.body)
-            html = message.alternatives[0][0]
+            html = html_body(message)
             self.assertNotIn(".</strong>.", html)
             self.assertNotIn("..", html.replace("...", ""))
 
@@ -483,6 +484,7 @@ class ReviewPathReviewerApplicantVisibilityTest(
     def setUp(self):
         super().setUp()
         applicant = self.proposal.created_by
+        assert applicant is not None
         applicant.civil_number = "12345"
         applicant.birth_date = date(1990, 1, 1)
         applicant.save()

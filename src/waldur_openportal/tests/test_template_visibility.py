@@ -12,6 +12,7 @@ to those who may edit the template.
 from django.urls import reverse
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -19,7 +20,9 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 from waldur_openportal import models
 
 
-class TemplateVisibilityMixin:
+class TemplateVisibilityMixin(ApiTestCaseHost):
+    basename: str
+
     def setUp(self):
         self.provider = structure_factories.CustomerFactory()
         self.provider_owner = structure_factories.UserFactory()
@@ -62,6 +65,12 @@ class TemplateVisibilityMixin:
         response = self.get(self.detail_url(), user)
         self.assertEqual(response.status_code, 200, response.data)
         return response.data
+
+    def detail_url(self):
+        raise NotImplementedError
+
+    def template_data(self, data):
+        raise NotImplementedError
 
     def key_seen_by(self, user):
         return self.template_data(self.assert_shown(user))["key"]

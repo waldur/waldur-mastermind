@@ -40,7 +40,7 @@ class BaseDropletProvisionTest(DigitalOceanBackendTest):
         super().setUp()
         self.customer = structure_factories.CustomerFactory()
 
-        self.settings = structure_factories.ServiceSettingsFactory(
+        self.service_settings = structure_factories.ServiceSettingsFactory(
             customer=self.customer,
             type=DigitalOceanConfig.service_name,
             token="VALID_TOKEN",
@@ -95,7 +95,7 @@ class BaseDropletProvisionTest(DigitalOceanBackendTest):
 
     def get_valid_data(self, **extra):
         default = {
-            "service_settings": ServiceSettingsFactory.get_url(self.settings),
+            "service_settings": ServiceSettingsFactory.get_url(self.service_settings),
             "project": ProjectFactory.get_url(self.project),
             "region": factories.RegionFactory.get_url(self.region),
             "image": factories.ImageFactory.get_url(self.image),

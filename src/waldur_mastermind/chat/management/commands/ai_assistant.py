@@ -36,7 +36,6 @@ from waldur_mastermind.chat.tools.tool_sets import is_tool_permitted
 from waldur_mastermind.chat.validation.evaluators import get_evaluator
 from waldur_mastermind.chat.validation.presets import is_preset_loaded
 from waldur_mastermind.chat.validation.scenarios import (
-    EvaluationCriteria,
     load_all_scenarios,
 )
 from waldur_mastermind.chat.validation.turn_blocks import (
@@ -368,9 +367,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"    Evaluations: {len(scenario.evaluations)}")
 
                 # Show evaluation types
-                # A loaded scenario has turned the dicts into criteria.
-                evaluations = cast(list[EvaluationCriteria], scenario.evaluations)
-                eval_types = [ev.type for ev in evaluations]
+                eval_types = [ev.type for ev in scenario.evaluations]
                 self.stdout.write(f"    Types: {', '.join(eval_types)}")
 
             self.stdout.write("")
@@ -679,10 +676,7 @@ class Command(BaseCommand):
                                 f"the stream ended in an error: {stream_error}"
                             )
 
-                        # A loaded scenario has turned the dicts into criteria.
-                        for evaluation in cast(
-                            list[EvaluationCriteria], scenario.evaluations
-                        ):
+                        for evaluation in scenario.evaluations:
                             evaluator = get_evaluator(evaluation.type)
 
                             eval_config = dict(evaluation.config)

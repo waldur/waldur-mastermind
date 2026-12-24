@@ -10,6 +10,7 @@ what was spent (#906).
 
 import datetime
 from decimal import Decimal
+from typing import Any, cast
 
 from rest_framework import test
 
@@ -75,7 +76,9 @@ class UncreditedPolicyCompensationTest(test.APITestCase):
     def write_compensation(self):
         compensations.MonthlyCompensation(self.customer).apply_compensations()
         self.assertTrue(
-            self.resource.invoice_items.filter(credit__isnull=False).exists(),
+            cast(Any, self.resource)
+            .invoice_items.filter(credit__isnull=False)
+            .exists(),
             "the credit must have paid for the month",
         )
 
@@ -102,7 +105,7 @@ class UncreditedPolicyCompensationTest(test.APITestCase):
         # `credit` is SET_NULL, so the compensation items outlive the credit.
         self.credit.delete()
         self.assertTrue(
-            self.resource.invoice_items.filter(unit_price__lt=0).exists(),
+            cast(Any, self.resource).invoice_items.filter(unit_price__lt=0).exists(),
         )
 
         self.assertEqual(policy.get_current_cost(), COST)

@@ -9,6 +9,7 @@ from rest_framework import serializers, status, test
 
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.tests.concurrency import capture_row_locks
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.proposal import call_transfer, models, utils, workflow_service
 from waldur_mastermind.proposal.enums import (
@@ -26,7 +27,7 @@ from waldur_mastermind.proposal.enums import (
 from waldur_mastermind.proposal.tests import factories, fixtures
 
 
-class CallStepsTestMixin:
+class CallStepsTestMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
         self.call = self.fixture.call
@@ -746,6 +747,7 @@ class StepUuidQueryParamTest(test.APITestCase):
 
     def test_step_of_another_call_is_not_found(self):
         other = factories.CallFactory().workflow_steps.first()
+        assert other is not None
         response = self.client.get(self.url("step-checklist", step_uuid=other.uuid.hex))
         self.assertIn(
             response.status_code,

@@ -2,6 +2,7 @@
 forms of its workflow steps."""
 
 import types
+from typing import Any, cast
 
 from ddt import data, ddt
 from rest_framework import status, test
@@ -9,6 +10,7 @@ from rest_framework import status, test
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.proposal import dry_run, panel_exports, serializers
@@ -49,7 +51,7 @@ def make_group(checklist, **kwargs):
     return group, name, kind, gpu
 
 
-class ApplicantFormMixin:
+class ApplicantFormMixin(ApiTestCaseHost):
     def setUp(self):
         ProposalRole.MANAGER.add_permission(PermissionEnum.MANAGE_PROPOSAL)
         ProposalRole.MANAGER.add_permission(PermissionEnum.UPDATE_PROPOSAL)
@@ -428,7 +430,9 @@ class RepeatingGroupDisplayTest(test.APITestCase):
             ),
             ensure_checklist_completion=lambda checklist: completion,
         )
-        dry_run._Run.answer_form(None, contribution, completion.scope.created_by)
+        dry_run._Run.answer_form(
+            cast(Any, None), contribution, present(completion.scope).created_by
+        )
         rows = completion.answers.get(question=self.group).answer_data
         hidden = self.group.hidden_cells(completion.get_latest_answers())
         self.assertEqual(

@@ -1,6 +1,7 @@
 import base64
 import time
 from datetime import timedelta
+from typing import cast
 from urllib.parse import parse_qs
 
 import jwt
@@ -85,7 +86,7 @@ class TokenRevocationTest(test.APITestCase):
 
     def revocation_requests(self):
         return [
-            parse_qs(call.request.body)
+            parse_qs(cast(str, call.request.body))
             for call in responses.calls
             if call.request.url == REVOCATION_URL
         ]

@@ -1,8 +1,10 @@
 import types
 from decimal import Decimal
+from typing import Any
 
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.proposal import utils as proposal_utils
@@ -18,8 +20,8 @@ class ProvisionProblemGoldenTest(test.APITestCase):
         self.offering = factories.OfferingFactory(
             state=OfferingStates.ACTIVE, name="Cloud"
         )
-        self.offering.customer.name = "Provider"
-        self.offering.customer.save()
+        present(self.offering.customer).name = "Provider"
+        present(self.offering.customer).save()
         cores = factories.OfferingComponentFactory(
             offering=self.offering,
             type="cores",
@@ -36,7 +38,7 @@ class ProvisionProblemGoldenTest(test.APITestCase):
         )
 
     def problem(self, limits):
-        awarded = types.SimpleNamespace(
+        awarded: Any = types.SimpleNamespace(
             requested_offering=types.SimpleNamespace(offering=self.offering),
             effective_plan=self.plan,
             limits=limits,
@@ -85,7 +87,7 @@ class ProvisionProblemGoldenTest(test.APITestCase):
             ),
         ):
             self.offering.refresh_from_db()
-            self.offering.customer.refresh_from_db()
+            present(self.offering.customer).refresh_from_db()
             self.plan.refresh_from_db()
             change()
             for limits in (None, {}, {"gpu": 1}):

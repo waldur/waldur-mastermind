@@ -2,6 +2,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.models import AccessSubnet
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
@@ -51,7 +52,7 @@ class GetUserOverviewToolTest(TestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.GET_USER_OVERVIEW, tool_registry)
         self.assertEqual(
-            tool_registry.get(ToolName.GET_USER_OVERVIEW).definition.category,
+            present(tool_registry.get(ToolName.GET_USER_OVERVIEW)).definition.category,
             ToolCategory.ACCOUNT,
         )
 

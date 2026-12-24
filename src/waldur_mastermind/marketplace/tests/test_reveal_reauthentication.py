@@ -9,6 +9,7 @@ REAUTHENTICATION_REVEAL_REUSE_SECONDS from that first use.
 """
 
 from datetime import timedelta
+from typing import Any, cast
 
 from django.conf import settings
 from django.core.cache import cache
@@ -22,7 +23,7 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core import encryption
 from waldur_core.core.enums import ReauthenticationAction
 from waldur_core.core.models import ReauthenticationGrant
-from waldur_core.core.tests.helpers import create_pat, reauthenticated
+from waldur_core.core.tests.helpers import ApiTestCaseHost, create_pat, reauthenticated
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -70,7 +71,7 @@ def initial_password_reveal_url(offering_user):
     )
 
 
-class GuardedRevealMixin:
+class GuardedRevealMixin(ApiTestCaseHost):
     """What holds for every reveal. A subclass names the secret, its owner,
     the reveal's URL and action, and how to make its stored value unreadable."""
 
@@ -78,6 +79,18 @@ class GuardedRevealMixin:
     other_action: ReauthenticationAction
     secret: str
     revealed_event: str
+
+    def make_secret(self):
+        raise NotImplementedError
+
+    def make_secret_unreadable(self):
+        raise NotImplementedError
+
+    def url(self):
+        raise NotImplementedError
+
+    def other_url(self):
+        raise NotImplementedError
 
     def setUp(self):
         super().setUp()
@@ -293,7 +306,7 @@ class GuardedRevealMixin:
         # With OIDC_ACCESS_TOKEN_ENABLED it is what HomePort signs in with, and
         # it cannot obtain a grant.
         self.client.credentials()
-        self.client.force_authenticate(self.user, token={"sub": "homeport"})
+        self.client.force_authenticate(self.user, token=cast(Any, {"sub": "homeport"}))
 
         response = self.reveal()
 

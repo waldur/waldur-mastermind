@@ -4,6 +4,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -257,20 +258,20 @@ class SerializeOfferingMinimalTest(TestCase):
 
     def test_country_prefers_offering_over_provider(self):
         offering = mp_factories.OfferingFactory(country="DE")
-        offering.customer.country = "EE"
-        offering.customer.save()
+        present(offering.customer).country = "EE"
+        present(offering.customer).save()
         self.assertEqual(serialize_offering_minimal(offering)["country"], "DE")
 
     def test_country_falls_back_to_provider_country(self):
         offering = mp_factories.OfferingFactory(country="")
-        offering.customer.country = "EE"
-        offering.customer.save()
+        present(offering.customer).country = "EE"
+        present(offering.customer).save()
         self.assertEqual(serialize_offering_minimal(offering)["country"], "EE")
 
     def test_country_is_none_when_unset_everywhere(self):
         offering = mp_factories.OfferingFactory(country="")
-        offering.customer.country = ""
-        offering.customer.save()
+        present(offering.customer).country = ""
+        present(offering.customer).save()
         self.assertIsNone(serialize_offering_minimal(offering)["country"])
 
     def test_description_html_stripped(self):
@@ -293,6 +294,7 @@ class SearchOfferingsRegistrationTest(TestCase):
 
     def test_definition_shape(self):
         tool = tool_registry.get(ToolName.SEARCH_OFFERINGS)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.SEARCH_OFFERINGS)
         self.assertIn("keyword", tool.definition.inputSchema["properties"])
         self.assertEqual(tool.definition.inputSchema["required"], [])
@@ -664,6 +666,7 @@ class GetOfferingRegistrationTest(TestCase):
 
     def test_definition_shape(self):
         tool = tool_registry.get(ToolName.GET_OFFERING)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.GET_OFFERING)
         # No `required` field — at-least-one of uuid/name is enforced in execute().
         self.assertNotIn("required", tool.definition.inputSchema)
@@ -806,6 +809,7 @@ class ListCategoriesRegistrationTest(TestCase):
 
     def test_definition_shape(self):
         tool = tool_registry.get(ToolName.LIST_CATEGORIES)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.LIST_CATEGORIES)
         self.assertEqual(tool.definition.inputSchema["required"], [])
 
@@ -865,6 +869,7 @@ class CompareOfferingsRegistrationTest(TestCase):
 
     def test_definition_shape(self):
         tool = tool_registry.get(ToolName.COMPARE_OFFERINGS)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.COMPARE_OFFERINGS)
         schema = tool.definition.inputSchema
         # Schema exposes both arguments; ≥2 total is enforced in execute().
@@ -875,7 +880,9 @@ class CompareOfferingsRegistrationTest(TestCase):
 
     def test_names_only_call_is_accepted(self):
         """LLM can pass just names when UUIDs aren't in its context."""
-        schema = tool_registry.get(ToolName.COMPARE_OFFERINGS).definition.inputSchema
+        schema = present(
+            tool_registry.get(ToolName.COMPARE_OFFERINGS)
+        ).definition.inputSchema
         self.assertIn("names", schema["properties"])
 
 

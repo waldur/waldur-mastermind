@@ -14,7 +14,7 @@ Run with::
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -113,7 +113,7 @@ class LabSecurityGroupAuditTest(test.APITestCase):
         out_path = out_dir / f"{safe_name}.json"
         payload = {
             "test_id": self.id(),
-            "dumped_at": datetime.utcnow().isoformat() + "Z",
+            "dumped_at": datetime.now(UTC).replace(tzinfo=None).isoformat() + "Z",
             "event_count": logging_models.Event.objects.count(),
             "events": [
                 {

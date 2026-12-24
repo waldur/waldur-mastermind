@@ -5,6 +5,8 @@ tests cover the local paths (add_user, update_user, delete_user, invitations),
 enforced while the project.enforce_allowed_domains feature is on.
 """
 
+from typing import Any
+
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status, test
 from rest_framework.reverse import reverse
@@ -213,7 +215,7 @@ class AwardResourceTeamEnforcementTest(test.APITestCase):
     """The teams of an awarded project's resources and resource projects are
     part of its team, and follow the same award rules."""
 
-    award = AwardMembershipEnforcementTest.award
+    award: Any = AwardMembershipEnforcementTest.award
 
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()

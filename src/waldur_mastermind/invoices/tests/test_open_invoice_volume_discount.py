@@ -8,6 +8,7 @@ passes over an open invoice and what reads the lines they write.
 
 import uuid
 from decimal import Decimal
+from typing import Any, cast
 from unittest import mock
 
 from django.core.cache import cache
@@ -163,7 +164,7 @@ class EstimatedLinesTest(OpenInvoiceDiscountTest):
         line = self._lines().get()
         duplicate = invoices_models.InvoiceItem.objects.get(pk=line.pk)
         duplicate.pk = None
-        duplicate.uuid = uuid.uuid4().hex
+        duplicate.uuid = cast(Any, uuid.uuid4().hex)
         duplicate.save()
         self.assertEqual(self._lines().count(), 2)
 

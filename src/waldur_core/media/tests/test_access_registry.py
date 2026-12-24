@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
@@ -99,7 +101,9 @@ class RegistryTest(SimpleTestCase):
     def test_request_rule_is_given_the_request(self):
         seen = []
         access.register(
-            "tokens/", lambda file, principal: seen.append(principal), with_request=True
+            "tokens/",
+            lambda file, principal: bool(seen.append(principal)),
+            with_request=True,
         )
         request, user = object(), AnonymousUser()
 
@@ -112,7 +116,9 @@ class RegistryTest(SimpleTestCase):
     def test_request_rule_falls_back_to_the_user(self):
         seen = []
         access.register(
-            "tokens/", lambda file, principal: seen.append(principal), with_request=True
+            "tokens/",
+            lambda file, principal: bool(seen.append(principal)),
+            with_request=True,
         )
         user = AnonymousUser()
 
@@ -122,7 +128,7 @@ class RegistryTest(SimpleTestCase):
 
     def test_plain_rule_is_given_the_user_even_with_a_request(self):
         seen = []
-        access.register("plain/", lambda file, principal: seen.append(principal))
+        access.register("plain/", lambda file, principal: bool(seen.append(principal)))
         user = AnonymousUser()
 
         access.user_can_access_file(
@@ -134,7 +140,9 @@ class RegistryTest(SimpleTestCase):
     def test_override_restores_request_rules(self):
         seen = []
         access.register(
-            "tokens/", lambda file, principal: seen.append(principal), with_request=True
+            "tokens/",
+            lambda file, principal: bool(seen.append(principal)),
+            with_request=True,
         )
         with access.override_rules():
             access.register("tokens/", lambda file, principal: False)
@@ -172,7 +180,7 @@ class PrefixHelperTest(SimpleTestCase):
         """Such files land at the storage root and have no prefix to key on."""
         from waldur_mastermind.marketplace.models import Order
 
-        field = Order._meta.get_field("attachment")
+        field: Any = Order._meta.get_field("attachment")
         original = field.upload_to
         field.upload_to = ""
         try:
