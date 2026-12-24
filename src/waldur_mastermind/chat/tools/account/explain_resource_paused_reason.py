@@ -42,7 +42,7 @@ from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.output_schemas import BOOLEAN, STRING, nullable, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import InvoiceItem
-from waldur_mastermind.marketplace.enums import ResourceStates, UsageLimitAction
+from waldur_mastermind.marketplace.enums import ResourceStates, UsageLimitRestrictions
 from waldur_mastermind.marketplace.resources.services import (
     STAFF_ATTRIBUTION_SOURCE,
     AttributedLimitReader,
@@ -278,10 +278,7 @@ class ExplainResourcePausedReasonTool(BaseTool):
 
         klass = attribution.get("policy_class") if attribution else None
 
-        limit_holds = (
-            resource.usage_limit_restriction
-            == UsageLimitAction.FLAG[UsageLimitAction.PAUSE]
-        )
+        limit_holds = resource.usage_limit_restriction == UsageLimitRestrictions.PAUSED
 
         if attribution and klass and not resource.paused_by_grace_period:
             if klass == "ProjectEstimatedCostPolicy":
