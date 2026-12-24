@@ -3277,6 +3277,7 @@ class RequestedOfferingSerializer(
     class Meta(NestedRequestedOfferingSerializer.Meta):
         fields = NestedRequestedOfferingSerializer.Meta.fields + [
             "url",
+            "contact_email",
             "rounds",
             "approved_by",
             "created_by",
@@ -4305,8 +4306,9 @@ class ProviderRequestedOfferingSerializer(NestedRequestedOfferingSerializer):
             "rejection_reason",
             "default_delegate_uuid",
             "default_delegate_name",
+            "contact_email",
         ]
-        read_only_fields = ("description", "created_by")
+        read_only_fields = ("description", "created_by", "contact_email")
         extra_kwargs = {
             "approved_by": {
                 "lookup_field": "uuid",
@@ -4627,6 +4629,17 @@ class RequestedOfferingOptionalToAcceptSerializer(serializers.ModelSerializer):
 
     def validate_optional_to_accept(self, value):
         return _validate_optional_to_accept(self.instance, value)
+
+
+class RequestedOfferingContactEmailSerializer(serializers.ModelSerializer):
+    """Where the provider is reached about awards on a call offering, set
+    apart from the rest of the offering so that it can be changed once the
+    provider has accepted."""
+
+    class Meta:
+        model = models.RequestedOffering
+        fields = ["contact_email"]
+        extra_kwargs = {"contact_email": {"required": True}}
 
 
 def _validate_optional_to_accept(requested_offering, value):
@@ -5195,6 +5208,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "adoption_required",
             "budget_enforcement",
             "applicant_cc_roles",
+            "contact_email",
             "target_decision_days",
             "extra_non_working_days",
             "review_score_min",
@@ -19132,6 +19146,10 @@ class WorkflowDescriptionAlwaysSentSerializer(serializers.Serializer):
     customised = serializers.BooleanField(
         help_text="Whether the call words one of them itself."
     )
+    switched_off = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Those of the mail types the call switched off.",
+    )
 
 
 class WorkflowDescriptionNotificationsSerializer(serializers.Serializer):
@@ -20501,6 +20519,10 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
         definition = notification_overrides.get_type(mail_type, variant)
         if definition is None:
             raise serializers.ValidationError({"mail_type": "Not a mail a call sends."})
+        if not notification_overrides.is_worded(definition):
+            raise serializers.ValidationError(
+                {"mail_type": "This mail is always sent in the portal's wording."}
+            )
         if instance is not None and (
             mail_type != instance.mail_type or variant != instance.variant
         ):
@@ -20571,6 +20593,29 @@ class CallNotificationMailTypeSerializer(serializers.Serializer):
             "the call's for its step; empty for every other mail."
         ),
     )
+
+
+class CallNotificationSettingSerializer(serializers.Serializer):
+    """Whether a call sends one of its mails."""
+
+    mail_type = serializers.ChoiceField(
+        choices=[t.mail_type for t in notification_overrides.switchable_types()]
+    )
+    # A field named like an attribute of the base class.
+    label = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
+    audience = serializers.CharField(read_only=True)
+    is_enabled = serializers.BooleanField(
+        help_text="Whether the call leaves the mail switched on."
+    )
+    enabled_by_portal = serializers.BooleanField(
+        read_only=True,
+        help_text=(
+            "Whether the mail is switched on for the whole portal. One "
+            "switched off there is not sent, whatever the call says."
+        ),
+    )
+    updated_by_name = serializers.CharField(read_only=True, allow_null=True)
+    modified = serializers.DateTimeField(read_only=True, allow_null=True)
 
 
 class NotificationPreviewParametersSerializer(serializers.Serializer):

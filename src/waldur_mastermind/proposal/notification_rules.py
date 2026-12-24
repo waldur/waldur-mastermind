@@ -678,6 +678,20 @@ def dispatch_approval(contribution, event, user_ids):
     )
 
 
+def dispatch_award_conditions(proposal):
+    """Queue the mail with the conditions of ``proposal``'s award, once the
+    transaction commits. Called where the award may be known: when it is
+    decided, or at the publication of the round's results if held till then."""
+    from waldur_mastermind.proposal import tasks
+
+    collector = dry_run_context.current()
+    if collector is not None:
+        collector.mails(tasks.award_conditions_mails(proposal), "award_decided")
+        return
+    proposal_uuid = proposal.uuid.hex
+    transaction.on_commit(lambda: tasks.notify_award_conditions.delay(proposal_uuid))
+
+
 def dispatch_reviews_closed(reviews, instance):
     """Queue the mail telling the reviewers of ``reviews`` that the step
     ``instance`` was completed without them, once the transaction commits."""

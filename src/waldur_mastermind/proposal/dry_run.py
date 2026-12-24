@@ -82,7 +82,6 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import DISPLAY_ONLY_TYPES, QuestionTypes
 from waldur_core.core import middleware as core_middleware
-from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging.enums import EventType
@@ -496,7 +495,7 @@ class _Run:
         }
 
     def message(self, mail, trigger, instance=None):
-        enabled = core_utils.notification_enabled(mail.app, mail.event_type)
+        enabled = notification_overrides.is_sent(mail)
         with _templates_cached():
             # In the call's own wording where it has one: the copy carries it.
             subject, text, html, _source = notification_overrides.render(mail)
@@ -506,7 +505,7 @@ class _Run:
             "day": self.clock,
             "trigger": trigger or "",
             "notification": f"{mail.app}.{mail.event_type}",
-            "enabled": bool(enabled),
+            "enabled": enabled,
             "step": instance.step if instance is not None else None,
             "step_name": (instance.call_step.name or instance.step)
             if instance is not None

@@ -1969,11 +1969,25 @@ def duplicate_call(
         src_config.call = new_call
         src_config.save()
 
+    _copy_notification_settings(source, new_call, created_by)
     _copy_notification_overrides(
         source, new_call, created_by, with_steps=opts["copy_workflow_steps"]
     )
 
     return new_call
+
+
+def _copy_notification_settings(source, new_call, created_by) -> None:
+    """The mails the source call switched off are off on the copy."""
+    proposal_models.CallNotificationSetting.objects.bulk_create(
+        proposal_models.CallNotificationSetting(
+            call=new_call,
+            mail_type=setting.mail_type,
+            is_enabled=False,
+            updated_by=created_by,
+        )
+        for setting in source.notification_settings.filter(is_enabled=False)
+    )
 
 
 def _copy_notification_overrides(source, new_call, created_by, with_steps) -> None:

@@ -1,0 +1,12 @@
+Dear {{ proposal_creator_name }},
+
+Your proposal "{{ proposal_name }}"{% if call_name %} to "{{ call_name }}"{% endif %} was awarded resources on "{{ offering_name }}"{% if provider_name %} of {{ provider_name }}{% endif %} under these conditions:
+
+{{ conditions }}
+
+Please settle them with {% if provider_name %}{{ provider_name }}{% else %}the provider{% endif %}{% if contact_emails %}, reached at {{ contact_emails|join:", " }}{% endif %}.{% if contact_emails %} Replying to all recipients of this message reaches them too.{% endif %}
+
+The proposal:
+{{ proposal_url }}
+
+This is an automated message from {{ site_name }}.

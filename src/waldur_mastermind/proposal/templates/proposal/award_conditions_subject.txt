@@ -1,0 +1,1 @@
+{{ proposal_name }}: conditions of the award on {{ offering_name }}

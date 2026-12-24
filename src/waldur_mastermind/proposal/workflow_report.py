@@ -281,6 +281,7 @@ def get_workflow_report_data(call) -> dict:
             "audience": ", ".join(actors.get(a, a) for a in item["audience"]),
         }
         for item in description["notifications"]["always_sent"]
+        if not item["mail_types"] or len(item["switched_off"]) < len(item["mail_types"])
     ]
 
     version, checks = workflow_scenarios.stored_scenario_checks(call)

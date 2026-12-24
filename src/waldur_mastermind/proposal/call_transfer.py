@@ -98,14 +98,17 @@ _ALWAYS_EXCLUDED = frozenset(
 # Where the call came from is this portal's record, not its configuration. The
 # logo is a stored file: its path means nothing on another portal, and taken
 # from a document it would point the call at whatever file that path names.
-_CALL_EXCLUDED = frozenset({"state", "template_version", "image"})
+# Contact addresses are of the people running this call, and stay here.
+_CALL_EXCLUDED = frozenset({"state", "template_version", "image", "contact_email"})
 # Call.backend_id is not an external system's id but the reference code a call
 # manager types in (it prefixes proposal names). It travels under the name the
 # API and the UI give it.
 _CALL_REFERENCE_CODE = "reference_code"
 # The provider sets require_purchase_order; the call manager cannot, so an
 # import must not either. State restarts at requested on the new portal.
-_REQUESTED_OFFERING_EXCLUDED = frozenset({"state", "require_purchase_order"})
+_REQUESTED_OFFERING_EXCLUDED = frozenset(
+    {"state", "require_purchase_order", "contact_email"}
+)
 
 # A round's lifecycle after its cut-off is what happened to it on this portal.
 _ROUND_EXCLUDED = frozenset(models.Round.LIFECYCLE_FIELDS)
@@ -122,7 +125,8 @@ MAX_LIST_ENTRIES = {
     "input_steps": 100,
     "proposal_roles": 50,
     "panels": 50,
-    "notification_overrides": 50,
+    "notification_overrides": 100,
+    "notification_settings": 100,
     "science_domains": 200,
     "science_sub_domains": 500,
     "rounds": 100,
@@ -554,6 +558,10 @@ def export_call(call, sections=None):
     overrides = notification_overrides.dump(call)
     if overrides:
         data["notification_overrides"] = overrides
+    # So do the mails it switched off.
+    switched_off = notification_overrides.dump_settings(call)
+    if switched_off:
+        data["notification_settings"] = switched_off
 
     if sections["compliance_checklist"]:
         data["compliance_checklist"] = _checklist_ref(call.compliance_checklist)
@@ -1002,6 +1010,8 @@ class _Importer:
         # After the steps: a step's wording names its step.
         if "notification_overrides" in self.data:
             self._import_notification_overrides(call, with_steps)
+        if "notification_settings" in self.data:
+            self._import_notification_settings(call)
         for section, configs in _ONE_TO_ONE_CONFIGS.items():
             if self._section(section, *(name for name, _ in configs)):
                 self._import_one_to_one(call, section, configs)
@@ -1112,6 +1122,42 @@ class _Importer:
         call.save()
         return call
 
+    def _import_notification_settings(self, call):
+        """The mails the call switches off. One this portal does not know, or
+        that no call may switch off, is left out with a warning."""
+        settings = {}
+        entries = self._list(
+            self.data["notification_settings"], "notification_settings"
+        )
+        for index, values in enumerate(entries):
+            context = f"notification_settings[{index}]"
+            self._mapping(values, context)
+            mail_type = self._text(
+                values.get("mail_type"), f"{context}.mail_type", required=True
+            )
+            is_enabled = values.get("is_enabled", True)
+            if not isinstance(is_enabled, bool):
+                raise serializers.ValidationError(
+                    {f"{context}.is_enabled": "Must be a boolean."}
+                )
+            if not notification_overrides.is_switchable(mail_type):
+                self.warn(
+                    f"Mail '{mail_type}' is not one a call switches on or off; "
+                    "left out."
+                )
+                continue
+            settings[mail_type] = is_enabled
+        models.CallNotificationSetting.objects.bulk_create(
+            models.CallNotificationSetting(
+                call=call,
+                mail_type=mail_type,
+                is_enabled=False,
+                updated_by=self.user,
+            )
+            for mail_type, is_enabled in settings.items()
+            if not is_enabled
+        )
+
     def _import_notification_overrides(self, call, with_steps=True, steps_only=False):
         """The call's own wording of its mail. One the portal cannot word --
         an unknown mail type, a template the sandbox refuses, a step the call
@@ -1147,9 +1193,9 @@ class _Importer:
             key = notification_overrides.mail_key(mail_type, variant)
             if step_key:
                 key = f"{key}@{step_key}"
-            if definition is None:
+            if not notification_overrides.is_worded(definition):
                 self.warn(
-                    f"The wording of mail '{key}' is not a mail of a call; left out."
+                    f"The wording of mail '{key}' is not one a call words; left out."
                 )
                 continue
             step = None

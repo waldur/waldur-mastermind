@@ -4068,6 +4068,56 @@ def offering_assessments(user, proposal, access=None):
     return readable
 
 
+def award_conditions(proposal):
+    """The conditions the proposal's award stands under, as
+    ``[(requested offering, conditions)]``: per offering awarded, those of
+    the last stage of the evaluation that assessed it. A later stage that
+    accepted the offering outright settled the conditions of an earlier one;
+    steps beside each other settle nothing for one another. Of several
+    assessments of an offering only the one that stands is read
+    (``standing_q``). Left out are the conditions of a step the call keeps
+    from the applicant: they were written for the call's team."""
+    awarded = set(
+        proposal.awarded_resources.filter(
+            requested_offering__state=RequestedOfferingStates.ACCEPTED
+        ).values_list("requested_offering_id", flat=True)
+    )
+    last = {}
+    for assessment in (
+        models.StepContribution.objects.filter(
+            standing_q(),
+            proposal_step__proposal=proposal,
+            proposal_step__run__isnull=True,
+            requested_offering__in=awarded,
+            status=Statuses.SUBMITTED,
+        )
+        .select_related(
+            "requested_offering__offering__customer", "proposal_step__call_step"
+        )
+        .order_by("proposal_step__order", "proposal_step_id", "created", "id")
+    ):
+        if not assessment.proposal_step.call_step.derives_outcome:
+            # Its contributions accept and refuse nothing.
+            continue
+        stage = assessment.proposal_step.stage_key
+        previous, assessments = last.get(assessment.requested_offering_id, (None, []))
+        if previous != stage:
+            assessments = []
+        last[assessment.requested_offering_id] = (stage, [*assessments, assessment])
+    found = []
+    for _stage, assessments in last.values():
+        conditions = [
+            assessment.conditions.strip()
+            for assessment in assessments
+            if assessment.outcome == ContributionOutcomes.CONDITIONALLY_ACCEPTED
+            and assessment.conditions.strip()
+            and assessment.proposal_step.call_step.applicant_visible
+        ]
+        if conditions:
+            found.append((assessments[0].requested_offering, "\n\n".join(conditions)))
+    return found
+
+
 # -- why a step waits ----------------------------------------------------------
 
 _CALL_ROLE_LABELS = {

@@ -592,6 +592,36 @@ class EngineTest(DryRunMixin, test.APITestCase):
         # Only the offering accepted on conditions assesses again.
         self.assertEqual([c["offering"] for c in emulation["contributions"]], [0])
 
+    def test_conditions_of_an_award_are_mailed_with_the_results(self):
+        call = self.scenario_call("ai_for_science", offerings=2)
+        decided = [
+            {"step": "administrative_check", "outcome": "eligible"},
+            {
+                "step": "technical_assessment",
+                "contributions": [
+                    {"offering": 0, "outcome": "conditionally_accepted"},
+                    {"offering": 1, "outcome": "accepted"},
+                ],
+            },
+            {"step": "expert_evaluation", "outcome": "reviewed"},
+            {"advance": True},
+            {"step": "consensus_report", "outcome": "done"},
+            {"step": "allocation_decision", "outcome": "approved"},
+        ]
+
+        def conditions_mail(data):
+            return [
+                m
+                for m in data["messages"]
+                if m["notification"] == "proposal.award_conditions"
+            ]
+
+        # A held decision is not told through its conditions either.
+        self.assertEqual(conditions_mail(self.ok(call, decided)), [])
+        published = self.ok(call, [*decided, {"publish": True}])
+        # Only the offering accepted under conditions has a mail.
+        self.assertEqual(len({m["subject"] for m in conditions_mail(published)}), 1)
+
     def test_automatic_decision_awards_at_once(self):
         call = self.import_template("ai_factory_fast_lane")
         data = self.ok(

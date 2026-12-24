@@ -33,6 +33,7 @@ from waldur_mastermind.proposal import (
     contribution_approvals,
     contribution_deadlines,
     contributions,
+    dry_run_context,
     expert_contracts,
     mail_capture,
     notification_overrides,
@@ -126,10 +127,15 @@ class Mail:
 
 def deliver(mail: Mail) -> int:
     """Send a built mail, in its call's own wording where the call has one;
-    how many recipients it reached."""
+    how many recipients it reached.
+
+    The one place deciding what becomes of a mail of a call: switched off for
+    the whole site or by the call it is recorded and not sent, else it is
+    worded by its step, its call or the portal, the first that words it."""
     scope = mail.scope
     if scope is None and mail.log is not None:
         scope = mail.log.get("proposal")
+    call_name = getattr(mail.call, "name", "")
     reached = core_utils.broadcast_mail(
         mail.app,
         mail.event_type,
@@ -140,6 +146,9 @@ def deliver(mail: Mail) -> int:
         cc=mail.cc or None,
         rendered=notification_overrides.call_override_render(mail),
         scope=scope,
+        switched_off_by=None
+        if notification_overrides.call_sends(mail)
+        else f"call {call_name}",
     )
     return len(reached)
 
@@ -299,9 +308,11 @@ def notify_proposal_creator_about_carried_over_draft(
         "site_name": config.SITE_NAME,
         "proposal_creator_name": proposal.created_by.full_name,
         "proposal_name": proposal.name,
-        "call_name": proposal.round.call.name,
-        "previous_round_name": previous_round.name if previous_round else "",
-        "round_name": proposal.round.name,
+        "call_name": proposal.round.call.name if names_calls() else "",
+        "previous_round_name": previous_round.name
+        if previous_round and names_calls()
+        else "",
+        "round_name": proposal.round.name if names_calls() else "",
         "round_start_date": proposal.round.start_time,
         "deadline_date": proposal.round.cutoff_time or proposal_models.NO_CUTOFF_TEXT,
         "proposal_url": core_utils.format_homeport_link(
@@ -309,14 +320,17 @@ def notify_proposal_creator_about_carried_over_draft(
             proposal_uuid=proposal.uuid,
         ),
     }
-    core_utils.broadcast_mail(
-        "proposal",
-        "proposal_draft_carried_over",
-        context,
-        [proposal.created_by],
-        template_variant=_applicant_variant("proposal_draft_carried_over"),
-        cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
-        scope=proposal,
+    deliver(
+        Mail(
+            "proposal_draft_carried_over",
+            context,
+            [proposal.created_by],
+            template_variant=_applicant_variant("proposal_draft_carried_over"),
+            cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
+            scope=proposal,
+            audience="applicant",
+            call=proposal.round.call,
+        )
     )
 
 
@@ -625,11 +639,14 @@ def notify_call_managers_about_round_adoption(round_uuid, user_uuid):
             call_uuid=call_round.call.uuid.hex,
         ),
     }
-    core_utils.broadcast_mail(
-        "proposal",
-        "round_results_adopted",
-        context,
-        recipients,
+    deliver(
+        Mail(
+            "round_results_adopted",
+            context,
+            recipients,
+            audience="call_managers",
+            call=call_round.call,
+        )
     )
 
 
@@ -820,8 +837,15 @@ def notify_call_managers_about_withdrawn_proposal(proposal_uuid, user_uuid, reas
         "round_name": proposal.round.name,
     }
     recipients = list(proposal.round.call.call_managers.all())
-    core_utils.broadcast_mail(
-        "proposal", "proposal_withdrawn", context, recipients, scope=proposal
+    deliver(
+        Mail(
+            "proposal_withdrawn",
+            context,
+            recipients,
+            scope=proposal,
+            audience="call_managers",
+            call=proposal.round.call,
+        )
     )
 
 
@@ -867,12 +891,15 @@ def notify_call_managers_about_reported_conflict(coi_uuid):
         "call_name": proposal.round.call.name,
         "round_name": proposal.round.name,
     }
-    core_utils.broadcast_mail(
-        "proposal",
-        "conflict_reported",
-        context,
-        _call_managers_off_team(proposal),
-        scope=proposal,
+    deliver(
+        Mail(
+            "conflict_reported",
+            context,
+            _call_managers_off_team(proposal),
+            scope=proposal,
+            audience="call_managers",
+            call=proposal.round.call,
+        )
     )
 
 
@@ -937,12 +964,15 @@ def notify_call_managers_about_new_review(review_uuid):
     }
 
     recipients = _call_managers_off_team(review.proposal)
-    core_utils.broadcast_mail(
-        "proposal",
-        "new_review_submitted",
-        context,
-        recipients,
-        scope=review.proposal,
+    deliver(
+        Mail(
+            "new_review_submitted",
+            context,
+            recipients,
+            scope=review.proposal,
+            audience="call_managers",
+            call=review.proposal.round.call,
+        )
     )
 
 
@@ -969,12 +999,15 @@ def notify_call_managers_about_rejected_review(review_uuid):
     }
 
     recipients = _call_managers_off_team(review.proposal)
-    core_utils.broadcast_mail(
-        "proposal",
-        "review_rejected",
-        context,
-        recipients,
-        scope=review.proposal,
+    deliver(
+        Mail(
+            "review_rejected",
+            context,
+            recipients,
+            scope=review.proposal,
+            audience="call_managers",
+            call=review.proposal.round.call,
+        )
     )
 
 
@@ -1012,7 +1045,7 @@ def notify_proposal_creator_about_cancelled_proposal(proposal_uuid, cancellation
     context = {
         "site_name": config.SITE_NAME,
         "proposal_name": proposal.name,
-        "call_name": proposal.round.call.name,
+        "call_name": proposal.round.call.name if names_calls() else "",
         "cancellation_date": _cancellation_moment(cancellation_date),
         "proposal_url": proposal_link,
         "proposal_creator_name": proposal.created_by.full_name
@@ -1020,14 +1053,17 @@ def notify_proposal_creator_about_cancelled_proposal(proposal_uuid, cancellation
         else "Unknown",
     }
 
-    core_utils.broadcast_mail(
-        "proposal",
-        "proposal_cancelled",
-        context,
-        [proposal.created_by],
-        template_variant=_applicant_variant("proposal_cancelled"),
-        cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
-        scope=proposal,
+    deliver(
+        Mail(
+            "proposal_cancelled",
+            context,
+            [proposal.created_by],
+            template_variant=_applicant_variant("proposal_cancelled"),
+            cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
+            scope=proposal,
+            audience="applicant",
+            call=proposal.round.call,
+        )
     )
 
 
@@ -1135,13 +1171,16 @@ def notify_reviewer_on_review_deadline_approaching():
             "review_url": core_utils.format_homeport_link("reviews/"),
         }
 
-        core_utils.broadcast_mail(
-            "proposal",
-            "review_deadline_approaching",
-            context,
-            [review.reviewer],
-            # A reviewer holds no role on the proposal: the review is theirs.
-            scope=review,
+        deliver(
+            Mail(
+                "review_deadline_approaching",
+                context,
+                [review.reviewer],
+                # A reviewer holds no role on the proposal: the review is theirs.
+                scope=review,
+                audience="reviewers",
+                call=review.proposal.round.call,
+            )
         )
 
 
@@ -1519,11 +1558,14 @@ def notify_offering_request_decision(requested_offering_uuid):
         "reason": requested_offering.rejection_reason,
     }
 
-    core_utils.broadcast_mail(
-        "proposal",
-        "requested_offering_decision",
-        context,
-        recipients,
+    deliver(
+        Mail(
+            "requested_offering_decision",
+            context,
+            recipients,
+            audience="call_managers",
+            call=call,
+        )
     )
 
 
@@ -1571,11 +1613,14 @@ def notify_reviewer_on_round_start():
                     "reviewer_name": reviewer.full_name,
                 }
 
-                core_utils.broadcast_mail(
-                    "proposal",
-                    "round_opening_for_reviewers",
-                    context,
-                    [reviewer],
+                deliver(
+                    Mail(
+                        "round_opening_for_reviewers",
+                        context,
+                        [reviewer],
+                        audience="reviewers",
+                        call=round.call,
+                    )
                 )
             else:
                 logger.warning(
@@ -1633,11 +1678,14 @@ def notify_manager_on_round_cutoff():
             "round_url": round_url,
         }
 
-        core_utils.broadcast_mail(
-            "proposal",
-            "round_closing_for_managers",
-            context,
-            managers,
+        deliver(
+            Mail(
+                "round_closing_for_managers",
+                context,
+                managers,
+                audience="call_managers",
+                call=round_obj.call,
+            )
         )
 
 
@@ -1690,8 +1738,8 @@ def notify_proposal_creator_on_submission_deadline_approaching():
             "site_name": config.SITE_NAME,
             "proposal_creator_name": proposal.created_by.full_name,
             "proposal_name": proposal.name,
-            "call_name": proposal.round.call.name,
-            "round_name": proposal.round.name,
+            "call_name": proposal.round.call.name if names_calls() else "",
+            "round_name": proposal.round.name if names_calls() else "",
             "deadline_date": proposal.round.cutoff_time,
             "time_remaining_days": remaining_days,
             "time_remaining_hours": remaining_hours,
@@ -1699,16 +1747,21 @@ def notify_proposal_creator_on_submission_deadline_approaching():
             "draft_carries_over": carries_over[proposal.round.pk],
         }
 
-        core_utils.broadcast_mail(
-            "proposal",
-            "proposal_submission_deadline_approaching",
-            context,
-            [proposal.created_by],
-            template_variant=_applicant_variant(
-                "proposal_submission_deadline_approaching"
-            ),
-            cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
-            scope=proposal,
+        deliver(
+            Mail(
+                "proposal_submission_deadline_approaching",
+                context,
+                [proposal.created_by],
+                template_variant=_applicant_variant(
+                    "proposal_submission_deadline_approaching"
+                ),
+                cc=notification_rules.applicant_cc_users(
+                    proposal, [proposal.created_by]
+                ),
+                scope=proposal,
+                audience="applicant",
+                call=proposal.round.call,
+            )
         )
 
 
@@ -2137,11 +2190,14 @@ def send_assignment_batch_invitation(batch_uuid):
         "link": core_utils.format_homeport_link(MY_ASSIGNMENTS_PATH),
     }
 
-    core_utils.broadcast_mail(
-        "proposal",
-        "reviewer_assignment_invitation",
-        context,
-        [reviewer],
+    deliver(
+        Mail(
+            "reviewer_assignment_invitation",
+            context,
+            [reviewer],
+            audience="reviewers",
+            call=batch.call,
+        )
     )
 
 
@@ -2215,11 +2271,14 @@ def send_assignment_expiry_reminders():
                     "link": core_utils.format_homeport_link(MY_ASSIGNMENTS_PATH),
                 }
 
-                core_utils.broadcast_mail(
-                    "proposal",
-                    "assignment_expiry_reminder",
-                    context,
-                    [reviewer],
+                deliver(
+                    Mail(
+                        "assignment_expiry_reminder",
+                        context,
+                        [reviewer],
+                        audience="reviewers",
+                        call=batch.call,
+                    )
                 )
 
                 count += 1
@@ -2288,11 +2347,14 @@ def notify_managers_of_expired_batches():
             ),
         }
 
-        core_utils.broadcast_mail(
-            "proposal",
-            "assignment_batch_expired",
-            context,
-            managers,
+        deliver(
+            Mail(
+                "assignment_batch_expired",
+                context,
+                managers,
+                audience="call_managers",
+                call=batch.call,
+            )
         )
 
         batch.manager_notified = True
@@ -2367,11 +2429,14 @@ def _notify_reviewer_pool_invitation_expired(invitation):
             f"call/{call.uuid}/manage/?tab=reviewer-pool"
         ),
     }
-    core_utils.broadcast_mail(
-        "proposal",
-        "reviewer_pool_invitation_expired",
-        context,
-        recipients,
+    deliver(
+        Mail(
+            "reviewer_pool_invitation_expired",
+            context,
+            recipients,
+            audience="call_managers",
+            call=call,
+        )
     )
 
 
@@ -2411,11 +2476,14 @@ def send_reviewer_invitation_email(pool_member_uuid, invitation_message=""):
         "invitation_message": invitation_message or "",
     }
 
-    core_utils.broadcast_mail(
-        "proposal",
-        "reviewer_invitation",
-        context,
-        [recipient],
+    deliver(
+        Mail(
+            "reviewer_invitation",
+            context,
+            [recipient],
+            audience="reviewers",
+            call=pool_member.call,
+        )
     )
 
 
@@ -2952,6 +3020,7 @@ def notify_expert_assignments_activated(contract_uuid, assignments):
             [user],
             audience="expert",
             scope=call,
+            call=call,
         )
     )
 
@@ -3813,20 +3882,24 @@ def notify_offering_teams_on_round_start():
             recipients = _offering_managers(offering)
             if not recipients:
                 continue
-            core_utils.broadcast_mail(
-                "proposal",
-                "offering_round_opened",
-                {
-                    "site_name": config.SITE_NAME,
-                    "offering_name": offering.name,
-                    "call_name": call_round.call.name,
-                    "round_name": call_round.name,
-                    "cutoff": call_round.cutoff_time or proposal_models.NO_CUTOFF_TEXT,
-                    "team_steps": steps,
-                    "calls_url": _provider_calls_url(offering),
-                },
-                recipients,
-                scope=offering,
+            deliver(
+                Mail(
+                    "offering_round_opened",
+                    {
+                        "site_name": config.SITE_NAME,
+                        "offering_name": offering.name,
+                        "call_name": call_round.call.name,
+                        "round_name": call_round.name,
+                        "cutoff": call_round.cutoff_time
+                        or proposal_models.NO_CUTOFF_TEXT,
+                        "team_steps": steps,
+                        "calls_url": _provider_calls_url(offering),
+                    },
+                    recipients,
+                    scope=offering,
+                    audience="offering_teams",
+                    call=call_round.call,
+                )
             )
 
 
@@ -3961,20 +4034,23 @@ def notify_call_offering_terms_changed(requested_offering_uuid):
             offering_component__requested_offering=requested_offering
         ).select_related("offering_component", "round")
     ]
-    core_utils.broadcast_mail(
-        "proposal",
-        "call_offering_terms_changed",
-        {
-            "site_name": config.SITE_NAME,
-            "offering_name": offering.name,
-            "call_name": requested_offering.call.name,
-            "changed_by": requested_offering.call.manager.customer.name,
-            "rules": rules,
-            "pools": pools,
-            "calls_url": _provider_calls_url(offering),
-        },
-        recipients,
-        scope=offering,
+    deliver(
+        Mail(
+            "call_offering_terms_changed",
+            {
+                "site_name": config.SITE_NAME,
+                "offering_name": offering.name,
+                "call_name": requested_offering.call.name,
+                "changed_by": requested_offering.call.manager.customer.name,
+                "rules": rules,
+                "pools": pools,
+                "calls_url": _provider_calls_url(offering),
+            },
+            recipients,
+            scope=offering,
+            audience="offering_teams",
+            call=requested_offering.call,
+        )
     )
 
 
@@ -3991,22 +4067,116 @@ def notify_award_provision_failed(awarded_resource_uuid):
     recipients = core_utils.one_per_address(call.call_managers.order_by("id"))
     if not recipients:
         return
-    core_utils.broadcast_mail(
-        "proposal",
-        "award_provision_failed",
-        {
-            "site_name": config.SITE_NAME,
-            "call_name": call.name,
-            "proposal_name": item.proposal.name,
-            "offering_name": item.requested_offering.offering.name,
-            "error": item.provision_error,
-            "proposal_url": core_utils.format_homeport_link(
-                "proposals/{proposal_uuid}/", proposal_uuid=item.proposal.uuid.hex
-            ),
-        },
-        recipients,
-        scope=item.proposal,
+    deliver(
+        Mail(
+            "award_provision_failed",
+            {
+                "site_name": config.SITE_NAME,
+                "call_name": call.name,
+                "proposal_name": item.proposal.name,
+                "offering_name": item.requested_offering.offering.name,
+                "error": item.provision_error,
+                "proposal_url": core_utils.format_homeport_link(
+                    "proposals/{proposal_uuid}/", proposal_uuid=item.proposal.uuid.hex
+                ),
+            },
+            recipients,
+            scope=item.proposal,
+            audience="call_managers",
+            call=call,
+        )
     )
+
+
+@shared_task(name="waldur_mastermind.proposal.notify_award_conditions")
+def notify_award_conditions(proposal_uuid):
+    """Send the conditions of an award to the applicant and to whoever they
+    are settled with (``award_conditions_mails``)."""
+    proposal = (
+        proposal_models.Proposal.objects.filter(uuid=proposal_uuid)
+        .select_related("round__call", "created_by")
+        .first()
+    )
+    # Checked again: the award may have been taken back since it was told.
+    if proposal is not None and proposal_permissions.awarded_resources_released(
+        proposal
+    ):
+        deliver_all(award_conditions_mails(proposal))
+
+
+# The provider's address in a dry run's mails.
+EXAMPLE_PROVIDER_CONTACT = "support@provider.example"
+
+
+def award_conditions_mails(proposal):
+    """One mail per awarded offering accepted under conditions, naming them.
+
+    To the applicant and the offering's contact -- the address given on the
+    call's offering, else the offering's managers -- in one message, so that
+    they can settle the conditions by replying to all. The call's contact and
+    whoever the call copies on the applicant's mail are copied.
+    """
+    call = proposal.round.call
+    creator = proposal.created_by
+    applicant = [creator] if creator and creator.email else []
+    log = {
+        "proposal": proposal,
+        "template": "award_conditions",
+        "trigger": "award_decided",
+        "audience": "applicant",
+    }
+    mails = []
+    # A dry run names no real person: its provider is reached at an example.
+    is_dry_run = dry_run_context.current() is not None
+    for requested_offering, conditions in contributions.award_conditions(proposal):
+        offering = requested_offering.offering
+        if is_dry_run:
+            contacts = [EXAMPLE_PROVIDER_CONTACT]
+        elif requested_offering.contact_email:
+            contacts = [requested_offering.contact_email]
+        else:
+            contacts = _offering_managers(offering)
+        recipients = [*applicant, *contacts]
+        if not recipients:
+            logger.warning(
+                "Nobody to send the conditions of proposal %s on offering %s to.",
+                proposal.uuid,
+                offering.uuid,
+            )
+            continue
+        mails.append(
+            Mail(
+                "award_conditions",
+                {
+                    "site_name": config.SITE_NAME,
+                    # A portal hiding calls from its applicants names none.
+                    "call_name": call.name if names_calls() else "",
+                    "proposal_name": proposal.name,
+                    "proposal_creator_name": creator.full_name if creator else "",
+                    "offering_name": offering.name,
+                    "provider_name": offering.customer.name
+                    if offering.customer
+                    else "",
+                    "conditions": conditions,
+                    "contact_emails": [
+                        str(getattr(contact, "email", contact)) for contact in contacts
+                    ],
+                    "proposal_url": core_utils.format_homeport_link(
+                        "proposals/{proposal_uuid}/", proposal_uuid=proposal.uuid.hex
+                    ),
+                },
+                recipients,
+                audience="applicant",
+                single_message=True,
+                cc=[
+                    *([call.contact_email] if call.contact_email else []),
+                    *notification_rules.applicant_cc_users(proposal, recipients),
+                ],
+                log=log,
+                call=call,
+            )
+        )
+    return mails
 
 
 @shared_task(name="waldur_mastermind.proposal.notify_award_items_declined")
@@ -4038,19 +4208,22 @@ def notify_award_items_declined(proposal_uuid):
         )
         if not recipients:
             continue
-        core_utils.broadcast_mail(
-            "proposal",
-            "award_items_declined",
-            {
-                "site_name": config.SITE_NAME,
-                "call_name": call.name,
-                "proposal_name": proposal.name,
-                "offering_name": offering.name,
-                "item_count": count,
-                "proposal_url": proposal_url,
-            },
-            recipients,
-            scope=proposal,
+        deliver(
+            Mail(
+                "award_items_declined",
+                {
+                    "site_name": config.SITE_NAME,
+                    "call_name": call.name,
+                    "proposal_name": proposal.name,
+                    "offering_name": offering.name,
+                    "item_count": count,
+                    "proposal_url": proposal_url,
+                },
+                recipients,
+                scope=proposal,
+                audience="call_managers",
+                call=call,
+            )
         )
 
 

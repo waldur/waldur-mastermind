@@ -248,16 +248,28 @@ def _enter_stage(proposal, members, deadline=None):
     (``_next_stage``). ``deadline``, when given, is each step's deadline
     (``_activate_next_step``).
     """
+    known = proposal_permissions.awarded_resources_released(proposal)
     proposal.current_step = members[0]
     proposal.save(update_fields=["current_step"])
     for member in members:
         _activate_next_step(proposal, member, deadline=deadline)
+    _tell_award_conditions(proposal, known=known)
     # Every member runs before an automatic decision among them is taken, so
     # the decision's completion sees the rest of its stage still active.
     for member in members:
         if _enter_step(proposal, member) is None:
             return _first_still_active(proposal)
     return proposal.current_step
+
+
+def _tell_award_conditions(proposal, known=False):
+    """Mail the conditions of the proposal's award when the applicant may
+    first know of it (``permissions.awarded_resources_released``): at the
+    decision, if they see it; when they are asked about the award; else when
+    the proposal is accepted. ``known`` says they could before the move that
+    calls this, so it is told once."""
+    if not known and proposal_permissions.awarded_resources_released(proposal):
+        notification_rules.dispatch_award_conditions(proposal)
 
 
 def _enter_step(proposal, instance):
@@ -706,6 +718,11 @@ def complete_step(
         if ends_workflow
         else NotificationRuleTriggers.STEP_COMPLETED,
     )
+
+    if current_instance.is_allocation_decision:
+        # Told at once where the applicant sees the decision itself; else as
+        # the proposal goes on (``_advance_to_next``).
+        _tell_award_conditions(proposal)
 
     # A negative outcome (declined / ineligible / infeasible) terminates the
     # workflow instead of advancing or allocating — regardless of transition
@@ -1638,6 +1655,7 @@ def _advance_to_next(proposal, from_instance, acting_user=None, deadline=None):
     branch) so acceptance always records who decided it, even when a project
     already exists and allocation is skipped (``_award_approver``).
     """
+    known = proposal_permissions.awarded_resources_released(proposal)
     members = _next_stage(proposal, from_instance)
     if (
         members
@@ -1667,6 +1685,7 @@ def _advance_to_next(proposal, from_instance, acting_user=None, deadline=None):
         proposal.state = ProposalStates.ACCEPTED
         proposal.current_step = None
         proposal.save(update_fields=["state", "current_step", "approved_by"])
+        _tell_award_conditions(proposal, known=known)
         return None
 
     return _enter_stage(proposal, members, deadline=deadline)
@@ -2119,6 +2138,7 @@ def release_held_decision(proposal):
 
     proposal.save(update_fields=["decision_held"])
     _announce(instance, NotificationRuleTriggers.STEP_COMPLETED)
+    _tell_award_conditions(proposal)
     next_instance = _advance_to_next(
         proposal, instance, acting_user=instance.completed_by
     )
