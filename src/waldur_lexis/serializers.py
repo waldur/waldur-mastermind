@@ -2,8 +2,8 @@ from typing import cast
 
 from rest_framework import serializers
 
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_mastermind.marketplace.accounts import models as accounts_models
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import models

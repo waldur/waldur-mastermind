@@ -5,8 +5,9 @@ from typing import Literal
 
 from django.utils.translation import gettext_lazy as _
 
+from waldur_core.core.typed_options import option
 from waldur_core.core.validators import BackendURLValidator, validate_uuid
-from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_mastermind.marketplace.plugin_options import PluginOptions
 from waldur_mastermind.marketplace.secret_options import SecretOptions
 
 

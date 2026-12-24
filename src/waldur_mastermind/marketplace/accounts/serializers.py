@@ -28,6 +28,7 @@ from waldur_core.core.models import (
     User,
     get_ssh_key_fingerprints,
 )
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_core.core.validators import validate_ssh_public_key
 from waldur_core.permissions import serializers as permission_serializers
 from waldur_core.permissions.enums import PermissionEnum
@@ -54,7 +55,6 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     ServiceAccountStatesType,
 )
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 
 
 class AccountOptionsChangeSerializer(serializers.Serializer):

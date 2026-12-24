@@ -2,9 +2,9 @@ from django.db import models
 from rest_framework import serializers
 
 from waldur_core.core.fields import NaturalChoiceField
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderTypes
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 
 from .options import ScriptPluginOptions, ScriptSecretOptions

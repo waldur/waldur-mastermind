@@ -6,8 +6,8 @@ from django_fsm import TransitionNotAllowed
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 
 from . import models

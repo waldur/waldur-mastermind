@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from waldur_core.core.typed_options import option
 from waldur_core.core.validators import validate_uuid
-from waldur_mastermind.marketplace.plugin_options import option
 from waldur_mastermind.marketplace.secret_options import SecretOptions
 
 

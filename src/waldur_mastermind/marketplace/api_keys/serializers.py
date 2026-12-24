@@ -10,12 +10,12 @@ from waldur_core.core import contributions, encryption
 from waldur_core.core import utils as core_utils
 from waldur_core.core.chart_spec import ChartSpecSerializer
 from waldur_core.core.models import User
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.marketplace.enums import (
     ResourceApiKeyActions,
     ResourceApiKeyStates,
 )
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,

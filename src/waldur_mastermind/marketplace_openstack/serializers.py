@@ -5,13 +5,13 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.core import contributions
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.offering_merge import (
     serializers as offering_merge_serializers,
 )
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_mastermind.marketplace_openstack import metrics

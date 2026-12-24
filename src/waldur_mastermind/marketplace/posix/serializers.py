@@ -8,12 +8,12 @@ from rest_framework.exceptions import PermissionDenied
 
 from waldur_core.core import access
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix import services as posix_services
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path

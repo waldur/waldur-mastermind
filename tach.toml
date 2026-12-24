@@ -412,7 +412,6 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.usage",
 ]

@@ -2,6 +2,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
@@ -10,7 +11,6 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     ResourceStatesType,
 )
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace_remote import models
 
 from .options import RemoteServiceSecretOptions
