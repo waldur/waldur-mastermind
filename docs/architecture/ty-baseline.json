@@ -1425,14 +1425,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/core/filters.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 43,
-        "endColumn": 52,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/core/management/commands/removestalect.py": [
       {
         "rule": "missing-union-attribute",
@@ -4318,14 +4310,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 27,
         "endColumn": 56,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/structure/admin.py": [
-      {
-        "rule": "missing-argument",
-        "startColumn": 15,
-        "endColumn": 52,
         "lineCount": 1
       }
     ],
@@ -13510,12 +13494,6 @@
         "rule": "not-callable",
         "startColumn": 21,
         "endColumn": 61,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 8,
-        "endColumn": 58,
         "lineCount": 1
       }
     ],
@@ -30918,12 +30896,6 @@
       }
     ],
     "src/waldur_openportal/utils.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 42,
-        "endColumn": 76,
-        "lineCount": 1
-      },
       {
         "rule": "unsupported-operator",
         "startColumn": 12,

@@ -1,7 +1,9 @@
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.urls import reverse
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.structure.tests.factories import UserFactory
 from waldur_openstack.admin import TenantAdmin
 
 from . import factories, fixtures
@@ -67,3 +69,44 @@ class AllocateFloatingIPAdminActionTest(TestCase):
             self.action.validate(self.tenant)
 
         self.assertIn("external network", str(raised.exception))
+
+
+class AdminListFilterTest(TestCase):
+    """The lists built on BackendModelAdmin open with a filter chosen."""
+
+    def setUp(self):
+        self.client.force_login(UserFactory(is_staff=True, is_superuser=True))
+
+    def test_resources_are_filtered_by_state(self):
+        expected = factories.InstanceFactory(state=CoreStates.OK)
+        factories.InstanceFactory(state=CoreStates.ERRED)
+
+        response = self.client.get(
+            reverse("admin:openstack_instance_changelist"),
+            {"state__exact": CoreStates.OK.value},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context["cl"].queryset), [expected])
+
+    def test_properties_are_filtered_by_shared_settings(self):
+        expected = factories.FlavorFactory(settings__shared=True)
+        factories.FlavorFactory(settings__shared=False)
+
+        response = self.client.get(
+            reverse("admin:openstack_flavor_changelist"),
+            {"settings__shared__exact": "1"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context["cl"].queryset), [expected])
+
+    def test_a_lookup_outside_the_filters_is_refused(self):
+        factories.FlavorFactory()
+
+        response = self.client.get(
+            reverse("admin:openstack_flavor_changelist"),
+            {"settings__password__startswith": "a"},
+        )
+
+        self.assertEqual(response.status_code, 400)
