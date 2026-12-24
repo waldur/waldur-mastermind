@@ -1661,6 +1661,19 @@ def user_can_view_proposal_panel(user, proposal) -> bool:
 
 
 @access.looks_up_object
+def can_change_evaluation_track(request, view, obj=None):
+    """Staff and the call's managers and organizers move the proposal to
+    another evaluation track; never someone on its applicant team
+    (``user_may_override_gates``)."""
+    if obj is None:
+        return
+    if not user_may_override_gates(request.user, obj):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers can change the evaluation track of a proposal."
+        )
+
+
+@access.looks_up_object
 def can_read_call_panels(request, view, obj=None):
     """Read a call's panels: staff and support, whoever may update the call,
     and the call's panel members. Not its reviewers, nor anyone else with a

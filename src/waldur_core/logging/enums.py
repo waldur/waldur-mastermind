@@ -347,6 +347,7 @@ class EventType(StrEnum):
     PROPOSAL_DECISION_HELD = "proposal_decision_held"
     PROPOSAL_DECISION_PUBLISHED = "proposal_decision_published"
     PROPOSAL_DECISION_REOPENED = "proposal_decision_reopened"
+    PROPOSAL_EVALUATION_TRACK_CHANGED = "proposal_evaluation_track_changed"
     PROPOSAL_EVALUATOR_ASSIGNED = "proposal_evaluator_assigned"
     PROPOSAL_EVALUATOR_REVOKED = "proposal_evaluator_revoked"
     PROPOSAL_PANEL_CHANGED = "proposal_panel_changed"
@@ -994,6 +995,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PROPOSAL_DECISION_HELD,
         EventType.PROPOSAL_DECISION_PUBLISHED,
         EventType.PROPOSAL_DECISION_REOPENED,
+        EventType.PROPOSAL_EVALUATION_TRACK_CHANGED,
         EventType.PROPOSAL_EVALUATOR_ASSIGNED,
         EventType.PROPOSAL_EVALUATOR_REVOKED,
         EventType.PROPOSAL_PANEL_CHANGED,

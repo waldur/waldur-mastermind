@@ -602,6 +602,41 @@ def log_step_gate_overridden(instance, user):
     )
 
 
+def log_evaluation_track(proposal, track_name, previous_name, user, reason=""):
+    """Log the evaluation track a proposal was given, or moved to and why.
+
+    Not for the applicant team: which path the evaluation takes is the call
+    team's to know.
+    """
+    if user is None:
+        # The step that assigns tracks ended without anyone picking one.
+        with without_actor():
+            _emit(
+                "Proposal {proposal_name} takes the default evaluation track "
+                "{track_name}.",
+                EventType.PROPOSAL_EVALUATION_TRACK_CHANGED,
+                proposal,
+                track_name=track_name,
+            )
+        return
+    context = {
+        "actor_name": _actor(user),
+        "track_name": track_name,
+        "previous_track_name": previous_name,
+        "reason": reason,
+    }
+    _emit(
+        "{actor_name} moved proposal {proposal_name} from evaluation track "
+        "{previous_track_name} to {track_name}. Reason: {reason}"
+        if previous_name
+        else "{actor_name} put proposal {proposal_name} on evaluation track "
+        "{track_name}.",
+        EventType.PROPOSAL_EVALUATION_TRACK_CHANGED,
+        proposal,
+        **context,
+    )
+
+
 def _assignment_context(assignment):
     user = assignment.user
     return {

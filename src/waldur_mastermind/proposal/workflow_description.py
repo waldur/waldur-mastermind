@@ -53,6 +53,7 @@ from waldur_mastermind.proposal.enums import (
     SCORE_SPREAD_ABOVE,
     STEP_KINDS_MAP,
     STEP_OUTCOMES_BY_SET,
+    TRACKS,
     ApplicantVisibilityTimings,
     AutomaticDecisionGuards,
     BudgetEnforcement,
@@ -964,9 +965,11 @@ class _Describer:
                 "step": condition.get("step"),
                 "outcomes": list(condition.get("outcomes") or []),
                 "score_spread_above": condition.get(SCORE_SPREAD_ABOVE),
+                "tracks": list(condition.get(TRACKS) or []),
             }
             if condition.get("step")
             else None,
+            "evaluation_tracks": list(step.get("evaluation_tracks") or []),
             "input_steps": list(step["input_steps"]),
             "approved_by_step": step.get("approved_by_step") or None,
             "is_allocation_decision": bool(step.get("is_allocation_decision")),

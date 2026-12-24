@@ -51,6 +51,7 @@ from waldur_mastermind.proposal import (
     change_requests,
     coi_declarations,
     dry_run_context,
+    evaluation_tracks,
     expert_contracts,
     models,
     proposal_roles,
@@ -65,6 +66,7 @@ from waldur_mastermind.proposal.enums import (
     OPEN_CONTRIBUTION_STATUSES,
     SCORE_SPREAD_ABOVE,
     SENT_TO_REVIEWER_BATCH_STATUSES,
+    TRACKS,
     AssignmentItemStatuses,
     ChangeRequestParts,
     ChangeRequestResolutions,
@@ -1633,6 +1635,8 @@ def run_condition_match(instance):
         return True, None
     if SCORE_SPREAD_ABOVE in condition:
         return _scores_diverge(instance, condition), None
+    if TRACKS in condition:
+        return run_conditions_hold([instance])[instance.pk], None
     outcomes = set(condition.get("outcomes") or [])
     source = (
         models.ProposalWorkflowStepInstance.objects.filter(
@@ -1680,6 +1684,51 @@ def _scores_diverge(instance, condition) -> bool:
     return spread is not None and spread > float(condition[SCORE_SPREAD_ABOVE])
 
 
+def _on_track(source, condition) -> bool:
+    """Whether the proposal takes one of the condition's evaluation tracks,
+    once ``source``, the step assigning them, has ended. One that was skipped
+    or lapsed leaves the proposal on the default track."""
+    if source is None or source.status not in (
+        WorkflowStepInstanceStatuses.COMPLETED,
+        WorkflowStepInstanceStatuses.SKIPPED,
+        WorkflowStepInstanceStatuses.EXPIRED,
+    ):
+        return False
+    track = evaluation_tracks.track_of(source.proposal, source.evaluation_tracks)
+    return track in condition[TRACKS]
+
+
+def ruled_out_by_track(instances) -> set:
+    """The ids of those of ``instances``, steps still to come, that their
+    proposal's evaluation track already leaves out. In one query."""
+    on_tracks = [i for i in instances if TRACKS in (i.run_condition or {})]
+    if not on_tracks:
+        return set()
+    sources = {
+        (source.proposal_id, source.step): source
+        for source in models.ProposalWorkflowStepInstance.objects.filter(
+            proposal_id__in={i.proposal_id for i in on_tracks},
+            step__in={i.run_condition.get("step") for i in on_tracks},
+            status__in=(
+                WorkflowStepInstanceStatuses.COMPLETED,
+                WorkflowStepInstanceStatuses.SKIPPED,
+                WorkflowStepInstanceStatuses.EXPIRED,
+            ),
+        ).select_related("proposal")
+    }
+    return {
+        instance.pk
+        for instance in on_tracks
+        if (
+            source := sources.get(
+                (instance.proposal_id, instance.run_condition.get("step"))
+            )
+        )
+        is not None
+        and not _on_track(source, instance.run_condition)
+    }
+
+
 def run_condition_holds(instance) -> bool:
     return run_condition_match(instance)[0]
 
@@ -1716,7 +1765,7 @@ def run_conditions_hold(instances) -> dict:
             proposal_id__in={i.proposal_id for i in conditional},
             step__in={i.run_condition.get("step") for i in conditional},
         )
-        .select_related("call_step")
+        .select_related("call_step", "proposal")
         # The first of them, as ``run_condition_match`` takes it.
         .order_by("created", "id")
     ):
@@ -1733,6 +1782,9 @@ def run_conditions_hold(instances) -> dict:
                 result[instance.pk] = False
             else:
                 result[instance.pk] = run_condition_holds(instance)
+            continue
+        if TRACKS in condition:
+            result[instance.pk] = _on_track(source, condition)
             continue
         outcomes = set(condition.get("outcomes") or [])
         if source is None:
@@ -2784,9 +2836,76 @@ def score_shortfall(instance, call_step=None, work=None):
     if threshold is None:
         return None
     score, source = gate_score(instance, call_step, work)
+    if score is None and unscored_by_track(instance):
+        return None
     if score is None or score < threshold:
         return score, source, threshold
     return None
+
+
+def unscored_by_track(instance) -> bool:
+    """Whether nobody scores the proposal because of its evaluation track:
+    the steps where people evaluate it as a whole were skipped, one at least
+    for its track. A minimum score of the allocation decision does not apply
+    then, or no proposal of such a track could be awarded."""
+    if not instance.is_allocation_decision:
+        return False
+    evaluating = [
+        earlier
+        for earlier in models.ProposalWorkflowStepInstance.objects.filter(
+            proposal_id=instance.proposal_id,
+            run__isnull=True,
+            call_step__kind=StepKinds.ASSESSMENT,
+            call_step__per_requested_offering=False,
+        )
+        # What comes after the decision scores nothing for it.
+        .filter(
+            Q(order__lt=instance.order) | Q(order=instance.order, id__lt=instance.pk)
+        )
+        .select_related("call_step")
+        if has_own_work(earlier.call_step)
+    ]
+    skipped = WorkflowStepInstanceStatuses.SKIPPED
+    return all(earlier.status == skipped for earlier in evaluating) and any(
+        # One disabled when the proposal was submitted never ended.
+        TRACKS in (earlier.run_condition or {}) and earlier.completed_at is not None
+        for earlier in evaluating
+    )
+
+
+def lapse_dropped(instance):
+    """Close the open work of a step the proposal no longer runs, its
+    evaluation track having changed. It comes back with the step
+    (``reopen_dropped``)."""
+    open_ = instance.contributions.filter(status__in=OPEN_CONTRIBUTION_STATUSES)
+    change_requests.close_open_of_contributions(
+        open_, ChangeRequestResolutions.CANCELLED
+    )
+    open_.update(status=LAPSED, modified=timezone.now())
+
+
+def reopen_dropped(instance):
+    """Bring back the work ``lapse_dropped`` closed, for those who may still
+    contribute. A review closed then stays closed: its reviewer was told."""
+
+    def may_go_on(slot):
+        if slot.is_additional:
+            return not _author_is_out(slot)
+        if slot.requested_offering_id is not None:
+            return True
+        return slot.contributor is not None and may_contribute(
+            slot.contributor, instance
+        )
+
+    lapsed = instance.contributions.filter(status=LAPSED, review__isnull=True)
+    current = [
+        slot.pk
+        for slot in lapsed.select_related("contributor", "requested_offering")
+        if may_go_on(slot)
+    ]
+    lapsed.filter(pk__in=current).update(
+        status=Statuses.PENDING, due_at=None, lapsed_at=None, modified=timezone.now()
+    )
 
 
 def can_be_declined(call_step) -> bool:

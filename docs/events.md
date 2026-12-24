@@ -444,6 +444,7 @@
 - proposal_document_removed
 - proposal_draft_carried_over
 - proposal_edited_for_applicant
+- proposal_evaluation_track_changed
 - proposal_evaluator_assigned
 - proposal_evaluator_revoked
 - proposal_notification_sent

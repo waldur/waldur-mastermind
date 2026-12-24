@@ -82,6 +82,7 @@ FIELD_LABELS = {
     "notification_rules": "Notification rules",
     "run_condition": "Run condition",
     "status_labels": "Status labels",
+    "evaluation_tracks": "Evaluation tracks",
     "transition_mode": "Transition",
     "outcome_set": "Outcomes",
     "assigns_roles": "Assigns roles",

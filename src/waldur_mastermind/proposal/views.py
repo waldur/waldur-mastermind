@@ -5409,6 +5409,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "notification_rules": list,
         "status_labels": dict,
         "run_condition": dict,
+        "evaluation_tracks": list,
         "run_condition_step_name": lambda: None,
         "min_score_threshold": lambda: None,
         "passing_score_total": lambda: None,
@@ -7573,6 +7574,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             outcome_reason=data["outcome_reason"],
             user=request.user,
             staff=has_staff_access(request),
+            evaluation_track=data["evaluation_track"],
         )
         proposal_uuids = bulk_decisions.unique_uuids(data["proposal_uuids"])
         acts, at_step = bulk_decisions.acts_on_any(decision, proposal_uuids)
@@ -7604,6 +7606,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 step_name=call_step.name or call_step.key,
                 outcome=decision.outcome,
                 outcome_reason=decision.outcome_reason,
+                evaluation_track=decision.evaluation_track,
                 dry_run=True,
                 created_by=request.user,
                 state=proposal_enums.BulkStepDecisionStates.DONE,
@@ -8716,6 +8719,53 @@ class ProposalViewSet(
 
     set_panel_permissions = [proposal_permissions.can_set_proposal_panel]
     set_panel_serializer_class = serializers.ProposalSetPanelSerializer
+
+    @extend_schema(
+        description=(
+            "Move the proposal to another evaluation track of its call, with "
+            "a reason. For those who manage the call, while the stage after "
+            "the step that assigned the track runs. Steps of that stage the "
+            "new track leaves out are skipped, and the reviews being written "
+            "on them closed; those it adds start. Refused once work on a "
+            "step it leaves out is submitted. Logged on the proposal's event "
+            "feed, which the applicant team does not read."
+        ),
+        request=serializers.ProposalSetEvaluationTrackSerializer,
+        responses={status.HTTP_200_OK: serializers.ProposalSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def set_evaluation_track(self, request, uuid=None):
+        proposal = self.get_object()
+        serializer = serializers.ProposalSetEvaluationTrackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            changed = workflow_service.change_track(
+                proposal,
+                serializer.validated_data["track"],
+                serializer.validated_data["reason"],
+                request.user,
+            )
+        except workflow_service.TrackChangeError as error:
+            raise exceptions.ValidationError({"track": str(error)})
+        # Moved on to the end, by an automatic decision say.
+        changed.refresh_from_db()
+        self._notify_contribution_decision(
+            changed, changed.state != ProposalStates.IN_REVIEW, changed.current_step
+        )
+        proposal = self.get_queryset().get(pk=proposal.pk)
+        return response.Response(
+            serializers.ProposalSerializer(
+                proposal, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    set_evaluation_track_permissions = [
+        proposal_permissions.can_change_evaluation_track
+    ]
+    set_evaluation_track_serializer_class = (
+        serializers.ProposalSetEvaluationTrackSerializer
+    )
 
     @staticmethod
     def validate_resource_requests_existing(proposal):
@@ -11424,6 +11474,9 @@ class ProposalViewSet(
                     ],
                     declined_awarded_resources=declined_awarded_resources,
                     gate_override_reason=gate_override_reason,
+                    evaluation_track=input_serializer.validated_data[
+                        "evaluation_track"
+                    ],
                 )
             except workflow_service.ScoreBelowThreshold as e:
                 # The score and threshold are the call team's: an evaluator

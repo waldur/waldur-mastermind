@@ -135,6 +135,7 @@ class ScoreDivergenceTest(CallStepsTestMixin, test.APITestCase):
                 "step": "expert-evaluation",
                 "outcomes": [],
                 "score_spread_above": 1,
+                "tracks": [],
             },
         )
         codes = {f["code"] for f in workflow_checks.check_call(self.call)}

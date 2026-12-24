@@ -133,7 +133,24 @@
           "proposal_role": null
         }
       ],
-      "order": 0
+      "order": 0,
+      "evaluation_tracks": [
+        {
+          "key": "standard",
+          "name": "Standard evaluation",
+          "is_default": true
+        },
+        {
+          "key": "resubmission",
+          "name": "Resubmission",
+          "is_default": false
+        },
+        {
+          "key": "eu_funding_priority",
+          "name": "EU funding priority",
+          "is_default": false
+        }
+      ]
     },
     {
       "key": "technical_assessment",
@@ -300,7 +317,13 @@
           "proposal_role": null
         }
       ],
-      "order": 2
+      "order": 2,
+      "run_condition": {
+        "step": "administrative_check",
+        "tracks": [
+          "standard"
+        ]
+      }
     },
     {
       "key": "consensus_report",
@@ -396,7 +419,14 @@
         }
       ],
       "order": 3,
-      "min_contributions": 1
+      "min_contributions": 1,
+      "run_condition": {
+        "step": "administrative_check",
+        "tracks": [
+          "standard",
+          "resubmission"
+        ]
+      }
     },
     {
       "key": "allocation_decision",
@@ -1280,6 +1310,131 @@
           "hidden": {
             "role": "applicant",
             "step": "expert_evaluation"
+          }
+        }
+      ]
+    },
+    {
+      "key": "eu_funding_priority",
+      "name": "EU funding priority",
+      "description": "The office puts the proposal on the EU funding priority track: after the technical assessment it goes straight to the allocation decision.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible",
+            "track": "eu_funding_priority"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "allocation_decision",
+            "outcome": "approved"
+          },
+          {
+            "publish": true
+          },
+          {
+            "step": "award_response",
+            "outcome": "accepted"
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "proposal_state": "accepted"
+        },
+        {
+          "step_status": {
+            "step": "expert_evaluation",
+            "status": "skipped"
+          }
+        },
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "skipped"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "completed",
+            "outcome": "approved"
+          }
+        },
+        {
+          "hidden": {
+            "role": "applicant",
+            "step": "expert_evaluation"
+          }
+        }
+      ]
+    },
+    {
+      "key": "resubmission",
+      "name": "Resubmission",
+      "description": "The office puts the proposal on the resubmission track: no expert evaluates it, and one expert writes the consensus report, which nobody has to approve.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible",
+            "track": "resubmission"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "consensus_report",
+            "outcome": "done"
+          },
+          {
+            "step": "allocation_decision",
+            "outcome": "approved"
+          },
+          {
+            "publish": true
+          },
+          {
+            "step": "award_response",
+            "outcome": "accepted"
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "proposal_state": "accepted"
+        },
+        {
+          "step_status": {
+            "step": "expert_evaluation",
+            "status": "skipped"
+          }
+        },
+        {
+          "step_status": {
+            "step": "consensus_report",
+            "status": "completed",
+            "outcome": "done"
+          }
+        },
+        {
+          "step_status": {
+            "step": "allocation_decision",
+            "status": "completed",
+            "outcome": "approved"
           }
         }
       ]

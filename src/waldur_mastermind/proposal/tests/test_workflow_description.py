@@ -254,7 +254,12 @@ class RoleCellsTest(SimpleTestCase):
         step = step_of(wd.describe(doc), "extra")
         self.assertEqual(
             step["run_condition"],
-            {"step": "tech", "outcomes": ["infeasible"], "score_spread_above": None},
+            {
+                "step": "tech",
+                "outcomes": ["infeasible"],
+                "score_spread_above": None,
+                "tracks": [],
+            },
         )
         self.assertTrue(step["allows_change_requests"])
 

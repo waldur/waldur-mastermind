@@ -269,6 +269,7 @@ class ScoreGateVisibilityTest(ScoreGateTestBase):
                 "threshold": 3.0,
                 "source_step_name": "Consensus report",
                 "passes": False,
+                "waived": False,
             },
         )
 
@@ -391,6 +392,7 @@ class ReviewerStepScoreConcealmentTest(test.APITestCase):
                 "threshold": 4.0,
                 "source_step_name": None,
                 "passes": False,
+                "waived": False,
             },
         )
 

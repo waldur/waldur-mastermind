@@ -120,6 +120,7 @@ from . import (
     submission_checks,
     working_calendar,
 )
+from . import evaluation_tracks as step_tracks
 from . import status_labels as step_status_labels
 
 if TYPE_CHECKING:
@@ -2549,6 +2550,16 @@ class CallWorkflowStep(
             "{expected}, {reports_submitted}, {reports_expected}."
         ),
     )
+    evaluation_tracks = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "The evaluation tracks a decision step gives proposals, one each: "
+            '[{"key": ..., "name": ..., "is_default": ...}]. Later steps run '
+            "on some of them through their run condition. Empty when the step "
+            "assigns no track."
+        ),
+    )
 
     # Allocation decision
     is_allocation_decision = models.BooleanField(
@@ -3160,6 +3171,16 @@ class CallWorkflowStep(
                                 )
                             }
                         )
+        assigning = [s for s in steps if s.is_enabled and s.evaluation_tracks]
+        if len(assigning) > 1:
+            raise DjangoValidationError(
+                {
+                    "evaluation_tracks": (
+                        f"Steps '{assigning[0].name}' and '{assigning[1].name}' "
+                        "both assign evaluation tracks; a proposal takes one."
+                    )
+                }
+            )
         by_key = {step.key: step for step in steps}
         for step in steps:
             condition = step.run_condition or {}
@@ -3202,6 +3223,20 @@ class CallWorkflowStep(
                                 f"Step '{step.name}' runs on how far apart the "
                                 f"scores of step '{source.name}' lie, which "
                                 "has no contributors to score the proposal."
+                            )
+                        }
+                    )
+                continue
+            if enums.TRACKS in condition:
+                tracks = step_tracks.names(source.evaluation_tracks)
+                unknown = [t for t in condition[enums.TRACKS] if t not in tracks]
+                if unknown:
+                    raise DjangoValidationError(
+                        {
+                            "run_condition": (
+                                f"Step '{step.name}' runs on the evaluation "
+                                f"tracks {', '.join(map(str, unknown))}, which "
+                                f"step '{source.name}' does not assign."
                             )
                         }
                     )
@@ -3438,6 +3473,7 @@ class CallWorkflowStep(
         self.status_labels = step_status_labels.clean(
             self.status_labels, self.outcome_set
         )
+        self._clean_evaluation_tracks(kind)
         if self.is_allocation_decision and not self.is_enabled:
             raise DjangoValidationError(
                 f"Step '{self.name}' is the allocation decision and cannot be disabled."
@@ -3616,6 +3652,28 @@ class CallWorkflowStep(
             return
         raise DjangoValidationError({"applicant_visibility_timing": reason})
 
+    def _clean_evaluation_tracks(self, kind):
+        """Someone decides which track each proposal takes, on the proposal
+        and while it is evaluated."""
+        self.evaluation_tracks = step_tracks.clean(self.evaluation_tracks)
+        if not self.evaluation_tracks:
+            return
+        if (
+            kind.id != enums.StepKinds.DECISION
+            or self.is_allocation_decision
+            or self.round_scoped
+            or self.is_post_award
+        ):
+            raise DjangoValidationError(
+                {
+                    "evaluation_tracks": (
+                        "Evaluation tracks are assigned by a decision step of "
+                        "the evaluation, taken on each proposal, other than "
+                        "the allocation decision."
+                    )
+                }
+            )
+
     def _clean_phase(self):
         """A step of an extension or closing runs on an accepted proposal:
         it settles no award, cancels nothing and runs on every run of its
@@ -3687,6 +3745,11 @@ class CallWorkflowStep(
         if condition in (None, {}):
             self.run_condition = {}
             return
+        if isinstance(condition, dict) and set(condition) == {"step", enums.TRACKS}:
+            condition = {
+                "step": condition["step"],
+                "outcomes": condition[enums.TRACKS],
+            }
         outcomes = condition.get("outcomes") if isinstance(condition, dict) else None
         spread = (
             condition.get(enums.SCORE_SPREAD_ABOVE)
@@ -3726,8 +3789,9 @@ class CallWorkflowStep(
                     "run_condition": (
                         'A run condition is {"step": <step key>, "outcomes": '
                         '[<outcome>, ...]}, {"step": <step key>, '
-                        '"score_spread_above": <points>}, or empty to run on '
-                        "every proposal."
+                        '"score_spread_above": <points>}, {"step": <step key>, '
+                        '"tracks": [<track>, ...]}, or empty to run on every '
+                        "proposal."
                     )
                 }
             )
@@ -5528,6 +5592,18 @@ class Proposal(
         ),
     )
 
+    evaluation_track = models.CharField(
+        max_length=step_tracks.MAX_KEY_LENGTH,
+        blank=True,
+        editable=False,
+        db_index=True,
+        help_text=(
+            "Key of the evaluation track the proposal takes, set by the step "
+            "of its call that assigns tracks. Never shown to the applicant "
+            "team."
+        ),
+    )
+
     decision_held = models.BooleanField(
         default=False,
         editable=False,
@@ -6946,6 +7022,16 @@ class ProposalWorkflowStepInstance(
             "Ledger of notification-rule events already dispatched for this "
             'instance ("<trigger>" or "deadline_approaching:<days>"), so '
             "a reminder is never sent twice."
+        ),
+    )
+    # Fixed with the path too: the run conditions name these tracks.
+    evaluation_tracks = models.JSONField(
+        default=list,
+        blank=True,
+        editable=False,
+        help_text=(
+            "The evaluation tracks the step gives the proposal one of, as its "
+            "call step had them when the proposal was submitted."
         ),
     )
     # Copied from the call step when the proposal's path is fixed, so that
@@ -8749,6 +8835,11 @@ class BulkStepDecision(TimeStampedModel, core_models.UuidMixin):
     step_name = models.CharField(max_length=255, blank=True)
     outcome = models.CharField(max_length=30)
     outcome_reason = models.TextField(blank=True)
+    evaluation_track = models.CharField(
+        max_length=step_tracks.MAX_KEY_LENGTH,
+        blank=True,
+        help_text="The evaluation track given the proposals; empty for the default.",
+    )
     dry_run = models.BooleanField(default=False)
     created_by = models.ForeignKey(
         core_models.User,
@@ -9515,6 +9606,17 @@ class AssignmentItem(
         if self.proposal.state not in PROPOSAL_STATES_UNDER_EVALUATION:
             raise ValidationError(
                 _("This proposal is no longer under evaluation and cannot be reviewed.")
+            )
+        # Its evaluation track left the step out after the offer was made.
+        if (
+            self.batch.call_step_id is not None
+            and self.proposal.workflow_step_instances.filter(
+                call_step_id=self.batch.call_step_id,
+                status=enums.WorkflowStepInstanceStatuses.SKIPPED,
+            ).exists()
+        ):
+            raise ValidationError(
+                _("The proposal skips the step this review was asked for.")
             )
 
         # Create the Review record

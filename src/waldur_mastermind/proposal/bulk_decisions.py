@@ -65,7 +65,13 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.permissions.utils import get_scope_ids
 from waldur_core.structure.managers import filter_queryset_for_user
-from waldur_mastermind.proposal import models, proposal_roles, tasks, workflow_service
+from waldur_mastermind.proposal import (
+    evaluation_tracks,
+    models,
+    proposal_roles,
+    tasks,
+    workflow_service,
+)
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     BulkStepDecisionResults,
@@ -152,6 +158,11 @@ def _step_refusal(run):
     refusal = bulk_refusal(call_step)
     if refusal:
         return refusal
+    tracks = evaluation_tracks.names(call_step.evaluation_tracks)
+    if run.evaluation_track and run.evaluation_track not in tracks:
+        return _("The step no longer has the evaluation track %(track)s.") % {
+            "track": run.evaluation_track
+        }
     if run.outcome not in call_step.allowed_outcomes:
         return _("The step no longer has the outcome %(outcome)s.") % {
             "outcome": run.outcome
@@ -176,6 +187,8 @@ class Decision:
     # Why the step is completed without all of its work or approvals, for
     # those who may (``workflow_service.complete_step``).
     gate_override_reason: str = ""
+    # The evaluation track the proposals take, on a step that assigns them.
+    evaluation_track: str = ""
 
     @cached_property
     def oversees(self):
@@ -278,6 +291,8 @@ def decidable_steps(call, user, proposal_uuids, staff=False):
                 "call_step_uuid": call_step.uuid,
                 "step_name": call_step.name or call_step.key,
                 "allowed_outcomes": list(call_step.allowed_outcomes),
+                "evaluation_tracks": call_step.evaluation_tracks or [],
+                "continues_on_negative": call_step.continues_on_negative,
                 "proposal_uuids": [],
             },
         )
@@ -480,6 +495,7 @@ def _decide_locked(decision, proposal_uuid):
         outcome=decision.outcome,
         outcome_reason=decision.outcome_reason,
         completed_by=decision.user,
+        evaluation_track=decision.evaluation_track,
     )
     proposal.refresh_from_db()
     if (
@@ -525,6 +541,7 @@ def decision_of(run):
         call_step=run.call_step,
         outcome=run.outcome,
         outcome_reason=run.outcome_reason,
+        evaluation_track=run.evaluation_track,
         user=user,
         staff=bool(run.acts_as_staff and user and user.is_staff and user.is_active),
     )
@@ -737,6 +754,7 @@ def start(decision, proposal_uuids, dry_run=False):
         step_name=decision.call_step.name or decision.call_step.key,
         outcome=decision.outcome,
         outcome_reason=decision.outcome_reason,
+        evaluation_track=decision.evaluation_track,
         dry_run=dry_run,
         created_by=decision.user,
         acts_as_staff=decision.staff,
