@@ -174,6 +174,8 @@ def step_outputs(user, instance, access=None):
                 "proposal_step__proposal__round__call",
                 "requested_offering__offering",
                 "contributor",
+                "delegate",
+                "picked_by",
                 "review",
             )
             .prefetch_related("change_requests__requested_by")
@@ -193,6 +195,7 @@ def step_outputs(user, instance, access=None):
             )
         ]
         contributions.prefetch_answers(readable)
+        contributions.prefetch_recommendable_components(readable)
         # The reviews of a step shown at results publication wait for the
         # decision's release on the applicant's side, as its contributions
         # do (``contributions.is_input_output``).
@@ -401,9 +404,13 @@ def report_contributions(instance):
             "proposal_step__proposal__round__call",
             "requested_offering__offering",
             "contributor",
+            "delegate",
+            "picked_by",
             "review",
         )
+        .prefetch_related("change_requests__requested_by")
         .order_by("is_additional", "created", "id")
     )
     contributions.prefetch_answers(report)
+    contributions.prefetch_recommendable_components(report)
     return report
