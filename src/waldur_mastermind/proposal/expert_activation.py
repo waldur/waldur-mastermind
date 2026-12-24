@@ -20,7 +20,7 @@ import dataclasses
 from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Q
+from django.db.models import Q, TextChoices
 
 from waldur_core.core.models import User
 from waldur_core.logging import event_logger
@@ -35,27 +35,19 @@ from waldur_mastermind.proposal.enums import (
 )
 
 
-class AssignmentKinds:
-    PANEL_MEMBER = "panel_member"
-    REVIEWER = "reviewer"
-    PANEL_CHAIR = "panel_chair"
-    PANEL_VICE_CHAIR = "panel_vice_chair"
-    EVALUATOR = "evaluator"
-
-    CHOICES = (
-        (PANEL_MEMBER, "Panel member"),
-        (REVIEWER, "Reviewer"),
-        (PANEL_CHAIR, "Panel chair"),
-        (PANEL_VICE_CHAIR, "Panel vice-chair"),
-        (EVALUATOR, "Evaluator role on a proposal"),
-    )
+class AssignmentKinds(TextChoices):
+    PANEL_MEMBER = "panel_member", "Panel member"
+    REVIEWER = "reviewer", "Reviewer"
+    PANEL_CHAIR = "panel_chair", "Panel chair"
+    PANEL_VICE_CHAIR = "panel_vice_chair", "Panel vice-chair"
+    EVALUATOR = "evaluator", "Evaluator role on a proposal"
 
 
 _PERMISSION_KINDS = {
     PermissionEnum.EVALUATE_PROPOSALS: AssignmentKinds.PANEL_MEMBER,
     PermissionEnum.REVIEW_PROPOSALS: AssignmentKinds.REVIEWER,
 }
-_KIND_LABELS = dict(AssignmentKinds.CHOICES)
+_KIND_LABELS: dict[str, str] = {kind: str(kind.label) for kind in AssignmentKinds}
 
 
 @dataclasses.dataclass

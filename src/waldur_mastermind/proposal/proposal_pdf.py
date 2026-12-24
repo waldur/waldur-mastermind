@@ -28,6 +28,7 @@ from waldur_core.core import pdf
 from waldur_mastermind.marketplace import option_registry
 from waldur_mastermind.marketplace.option_registry import get_hidden_options
 from waldur_mastermind.proposal.enums import (
+    CLOSED_CONTRIBUTION_STATUSES,
     ContributionOutcomes,
     ProposalStates,
     StepContributionStatuses,
@@ -42,12 +43,12 @@ PREPAID_DURATION_MONTHS = "prepaid_duration_months"
 
 _LABELS = {
     "state": dict(ProposalStates.choices),
-    "status": dict(WorkflowStepInstanceStatuses.CHOICES),
+    "status": dict(WorkflowStepInstanceStatuses.choices),
     "outcome": {
-        **dict(WorkflowStepOutcomes.CHOICES),
-        **dict(ContributionOutcomes.CHOICES),
+        **dict(WorkflowStepOutcomes.choices),
+        **dict(ContributionOutcomes.choices),
     },
-    "contribution": dict(StepContributionStatuses.CHOICES),
+    "contribution": dict(StepContributionStatuses.choices),
 }
 
 EMPTY = "—"
@@ -477,7 +478,7 @@ def _assessed_offering_lines(item: dict) -> list:
 def _given(item: dict, part: str):
     """``part`` of the verdict of a contribution; one taken out of the work
     gives none."""
-    if item.get("status") in StepContributionStatuses.CLOSED:
+    if item.get("status") in CLOSED_CONTRIBUTION_STATUSES:
         return None
     return item.get(part)
 

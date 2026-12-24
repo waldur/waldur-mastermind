@@ -27,8 +27,8 @@ from waldur_core.core.exceptions import IncorrectStateException
 from waldur_mastermind.proposal import dry_run_context, models
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    POST_AWARD_PHASES,
     CallStates,
-    WorkflowPhases,
 )
 
 # The view actions that are award-stage work, which an archived call lets
@@ -137,10 +137,7 @@ def refuses_action(obj, action) -> bool:
 def is_award_stage_call_step(call_step) -> bool:
     """Whether the call step is award-stage work: a post-award phase's, or
     the award response."""
-    return (
-        call_step.phase in WorkflowPhases.POST_AWARD
-        or call_step.key == AWARD_RESPONSE_KEY
-    )
+    return call_step.phase in POST_AWARD_PHASES or call_step.key == AWARD_RESPONSE_KEY
 
 
 def is_post_award_step(instance) -> bool:
@@ -178,7 +175,7 @@ def archived_q(call_path: str) -> Q:
 
 def post_award_step_q(call_step_path: str = "call_step") -> Q:
     """Step instances (or anything, by ``call_step_path``) of post-award work."""
-    return Q(**{f"{call_step_path}__phase__in": WorkflowPhases.POST_AWARD}) | Q(
+    return Q(**{f"{call_step_path}__phase__in": POST_AWARD_PHASES}) | Q(
         **{f"{call_step_path}__key": AWARD_RESPONSE_KEY}
     )
 

@@ -55,6 +55,8 @@ from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal import status_labels as step_status_labels
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    OPEN_CONTRIBUTION_STATUSES,
+    POST_AWARD_PHASES,
     AwardedItemResponses,
     CallStates,
     ChangeRequestParts,
@@ -67,7 +69,6 @@ from waldur_mastermind.proposal.enums import (
     ReviewerPoolInvitationStatuses,
     ReviewRejectionCauses,
     RoundLifecycleStates,
-    StepContributionStatuses,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
 )
@@ -853,7 +854,7 @@ def notify_call_managers_about_reported_conflict(coi_uuid):
         "proposal_name": proposal.name,
         "reported_by": coi.user.full_name or coi.user.username,
         "role_name": assignment.role.name if assignment else "",
-        "coi_type": dict(proposal_models.COITypes.CHOICES).get(
+        "coi_type": dict(proposal_models.COITypes.choices).get(
             coi.coi_type, coi.coi_type
         ),
         "description": coi.evidence_description,
@@ -3156,7 +3157,7 @@ def _send_contribution_deadline_reminders(now, calendars):
     ).filter(contributions.holds_step_q(now))
     extended = (
         proposal_models.StepContribution.objects.filter(
-            status__in=StepContributionStatuses.OPEN,
+            status__in=OPEN_CONTRIBUTION_STATUSES,
             proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
         )
         .filter(Exists(held))
@@ -3195,7 +3196,7 @@ def _send_contribution_deadline_reminders(now, calendars):
                 proposal_models.StepContribution.objects.select_for_update()
                 .filter(
                     pk=contribution.pk,
-                    status__in=StepContributionStatuses.OPEN,
+                    status__in=OPEN_CONTRIBUTION_STATUSES,
                     due_at=contribution.due_at,
                 )
                 .first()
@@ -3683,7 +3684,7 @@ def send_offering_team_digests():
             slots = [
                 slot
                 for slot in slots
-                if slot["phase"] in WorkflowPhases.POST_AWARD
+                if slot["phase"] in POST_AWARD_PHASES
                 or slot["step_key"] == AWARD_RESPONSE_KEY
             ]
         if not slots:

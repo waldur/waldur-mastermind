@@ -28,6 +28,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     ContributionOutcomes,
@@ -105,7 +106,7 @@ class ApplicantStepDraftTest(TeamTestMixin, test.APITestCase):
         self.reach_statement()
         instance = self.proposal.current_step
         draft = contributions.resolve_contribution(self.co_manager, instance)
-        self.assertIn(draft.status, StepContributionStatuses.OPEN)
+        self.assertIn(draft.status, OPEN_CONTRIBUTION_STATUSES)
         self.assertTrue(contributions.user_can_read(self.member, draft))
         self.assertTrue(contributions.user_can_read(self.author, draft))
 
@@ -564,7 +565,7 @@ class OfferingManagerJoiningTheTeamTest(PerOfferingAssessmentBase):
         )
         # The slot stays open for the rest of the offering's team.
         slot.refresh_from_db()
-        self.assertIn(slot.status, StepContributionStatuses.OPEN)
+        self.assertIn(slot.status, OPEN_CONTRIBUTION_STATUSES)
         colleague = structure_factories.UserFactory()
         self.offering_a.add_user(colleague, OfferingRole.MANAGER)
         self.assertTrue(contributions.user_can_fill(colleague, slot))

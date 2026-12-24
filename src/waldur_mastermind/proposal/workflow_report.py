@@ -36,12 +36,12 @@ from waldur_mastermind.proposal.enums import (
 REPORT_PDF_DIR = Path(__file__).parent / "pdf"
 
 _LABELS = {
-    "kind": dict(StepKinds.CHOICES),
-    "phase": dict(WorkflowPhases.CHOICES),
-    "completer": dict(ResponsibleRoles.CHOICES),
-    "contributors": dict(ContributorSources.CHOICES),
+    "kind": dict(StepKinds.choices),
+    "phase": dict(WorkflowPhases.choices),
+    "completer": dict(ResponsibleRoles.choices),
+    "contributors": dict(ContributorSources.choices),
     "trigger": dict(NotificationRuleTriggers.CHOICES),
-    "outcome": dict(WorkflowStepOutcomes.CHOICES),
+    "outcome": dict(WorkflowStepOutcomes.choices),
 }
 
 # The settings a finding names, in the words of the pages that edit them.
@@ -110,14 +110,14 @@ def _label(kind, value) -> str:
     if value in (None, ""):
         return ""
     label = _LABELS[kind].get(value)
-    return _(label) if label else str(value).replace("_", " ").capitalize()
+    return _(str(label)) if label else str(value).replace("_", " ").capitalize()
 
 
 def field_label(field) -> str:
     if not field:
         return ""
     label = FIELD_LABELS.get(field)
-    return _(label) if label else field.replace("_", " ").capitalize()
+    return _(str(label)) if label else field.replace("_", " ").capitalize()
 
 
 def _actor_titles(description) -> dict:

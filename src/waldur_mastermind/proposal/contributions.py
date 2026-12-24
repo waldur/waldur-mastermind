@@ -60,8 +60,11 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    CLOSED_CONTRIBUTION_STATUSES,
+    NEGATIVE_CONTRIBUTION_OUTCOMES,
+    OPEN_CONTRIBUTION_STATUSES,
     SCORE_SPREAD_ABOVE,
-    AssignmentBatchStatuses,
+    SENT_TO_REVIEWER_BATCH_STATUSES,
     AssignmentItemStatuses,
     ChangeRequestParts,
     ChangeRequestResolutions,
@@ -212,7 +215,7 @@ def standing_q() -> Q:
                 siblings.filter(
                     Q(is_picked=True)
                     | Q(status=Statuses.SUBMITTED)
-                    | Q(is_additional=False, status__in=Statuses.OPEN)
+                    | Q(is_additional=False, status__in=OPEN_CONTRIBUTION_STATUSES)
                 )
             )
         )
@@ -302,7 +305,7 @@ def step_counts(instance) -> dict:
         items = (
             models.AssignmentItem.objects.filter(
                 proposal_id=instance.proposal_id,
-                batch__status__in=AssignmentBatchStatuses.SENT_TO_REVIEWER,
+                batch__status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
                 review__isnull=True,
             )
             .filter(Q(batch__call_step=call_step) | Q(batch__call_step__isnull=True))
@@ -319,7 +322,8 @@ def step_counts(instance) -> dict:
                 declined += 1
     submitted = counted_contributions(instance).count()
     expected = call_step.min_contributions or sum(
-        by_status.get(status, 0) for status in (*Statuses.OPEN, Statuses.SUBMITTED)
+        by_status.get(status, 0)
+        for status in (*OPEN_CONTRIBUTION_STATUSES, Statuses.SUBMITTED)
     )
     return {
         "invited": invited,
@@ -492,7 +496,7 @@ def may_contribute(user, instance) -> bool:
         # withdrawn or expired, nor while a conflict of interest stands.
         holds_slot = (
             instance.contributions.filter(contributor=user)
-            .exclude(status__in=Statuses.CLOSED)
+            .exclude(status__in=CLOSED_CONTRIBUTION_STATUSES)
             .exists()
             and not proposal_roles.recorded_conflicts(user, proposal).exists()
         )
@@ -626,7 +630,7 @@ def being_revised_q() -> Q:
     (``workflow_service.reopen_contribution``), and the step stays completed.
     Their slot may have lapsed since with their contributor's standing."""
     return Q(
-        status__in=(*Statuses.OPEN, LAPSED),
+        status__in=(*OPEN_CONTRIBUTION_STATUSES, LAPSED),
         proposal_step__status=WorkflowStepInstanceStatuses.COMPLETED,
     ) & Q(Exists(open_reopenings()))
 
@@ -634,7 +638,7 @@ def being_revised_q() -> Q:
 def workable_q() -> Q:
     """Open contributions that can be worked on now: their step is active,
     or completed and they are being revised."""
-    return Q(status__in=Statuses.OPEN) & (
+    return Q(status__in=OPEN_CONTRIBUTION_STATUSES) & (
         Q(proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE) | being_revised_q()
     )
 
@@ -658,7 +662,7 @@ def open_reopening(contribution):
 def is_being_revised(contribution) -> bool:
     """``being_revised_q`` for one contribution its contributor still holds."""
     return (
-        contribution.status in Statuses.OPEN
+        contribution.status in OPEN_CONTRIBUTION_STATUSES
         and contribution.proposal_step.status == WorkflowStepInstanceStatuses.COMPLETED
         and open_reopening(contribution) is not None
     )
@@ -769,7 +773,7 @@ def holds_step_work(user, instance) -> bool:
     if call_step.contributor_source_kind == ContributorSources.ASSIGNED_REVIEWERS:
         return (
             instance.contributions.filter(contributor=user)
-            .exclude(status__in=Statuses.CLOSED)
+            .exclude(status__in=CLOSED_CONTRIBUTION_STATUSES)
             .exists()
         )
     if call_step.contributors_lead_only:
@@ -890,7 +894,9 @@ def _standing_ids(rows) -> frozenset[int]:
     for slots in by_offering.values():
         own = [row for row in slots if not row["is_additional"]]
         chosen = [row for row in slots if row["is_picked"]]
-        if not chosen and all(row["status"] in Statuses.CLOSED for row in own):
+        if not chosen and all(
+            row["status"] in CLOSED_CONTRIBUTION_STATUSES for row in own
+        ):
             submitted = [row for row in slots if row["status"] == Statuses.SUBMITTED]
             chosen = submitted if len(submitted) == 1 else []
         standing.update(row["id"] for row in chosen or own)
@@ -1153,7 +1159,7 @@ class Access:
             and not is_being_revised(contribution)
         ):
             return False
-        if contribution.status not in Statuses.OPEN:
+        if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
             return False
         if self.awaits_contract_for_form(contribution):
             return False
@@ -1276,7 +1282,7 @@ class Access:
             return True
         if self.on_applicant_team(proposal):
             if instance.call_step.kind == StepKinds.APPLICANT_ACTION:
-                return contribution.status not in Statuses.CLOSED
+                return contribution.status not in CLOSED_CONTRIBUTION_STATUSES
             return (
                 instance.call_step.applicant_visible
                 and contribution.status == Statuses.SUBMITTED
@@ -1854,7 +1860,7 @@ def sync_lead_slots(proposal, role):
             contributor_id__in=holder_ids,
             requested_offering__isnull=True,
             review__isnull=True,
-            status__in=Statuses.OPEN,
+            status__in=OPEN_CONTRIBUTION_STATUSES,
         ).exclude(contributor_id__in=lead_ids).update(status=LAPSED, modified=now)
         for lead in leads:
             slot = _get_or_create_person_slot(instance, lead)
@@ -1881,7 +1887,7 @@ def extended_q(prefix: str = "") -> Q:
 # The statuses in which a contribution given more time moves its step's
 # expiry to its own date: still to come in, or in and waiting for the
 # step's completer.
-EXTENDING_STATUSES = frozenset({*Statuses.OPEN, Statuses.SUBMITTED})
+EXTENDING_STATUSES = frozenset({*OPEN_CONTRIBUTION_STATUSES, Statuses.SUBMITTED})
 
 
 def extends_step_q() -> Q:
@@ -1975,7 +1981,7 @@ def sync_role_slots(user, proposal, slots_q=None):
             contributor=user,
             requested_offering__isnull=True,
             review__isnull=True,
-            status__in=(*Statuses.OPEN, LAPSED),
+            status__in=(*OPEN_CONTRIBUTION_STATUSES, LAPSED),
         )
         .filter(role_slot_q() if slots_q is None else slots_q)
         .select_related("proposal_step__call_step", "proposal_step__proposal")
@@ -1995,7 +2001,7 @@ def sync_role_slots(user, proposal, slots_q=None):
                 oversees = oversees_step(user, proposal)
             if oversees:
                 continue
-        if slot.status in Statuses.OPEN:
+        if slot.status in OPEN_CONTRIBUTION_STATUSES:
             if not may_contribute(user, instance):
                 withdrawn.append(slot.pk)
         elif may_contribute(user, instance):
@@ -2009,7 +2015,7 @@ def sync_role_slots(user, proposal, slots_q=None):
     changed = 0
     if withdrawn:
         changed += models.StepContribution.objects.filter(
-            pk__in=withdrawn, status__in=Statuses.OPEN
+            pk__in=withdrawn, status__in=OPEN_CONTRIBUTION_STATUSES
         ).update(status=LAPSED, modified=now)
     if reopened:
         changed += (
@@ -2064,7 +2070,7 @@ def resolve_contribution(user, instance, contribution_uuid=None, create=True):
         except ValueError:
             return None
     own = fillable_contributions(user, instance)
-    open_ones = list(own.filter(status__in=Statuses.OPEN)[:2])
+    open_ones = list(own.filter(status__in=OPEN_CONTRIBUTION_STATUSES)[:2])
     if len(open_ones) > 1:
         raise ContributionError(
             "You may fill several contributions to this step; name one with "
@@ -2321,7 +2327,9 @@ def contribution_completions(instance):
     """Completions of the step's form held by its contributions still counting."""
     checklist_id = instance.call_step.checklist_id
     contribution_ids = _excluding_conflicted(
-        instance.contributions.filter(standing_q()).exclude(status__in=Statuses.CLOSED),
+        instance.contributions.filter(standing_q()).exclude(
+            status__in=CLOSED_CONTRIBUTION_STATUSES
+        ),
         instance,
     ).values_list("id", flat=True)
     return checklist_models.ChecklistCompletion.objects.filter(
@@ -2580,7 +2588,7 @@ def open_offering_slots(instance, call_step=None) -> int:
         instance.contributions.filter(
             awaited_q(),
             requested_offering__isnull=False,
-            status__in=Statuses.OPEN,
+            status__in=OPEN_CONTRIBUTION_STATUSES,
         )
         .values("requested_offering_id")
         .distinct()
@@ -2880,7 +2888,7 @@ def derive_step_outcome(instance):
     outcomes = set(counted_contributions(instance).values_list("outcome", flat=True))
     if not outcomes:
         return None
-    if outcomes & ContributionOutcomes.NEGATIVE:
+    if outcomes & NEGATIVE_CONTRIBUTION_OUTCOMES:
         return WorkflowStepOutcomes.INFEASIBLE
     return WorkflowStepOutcomes.FEASIBLE
 
@@ -3113,7 +3121,7 @@ def submit(
     """
     instance = contribution.proposal_step
     call_step = instance.call_step
-    if contribution.status not in Statuses.OPEN:
+    if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
         raise ContributionError(
             f"The contribution is {contribution.status} and cannot be submitted."
         )
@@ -3242,7 +3250,7 @@ def may_add_assessment(user, slot, access=None) -> bool:
     if (
         not slot.is_per_offering
         or slot.is_additional
-        or slot.status in Statuses.CLOSED
+        or slot.status in CLOSED_CONTRIBUTION_STATUSES
         or not instance.call_step.allows_additional_assessments
         or instance.status != WorkflowStepInstanceStatuses.ACTIVE
         or (instance.deadline and instance.deadline <= timezone.now())
@@ -3256,7 +3264,7 @@ def may_add_assessment(user, slot, access=None) -> bool:
         and row["contributor_id"] == user.pk
         # One taken out of the work -- by them, or when the step was over
         # before it was active again -- may be written after all.
-        and row["status"] not in Statuses.CLOSED
+        and row["status"] not in CLOSED_CONTRIBUTION_STATUSES
         for row in access.assessments(instance)
     )
 
@@ -3304,7 +3312,7 @@ def _stood_in(contribution) -> bool:
     """Whether the additional assessment ``contribution`` was in for its
     offering: submitted, or reopened to be revised."""
     return contribution.status == Statuses.SUBMITTED or (
-        contribution.status in Statuses.OPEN
+        contribution.status in OPEN_CONTRIBUTION_STATUSES
         and open_reopening(contribution) is not None
     )
 
@@ -3357,11 +3365,14 @@ def _ask_own_again(taken_out):
             requested_offering=offering_id,
         )
         if assessments.filter(
-            Q(status=Statuses.SUBMITTED) | Q(status__in=Statuses.OPEN) & awaited_q()
+            Q(status=Statuses.SUBMITTED)
+            | Q(status__in=OPEN_CONTRIBUTION_STATUSES) & awaited_q()
         ).exists():
             continue
         own = (
-            assessments.filter(is_additional=False, status__in=Statuses.CLOSED)
+            assessments.filter(
+                is_additional=False, status__in=CLOSED_CONTRIBUTION_STATUSES
+            )
             .select_related(
                 "proposal_step__call_step", "proposal_step__proposal__round"
             )
@@ -3402,11 +3413,11 @@ def _step_was_decided_on(contribution) -> bool:
     if contribution.is_additional:
         return (
             not others.filter(is_additional=False)
-            .exclude(status__in=Statuses.CLOSED)
+            .exclude(status__in=CLOSED_CONTRIBUTION_STATUSES)
             .exists()
         )
     # Another being revised at the same time counts: it was submitted too.
-    return others.exclude(status__in=Statuses.CLOSED).exists()
+    return others.exclude(status__in=CLOSED_CONTRIBUTION_STATUSES).exists()
 
 
 def decline(contribution, user, comment=""):
@@ -3419,7 +3430,7 @@ def decline(contribution, user, comment=""):
     only the call's managers withdraw it, which ``attach_review`` leaves
     alone.
     """
-    if contribution.status not in Statuses.OPEN:
+    if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
         raise ContributionError(
             f"The contribution is {contribution.status} and cannot be declined."
         )
@@ -3573,7 +3584,7 @@ def may_delegate(user, contribution, access=None) -> bool:
         return False
     if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
         return False
-    if contribution.status not in Statuses.OPEN:
+    if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
         return False
     if access.oversees(instance.proposal):
         return True
@@ -3635,7 +3646,7 @@ def delegate(contribution, user, delegate_user):
     The slot waits for the delegate to accept it (pending). What was
     written in it stays.
     """
-    if contribution.status not in Statuses.OPEN:
+    if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
         raise ContributionError(
             f"The contribution is {contribution.status} and cannot be handed on."
         )
@@ -3693,13 +3704,13 @@ def submit_completer_form(instance, user):
         contributor=user,
         requested_offering__isnull=True,
         review__isnull=True,
-        status__in=Statuses.OPEN,
+        status__in=OPEN_CONTRIBUTION_STATUSES,
     ).update(status=Statuses.SUBMITTED, submitted_at=now, modified=now)
 
 
 def withdraw_open(instance):
     """Withdraw the step's open contributions, once the step is decided."""
-    open_ = instance.contributions.filter(status__in=Statuses.OPEN)
+    open_ = instance.contributions.filter(status__in=OPEN_CONTRIBUTION_STATUSES)
     change_requests.close_open_of_contributions(
         open_, ChangeRequestResolutions.CANCELLED
     )
@@ -3714,7 +3725,7 @@ def withdraw_open_of(user, proposal):
         proposal_step__proposal=proposal,
         contributor=user,
         requested_offering__isnull=True,
-        status__in=Statuses.OPEN,
+        status__in=OPEN_CONTRIBUTION_STATUSES,
     ).exclude(proposal_step__call_step__kind=StepKinds.APPLICANT_ACTION)
     change_requests.close_open_of_contributions(
         open_, ChangeRequestResolutions.WITHDRAWN
@@ -3736,7 +3747,7 @@ def withdraw_additional_of(user_ids, proposal, keep=None) -> bool:
             proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
             contributor__in=user_ids,
             is_additional=True,
-            status__in=(*Statuses.OPEN, Statuses.SUBMITTED),
+            status__in=(*OPEN_CONTRIBUTION_STATUSES, Statuses.SUBMITTED),
         ).exclude(pk=keep.pk if keep else None)
     )
     if not theirs:
@@ -3762,7 +3773,7 @@ def withdraw_open_of_reviews(reviews):
     than the one the decision ended -- a later review step its reviewer took
     a batch for -- which the workflow does not withdraw."""
     open_ = models.StepContribution.objects.filter(
-        review__in=reviews, status__in=Statuses.OPEN
+        review__in=reviews, status__in=OPEN_CONTRIBUTION_STATUSES
     )
     change_requests.close_open_of_contributions(
         open_, ChangeRequestResolutions.CANCELLED
@@ -3772,7 +3783,7 @@ def withdraw_open_of_reviews(reviews):
 
 def expire_open(instance):
     """Mark the step's open contributions expired, with the step."""
-    open_ = instance.contributions.filter(status__in=Statuses.OPEN)
+    open_ = instance.contributions.filter(status__in=OPEN_CONTRIBUTION_STATUSES)
     change_requests.close_open_of_contributions(open_, ChangeRequestResolutions.LAPSED)
     open_.update(status=Statuses.EXPIRED, modified=timezone.now())
 
@@ -3876,7 +3887,7 @@ def attach_review(review, assignment_item=None):
             change_requests.close_open_of_contributions(
                 [contribution], ChangeRequestResolutions.SUBMITTED, review.reviewer
             )
-        elif contribution.status in Statuses.CLOSED:
+        elif contribution.status in CLOSED_CONTRIBUTION_STATUSES:
             change_requests.close_open_of_contributions(
                 [contribution], ChangeRequestResolutions.WITHDRAWN
             )
@@ -3945,7 +3956,7 @@ def _teamless_open_offerings(instance):
     slots = instance.contributions.filter(
         requested_offering__isnull=False,
         is_additional=False,
-        status__in=Statuses.OPEN,
+        status__in=OPEN_CONTRIBUTION_STATUSES,
     ).select_related("requested_offering__offering")
     offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
     staffed = set(
@@ -4200,7 +4211,9 @@ def why_step_waits(instance, reads_score=False, reads_as_manager=False) -> str |
         reads_as_manager
         and source == ContributorSources.ASSIGNED_REVIEWERS
         and call_step.min_contributions
-        and not instance.contributions.filter(status__in=Statuses.OPEN).exists()
+        and not instance.contributions.filter(
+            status__in=OPEN_CONTRIBUTION_STATUSES
+        ).exists()
     ):
         submitted = models.Review.objects.filter(
             contribution__proposal_step=instance,

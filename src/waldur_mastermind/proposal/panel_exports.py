@@ -54,11 +54,12 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.applicant_visibility import ApplicantVisibility
 from waldur_mastermind.proposal.enums import (
+    CLOSED_CONTRIBUTION_STATUSES,
+    POST_AWARD_PHASES,
     ContributionOutcomes,
     RequestedOfferingStates,
     StepContributionStatuses,
     StepKinds,
-    WorkflowPhases,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
 )
@@ -75,11 +76,11 @@ BATCH_SIZE = 50
 QUESTION_HEADER_LENGTH = 120
 
 OUTCOME_LABELS = {
-    **dict(WorkflowStepOutcomes.CHOICES),
-    **dict(ContributionOutcomes.CHOICES),
+    **dict(WorkflowStepOutcomes.choices),
+    **dict(ContributionOutcomes.choices),
 }
-STEP_STATUS_LABELS = dict(WorkflowStepInstanceStatuses.CHOICES)
-CONTRIBUTION_STATUS_LABELS = dict(StepContributionStatuses.CHOICES)
+STEP_STATUS_LABELS = dict(WorkflowStepInstanceStatuses.choices)
+CONTRIBUTION_STATUS_LABELS = dict(StepContributionStatuses.choices)
 
 
 def outcome_label(outcome) -> str:
@@ -623,7 +624,7 @@ def assessment_steps(call) -> list[models.CallWorkflowStep]:
             is_enabled=True,
             kind__in=(StepKinds.ASSESSMENT, StepKinds.DECISION),
         )
-        .exclude(phase__in=WorkflowPhases.POST_AWARD)
+        .exclude(phase__in=POST_AWARD_PHASES)
         .order_by("order", "id")
     )
 
@@ -1016,7 +1017,7 @@ def _offering_cells(schema: PanelSheetSchema, viewer, instances) -> list:
         outcomes = [
             # One taken out of the work gives no verdict.
             (
-                contribution.status not in StepContributionStatuses.CLOSED
+                contribution.status not in CLOSED_CONTRIBUTION_STATUSES
                 and outcome_label(contribution.outcome)
             )
             or CONTRIBUTION_STATUS_LABELS.get(contribution.status, contribution.status)
@@ -1030,7 +1031,7 @@ def _offering_cells(schema: PanelSheetSchema, viewer, instances) -> list:
         conditions = [
             f"{outcome}: {c.conditions}" if len(assessments) > 1 else c.conditions
             for outcome, c in zip(outcomes, assessments)
-            if c.conditions and c.status not in StepContributionStatuses.CLOSED
+            if c.conditions and c.status not in CLOSED_CONTRIBUTION_STATUSES
         ]
         cells.extend(["; ".join(outcomes), "; ".join(conditions)])
     return cells

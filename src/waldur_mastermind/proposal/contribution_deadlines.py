@@ -46,7 +46,16 @@ import logging
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import DateTimeField, Exists, F, Max, OuterRef, Q, Subquery
+from django.db.models import (
+    DateTimeField,
+    Exists,
+    F,
+    Max,
+    OuterRef,
+    Q,
+    Subquery,
+    TextChoices,
+)
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -63,6 +72,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     ChangeRequestResolutions,
     NotificationRuleTriggers,
     OnDeadline,
@@ -89,11 +99,9 @@ class ExtensionError(ValueError):
     """Why a contribution is not given the date asked for."""
 
 
-class BulkResults:
-    EXTENDED = "extended"
-    REFUSED = "refused"
-
-    CHOICES = ((EXTENDED, "Extended"), (REFUSED, "Refused"))
+class BulkResults(TextChoices):
+    EXTENDED = "extended", "Extended"
+    REFUSED = "refused", "Refused"
 
 
 # =============================================================================
@@ -158,7 +166,7 @@ def open_holder_ids(instance) -> set[int]:
     step's later date (``tasks.send_workflow_step_deadline_reminders``)."""
     ids = set()
     for contribution in instance.contributions.filter(
-        status__in=Statuses.OPEN
+        status__in=OPEN_CONTRIBUTION_STATUSES
     ).select_related("delegate", "requested_offering"):
         contribution.proposal_step = instance
         ids |= holder_ids(contribution)
@@ -232,7 +240,7 @@ def extension_refusal(proposal, contribution, due_at, now=None) -> str | None:
     step_name = call_step.name or instance.step
     if archive.freezes_step(proposal, instance):
         return str(models.CALL_ARCHIVED_MESSAGE)
-    if contribution.status not in Statuses.OPEN:
+    if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
         return (
             f"The contribution is {contribution.status}: only an open one is "
             "given more time."
@@ -317,7 +325,7 @@ def _move_step_reminders(instance, contribution, step_was_due, step_due):
     if not sent and not overdue:
         return
     if step_was_due == instance.deadline:
-        instance.contributions.filter(status__in=Statuses.OPEN).exclude(
+        instance.contributions.filter(status__in=OPEN_CONTRIBUTION_STATUSES).exclude(
             pk=contribution.pk
         ).exclude(extended_q()).update(sent_notifications=sent)
     instance.sent_notifications = [
@@ -448,7 +456,7 @@ def _extend_one(pk, uuid, user, due_at, staff):
 def _open_past_due(now) -> Q:
     """Open contributions whose own date has passed, on a step past its
     deadline: all but those given more time and still within it."""
-    return Q(status__in=Statuses.OPEN) & (
+    return Q(status__in=OPEN_CONTRIBUTION_STATUSES) & (
         Q(extended_at__isnull=True)
         | Q(due_at__isnull=True)
         | Q(due_at__lte=now)

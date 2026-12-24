@@ -31,6 +31,8 @@ from waldur_mastermind.proposal import (
     models,
 )
 from waldur_mastermind.proposal.enums import (
+    NEGATIVE_CONTRIBUTION_OUTCOMES,
+    POST_AWARD_PHASES,
     ChangeRequestResolutions,
     ContributionOutcomes,
     PostAwardStatuses,
@@ -110,7 +112,7 @@ def open_refusal(proposal, phase, today=None):
     it was accepted, which completes the proposal anyway.
     """
     today = today or _today()
-    if phase not in WorkflowPhases.POST_AWARD:
+    if phase not in POST_AWARD_PHASES:
         return f"'{phase}' is not a post-award phase."
     if proposal.state != ProposalStates.ACCEPTED or proposal.project_id is None:
         return (
@@ -237,7 +239,7 @@ def assessed_offering_ids(run):
         offering_id = cast(
             models.RequestedOffering, contribution.requested_offering
         ).offering_id
-        if contribution.outcome in ContributionOutcomes.NEGATIVE:
+        if contribution.outcome in NEGATIVE_CONTRIBUTION_OUTCOMES:
             rejected.add(offering_id)
             continue
         if contribution.outcome not in (

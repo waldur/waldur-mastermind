@@ -179,19 +179,32 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal import panels as proposal_panels
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS_MAP,
+    AssignmentBatchStatuses,
+    AssignmentItemStatuses,
+    AssignmentSources,
     CallStates,
     ChangeRequestParts,
+    COIStatuses,
     ContributorSources,
+    ExpertiseProficiencyLevels,
+    MatchingAffinityMethods,
+    MatchingAlgorithms,
     PanelReads,
     ProposalDisclosureLevels,
     ProposalRunStates,
     ProposalStates,
+    PublicationVenueTypes,
     RequestedOfferingStates,
+    ReviewerAffiliationTypes,
+    ReviewerBidChoices,
+    ReviewerPoolInvitationStatuses,
     ReviewerStandings,
+    ReviewerSuggestionStatuses,
     ReviewStates,
     StepContributionStatuses,
     TeamScopes,
     WorkflowPhases,
+    WorkflowStepInstanceStatuses,
     canonical_proposal_field,
     parse_contributor_source,
 )
@@ -11043,7 +11056,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     continue
 
                 state = review_data.get("state", ReviewStates.IN_REVIEW)
-                if state not in dict(ReviewStates.CHOICES):
+                if state not in ReviewStates.values:
                     # Stored as written, an unknown state reaches the
                     # pages unlabelled.
                     raise ValueError(f"review state '{state}' is not one of ours")
@@ -11546,7 +11559,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     self.stats["proposal_workflow_step_instances"]["errors"] += 1
                     continue
 
-                status = inst.get("status", "pending")
+                status = inst.get("status", WorkflowStepInstanceStatuses.PENDING)
                 defaults = {
                     "proposal": proposal,
                     "step": step,
@@ -11635,7 +11648,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         # Keep the proposal's pointer consistent with its
                         # active step (the submit/advance actions do this).
                         if (
-                            status == "active"
+                            status == WorkflowStepInstanceStatuses.ACTIVE
                             and proposal.current_step_id != instance.pk
                         ):
                             proposal.current_step = instance
@@ -11643,7 +11656,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         # An active step is due when the engine would have
                         # made it due on starting it, and has the
                         # contributions known then, due with it.
-                        if status == "active":
+                        if status == WorkflowStepInstanceStatuses.ACTIVE:
                             if instance.deadline is None:
                                 instance.deadline = workflow_service.step_deadline(
                                     instance,
@@ -11948,7 +11961,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         have none for them yet."""
         for instance in ProposalWorkflowStepInstance.objects.filter(
             proposal__uuid__in=[u for u in proposal_uuids if u],
-            status="active",
+            status=WorkflowStepInstanceStatuses.ACTIVE,
             call_step__contributor_source__startswith=(
                 f"{ContributorSources.PROPOSAL_ROLE}:"
             ),
@@ -12381,7 +12394,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "start_date": aff_data.get("start_date"),
                     "end_date": aff_data.get("end_date"),
                     "is_primary": aff_data.get("is_primary", False),
-                    "affiliation_type": aff_data.get("affiliation_type", "employment"),
+                    "affiliation_type": aff_data.get(
+                        "affiliation_type", ReviewerAffiliationTypes.EMPLOYMENT
+                    ),
                 }
 
                 if not self.dry_run:
@@ -12457,7 +12472,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "reviewer_profile": reviewer,
                     "expertise_keyword": exp_data.get("expertise_keyword", ""),
                     "expertise_category": category,
-                    "proficiency_level": exp_data.get("proficiency_level", "familiar"),
+                    "proficiency_level": exp_data.get(
+                        "proficiency_level", ExpertiseProficiencyLevels.FAMILIAR
+                    ),
                     "years_experience": exp_data.get("years_experience"),
                     "last_active_date": exp_data.get("last_active_date"),
                 }
@@ -12530,7 +12547,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "doi": pub_data.get("doi"),
                     "publication_year": pub_data.get("publication_year", 2024),
                     "venue": pub_data.get("venue", ""),
-                    "venue_type": pub_data.get("venue_type", "journal"),
+                    "venue_type": pub_data.get(
+                        "venue_type", PublicationVenueTypes.JOURNAL
+                    ),
                     "abstract": pub_data.get("abstract", ""),
                     "coauthors": pub_data.get("coauthors", []),
                     "external_ids": pub_data.get("external_ids", {}),
@@ -12632,7 +12651,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "invitation_proposal_disclosure",
                     ProposalDisclosureLevels.TITLES_ONLY,
                 )
-                known_levels = [level for level, _ in ProposalDisclosureLevels.CHOICES]
+                known_levels = ProposalDisclosureLevels.values
                 if disclosure not in known_levels:
                     problems.append(
                         f"unknown invitation disclosure level {disclosure!r} "
@@ -12844,7 +12863,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
                 defaults = {
                     "call": call,
-                    "affinity_method": config_data.get("affinity_method", "combined"),
+                    "affinity_method": config_data.get(
+                        "affinity_method", MatchingAffinityMethods.COMBINED
+                    ),
                     "keyword_weight": config_data.get("keyword_weight", 0.4),
                     "text_weight": config_data.get("text_weight", 0.6),
                     "min_reviewers_per_proposal": config_data.get(
@@ -12859,7 +12880,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "max_proposals_per_reviewer": config_data.get(
                         "max_proposals_per_reviewer", 10
                     ),
-                    "algorithm": config_data.get("algorithm", "minmax"),
+                    "algorithm": config_data.get(
+                        "algorithm", MatchingAlgorithms.MINMAX
+                    ),
                     "min_affinity_threshold": config_data.get(
                         "min_affinity_threshold", 0.1
                     ),
@@ -13387,7 +13410,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "invited_email": invited_email,
                     "invited_user": invited_user,
                     "invited_by": invited_by,
-                    "invitation_status": pool_data.get("invitation_status", "pending"),
+                    "invitation_status": pool_data.get(
+                        "invitation_status", ReviewerPoolInvitationStatuses.PENDING
+                    ),
                     "decline_reason": pool_data.get("decline_reason", ""),
                     "max_assignments": pool_data.get("max_assignments", 5),
                     "current_assignments": pool_data.get("current_assignments", 0),
@@ -13556,7 +13581,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "detection_method": coi_data.get("detection_method", "manual"),
                     "evidence_description": coi_data.get("evidence_description", ""),
                     "evidence_data": coi_data.get("evidence_data", {}),
-                    "status": coi_data.get("status", "pending"),
+                    "status": coi_data.get("status", COIStatuses.PENDING),
                     "reviewed_by": User.all_objects.filter(
                         uuid=coi_data["reviewed_by_uuid"]
                     ).first()
@@ -13855,7 +13880,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "call": call,
                     "reviewer": reviewer,
                     "proposal": proposal,
-                    "bid": bid_data.get("bid", "willing"),
+                    "bid": bid_data.get("bid", ReviewerBidChoices.WILLING),
                     "comment": bid_data.get("comment", ""),
                 }
 
@@ -13936,7 +13961,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "affinity_score": item.get("affinity_score", 0),
                     "keyword_score": item.get("keyword_score"),
                     "text_score": item.get("text_score"),
-                    "status": item.get("status", "pending"),
+                    "status": item.get("status", ReviewerSuggestionStatuses.PENDING),
                     "reviewed_by": reviewed_by,
                     "rejection_reason": item.get("rejection_reason", ""),
                     "matched_keywords": item.get("matched_keywords", []),
@@ -14113,8 +14138,8 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 defaults = {
                     "call": call,
                     "reviewer_pool_entry": reviewer_pool_entry,
-                    "status": batch_data.get("status", "draft"),
-                    "source": batch_data.get("source", "algorithm"),
+                    "status": batch_data.get("status", AssignmentBatchStatuses.DRAFT),
+                    "source": batch_data.get("source", AssignmentSources.ALGORITHM),
                     "created_by": created_by,
                     "invitation_token": batch_data.get("invitation_token", ""),
                     "manager_notes": batch_data.get("manager_notes", ""),
@@ -14520,7 +14545,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 defaults = {
                     "batch": batch,
                     "proposal": proposal,
-                    "status": item_data.get("status", "pending"),
+                    "status": item_data.get("status", AssignmentItemStatuses.PENDING),
                     "affinity_score": item_data.get("affinity_score"),
                     "has_coi": item_data.get("has_coi", False),
                     "decline_reason": item_data.get("decline_reason", ""),

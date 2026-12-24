@@ -14,7 +14,7 @@ import io
 import uuid as uuid_module
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, TextChoices
 from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
@@ -216,20 +216,15 @@ def create_manual_batch(
 # -- import from a CSV file ------------------------------------------------------
 
 
-class ImportStatuses:
-    READY = "ready"
-    CREATED = "created"
-    COI_BLOCKED = "coi_blocked"
-    SKIPPED = "skipped"
-    ERROR = "error"
-
-    CHOICES = (
-        (READY, "Ready: would be assigned (dry run)"),
-        (CREATED, "Created: assigned in a draft batch"),
-        (COI_BLOCKED, "Conflict-blocked item: a conflict of interest blocks it"),
-        (SKIPPED, "Skipped: already assigned, or a repeated row"),
-        (ERROR, "Error: not applied"),
+class ImportStatuses(TextChoices):
+    READY = "ready", "Ready: would be assigned (dry run)"
+    CREATED = "created", "Created: assigned in a draft batch"
+    COI_BLOCKED = (
+        "coi_blocked",
+        "Conflict-blocked item: a conflict of interest blocks it",
     )
+    SKIPPED = "skipped", "Skipped: already assigned, or a repeated row"
+    ERROR = "error", "Error: not applied"
 
 
 EMAIL_COLUMN = "reviewer_email"
@@ -529,7 +524,7 @@ def import_assignments(
                 )
                 batch_uuids.append(batch.uuid.hex)
 
-    totals = {status: 0 for status, _label in ImportStatuses.CHOICES}
+    totals = dict.fromkeys(ImportStatuses.values, 0)
     for result in results:
         totals[result["status"]] += 1
     return {"rows": results, "totals": totals, "batch_uuids": batch_uuids}

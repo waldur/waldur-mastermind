@@ -42,7 +42,7 @@ def set_standing(profile, standing, reason, acting_user):
     pool memberships and reviews all stay. A non-active reviewer is only no
     longer selected for, invited to or offered new review work.
     """
-    if standing not in dict(enums.ReviewerStandings.CHOICES):
+    if standing not in enums.ReviewerStandings.values:
         raise ValidationError({"standing": _("Unknown standing.")})
     reason = (reason or "").strip()
     if standing != enums.ReviewerStandings.ACTIVE and not reason:

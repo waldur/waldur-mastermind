@@ -50,12 +50,12 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal.enums import (
+    PANEL_BASED_ELIGIBILITY,
     PUBLISHED_ROUND_STATES,
     CallStates,
     ChangeRequestParts,
     ContributorSources,
     PickApprovalStates,
-    ProposalRoleEligibility,
     ProposalStates,
     RequestedOfferingStates,
     ResponsibleRoles,
@@ -1631,7 +1631,7 @@ def user_can_set_proposal_panel(user, proposal) -> bool:
         if call_step.kind != StepKinds.ASSIGNMENT:
             continue
         if not call_step.assigns_roles.filter(
-            eligible_from__in=ProposalRoleEligibility.PANEL_BASED
+            eligible_from__in=PANEL_BASED_ELIGIBILITY
         ).exists():
             continue
         if user_completes_step(user, proposal, call_step):

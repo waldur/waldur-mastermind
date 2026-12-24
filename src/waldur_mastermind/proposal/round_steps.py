@@ -47,6 +47,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     PUBLISHED_ROUND_STATES,
     CallStates,
     DeadlineRules,
@@ -54,7 +55,6 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     RoundLifecycleStates,
     RoundStatuses,
-    StepContributionStatuses,
     StepKinds,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
@@ -296,7 +296,7 @@ def _rearm(instance, deadline) -> bool:
     # step's: once the step's deadline overtakes it, or the step has none,
     # it is due with the step again.
     moved = Q(due_at=previous)
-    extended = Q(status__in=StepContributionStatuses.OPEN, extended_at__isnull=False)
+    extended = Q(status__in=OPEN_CONTRIBUTION_STATUSES, extended_at__isnull=False)
     if deadline.at is None:
         moved |= extended
     else:

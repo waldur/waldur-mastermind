@@ -31,6 +31,8 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import call_team, expert_contracts, models, proposal_roles
 from .enums import (
+    CLOSED_CONTRIBUTION_STATUSES,
+    SENT_TO_REVIEWER_BATCH_STATUSES,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     CallStates,
@@ -778,7 +780,7 @@ def get_assigned_proposals(user):
             batch__reviewer_pool_entry__invitation_status=(
                 ReviewerPoolInvitationStatuses.ACCEPTED
             ),
-            batch__status__in=AssignmentBatchStatuses.SENT_TO_REVIEWER,
+            batch__status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
             status=AssignmentItemStatuses.PENDING,
         )
         .filter(expert_contracts.in_force_q(user, "proposal__round"))
@@ -880,7 +882,7 @@ def get_contributed_proposals(user, per_offering=None):
     """
     contributed = (
         models.StepContribution.objects.filter(contributor=user)
-        .exclude(status__in=StepContributionStatuses.CLOSED)
+        .exclude(status__in=CLOSED_CONTRIBUTION_STATUSES)
         .exclude(
             proposal_step__call_step__contributor_source__startswith=(
                 f"{ContributorSources.PROPOSAL_ROLE}:"

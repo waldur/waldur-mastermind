@@ -22,6 +22,7 @@ from waldur_core.permissions.models import UserRole
 from waldur_mastermind.proposal import call_team, models
 from waldur_mastermind.proposal.enums import (
     ALLOCATED_PROPOSAL_STATES,
+    COI_SEVERITY_BY_TYPE,
     COIDetectionJobStates,
     COIDetectionMethods,
     COISeverityLevels,
@@ -120,7 +121,7 @@ def default_severity(
         for field, severity in HANDLING_SEVERITIES.items():
             if coi_type in (getattr(config, field) or []):
                 return severity
-    return COITypes.SEVERITY_MAP.get(coi_type, COISeverityLevels.APPARENT)
+    return COI_SEVERITY_BY_TYPE.get(coi_type, COISeverityLevels.APPARENT)
 
 
 def is_handled_by_call(

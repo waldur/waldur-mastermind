@@ -868,7 +868,7 @@ def settle_slots_on_call_role_revoked(
             contributor=user,
             requested_offering__isnull=True,
             review__isnull=True,
-            status__in=enums.StepContributionStatuses.OPEN,
+            status__in=enums.OPEN_CONTRIBUTION_STATUSES,
             **of_scope,
             proposal_step__call_step__contributor_source__startswith=(
                 f"{enums.ContributorSources.CALL_ROLE}:"

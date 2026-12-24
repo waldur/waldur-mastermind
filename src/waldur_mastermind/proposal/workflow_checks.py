@@ -63,7 +63,6 @@ from waldur_mastermind.proposal.enums import (
     ApplicantVisibilityTimings,
     AutomaticDecisionGuards,
     BudgetEnforcement,
-    ContributionOutcomes,
     ContributorSources,
     DelegationTargets,
     EvaluationStart,
@@ -77,6 +76,7 @@ from waldur_mastermind.proposal.enums import (
     TransitionModes,
     WorkflowPhases,
     WorkflowStepOutcomes,
+    contribution_outcomes_for_step,
     parse_delegation_target,
 )
 from waldur_mastermind.proposal.working_calendar import WorkingCalendar
@@ -367,7 +367,7 @@ class Context:
         (``CallWorkflowStep.condition_outcomes``)."""
         outcomes = [o["value"] for o in step["outcomes"]]
         outcomes += list(
-            ContributionOutcomes.for_step(
+            contribution_outcomes_for_step(
                 step["outcome_set"], step.get("allows_conditional_acceptance", True)
             )
         )
@@ -1289,7 +1289,7 @@ def condition_unreachable(context):
             o["value"] for o in source["outcomes"] if o["polarity"] == "negative"
         }
         contribution = set(
-            ContributionOutcomes.for_step(
+            contribution_outcomes_for_step(
                 source["outcome_set"],
                 source.get("allows_conditional_acceptance", True),
             )

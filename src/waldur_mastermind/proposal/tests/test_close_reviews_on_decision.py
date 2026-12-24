@@ -30,6 +30,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import tasks as proposal_tasks
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     ContributionOutcomes,
@@ -88,7 +89,7 @@ class OpenReviewWork:
         # Its contribution, on whichever step, is withdrawn with it.
         self.assertFalse(
             models.StepContribution.objects.filter(
-                review=self.open_review, status__in=StepContributionStatuses.OPEN
+                review=self.open_review, status__in=OPEN_CONTRIBUTION_STATUSES
             ).exists()
         )
         # Submitted reviews and their scores are kept.

@@ -91,7 +91,7 @@ class ReviewerAffiliationModelTest(TestCase):
         """All affiliation types can be used."""
         profile = factories.ReviewerProfileFactory()
 
-        for aff_type, _ in ReviewerAffiliationTypes.CHOICES:
+        for aff_type in ReviewerAffiliationTypes.values:
             affiliation = factories.ReviewerAffiliationFactory(
                 reviewer_profile=profile,
                 affiliation_type=aff_type,
@@ -120,7 +120,7 @@ class ReviewerExpertiseModelTest(TestCase):
         """All proficiency levels can be used."""
         profile = factories.ReviewerProfileFactory()
 
-        for level, _ in ExpertiseProficiencyLevels.CHOICES:
+        for level in ExpertiseProficiencyLevels.values:
             expertise = factories.ReviewerExpertiseFactory(
                 reviewer_profile=profile,
                 proficiency_level=level,
@@ -223,7 +223,7 @@ class CallReviewerPoolModelTest(TestCase):
 
     def test_invitation_statuses(self):
         """All invitation statuses can be used."""
-        for status_val, _ in ReviewerPoolInvitationStatuses.CHOICES:
+        for status_val in ReviewerPoolInvitationStatuses.values:
             pool_member = factories.CallReviewerPoolFactory(
                 invitation_status=status_val,
             )

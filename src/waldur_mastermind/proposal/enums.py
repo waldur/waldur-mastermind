@@ -5,51 +5,46 @@ from django.db import models
 from .structures import DefaultCallStep, StepKindDefinition
 
 
-class WorkflowStepInstanceStatuses:
-    PENDING = "pending"
-    ACTIVE = "active"
-    COMPLETED = "completed"
-    EXPIRED = "expired"
-    SKIPPED = "skipped"
+class WorkflowStepInstanceStatuses(models.TextChoices):
+    PENDING = "pending", "Pending"
+    ACTIVE = "active", "Active"
+    COMPLETED = "completed", "Completed"
+    EXPIRED = "expired", "Expired"
+    SKIPPED = "skipped", "Skipped"
     # Stopped while running beside a step of its stage whose outcome ended
     # the workflow: it never finished, and nobody works on it any more.
-    WITHDRAWN = "withdrawn"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (ACTIVE, "Active"),
-        (COMPLETED, "Completed"),
-        (EXPIRED, "Expired"),
-        (SKIPPED, "Skipped"),
-        (WITHDRAWN, "Withdrawn"),
-    )
-
-    # A step that has ended, one way or another: its stage no longer waits
-    # for it.
-    ENDED = frozenset({COMPLETED, EXPIRED, SKIPPED, WITHDRAWN})
+    WITHDRAWN = "withdrawn", "Withdrawn"
 
 
-class StepDiscussionStates:
+# A step that has ended, one way or another: its stage no longer waits
+# for it.
+ENDED_STEP_STATUSES = frozenset(
+    {
+        WorkflowStepInstanceStatuses.COMPLETED,
+        WorkflowStepInstanceStatuses.EXPIRED,
+        WorkflowStepInstanceStatuses.SKIPPED,
+        WorkflowStepInstanceStatuses.WITHDRAWN,
+    }
+)
+
+
+class StepDiscussionStates(models.TextChoices):
     """Where a step's discussion stands, as its step shows it."""
 
-    NOT_OPENED = "not_opened"
-    OPEN = "open"
-    CLOSED = "closed"
-
-    CHOICES = ((NOT_OPENED, "Not opened"), (OPEN, "Open"), (CLOSED, "Closed"))
+    NOT_OPENED = "not_opened", "Not opened"
+    OPEN = "open", "Open"
+    CLOSED = "closed", "Closed"
 
 
-class CheckRunStatuses:
+class CheckRunStatuses(models.TextChoices):
     """Whether checks or scenarios asked to run in the background are still
     on their way."""
 
-    IDLE = "idle"
-    RUNNING = "running"
-
-    CHOICES = ((IDLE, IDLE), (RUNNING, RUNNING))
+    IDLE = "idle", "idle"
+    RUNNING = "running", "running"
 
 
-class WorkflowPhases:
+class WorkflowPhases(models.TextChoices):
     """When a call step runs in a proposal's life.
 
     ``evaluation`` steps run from submission to the award. The other two run
@@ -58,146 +53,106 @@ class WorkflowPhases:
     ``closing`` once, for the final report at the end of the allocation.
     """
 
-    EVALUATION = "evaluation"
-    EXTENSION = "extension"
-    CLOSING = "closing"
-
-    CHOICES = (
-        (EVALUATION, "Evaluation"),
-        (EXTENSION, "Extension"),
-        (CLOSING, "Closing"),
-    )
-
-    # Phases that run on an accepted proposal, in runs.
-    POST_AWARD = frozenset({EXTENSION, CLOSING})
+    EVALUATION = "evaluation", "Evaluation"
+    EXTENSION = "extension", "Extension"
+    CLOSING = "closing", "Closing"
 
 
-class ProposalRunStates:
+# Phases that run on an accepted proposal, in runs.
+POST_AWARD_PHASES = frozenset({WorkflowPhases.EXTENSION, WorkflowPhases.CLOSING})
+
+
+class ProposalRunStates(models.TextChoices):
     """Where a post-award run of an accepted proposal stands."""
 
-    OPEN = "open"
+    OPEN = "open", "Open"
     # The extension was granted, or the final report accepted.
-    APPROVED = "approved"
+    APPROVED = "approved", "Approved"
     # The extension was not granted, or the final report not accepted.
-    REJECTED = "rejected"
+    REJECTED = "rejected", "Rejected"
     # The applicant let the request lapse, or it was called off.
-    WITHDRAWN = "withdrawn"
+    WITHDRAWN = "withdrawn", "Withdrawn"
     # The decision lapsed; nothing was granted.
-    EXPIRED = "expired"
-
-    CHOICES = (
-        (OPEN, "Open"),
-        (APPROVED, "Approved"),
-        (REJECTED, "Rejected"),
-        (WITHDRAWN, "Withdrawn"),
-        (EXPIRED, "Expired"),
-    )
+    EXPIRED = "expired", "Expired"
 
 
-class PostAwardStatuses:
+class PostAwardStatuses(models.TextChoices):
     """What an accepted proposal's dashboard says of its post-award work."""
 
-    EXTENSION_REQUESTED = "extension_requested"
-    EXTENSION_IN_ASSESSMENT = "extension_in_assessment"
-    EXTENSION_PENDING_RESULTS = "extension_pending_results"
-    PROJECT_EXTENDED = "project_extended"
-    PENDING_FINAL_REPORT = "pending_final_report"
-    FINAL_REPORT_SUBMITTED = "final_report_submitted"
-    PROJECT_COMPLETED = "project_completed"
-
-    CHOICES = (
-        (EXTENSION_REQUESTED, "Extension request open"),
-        (EXTENSION_IN_ASSESSMENT, "Pending extension request assessment"),
-        (EXTENSION_PENDING_RESULTS, "Pending extension request results"),
-        (PROJECT_EXTENDED, "Project extended"),
-        (PENDING_FINAL_REPORT, "Pending final report"),
-        (FINAL_REPORT_SUBMITTED, "Final report submitted"),
-        (PROJECT_COMPLETED, "Project completed"),
+    EXTENSION_REQUESTED = "extension_requested", "Extension request open"
+    EXTENSION_IN_ASSESSMENT = (
+        "extension_in_assessment",
+        "Pending extension request assessment",
     )
+    EXTENSION_PENDING_RESULTS = (
+        "extension_pending_results",
+        "Pending extension request results",
+    )
+    PROJECT_EXTENDED = "project_extended", "Project extended"
+    PENDING_FINAL_REPORT = "pending_final_report", "Pending final report"
+    FINAL_REPORT_SUBMITTED = "final_report_submitted", "Final report submitted"
+    PROJECT_COMPLETED = "project_completed", "Project completed"
 
 
-class ResponsibleRoles:
-    CALL_MANAGER = "call_manager"
-    OFFERING_MANAGER = "offering_manager"
-    REVIEWER = "reviewer"
-    PANEL_MEMBER = "panel_member"
+class ResponsibleRoles(models.TextChoices):
+    CALL_MANAGER = "call_manager", "Call manager"
+    OFFERING_MANAGER = "offering_manager", "Offering manager"
+    REVIEWER = "reviewer", "Reviewer"
+    PANEL_MEMBER = "panel_member", "Panel member"
     # The call's panel chair and vice-chair (Call.panel_chair and
     # Call.panel_vice_chair), while they sit on its panel.
-    PANEL_CHAIR = "panel_chair"
-    APPLICANT = "applicant"
+    PANEL_CHAIR = "panel_chair", "Panel chair or vice-chair"
+    APPLICANT = "applicant", "Applicant"
     # The holders of one of the call's evaluator roles on the proposal; the
     # call step names which one (completer_proposal_role).
-    PROPOSAL_ROLE = "proposal_role"
-
-    CHOICES = (
-        (CALL_MANAGER, "Call manager"),
-        (OFFERING_MANAGER, "Offering manager"),
-        (REVIEWER, "Reviewer"),
-        (PANEL_MEMBER, "Panel member"),
-        (PANEL_CHAIR, "Panel chair or vice-chair"),
-        (APPLICANT, "Applicant"),
-        (PROPOSAL_ROLE, "Evaluator role on the proposal"),
-    )
+    PROPOSAL_ROLE = "proposal_role", "Evaluator role on the proposal"
 
 
-class ProposalRoleEligibility:
+class ProposalRoleEligibility(models.TextChoices):
     """Who may hold one of a call's evaluator roles on a proposal."""
 
-    CALL_MANAGER = "call_role:manager"
-    CALL_REVIEWER = "call_role:reviewer"
-    CALL_PANEL_MEMBER = "call_role:panel_member"
+    CALL_MANAGER = "call_role:manager", "Call managers of the call"
+    CALL_REVIEWER = "call_role:reviewer", "Reviewers of the call"
+    CALL_PANEL_MEMBER = "call_role:panel_member", "Panel members of the call"
     # Reviewers of the call who submitted a review of the proposal.
-    PROPOSAL_REVIEWERS = "proposal_reviewers"
-    ANY_USER = "any_user"
-    # The chair, or the members, of the call panel the proposal is routed to.
-    PANEL_CHAIR = "panel:chair"
-    PANEL_MEMBER = "panel:member"
-
-    # Who may hold the role is known only once the proposal has its panel.
-    PANEL_BASED = (PANEL_CHAIR, PANEL_MEMBER)
-
-    CHOICES = (
-        (CALL_MANAGER, "Call managers of the call"),
-        (CALL_REVIEWER, "Reviewers of the call"),
-        (CALL_PANEL_MEMBER, "Panel members of the call"),
-        (PROPOSAL_REVIEWERS, "Reviewers who submitted a review of the proposal"),
-        (ANY_USER, "Any user"),
-        (PANEL_CHAIR, "The chair of the proposal's panel"),
-        (PANEL_MEMBER, "Members of the proposal's panel"),
+    PROPOSAL_REVIEWERS = (
+        "proposal_reviewers",
+        "Reviewers who submitted a review of the proposal",
     )
+    ANY_USER = "any_user", "Any user"
+    # The chair, or the members, of the call panel the proposal is routed to.
+    PANEL_CHAIR = "panel:chair", "The chair of the proposal's panel"
+    PANEL_MEMBER = "panel:member", "Members of the proposal's panel"
 
 
-class ExpertAvailabilityAnswers:
+# Who may hold the role is known only once the proposal has its panel.
+PANEL_BASED_ELIGIBILITY = frozenset(
+    {
+        ProposalRoleEligibility.PANEL_CHAIR,
+        ProposalRoleEligibility.PANEL_MEMBER,
+    }
+)
+
+
+class ExpertAvailabilityAnswers(models.TextChoices):
     """Whether an expert is available to evaluate a round's proposals, as
     they answer it themselves or as the call's managers decide it."""
 
-    AVAILABLE = "available"
-    UNAVAILABLE = "unavailable"
-
-    CHOICES = (
-        (AVAILABLE, "Available"),
-        (UNAVAILABLE, "Not available"),
-    )
+    AVAILABLE = "available", "Available"
+    UNAVAILABLE = "unavailable", "Not available"
 
 
-class PickApprovalStates:
+class PickApprovalStates(models.TextChoices):
     """Where a pick of an evaluator stands on a call whose picks wait for a
     call manager's approval (``Call.evaluator_picks_need_approval``).
 
     Empty for a pick that needed no approval: it took effect when made.
     """
 
-    NOT_REQUIRED = ""
-    PROPOSED = "proposed"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-
-    CHOICES = (
-        (NOT_REQUIRED, "Not required"),
-        (PROPOSED, "Proposed"),
-        (APPROVED, "Approved"),
-        (REJECTED, "Rejected"),
-    )
+    NOT_REQUIRED = "", "Not required"
+    PROPOSED = "proposed", "Proposed"
+    APPROVED = "approved", "Approved"
+    REJECTED = "rejected", "Rejected"
 
 
 class NotificationRuleTriggers:
@@ -247,24 +202,17 @@ class NotificationRuleTriggers:
     )
 
 
-class ChangeRequestResolutions:
+class ChangeRequestResolutions(models.TextChoices):
     """How a request for changes was closed."""
 
     # The applicant (or contributor) handed the changes in.
-    SUBMITTED = "submitted"
+    SUBMITTED = "submitted", "Submitted"
     # Its due date passed without them; the step went back to its actor.
-    LAPSED = "lapsed"
+    LAPSED = "lapsed", "Lapsed"
     # The proposal was withdrawn, or the contribution taken out of the work.
-    WITHDRAWN = "withdrawn"
+    WITHDRAWN = "withdrawn", "Withdrawn"
     # Called off by those overseeing the step, or ended with the step.
-    CANCELLED = "cancelled"
-
-    CHOICES = (
-        (SUBMITTED, "Submitted"),
-        (LAPSED, "Lapsed"),
-        (WITHDRAWN, "Withdrawn"),
-        (CANCELLED, "Cancelled"),
-    )
+    CANCELLED = "cancelled", "Cancelled"
 
 
 class ChangeRequestParts:
@@ -359,24 +307,19 @@ class NotificationRuleRecipients:
     )
 
 
-class TransitionModes:
-    AUTOMATIC_ON_COMPLETION = "automatic_on_completion"
-    MANUAL = "manual"
-
-    CHOICES = (
-        # "Automatic" governs only whether advancing to the next step needs a
-        # second manual action once a human completes this step — it does NOT
-        # auto-decide from review scores (min_reviewers / min_score_threshold
-        # remain completion gates a human must clear).
-        (
-            AUTOMATIC_ON_COMPLETION,
-            "Advance to the next step as soon as this one is completed",
-        ),
-        (MANUAL, "Hold for a separate manual advance after completion"),
+class TransitionModes(models.TextChoices):
+    # "Automatic" governs only whether advancing to the next step needs a
+    # second manual action once a human completes this step — it does NOT
+    # auto-decide from review scores (min_reviewers / min_score_threshold
+    # remain completion gates a human must clear).
+    AUTOMATIC_ON_COMPLETION = (
+        "automatic_on_completion",
+        "Advance to the next step as soon as this one is completed",
     )
+    MANUAL = "manual", "Hold for a separate manual advance after completion"
 
 
-class AllocationTimes:
+class AllocationTimes(models.TextChoices):
     """When a granted proposal's project/resources take effect.
 
     A call-level allocation *policy*, configured on the ``allocation_decision``
@@ -384,16 +327,11 @@ class AllocationTimes:
     ``fixed_date`` dates it to the round's ``allocation_date``.
     """
 
-    ON_DECISION = "on_decision"
-    FIXED_DATE = "fixed_date"
-
-    CHOICES = (
-        (ON_DECISION, "On decision"),
-        (FIXED_DATE, "Fixed date"),
-    )
+    ON_DECISION = "on_decision", "On decision"
+    FIXED_DATE = "fixed_date", "Fixed date"
 
 
-class AutomaticDecisionGuards:
+class AutomaticDecisionGuards(models.TextChoices):
     """What stops an unsuitable proposal before an automatic allocation
     decision awards it.
 
@@ -405,16 +343,11 @@ class AutomaticDecisionGuards:
     (``marketplace.utils.offering_orders_need_provider_action``).
     """
 
-    EARLIER_STEP = "earlier_step"
-    PROVIDER_FULFILMENT = "provider_fulfilment"
-
-    CHOICES = (
-        (EARLIER_STEP, "An earlier step that can reject the proposal"),
-        (PROVIDER_FULFILMENT, "The provider fulfilling each order"),
-    )
+    EARLIER_STEP = "earlier_step", "An earlier step that can reject the proposal"
+    PROVIDER_FULFILMENT = "provider_fulfilment", "The provider fulfilling each order"
 
 
-class WorkflowStepOutcomes:
+class WorkflowStepOutcomes(models.TextChoices):
     """Allowed outcome values for completed workflow steps.
 
     Outcomes are validated against the call step's outcome set (see
@@ -423,114 +356,105 @@ class WorkflowStepOutcomes:
     expiry task) and cannot be supplied via complete_workflow_step.
     """
 
-    ELIGIBLE = "eligible"
-    INELIGIBLE = "ineligible"
-    FEASIBLE = "feasible"
-    INFEASIBLE = "infeasible"
-    REVIEWED = "reviewed"
-    APPROVED = "approved"
-    DECLINED = "declined"
-    ACCEPTED = "accepted"
-    SUBMITTED = "submitted"
-    DONE = "done"
-    REJECTED = "rejected"
-    EXPIRED = "expired"
+    ELIGIBLE = "eligible", "Eligible"
+    INELIGIBLE = "ineligible", "Ineligible"
+    FEASIBLE = "feasible", "Feasible"
+    INFEASIBLE = "infeasible", "Infeasible"
+    REVIEWED = "reviewed", "Reviewed"
+    APPROVED = "approved", "Approved"
+    DECLINED = "declined", "Declined"
+    ACCEPTED = "accepted", "Accepted"
+    SUBMITTED = "submitted", "Submitted"
+    DONE = "done", "Done"
+    REJECTED = "rejected", "Rejected"
+    EXPIRED = "expired", "Expired"
     # The applicant let a response step lapse without answering; the workflow
     # goes on as if they had answered.
-    NO_RESPONSE = "no_response"
-
-    CHOICES = (
-        (ELIGIBLE, "Eligible"),
-        (INELIGIBLE, "Ineligible"),
-        (FEASIBLE, "Feasible"),
-        (INFEASIBLE, "Infeasible"),
-        (REVIEWED, "Reviewed"),
-        (APPROVED, "Approved"),
-        (DECLINED, "Declined"),
-        (ACCEPTED, "Accepted"),
-        (SUBMITTED, "Submitted"),
-        (DONE, "Done"),
-        (REJECTED, "Rejected"),
-        (EXPIRED, "Expired"),
-        (NO_RESPONSE, "No response"),
-    )
-
-    # System-only outcomes; complete_workflow_step rejects them.
-    SYSTEM_RESERVED = frozenset({REJECTED, EXPIRED, NO_RESPONSE})
-
-    # User-submittable outcomes that terminate the workflow negatively: the
-    # proposal is rejected, or canceled where the step says so (on_negative),
-    # instead of advancing / allocating. See workflow_service.complete_step.
-    NEGATIVE_OUTCOMES = frozenset({INELIGIBLE, INFEASIBLE, DECLINED})
+    NO_RESPONSE = "no_response", "No response"
 
 
-class OutcomeSets:
+# System-only outcomes; complete_workflow_step rejects them.
+SYSTEM_RESERVED_OUTCOMES = frozenset(
+    {
+        WorkflowStepOutcomes.REJECTED,
+        WorkflowStepOutcomes.EXPIRED,
+        WorkflowStepOutcomes.NO_RESPONSE,
+    }
+)
+
+# User-submittable outcomes that terminate the workflow negatively: the
+# proposal is rejected, or canceled where the step says so (on_negative),
+# instead of advancing / allocating. See workflow_service.complete_step.
+NEGATIVE_STEP_OUTCOMES = frozenset(
+    {
+        WorkflowStepOutcomes.INELIGIBLE,
+        WorkflowStepOutcomes.INFEASIBLE,
+        WorkflowStepOutcomes.DECLINED,
+    }
+)
+
+
+class OutcomeSets(models.TextChoices):
     """Named sets of outcomes a call step may be completed with."""
 
-    ELIGIBILITY = "eligibility"
-    FEASIBILITY = "feasibility"
-    REVIEWED = "reviewed"
-    APPROVAL = "approval"
-    ACCEPTANCE = "acceptance"
-    SUBMITTED = "submitted"
-    DONE = "done"
-    PER_OFFERING = "per_offering"
-
-    CHOICES = (
-        (ELIGIBILITY, "Eligible / ineligible"),
-        (FEASIBILITY, "Feasible / infeasible"),
-        (REVIEWED, "Reviewed"),
-        (APPROVAL, "Approved / declined"),
-        (ACCEPTANCE, "Accepted / declined"),
-        (SUBMITTED, "Submitted"),
-        (DONE, "Done"),
-        (PER_OFFERING, "Per requested offering"),
-    )
-
-    OUTCOMES = {
-        ELIGIBILITY: (WorkflowStepOutcomes.ELIGIBLE, WorkflowStepOutcomes.INELIGIBLE),
-        FEASIBILITY: (WorkflowStepOutcomes.FEASIBLE, WorkflowStepOutcomes.INFEASIBLE),
-        REVIEWED: (WorkflowStepOutcomes.REVIEWED,),
-        APPROVAL: (WorkflowStepOutcomes.APPROVED, WorkflowStepOutcomes.DECLINED),
-        ACCEPTANCE: (WorkflowStepOutcomes.ACCEPTED, WorkflowStepOutcomes.DECLINED),
-        SUBMITTED: (WorkflowStepOutcomes.SUBMITTED,),
-        DONE: (WorkflowStepOutcomes.DONE,),
-        # Derived from the contributions' outcomes; see ContributionOutcomes.
-        PER_OFFERING: (WorkflowStepOutcomes.FEASIBLE, WorkflowStepOutcomes.INFEASIBLE),
-    }
-
-    # Outcome sets whose step outcome is derived from the outcomes of its
-    # contributions rather than picked by the completer.
-    DERIVED = frozenset({PER_OFFERING})
+    ELIGIBILITY = "eligibility", "Eligible / ineligible"
+    FEASIBILITY = "feasibility", "Feasible / infeasible"
+    REVIEWED = "reviewed", "Reviewed"
+    APPROVAL = "approval", "Approved / declined"
+    ACCEPTANCE = "acceptance", "Accepted / declined"
+    SUBMITTED = "submitted", "Submitted"
+    DONE = "done", "Done"
+    PER_OFFERING = "per_offering", "Per requested offering"
 
 
-class OnNegativeOutcomes:
+STEP_OUTCOMES_BY_SET: dict[str, tuple[WorkflowStepOutcomes, ...]] = {
+    OutcomeSets.ELIGIBILITY: (
+        WorkflowStepOutcomes.ELIGIBLE,
+        WorkflowStepOutcomes.INELIGIBLE,
+    ),
+    OutcomeSets.FEASIBILITY: (
+        WorkflowStepOutcomes.FEASIBLE,
+        WorkflowStepOutcomes.INFEASIBLE,
+    ),
+    OutcomeSets.REVIEWED: (WorkflowStepOutcomes.REVIEWED,),
+    OutcomeSets.APPROVAL: (
+        WorkflowStepOutcomes.APPROVED,
+        WorkflowStepOutcomes.DECLINED,
+    ),
+    OutcomeSets.ACCEPTANCE: (
+        WorkflowStepOutcomes.ACCEPTED,
+        WorkflowStepOutcomes.DECLINED,
+    ),
+    OutcomeSets.SUBMITTED: (WorkflowStepOutcomes.SUBMITTED,),
+    OutcomeSets.DONE: (WorkflowStepOutcomes.DONE,),
+    # Derived from the contributions' outcomes; see ContributionOutcomes.
+    OutcomeSets.PER_OFFERING: (
+        WorkflowStepOutcomes.FEASIBLE,
+        WorkflowStepOutcomes.INFEASIBLE,
+    ),
+}
+
+# Outcome sets whose step outcome is derived from the outcomes of its
+# contributions rather than picked by the completer.
+DERIVED_OUTCOME_SETS = frozenset({OutcomeSets.PER_OFFERING})
+
+
+class OnNegativeOutcomes(models.TextChoices):
     """What a negative outcome of a call step does to the proposal."""
 
-    REJECT = "reject"
-    CANCEL = "cancel"
-    CONTINUE = "continue"
-
-    CHOICES = (
-        (REJECT, "Reject the proposal"),
-        (CANCEL, "Cancel the proposal"),
-        (CONTINUE, "Continue to the next step"),
-    )
+    REJECT = "reject", "Reject the proposal"
+    CANCEL = "cancel", "Cancel the proposal"
+    CONTINUE = "continue", "Continue to the next step"
 
 
-class OnDeadline:
+class OnDeadline(models.TextChoices):
     """What a call step's deadline does when the step is still open."""
 
-    LAPSE = "lapse"
-    HOLD = "hold"
-
-    CHOICES = (
-        (LAPSE, "Lapse and move on to the next step"),
-        (HOLD, "Hold the proposal at the step, marked overdue"),
-    )
+    LAPSE = "lapse", "Lapse and move on to the next step"
+    HOLD = "hold", "Hold the proposal at the step, marked overdue"
 
 
-class ContributorSources:
+class ContributorSources(models.TextChoices):
     """Who contributes to a call step, each with a contribution of their own.
 
     ``proposal_role:<id>`` names an evaluator role of the call and
@@ -539,26 +463,37 @@ class ContributorSources:
     and vice-chair); see ``parse_contributor_source``.
     """
 
-    NONE = "none"
-    REQUESTED_OFFERING_TEAM = "requested_offering_team"
-    ASSIGNED_REVIEWERS = "assigned_reviewers"
-    PROPOSAL_ROLE = "proposal_role"
-    CALL_ROLE = "call_role"
-
-    # Sources that carry a parameter after a colon.
-    PARAMETERISED = (PROPOSAL_ROLE, CALL_ROLE)
-    PLAIN = (NONE, REQUESTED_OFFERING_TEAM, ASSIGNED_REVIEWERS)
-
-    CHOICES = (
-        (NONE, "Whoever completes the step"),
-        (REQUESTED_OFFERING_TEAM, "The team of each requested offering"),
-        (ASSIGNED_REVIEWERS, "Assigned reviewers"),
-        (PROPOSAL_ROLE, "Holders of an evaluator role on the proposal"),
-        (CALL_ROLE, "Holders of a role on the call"),
+    NONE = "none", "Whoever completes the step"
+    REQUESTED_OFFERING_TEAM = (
+        "requested_offering_team",
+        "The team of each requested offering",
     )
+    ASSIGNED_REVIEWERS = "assigned_reviewers", "Assigned reviewers"
+    PROPOSAL_ROLE = "proposal_role", "Holders of an evaluator role on the proposal"
+    CALL_ROLE = "call_role", "Holders of a role on the call"
 
-    # Roles a call_role source may name.
-    CALL_ROLES = ("call_manager", "reviewer", "panel_member", "panel_chair")
+
+# Sources that carry a parameter after a colon.
+PARAMETERISED_CONTRIBUTOR_SOURCES = frozenset(
+    {
+        ContributorSources.PROPOSAL_ROLE,
+        ContributorSources.CALL_ROLE,
+    }
+)
+PLAIN_CONTRIBUTOR_SOURCES = frozenset(
+    {
+        ContributorSources.NONE,
+        ContributorSources.REQUESTED_OFFERING_TEAM,
+        ContributorSources.ASSIGNED_REVIEWERS,
+    }
+)
+# Roles a call_role source may name.
+CONTRIBUTOR_SOURCE_CALL_ROLES = (
+    ResponsibleRoles.CALL_MANAGER,
+    ResponsibleRoles.REVIEWER,
+    ResponsibleRoles.PANEL_MEMBER,
+    ResponsibleRoles.PANEL_CHAIR,
+)
 
 
 def parse_contributor_source(value):
@@ -568,16 +503,16 @@ def parse_contributor_source(value):
     """
     value = value or ContributorSources.NONE
     source, _, parameter = value.partition(":")
-    if source in ContributorSources.PLAIN and not parameter:
+    if source in PLAIN_CONTRIBUTOR_SOURCES and not parameter:
         return source, None
-    if source in ContributorSources.PARAMETERISED and parameter:
+    if source in PARAMETERISED_CONTRIBUTOR_SOURCES and parameter:
         if (
             source == ContributorSources.CALL_ROLE
-            and parameter not in ContributorSources.CALL_ROLES
+            and parameter not in CONTRIBUTOR_SOURCE_CALL_ROLES
         ):
             raise ValueError(
                 f"'{parameter}' is not a call role; use one of "
-                f"{', '.join(ContributorSources.CALL_ROLES)}."
+                f"{', '.join(CONTRIBUTOR_SOURCE_CALL_ROLES)}."
             )
         return source, parameter
     raise ValueError(
@@ -587,7 +522,7 @@ def parse_contributor_source(value):
     )
 
 
-class DelegationTargets:
+class DelegationTargets(models.TextChoices):
     """Who the holder of a step's slot may hand it to.
 
     ``offering_team`` is the team of the slot's own offering on a step split
@@ -599,15 +534,9 @@ class DelegationTargets:
     over a person's slot (a rapporteur writing the panel chair's report).
     """
 
-    NONE = ""
-    OFFERING_TEAM = "offering_team"
-    PROPOSAL_ROLE = "proposal_role"
-
-    CHOICES = (
-        (NONE, "Nobody"),
-        (OFFERING_TEAM, "Anyone with a role on the slot's offering"),
-        (PROPOSAL_ROLE, "Holders of an evaluator role on the proposal"),
-    )
+    NONE = "", "Nobody"
+    OFFERING_TEAM = "offering_team", "Anyone with a role on the slot's offering"
+    PROPOSAL_ROLE = "proposal_role", "Holders of an evaluator role on the proposal"
 
 
 def parse_delegation_target(value):
@@ -640,7 +569,7 @@ def is_proposal_role_ref(parameter) -> bool:
     return True
 
 
-class StepContributionStatuses:
+class StepContributionStatuses(models.TextChoices):
     """Where one contribution to a proposal's step stands.
 
     ``pending`` waits for its contributor, ``accepted`` is being worked on
@@ -651,71 +580,70 @@ class StepContributionStatuses:
     conflict of interest recorded -- which comes back with that standing.
     """
 
-    PENDING = "pending"
-    ACCEPTED = "accepted"
-    SUBMITTED = "submitted"
-    DECLINED = "declined"
-    WITHDRAWN = "withdrawn"
-    EXPIRED = "expired"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (ACCEPTED, "Accepted"),
-        (SUBMITTED, "Submitted"),
-        (DECLINED, "Declined"),
-        (WITHDRAWN, "Withdrawn"),
-        (EXPIRED, "Expired"),
-    )
-
-    # Still waiting for work.
-    OPEN = frozenset({PENDING, ACCEPTED})
-    # No longer part of the step's work.
-    CLOSED = frozenset({DECLINED, WITHDRAWN, EXPIRED})
+    PENDING = "pending", "Pending"
+    ACCEPTED = "accepted", "Accepted"
+    SUBMITTED = "submitted", "Submitted"
+    DECLINED = "declined", "Declined"
+    WITHDRAWN = "withdrawn", "Withdrawn"
+    EXPIRED = "expired", "Expired"
 
 
-class ContributionOutcomes:
+# Still waiting for work.
+OPEN_CONTRIBUTION_STATUSES = frozenset(
+    {
+        StepContributionStatuses.PENDING,
+        StepContributionStatuses.ACCEPTED,
+    }
+)
+# No longer part of the step's work.
+CLOSED_CONTRIBUTION_STATUSES = frozenset(
+    {
+        StepContributionStatuses.DECLINED,
+        StepContributionStatuses.WITHDRAWN,
+        StepContributionStatuses.EXPIRED,
+    }
+)
+
+
+class ContributionOutcomes(models.TextChoices):
     """What one contribution to a per-offering assessment concludes."""
 
-    ACCEPTED = "accepted"
-    CONDITIONALLY_ACCEPTED = "conditionally_accepted"
-    REJECTED = "rejected"
+    ACCEPTED = "accepted", "Accepted"
+    CONDITIONALLY_ACCEPTED = "conditionally_accepted", "Conditionally accepted"
+    REJECTED = "rejected", "Rejected"
 
-    CHOICES = (
-        (ACCEPTED, "Accepted"),
-        (CONDITIONALLY_ACCEPTED, "Conditionally accepted"),
-        (REJECTED, "Rejected"),
+
+NEGATIVE_CONTRIBUTION_OUTCOMES = frozenset({ContributionOutcomes.REJECTED})
+
+# Contribution outcomes per derived outcome set.
+CONTRIBUTION_OUTCOMES_BY_SET: dict[str, tuple[ContributionOutcomes, ...]] = {
+    OutcomeSets.PER_OFFERING: (
+        ContributionOutcomes.ACCEPTED,
+        ContributionOutcomes.CONDITIONALLY_ACCEPTED,
+        ContributionOutcomes.REJECTED,
+    ),
+}
+
+
+def contribution_outcomes_for_step(
+    outcome_set, allows_conditional_acceptance=True
+) -> tuple[ContributionOutcomes, ...]:
+    """A step's contribution outcomes: a step that takes only a yes or
+    a no (``allows_conditional_acceptance`` off) drops the conditional
+    one."""
+    outcomes = CONTRIBUTION_OUTCOMES_BY_SET.get(outcome_set, ())
+    if allows_conditional_acceptance:
+        return outcomes
+    return tuple(
+        o for o in outcomes if o != ContributionOutcomes.CONDITIONALLY_ACCEPTED
     )
 
-    NEGATIVE = frozenset({REJECTED})
 
-    # Contribution outcomes per derived outcome set.
-    BY_OUTCOME_SET = {
-        OutcomeSets.PER_OFFERING: (ACCEPTED, CONDITIONALLY_ACCEPTED, REJECTED),
-    }
-
-    @classmethod
-    def for_step(cls, outcome_set, allows_conditional_acceptance=True):
-        """A step's contribution outcomes: a step that takes only a yes or
-        a no (``allows_conditional_acceptance`` off) drops the conditional
-        one."""
-        outcomes = cls.BY_OUTCOME_SET.get(outcome_set, ())
-        if allows_conditional_acceptance:
-            return outcomes
-        return tuple(o for o in outcomes if o != cls.CONDITIONALLY_ACCEPTED)
-
-
-class StepKinds:
-    APPLICANT_ACTION = "applicant_action"
-    ASSIGNMENT = "assignment"
-    ASSESSMENT = "assessment"
-    DECISION = "decision"
-
-    CHOICES = (
-        (APPLICANT_ACTION, "Applicant action"),
-        (ASSIGNMENT, "Assignment"),
-        (ASSESSMENT, "Assessment"),
-        (DECISION, "Decision"),
-    )
+class StepKinds(models.TextChoices):
+    APPLICANT_ACTION = "applicant_action", "Applicant action"
+    ASSIGNMENT = "assignment", "Assignment"
+    ASSESSMENT = "assessment", "Assessment"
+    DECISION = "decision", "Decision"
 
 
 # The scale a new call's reviews are scored on: whole points from 1 to 5. A
@@ -742,24 +670,17 @@ class ReviewScoreAggregations(models.TextChoices):
 CRITERION_WEIGHT_MAX = 100
 
 
-class ReviewRejectionCauses:
+class ReviewRejectionCauses(models.TextChoices):
     """Why a review was closed without being submitted."""
 
     # The reviewer, or staff on their behalf, declined it.
-    DECLINED = "declined"
+    DECLINED = "declined", "Declined by the reviewer"
     # Its deadline passed before it was submitted.
-    EXPIRED = "expired"
+    EXPIRED = "expired", "Expired at its deadline"
     # The reviewer joined the proposal's team, so it was withdrawn from them.
-    WITHDRAWN = "withdrawn"
+    WITHDRAWN = "withdrawn", "Withdrawn when the reviewer joined the proposal team"
     # The proposal was accepted, rejected or cancelled before it was submitted.
-    PROPOSAL_DECIDED = "proposal_decided"
-
-    CHOICES = (
-        (DECLINED, "Declined by the reviewer"),
-        (EXPIRED, "Expired at its deadline"),
-        (WITHDRAWN, "Withdrawn when the reviewer joined the proposal team"),
-        (PROPOSAL_DECIDED, "Closed when the proposal was decided"),
-    )
+    PROPOSAL_DECIDED = "proposal_decided", "Closed when the proposal was decided"
 
 
 # =============================================================================
@@ -1323,207 +1244,123 @@ PROPOSAL_STATES_UNDER_EVALUATION = frozenset(
 )
 
 
-class ReviewStates:
-    IN_REVIEW = "in_review"
-    SUBMITTED = "submitted"
-    REJECTED = "rejected"
-
-    CHOICES = (
-        (IN_REVIEW, "In review"),
-        (SUBMITTED, "Submitted"),
-        (REJECTED, "Rejected"),
-    )
+class ReviewStates(models.TextChoices):
+    IN_REVIEW = "in_review", "In review"
+    SUBMITTED = "submitted", "Submitted"
+    REJECTED = "rejected", "Rejected"
 
 
 # Reviewer Profile Enums
 
 
-class ReviewerAffiliationTypes:
-    EMPLOYMENT = "employment"
-    EDUCATION = "education"
-    VISITING = "visiting"
-    HONORARY = "honorary"
-    CONSULTING = "consulting"
-
-    CHOICES = (
-        (EMPLOYMENT, "Employment"),
-        (EDUCATION, "Education"),
-        (VISITING, "Visiting position"),
-        (HONORARY, "Honorary position"),
-        (CONSULTING, "Consulting"),
-    )
+class ReviewerAffiliationTypes(models.TextChoices):
+    EMPLOYMENT = "employment", "Employment"
+    EDUCATION = "education", "Education"
+    VISITING = "visiting", "Visiting position"
+    HONORARY = "honorary", "Honorary position"
+    CONSULTING = "consulting", "Consulting"
 
 
-class ExpertiseProficiencyLevels:
-    EXPERT = "expert"
-    FAMILIAR = "familiar"
-    BASIC = "basic"
-
-    CHOICES = (
-        (EXPERT, "Expert - Can review independently"),
-        (FAMILIAR, "Familiar - Can review with guidance"),
-        (BASIC, "Basic - General understanding only"),
-    )
+class ExpertiseProficiencyLevels(models.TextChoices):
+    EXPERT = "expert", "Expert - Can review independently"
+    FAMILIAR = "familiar", "Familiar - Can review with guidance"
+    BASIC = "basic", "Basic - General understanding only"
 
 
-class PublicationVenueTypes:
-    JOURNAL = "journal"
-    CONFERENCE = "conference"
-    PREPRINT = "preprint"
-    BOOK = "book"
-    THESIS = "thesis"
-    REPORT = "report"
-    OTHER = "other"
-
-    CHOICES = (
-        (JOURNAL, "Journal article"),
-        (CONFERENCE, "Conference paper"),
-        (PREPRINT, "Preprint"),
-        (BOOK, "Book or book chapter"),
-        (THESIS, "Thesis or dissertation"),
-        (REPORT, "Technical report"),
-        (OTHER, "Other"),
-    )
+class PublicationVenueTypes(models.TextChoices):
+    JOURNAL = "journal", "Journal article"
+    CONFERENCE = "conference", "Conference paper"
+    PREPRINT = "preprint", "Preprint"
+    BOOK = "book", "Book or book chapter"
+    THESIS = "thesis", "Thesis or dissertation"
+    REPORT = "report", "Technical report"
+    OTHER = "other", "Other"
 
 
 # Conflict of Interest Enums
 
 
-class COITypes:
+class COITypes(models.TextChoices):
     """COI type codes based on NIH, ERC, and industry standards."""
 
     # Real conflicts (must recuse)
-    INST_SAME = "INST_SAME"
-    FIN_DIRECT = "FIN_DIRECT"
-    REL_FAMILY = "REL_FAMILY"
-    ROLE_NAMED = "ROLE_NAMED"
-    COLLAB_ACTIVE = "COLLAB_ACTIVE"
-    REL_MENTOR = "REL_MENTOR"
-    REL_SUPERVISOR = "REL_SUPERVISOR"
-
+    INST_SAME = "INST_SAME", "Same institution"
+    FIN_DIRECT = "FIN_DIRECT", "Direct financial interest"
+    REL_FAMILY = "REL_FAMILY", "Family relationship"
+    ROLE_NAMED = "ROLE_NAMED", "Named on proposal"
+    COLLAB_ACTIVE = "COLLAB_ACTIVE", "Active collaboration"
+    REL_MENTOR = "REL_MENTOR", "Mentor/mentee relationship"
+    REL_SUPERVISOR = "REL_SUPERVISOR", "Supervisor relationship"
     # Apparent conflicts (requires management)
-    COAUTH_RECENT = "COAUTH_RECENT"
-    INST_DEPT = "INST_DEPT"
-    INST_FORMER = "INST_FORMER"
-    ROLE_CONF = "ROLE_CONF"
-    COLLAB_GRANT = "COLLAB_GRANT"
-    REL_EDITORIAL = "REL_EDITORIAL"
-    COMPET = "COMPET"
-
+    COAUTH_RECENT = "COAUTH_RECENT", "Recent co-authorship"
+    INST_DEPT = "INST_DEPT", "Same department"
+    INST_FORMER = "INST_FORMER", "Former institution"
+    ROLE_CONF = "ROLE_CONF", "Conference organizer"
+    COLLAB_GRANT = "COLLAB_GRANT", "Grant collaboration"
+    REL_EDITORIAL = "REL_EDITORIAL", "Editorial relationship"
+    COMPET = "COMPET", "Competitor"
     # Potential conflicts (disclosure only)
-    COAUTH_OLD = "COAUTH_OLD"
-    INST_CONSORT = "INST_CONSORT"
-    CONF_ATTEND = "CONF_ATTEND"
-    SOC_MEMBER = "SOC_MEMBER"
-
-    CHOICES = (
-        # Real conflicts
-        (INST_SAME, "Same institution"),
-        (FIN_DIRECT, "Direct financial interest"),
-        (REL_FAMILY, "Family relationship"),
-        (ROLE_NAMED, "Named on proposal"),
-        (COLLAB_ACTIVE, "Active collaboration"),
-        (REL_MENTOR, "Mentor/mentee relationship"),
-        (REL_SUPERVISOR, "Supervisor relationship"),
-        # Apparent conflicts
-        (COAUTH_RECENT, "Recent co-authorship"),
-        (INST_DEPT, "Same department"),
-        (INST_FORMER, "Former institution"),
-        (ROLE_CONF, "Conference organizer"),
-        (COLLAB_GRANT, "Grant collaboration"),
-        (REL_EDITORIAL, "Editorial relationship"),
-        (COMPET, "Competitor"),
-        # Potential conflicts
-        (COAUTH_OLD, "Distant co-authorship"),
-        (INST_CONSORT, "Consortium membership"),
-        (CONF_ATTEND, "Conference participation"),
-        (SOC_MEMBER, "Professional society"),
-    )
-
-    # Mapping from type to default severity
-    SEVERITY_MAP = {
-        INST_SAME: "real",
-        FIN_DIRECT: "real",
-        REL_FAMILY: "real",
-        ROLE_NAMED: "real",
-        COLLAB_ACTIVE: "real",
-        REL_MENTOR: "real",
-        REL_SUPERVISOR: "real",
-        COAUTH_RECENT: "apparent",
-        INST_DEPT: "apparent",
-        INST_FORMER: "apparent",
-        ROLE_CONF: "apparent",
-        COLLAB_GRANT: "apparent",
-        REL_EDITORIAL: "apparent",
-        COMPET: "apparent",
-        COAUTH_OLD: "potential",
-        INST_CONSORT: "potential",
-        CONF_ATTEND: "potential",
-        SOC_MEMBER: "potential",
-    }
-
-    # Types that can be automatically detected
-    AUTO_DETECT_TYPES = {
-        INST_SAME,
-        INST_DEPT,
-        INST_FORMER,
-        COAUTH_RECENT,
-        COAUTH_OLD,
-        ROLE_NAMED,
-    }
+    COAUTH_OLD = "COAUTH_OLD", "Distant co-authorship"
+    INST_CONSORT = "INST_CONSORT", "Consortium membership"
+    CONF_ATTEND = "CONF_ATTEND", "Conference participation"
+    SOC_MEMBER = "SOC_MEMBER", "Professional society"
 
 
-class COISeverityLevels:
-    REAL = "real"
-    APPARENT = "apparent"
-    POTENTIAL = "potential"
-
-    CHOICES = (
-        (REAL, "Real conflict - must recuse"),
-        (APPARENT, "Apparent conflict - requires management"),
-        (POTENTIAL, "Potential conflict - disclosure only"),
-    )
+class COISeverityLevels(models.TextChoices):
+    REAL = "real", "Real conflict - must recuse"
+    APPARENT = "apparent", "Apparent conflict - requires management"
+    POTENTIAL = "potential", "Potential conflict - disclosure only"
 
 
-class COIDetectionMethods:
-    AUTOMATED = "automated"
-    SELF_DISCLOSED = "self_disclosed"
-    REPORTED = "reported"
-    MANAGER_IDENTIFIED = "manager_identified"
+# The severity a conflict of a type has unless the call says otherwise.
+COI_SEVERITY_BY_TYPE: dict[str, COISeverityLevels] = {
+    COITypes.INST_SAME: COISeverityLevels.REAL,
+    COITypes.FIN_DIRECT: COISeverityLevels.REAL,
+    COITypes.REL_FAMILY: COISeverityLevels.REAL,
+    COITypes.ROLE_NAMED: COISeverityLevels.REAL,
+    COITypes.COLLAB_ACTIVE: COISeverityLevels.REAL,
+    COITypes.REL_MENTOR: COISeverityLevels.REAL,
+    COITypes.REL_SUPERVISOR: COISeverityLevels.REAL,
+    COITypes.COAUTH_RECENT: COISeverityLevels.APPARENT,
+    COITypes.INST_DEPT: COISeverityLevels.APPARENT,
+    COITypes.INST_FORMER: COISeverityLevels.APPARENT,
+    COITypes.ROLE_CONF: COISeverityLevels.APPARENT,
+    COITypes.COLLAB_GRANT: COISeverityLevels.APPARENT,
+    COITypes.REL_EDITORIAL: COISeverityLevels.APPARENT,
+    COITypes.COMPET: COISeverityLevels.APPARENT,
+    COITypes.COAUTH_OLD: COISeverityLevels.POTENTIAL,
+    COITypes.INST_CONSORT: COISeverityLevels.POTENTIAL,
+    COITypes.CONF_ATTEND: COISeverityLevels.POTENTIAL,
+    COITypes.SOC_MEMBER: COISeverityLevels.POTENTIAL,
+}
 
-    CHOICES = (
-        (AUTOMATED, "Automated detection"),
-        (SELF_DISCLOSED, "Self-disclosed by reviewer"),
-        (REPORTED, "Reported by third party"),
-        (MANAGER_IDENTIFIED, "Identified by call manager"),
-    )
+
+class COIDetectionMethods(models.TextChoices):
+    AUTOMATED = "automated", "Automated detection"
+    SELF_DISCLOSED = "self_disclosed", "Self-disclosed by reviewer"
+    REPORTED = "reported", "Reported by third party"
+    MANAGER_IDENTIFIED = "manager_identified", "Identified by call manager"
 
 
-class COIStatuses:
-    PENDING = "pending"
-    DISMISSED = "dismissed"
-    WAIVED = "waived"
-    RECUSED = "recused"
+class COIStatuses(models.TextChoices):
+    PENDING = "pending", "Pending review"
+    DISMISSED = "dismissed", "Dismissed - not a conflict"
+    WAIVED = "waived", "Waived with management plan"
+    RECUSED = "recused", "Reviewer recused"
 
-    CHOICES = (
-        (PENDING, "Pending review"),
-        (DISMISSED, "Dismissed - not a conflict"),
-        (WAIVED, "Waived with management plan"),
-        (RECUSED, "Reviewer recused"),
-    )
 
-    # What a call manager may settle a conflict as.
-    RESOLUTION_CHOICES = (
-        (DISMISSED, "Dismiss - not a conflict"),
-        (WAIVED, "Waive with management plan"),
-        (RECUSED, "Recuse reviewer"),
-    )
+# What a call manager may settle a conflict as.
+COI_RESOLUTION_CHOICES = (
+    (COIStatuses.DISMISSED, "Dismiss - not a conflict"),
+    (COIStatuses.WAIVED, "Waive with management plan"),
+    (COIStatuses.RECUSED, "Recuse reviewer"),
+)
 
 
 # Reviewer Pool Enums
 
 
-class ReviewerStandings:
+class ReviewerStandings(models.TextChoices):
     """A reviewer's standing on the platform, set by its operator.
 
     Only an active reviewer is selected for, invited to or offered new review
@@ -1532,48 +1369,32 @@ class ReviewerStandings:
     neither deletes anything.
     """
 
-    ACTIVE = "active"
-    SUSPENDED = "suspended"
-    BLOCKED = "blocked"
-
-    CHOICES = (
-        (ACTIVE, "Active"),
-        (SUSPENDED, "Suspended"),
-        (BLOCKED, "Blocked"),
-    )
+    ACTIVE = "active", "Active"
+    SUSPENDED = "suspended", "Suspended"
+    BLOCKED = "blocked", "Blocked"
 
 
-class ReviewerPoolInvitationStatuses:
-    PENDING = "pending"
-    ACCEPTED = "accepted"
-    DECLINED = "declined"
-    EXPIRED = "expired"
-
-    CHOICES = (
-        (PENDING, "Invitation pending"),
-        (ACCEPTED, "Accepted"),
-        (DECLINED, "Declined"),
-        (EXPIRED, "Invitation expired"),
-    )
+class ReviewerPoolInvitationStatuses(models.TextChoices):
+    PENDING = "pending", "Invitation pending"
+    ACCEPTED = "accepted", "Accepted"
+    DECLINED = "declined", "Declined"
+    EXPIRED = "expired", "Invitation expired"
 
 
-class ReviewerInvitationOutcomes:
+class ReviewerInvitationOutcomes(models.TextChoices):
     """What inviting a suggested reviewer to the call's pool came to."""
 
-    INVITED = "invited"  # A new pool invitation was sent.
-    RESENT = "resent"  # Their expired invitation was sent again.
-    LINKED = "linked"  # Linked to the pool entry they already had.
-    REFUSED = "refused"  # Not invited; the detail says why.
-
-    CHOICES = (
-        (INVITED, "Invited"),
-        (RESENT, "Invitation sent again"),
-        (LINKED, "Linked to their pool entry"),
-        (REFUSED, "Not invited"),
-    )
+    # A new pool invitation was sent.
+    INVITED = "invited", "Invited"
+    # Their expired invitation was sent again.
+    RESENT = "resent", "Invitation sent again"
+    # Linked to the pool entry they already had.
+    LINKED = "linked", "Linked to their pool entry"
+    # Not invited; the detail says why.
+    REFUSED = "refused", "Not invited"
 
 
-class ProposalReviewerSuggestionStatuses:
+class ProposalReviewerSuggestionStatuses(models.TextChoices):
     """Where a reviewer suggested for a proposal stands.
 
     ``pending`` until the call's managers act on it; then the pool invitation
@@ -1581,241 +1402,136 @@ class ProposalReviewerSuggestionStatuses:
     ``declined`` or ``expired``. ``discarded`` when not taken up.
     """
 
-    PENDING = "pending"
-    INVITED = "invited"
-    ACCEPTED = "accepted"
-    DECLINED = "declined"
-    EXPIRED = "expired"
-    DISCARDED = "discarded"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (INVITED, "Invited"),
-        (ACCEPTED, "Accepted"),
-        (DECLINED, "Declined"),
-        (EXPIRED, "Invitation expired"),
-        (DISCARDED, "Discarded"),
-    )
+    PENDING = "pending", "Pending"
+    INVITED = "invited", "Invited"
+    ACCEPTED = "accepted", "Accepted"
+    DECLINED = "declined", "Declined"
+    EXPIRED = "expired", "Invitation expired"
+    DISCARDED = "discarded", "Discarded"
 
 
 # COI Disclosure Enums
 
 
-class FinancialInterestEntityTypes:
-    COMPANY = "company"
-    STARTUP = "startup"
-    NONPROFIT = "nonprofit"
-    GOVERNMENT = "government"
-    OTHER = "other"
-
-    CHOICES = (
-        (COMPANY, "Company"),
-        (STARTUP, "Startup"),
-        (NONPROFIT, "Non-profit organization"),
-        (GOVERNMENT, "Government entity"),
-        (OTHER, "Other"),
-    )
+class FinancialInterestEntityTypes(models.TextChoices):
+    COMPANY = "company", "Company"
+    STARTUP = "startup", "Startup"
+    NONPROFIT = "nonprofit", "Non-profit organization"
+    GOVERNMENT = "government", "Government entity"
+    OTHER = "other", "Other"
 
 
-class FinancialInterestRelationshipTypes:
-    EMPLOYMENT = "employment"
-    CONSULTING = "consulting"
-    EQUITY = "equity"
-    BOARD = "board"
-    ROYALTIES = "royalties"
-    GIFTS = "gifts"
-    OTHER = "other"
-
-    CHOICES = (
-        (EMPLOYMENT, "Employment"),
-        (CONSULTING, "Consulting"),
-        (EQUITY, "Equity/stock ownership"),
-        (BOARD, "Board membership"),
-        (ROYALTIES, "Royalties/licensing"),
-        (GIFTS, "Gifts/honoraria"),
-        (OTHER, "Other"),
-    )
+class FinancialInterestRelationshipTypes(models.TextChoices):
+    EMPLOYMENT = "employment", "Employment"
+    CONSULTING = "consulting", "Consulting"
+    EQUITY = "equity", "Equity/stock ownership"
+    BOARD = "board", "Board membership"
+    ROYALTIES = "royalties", "Royalties/licensing"
+    GIFTS = "gifts", "Gifts/honoraria"
+    OTHER = "other", "Other"
 
 
-class FinancialInterestAmountRanges:
-    NONE = "none"
-    UNDER_5K = "under_5k"
-    RANGE_5K_10K = "5k_10k"
-    RANGE_10K_50K = "10k_50k"
-    OVER_50K = "over_50k"
-
-    CHOICES = (
-        (NONE, "None"),
-        (UNDER_5K, "Under $5,000"),
-        (RANGE_5K_10K, "$5,000 - $10,000"),
-        (RANGE_10K_50K, "$10,000 - $50,000"),
-        (OVER_50K, "Over $50,000"),
-    )
+class FinancialInterestAmountRanges(models.TextChoices):
+    NONE = "none", "None"
+    UNDER_5K = "under_5k", "Under $5,000"
+    RANGE_5K_10K = "5k_10k", "$5,000 - $10,000"
+    RANGE_10K_50K = "10k_50k", "$10,000 - $50,000"
+    OVER_50K = "over_50k", "Over $50,000"
 
 
 # Matching Enums
 
 
-class MatchingAffinityMethods:
-    KEYWORD = "keyword"
-    TFIDF = "tfidf"
-    COMBINED = "combined"
-
-    CHOICES = (
-        (KEYWORD, "Keyword matching only"),
-        (TFIDF, "TF-IDF text similarity"),
-        (COMBINED, "Combined keyword + text"),
-    )
+class MatchingAffinityMethods(models.TextChoices):
+    KEYWORD = "keyword", "Keyword matching only"
+    TFIDF = "tfidf", "TF-IDF text similarity"
+    COMBINED = "combined", "Combined keyword + text"
 
 
-class MatchingAlgorithms:
-    MINMAX = "minmax"
-    FAIRFLOW = "fairflow"
-    HUNGARIAN = "hungarian"
-
-    CHOICES = (
-        (MINMAX, "MinMax (balanced load)"),
-        (FAIRFLOW, "FairFlow (quality threshold)"),
-        (HUNGARIAN, "Hungarian (global optimum)"),
-    )
+class MatchingAlgorithms(models.TextChoices):
+    MINMAX = "minmax", "MinMax (balanced load)"
+    FAIRFLOW = "fairflow", "FairFlow (quality threshold)"
+    HUNGARIAN = "hungarian", "Hungarian (global optimum)"
 
 
-class COIDetectionJobTypes:
-    FULL_CALL = "full_call"
-    INCREMENTAL = "incremental"
-    SINGLE_PAIR = "single_pair"
-
-    CHOICES = (
-        (FULL_CALL, "Full call detection"),
-        (INCREMENTAL, "Incremental detection"),
-        (SINGLE_PAIR, "Single pair detection"),
-    )
+class COIDetectionJobTypes(models.TextChoices):
+    FULL_CALL = "full_call", "Full call detection"
+    INCREMENTAL = "incremental", "Incremental detection"
+    SINGLE_PAIR = "single_pair", "Single pair detection"
 
 
-class BulkStepDecisionStates:
+class BulkStepDecisionStates(models.TextChoices):
     """Where a run deciding one step for many proposals stands."""
 
-    PENDING = "pending"
-    RUNNING = "running"
-    DONE = "done"
-    FAILED = "failed"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (RUNNING, "Running"),
-        (DONE, "Done"),
-        (FAILED, "Failed"),
-    )
+    PENDING = "pending", "Pending"
+    RUNNING = "running", "Running"
+    DONE = "done", "Done"
+    FAILED = "failed", "Failed"
 
 
-class BulkStepDecisionResults:
+class BulkStepDecisionResults(models.TextChoices):
     """What a run deciding one step for many proposals did with each."""
 
-    DECIDED = "decided"
-    REFUSED = "refused"
-
-    CHOICES = (
-        (DECIDED, "Decided"),
-        (REFUSED, "Refused"),
-    )
+    DECIDED = "decided", "Decided"
+    REFUSED = "refused", "Refused"
 
 
-class COIDetectionJobStates:
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-    CHOICES = (
-        (PENDING, "Pending"),
-        (RUNNING, "Running"),
-        (COMPLETED, "Completed"),
-        (FAILED, "Failed"),
-        (CANCELLED, "Cancelled"),
-    )
+class COIDetectionJobStates(models.TextChoices):
+    PENDING = "pending", "Pending"
+    RUNNING = "running", "Running"
+    COMPLETED = "completed", "Completed"
+    FAILED = "failed", "Failed"
+    CANCELLED = "cancelled", "Cancelled"
 
 
-class ReviewerBidChoices:
+class ReviewerBidChoices(models.TextChoices):
     """Choices for reviewer bids on proposals."""
 
-    EAGER = "eager"
-    WILLING = "willing"
-    NOT_WILLING = "not_willing"
-    CONFLICT = "conflict"
-
-    CHOICES = (
-        (EAGER, "Eager to review"),
-        (WILLING, "Willing to review"),
-        (NOT_WILLING, "Not willing to review"),
-        (CONFLICT, "Has conflict of interest"),
-    )
-
-    # Weights for matching algorithm (higher = better match preference)
-    WEIGHTS = {
-        EAGER: 1.0,
-        WILLING: 0.5,
-        NOT_WILLING: -0.5,
-        CONFLICT: -1.0,
-    }
+    EAGER = "eager", "Eager to review"
+    WILLING = "willing", "Willing to review"
+    NOT_WILLING = "not_willing", "Not willing to review"
+    CONFLICT = "conflict", "Has conflict of interest"
 
 
-class ReviewerSuggestionStatuses:
+# Weights for matching algorithm (higher = better match preference)
+REVIEWER_BID_WEIGHTS: dict[str, float] = {
+    ReviewerBidChoices.EAGER: 1.0,
+    ReviewerBidChoices.WILLING: 0.5,
+    ReviewerBidChoices.NOT_WILLING: -0.5,
+    ReviewerBidChoices.CONFLICT: -1.0,
+}
+
+
+class ReviewerSuggestionStatuses(models.TextChoices):
     """Statuses for algorithm-generated reviewer suggestions."""
 
-    PENDING = "pending"
-    CONFIRMED = "confirmed"
-    REJECTED = "rejected"
-    INVITED = "invited"
-
-    CHOICES = (
-        (PENDING, "Awaiting manager review"),
-        (CONFIRMED, "Manager approved"),
-        (REJECTED, "Manager rejected"),
-        (INVITED, "Invitation sent"),
-    )
+    PENDING = "pending", "Awaiting manager review"
+    CONFIRMED = "confirmed", "Manager approved"
+    REJECTED = "rejected", "Manager rejected"
+    INVITED = "invited", "Invitation sent"
 
 
-class ProposalDisclosureLevels:
+class ProposalDisclosureLevels(models.TextChoices):
     """Level of proposal information disclosed in reviewer invitations."""
 
-    TITLES_ONLY = "titles_only"
-    TITLES_AND_SUMMARIES = "titles_and_summaries"
-    FULL_DETAILS = "full_details"
-
-    CHOICES = (
-        (TITLES_ONLY, "Titles only"),
-        (TITLES_AND_SUMMARIES, "Titles and summaries"),
-        (FULL_DETAILS, "Full proposal details"),
-    )
+    TITLES_ONLY = "titles_only", "Titles only"
+    TITLES_AND_SUMMARIES = "titles_and_summaries", "Titles and summaries"
+    FULL_DETAILS = "full_details", "Full proposal details"
 
 
-class AffinityMatrixScopes:
+class AffinityMatrixScopes(models.TextChoices):
     """Scope filters for affinity matrix retrieval."""
 
-    POOL = "pool"
-    SUGGESTIONS = "suggestions"
-    ALL = "all"
-
-    CHOICES = (
-        (POOL, "Pool members only"),
-        (SUGGESTIONS, "Suggested reviewers only"),
-        (ALL, "All reviewers"),
-    )
-
-    VALUES = [val for (val, _) in CHOICES]
+    POOL = "pool", "Pool members only"
+    SUGGESTIONS = "suggestions", "Suggested reviewers only"
+    ALL = "all", "All reviewers"
 
 
-class AffinityMatrixSources:
+class AffinityMatrixSources(models.TextChoices):
     """Source indicators for affinity matrix entries."""
 
-    POOL = "pool"
-    SUGGESTION = "suggestion"
-
-    CHOICES = (
-        (POOL, "Pool member"),
-        (SUGGESTION, "Suggested reviewer"),
-    )
+    POOL = "pool", "Pool member"
+    SUGGESTION = "suggestion", "Suggested reviewer"
 
 
 # =============================================================================
@@ -1823,87 +1539,60 @@ class AffinityMatrixSources:
 # =============================================================================
 
 
-class AssignmentBatchStatuses:
+class AssignmentBatchStatuses(models.TextChoices):
     """Status for assignment batches sent to reviewers."""
 
-    DRAFT = "draft"
-    SENT = "sent"
-    RESPONDED = "responded"
-    EXPIRED = "expired"
-    CANCELLED = "cancelled"
-
-    CHOICES = (
-        (DRAFT, "Draft - pending approval"),
-        (SENT, "Sent to reviewer"),
-        (RESPONDED, "Reviewer responded"),
-        (EXPIRED, "Invitation expired"),
-        (CANCELLED, "Cancelled by manager"),
-    )
-
-    # Batches the reviewer has actually received. A draft is still the call
-    # manager's work in progress and a cancelled batch was withdrawn, so
-    # neither is shown to the reviewer.
-    SENT_TO_REVIEWER = (SENT, RESPONDED, EXPIRED)
+    DRAFT = "draft", "Draft - pending approval"
+    SENT = "sent", "Sent to reviewer"
+    RESPONDED = "responded", "Reviewer responded"
+    EXPIRED = "expired", "Invitation expired"
+    CANCELLED = "cancelled", "Cancelled by manager"
 
 
-class AssignmentItemStatuses:
+# Batches the reviewer has actually received. A draft is still the call
+# manager's work in progress and a cancelled batch was withdrawn, so
+# neither is shown to the reviewer.
+SENT_TO_REVIEWER_BATCH_STATUSES = frozenset(
+    {
+        AssignmentBatchStatuses.SENT,
+        AssignmentBatchStatuses.RESPONDED,
+        AssignmentBatchStatuses.EXPIRED,
+    }
+)
+
+
+class AssignmentItemStatuses(models.TextChoices):
     """Status for individual proposal assignments within a batch."""
 
-    PENDING = "pending"
-    ACCEPTED = "accepted"
-    DECLINED = "declined"
-    COI_BLOCKED = "coi_blocked"
-    EXPIRED = "expired"
-    REASSIGNED = "reassigned"
-
-    CHOICES = (
-        (PENDING, "Awaiting response"),
-        (ACCEPTED, "Accepted"),
-        (DECLINED, "Declined"),
-        (COI_BLOCKED, "Blocked due to COI"),
-        (EXPIRED, "Expired without response"),
-        (REASSIGNED, "Reassigned to another reviewer"),
-    )
+    PENDING = "pending", "Awaiting response"
+    ACCEPTED = "accepted", "Accepted"
+    DECLINED = "declined", "Declined"
+    COI_BLOCKED = "coi_blocked", "Blocked due to COI"
+    EXPIRED = "expired", "Expired without response"
+    REASSIGNED = "reassigned", "Reassigned to another reviewer"
 
 
-class AssignmentSources:
+class AssignmentSources(models.TextChoices):
     """Source of assignment creation."""
 
-    ALGORITHM = "algorithm"
-    MANUAL = "manual"
-
-    CHOICES = (
-        (ALGORITHM, "Algorithm-generated"),
-        (MANUAL, "Manually assigned"),
-    )
+    ALGORITHM = "algorithm", "Algorithm-generated"
+    MANUAL = "manual", "Manually assigned"
 
 
-class SuggestionSourceTypes:
+class SuggestionSourceTypes(models.TextChoices):
     """Source types for reviewer suggestion generation."""
 
-    CALL_DESCRIPTION = "call_description"
-    ALL_PROPOSALS = "all_proposals"
-    SELECTED_PROPOSALS = "selected_proposals"
-    CUSTOM_KEYWORDS = "custom_keywords"
-
-    CHOICES = (
-        (CALL_DESCRIPTION, "Call description"),
-        (ALL_PROPOSALS, "All proposals"),
-        (SELECTED_PROPOSALS, "Selected proposals"),
-        (CUSTOM_KEYWORDS, "Custom keywords"),
-    )
+    CALL_DESCRIPTION = "call_description", "Call description"
+    ALL_PROPOSALS = "all_proposals", "All proposals"
+    SELECTED_PROPOSALS = "selected_proposals", "Selected proposals"
+    CUSTOM_KEYWORDS = "custom_keywords", "Custom keywords"
 
 
-class KeywordSearchModes:
+class KeywordSearchModes(models.TextChoices):
     """Search modes for custom keyword matching."""
 
-    EXPERTISE_ONLY = "expertise_only"
-    FULL_TEXT = "full_text"
-
-    CHOICES = (
-        (EXPERTISE_ONLY, "Match against reviewer expertise keywords"),
-        (FULL_TEXT, "Search all reviewer content"),
-    )
+    EXPERTISE_ONLY = "expertise_only", "Match against reviewer expertise keywords"
+    FULL_TEXT = "full_text", "Search all reviewer content"
 
 
 class BulkRoundCadence(models.TextChoices):

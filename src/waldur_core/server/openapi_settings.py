@@ -249,13 +249,13 @@ SPECTACULAR_SETTINGS = {
         "S3BrowserFlavorEnum": S3BrowserFlavors.choices,
         "MetricKindEnum": metrics_enums.MetricKinds.CHOICES,
         # A reviewer's pool invitation, on the pool entry and on a suggestion.
-        "InvitationStatusEnum": ReviewerPoolInvitationStatuses.CHOICES,
+        "InvitationStatusEnum": ReviewerPoolInvitationStatuses.choices,
         # A reviewer's standing, on the profile, the registry and the pool.
-        "ReviewerStandingEnum": ReviewerStandings.CHOICES,
+        "ReviewerStandingEnum": ReviewerStandings.choices,
         # When a call step runs; shared by steps, step instances and runs.
-        "WorkflowPhaseEnum": WorkflowPhases.CHOICES,
+        "WorkflowPhaseEnum": WorkflowPhases.choices,
         # A bulk step decision's state, on a run and on the run list.
-        "BulkStepDecisionStateEnum": BulkStepDecisionStates.CHOICES,
+        "BulkStepDecisionStateEnum": BulkStepDecisionStates.choices,
         # A round's step schedule: where a step's due date comes from, what
         # to look at, and why a day is not worked. "warnings" and "source"
         # alone would rename other serializers' enums of those names.
@@ -272,16 +272,16 @@ SPECTACULAR_SETTINGS = {
         # proposal's step and the workflow description alike.
         "ApplicantVisibilityTimingEnum": ApplicantVisibilityTimings.choices,
         # A step's discussion, on a proposal's step and on a round step.
-        "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
+        "StepDiscussionStateEnum": StepDiscussionStates.choices,
         # An expert's availability for a round, as answered and as decided.
-        "ExpertAvailabilityEnum": ExpertAvailabilityAnswers.CHOICES,
+        "ExpertAvailabilityEnum": ExpertAvailabilityAnswers.choices,
         # A pick of an evaluator waiting for a call manager's approval.
-        "PickApprovalStateEnum": PickApprovalStates.CHOICES,
+        "PickApprovalStateEnum": PickApprovalStates.choices,
         # Why a caller may not apply to a call; would otherwise be a generic
         # CodeEnum.
         "EligibilityReasonCodeEnum": EligibilityReasonCodes.choices,
         # Template checks and a call's scenarios run in the background alike.
-        "CheckRunStatusEnum": CheckRunStatuses.CHOICES,
+        "CheckRunStatusEnum": CheckRunStatuses.choices,
         # trigger_status.gate would otherwise be a bare GateEnum in the SDK.
         "PolicyGateEnum": PolicyGates.CHOICES,
         # Where a payment of earlier invoices goes: the project credit's setting
@@ -386,32 +386,32 @@ SPECTACULAR_SETTINGS = {
         # Rename Rancher role enum to avoid conflict with permissions RoleEnum
         "RancherNodeRoleEnum": ROLE_CHOICES,
         # Matching algorithm choices
-        "MatchingAlgorithm": MatchingAlgorithms.CHOICES,
+        "MatchingAlgorithm": MatchingAlgorithms.choices,
         # COI severity levels
-        "COISeverityLevel": COISeverityLevels.CHOICES,
+        "COISeverityLevel": COISeverityLevels.choices,
         # COI type codes are shared by the ConflictOfInterest.coi_type field and
         # the three CallCOIConfiguration rule lists;
-        "CoiTypeEnum": COITypes.CHOICES,
+        "CoiTypeEnum": COITypes.choices,
         # All four CallProposalFieldConfig columns and the per-field metadata
         # carry the same three states; name the set once so drf-spectacular
         # does not emit one enum per column.
         "ProposalFieldStateEnum": ProposalFieldStates.choices,
         # A call step's completer and its deprecated alias responsible_role
         # share this choice set.
-        "ResponsibleRoleEnum": ResponsibleRoles.CHOICES,
+        "ResponsibleRoleEnum": ResponsibleRoles.choices,
         # CallWorkflowStep.kind; other components have a "kind" of their own.
-        "CallStepKindEnum": StepKinds.CHOICES,
+        "CallStepKindEnum": StepKinds.choices,
         # Assignment batch and item statuses
-        "AssignmentBatchStatus": AssignmentBatchStatuses.CHOICES,
-        "AssignmentItemStatus": AssignmentItemStatuses.CHOICES,
-        "StepContributionStatus": StepContributionStatuses.CHOICES,
-        "ProposalReviewerSuggestionStatus": ProposalReviewerSuggestionStatuses.CHOICES,
+        "AssignmentBatchStatus": AssignmentBatchStatuses.choices,
+        "AssignmentItemStatus": AssignmentItemStatuses.choices,
+        "StepContributionStatus": StepContributionStatuses.choices,
+        "ProposalReviewerSuggestionStatus": ProposalReviewerSuggestionStatuses.choices,
         # The source of a suggestion and of the request that generates them.
-        "SourceTypeEnum": SuggestionSourceTypes.CHOICES,
+        "SourceTypeEnum": SuggestionSourceTypes.choices,
         # The step outcome and a contribution's outcome share the field name.
-        "OutcomeEnum": WorkflowStepOutcomes.CHOICES,
-        "ContributionOutcomeEnum": ContributionOutcomes.CHOICES,
-        "AssignmentSource": AssignmentSources.CHOICES,
+        "OutcomeEnum": WorkflowStepOutcomes.choices,
+        "ContributionOutcomeEnum": ContributionOutcomes.choices,
+        "AssignmentSource": AssignmentSources.choices,
         "IssueStatusType": IssueStatusTypes.choices,
         "ObservableObjectTypeEnum": ObservableObjectType,
         # RmqQueueStats.queue_kind and AgentQueueInfo.kind classify a queue the

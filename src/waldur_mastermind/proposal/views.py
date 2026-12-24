@@ -170,6 +170,7 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal import enums as proposal_enums
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    SENT_TO_REVIEWER_BATCH_STATUSES,
     AffinityMatrixScopes,
     AwardedItemResponses,
     CallStates,
@@ -2714,7 +2715,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 OpenApiTypes.STR,
                 OpenApiParameter.QUERY,
                 many=True,
-                enum=[state for state, _label in ReviewStates.CHOICES],
+                enum=ReviewStates.values,
                 description="Limit the export to reviews in these states.",
             ),
         ],
@@ -2728,7 +2729,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         queryset = exports.review_queryset(
             call,
             round_uuid=_export_uuid(request, "round_uuid"),
-            states=_export_states(request, "review_state", ReviewStates.CHOICES),
+            states=_export_states(request, "review_state", ReviewStates.choices),
             reviewer_uuid=_export_uuid(request, "reviewer_uuid"),
             proposal_uuids=_export_uuids(request, "proposal_uuid"),
             proposal_name=request.query_params.get("proposal_name"),
@@ -6693,7 +6694,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 str,
                 OpenApiParameter.QUERY,
                 description="Filter by reviewer source: 'pool' (accepted reviewers), 'suggestions' (suggested reviewers), or 'all' (both). Default: 'pool'",
-                enum=AffinityMatrixScopes.VALUES,
+                enum=AffinityMatrixScopes.values,
             ),
         ],
     )
@@ -6704,7 +6705,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         call = self.get_object()
 
         scope = request.query_params.get("scope", AffinityMatrixScopes.POOL)
-        if scope not in AffinityMatrixScopes.VALUES:
+        if scope not in AffinityMatrixScopes.values:
             scope = AffinityMatrixScopes.POOL
 
         matrix = affinity_scoring.get_affinity_matrix(call, scope=scope)
@@ -6855,7 +6856,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         # on the person, as a conflict may be recorded without a profile
         blocking_cois = models.ConflictOfInterest.objects.filter(
             proposal_id__in=proposal_ids,
-            status__in=["pending", "recused"],
+            status__in=[COIStatuses.PENDING, COIStatuses.RECUSED],
         ).values_list("proposal_id", "user_id")
         blocking_coi_by_proposal = {}
         for proposal_id, user_id in blocking_cois:
@@ -6929,7 +6930,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         # Build lookup: (reviewer_id, proposal_id) -> list of COI objects
         all_coi_records = models.ConflictOfInterest.objects.filter(
             proposal_id__in=proposal_ids,
-            status__in=["pending", "recused"],
+            status__in=[COIStatuses.PENDING, COIStatuses.RECUSED],
         )
         coi_by_reviewer_proposal = {}
         for coi in all_coi_records:
@@ -7848,7 +7849,7 @@ def _call_stats(call):
     def block(c):
         return {
             "proposals": totalled(c, "proposals", ProposalStates.choices),
-            "reviews": totalled(c, "reviews", models.Review.States.CHOICES),
+            "reviews": totalled(c, "reviews", models.Review.States.choices),
             "admin_approved": c["admin_approved"],
             "missing_admin_checks": c["missing_admin_checks"],
             "missing_reviews": c["missing_reviews"],
@@ -10768,7 +10769,7 @@ class ProposalViewSet(
         )
         counts = {
             outcome: sum(1 for result in results if result.outcome == outcome)
-            for outcome, _label in reviewer_suggestions.InvitationOutcomes.CHOICES
+            for outcome in reviewer_suggestions.InvitationOutcomes.values
         }
         logger.info(
             "User %s invited %s suggested reviewer(s) of proposal %s to the pool",
@@ -16878,7 +16879,7 @@ class PublicReviewerInvitationViewSet(InvitationAcceptanceMixin, viewsets.ViewSe
                 "profile_status": profile_status,
                 "requires_profile": invitation.reviewer is None,
                 "coi_configuration": coi_config,
-                "coi_types": COITypes.CHOICES,
+                "coi_types": COITypes.choices,
             }
         )
 
@@ -18007,7 +18008,7 @@ class AssignmentItemViewSet(ActionsViewSet):
             has_coi = models.ConflictOfInterest.objects.filter(
                 user_id=entry.reviewer.user_id,
                 proposal=proposal,
-                status__in=["pending", "confirmed"],
+                status=COIStatuses.PENDING,
             ).exists()
 
             if has_coi:
@@ -18110,7 +18111,7 @@ class AssignmentItemViewSet(ActionsViewSet):
         coi_records = models.ConflictOfInterest.objects.filter(
             user_id=new_pool_entry.reviewer.user_id,
             proposal=item.proposal,
-            status__in=["pending", "recused"],
+            status__in=[COIStatuses.PENDING, COIStatuses.RECUSED],
         )
         has_coi = coi_records.exists()
 
@@ -18323,7 +18324,11 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
                     "type": "array",
                     "items": {
                         "type": "string",
-                        "enum": list(models.AssignmentBatchStatuses.SENT_TO_REVIEWER),
+                        "enum": [
+                            status.value
+                            for status in models.AssignmentBatchStatuses
+                            if status in SENT_TO_REVIEWER_BATCH_STATUSES
+                        ],
                     },
                 },
                 location=OpenApiParameter.QUERY,
@@ -18340,7 +18345,7 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
         statuses = request.query_params.getlist("status") or [
             models.AssignmentBatchStatuses.SENT
         ]
-        unknown = set(statuses) - set(models.AssignmentBatchStatuses.SENT_TO_REVIEWER)
+        unknown = set(statuses) - SENT_TO_REVIEWER_BATCH_STATUSES
         if unknown:
             raise exceptions.ValidationError(
                 {"status": _("Unknown status: %s.") % ", ".join(sorted(unknown))}
@@ -18356,7 +18361,7 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
             models.AssignmentBatch.objects.filter(
                 assignment_batch_status_q(statuses),
                 reviewer_pool_entry__reviewer=profile,
-                status__in=models.AssignmentBatchStatuses.SENT_TO_REVIEWER,
+                status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
             )
             .select_related("call")
             .order_by("-sent_at")
@@ -18378,7 +18383,7 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
             models.AssignmentBatch,
             uuid=uuid,
             reviewer_pool_entry__reviewer=profile,
-            status__in=models.AssignmentBatchStatuses.SENT_TO_REVIEWER,
+            status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
         )
 
         disclosure = utils.proposal_disclosure_for_reviewer(batch.call)
@@ -18912,7 +18917,7 @@ class MyTaskViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             OpenApiParameter(
                 "due",
                 OpenApiTypes.STR,
-                enum=[choice for choice, _ in my_tasks.Due.CHOICES],
+                enum=my_tasks.Due.values,
                 description=(
                     "Only the tasks past their deadline (overdue), or due "
                     "within PROPOSAL_DASHBOARD_REVIEWS_DUE_WITHIN_DAYS days "
@@ -18962,7 +18967,7 @@ class MyTaskViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             )
         )
         due = self.request.query_params.get("due")
-        if due in dict(my_tasks.Due.CHOICES):
+        if due in my_tasks.Due.values:
             tasks = my_tasks.with_due(tasks, due)
         return tasks
 
