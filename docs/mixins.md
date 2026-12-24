@@ -82,7 +82,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ExportMixin`](#exportmixin) | `waldur_core.core.tests.test_access` | No description available |
 | [`BackfillMixin`](#backfillmixin) | `waldur_core.core.tests.test_email_changed_at_migration` | No description available |
 | [`ActionMethodMixin`](#actionmethodmixin) | `waldur_core.core.views` | Implements helper methods for viewset when use separate nested endpoints for... |
-| [`CheckExtensionMixin`](#checkextensionmixin) | `waldur_core.core.views` | Raise exception if extension is disabled |
 | [`ConstanceCheckExtensionMixin`](#constancecheckextensionmixin) | `waldur_core.core.views` | Raise exception if extension is disabled |
 | [`CreateReversionMixin`](#createreversionmixin) | `waldur_core.core.views` | Mixin to automatically create revision tracking for create operations |
 | [`HistoryViewSetMixin`](#historyviewsetmixin) | `waldur_core.core.views` | Mixin that adds version history endpoints to ViewSets |
@@ -217,6 +216,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`OfferingPolicySerializerMixin`](#offeringpolicyserializermixin) | `waldur_mastermind.policy.serializers` | This mixin provides several extensions to stock Serializer class:  1 |
 | [`SlurmFlagTestMixin`](#slurmflagtestmixin) | `waldur_mastermind.policy.tests.test_slurm_flag_keepers` | A resource on an offering that pauses and downscales, with SLURM usage per... |
 | [`CoverageTestMixin`](#coveragetestmixin) | `waldur_mastermind.policy.tests.test_slurm_policy_paths_coverage` | An offering whose SLURM policy names one group: ``covered`` belongs to... |
+| [`PolicyScopeMixin`](#policyscopemixin) | `waldur_mastermind.policy.tests.test_unsupported_resources` | No description available |
 | [`PolicyEventsMixin`](#policyeventsmixin) | `waldur_mastermind.policy.views` | Log policy changes made through the API |
 | [`AllocationOrderFieldsMixin`](#allocationorderfieldsmixin) | `waldur_mastermind.proposal.serializers` | How the order that provisions an allocated item went |
 | [`CallNotArchivedCreateMixin`](#callnotarchivedcreatemixin) | `waldur_mastermind.proposal.serializers` | Provide the ``validate_call_not_archived`` hook used by ``ActionMethodMixin |
@@ -255,6 +255,8 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`EvaluatorRoleTestMixin`](#evaluatorroletestmixin) | `waldur_mastermind.proposal.tests.test_proposal_roles` | A call with a rapporteur role, picked from its panel members in... |
 | [`ProposalTeamMixin`](#proposalteammixin) | `waldur_mastermind.proposal.tests.test_proposal_team` | No description available |
 | [`RapporteurStepMixin`](#rapporteurstepmixin) | `waldur_mastermind.proposal.tests.test_rapporteur_picking` | The physics proposal waits at the rapporteur assignment, picked by the... |
+| [`ReopenMixin`](#reopenmixin) | `waldur_mastermind.proposal.tests.test_reopen_completed_step` | No description available |
+| [`ReopenReviewMixin`](#reopenreviewmixin) | `waldur_mastermind.proposal.tests.test_reopen_review` | No description available |
 | [`ApplicantFormMixin`](#applicantformmixin) | `waldur_mastermind.proposal.tests.test_repeating_group` | No description available |
 | [`RoundsTestMixin`](#roundstestmixin) | `waldur_mastermind.proposal.tests.test_requested_offering_rounds` | A call with an open round and a later one, an accepted offering and a draft... |
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
@@ -1296,14 +1298,6 @@ return self.action_detail_method(
 ```
 
 offering_detail_serializer_class = serializers.RequestedOfferingSerializer
-
-### CheckExtensionMixin
-
-**Module:** `waldur_core.core.views`
-
-**Description:**
-
-Raise exception if extension is disabled
 
 ### ConstanceCheckExtensionMixin
 
@@ -2787,6 +2781,12 @@ An offering whose SLURM policy names one group: ``covered`` belongs to an
 organisation in it, ``uncovered`` to one outside. Usage is set per resource
 with ``self.usage``.
 
+### PolicyScopeMixin
+
+**Module:** `waldur_mastermind.policy.tests.test_unsupported_resources`
+
+**Description:** No description available.
+
 ### PolicyEventsMixin
 
 **Module:** `waldur_mastermind.policy.views`
@@ -3124,6 +3124,20 @@ The physics proposal waits at the rapporteur assignment, picked by
 the physics panel's chair.
 
 **Base classes:** `PanelsTestMixin`
+
+### ReopenMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_reopen_completed_step`
+
+**Description:** No description available.
+
+### ReopenReviewMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_reopen_review`
+
+**Description:** No description available.
+
+**Base classes:** `StepInputsTestMixin`
 
 ### ApplicantFormMixin
 

@@ -621,6 +621,9 @@ td:nth-child(4) {
 | `revoke_oauth_tokens_on_deactivation` | `Django Signal (post_save)` | `core.User` | Delete a user's OAuth sessions when the user is deactivated. |
 | `revoke_roles_on_environment_deletion` | `Django Signal (pre_delete)` | `infosystem.InfosystemEnvironment` | Revoke the roles of the infosystem's team before it is deleted: a |
 | `revoke_roles_on_offering_deletion` | `Django Signal (pre_delete)` | `marketplace.Offering` | Revoke active user roles bound to an offering before it is deleted. |
+| `revoke_roles_on_scope_deletion` | `Django Signal (pre_delete)` | `proposal.Call` | Revoke the roles held on a call, round or proposal before it is |
+| `revoke_roles_on_scope_deletion` | `Django Signal (pre_delete)` | `proposal.Round` | Revoke the roles held on a call, round or proposal before it is |
+| `revoke_roles_on_scope_deletion` | `Django Signal (pre_delete)` | `proposal.Proposal` | Revoke the roles held on a call, round or proposal before it is |
 | `run_reset_actions_upon_cost_policy_deletion` | `Django Signal (post_delete)` | `policy.ProjectEstimatedCostPolicy` | Execute reset actions when a project or organisation policy is deleted. |
 | `run_reset_actions_upon_cost_policy_deletion` | `Django Signal (post_delete)` | `policy.CustomerEstimatedCostPolicy` | Execute reset actions when a project or organisation policy is deleted. |
 | `run_reset_actions_upon_cost_policy_deletion` | `Django Signal (post_delete)` | `policy.CustomerComponentUsagePolicy` | Execute reset actions when a project or organisation policy is deleted. |
@@ -827,7 +830,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 743
+Total unique handlers found: 746
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -835,7 +838,7 @@ Total unique handlers found: 743
 - **waldur_core**: 333 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 342 handlers
+- **waldur_mastermind**: 345 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 20 handlers
 - **waldur_openstack_replication**: 1 handlers

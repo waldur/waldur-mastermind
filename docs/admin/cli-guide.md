@@ -303,7 +303,7 @@ List open project and customer service accounts whose username is invalid or sha
 
 ## check_site_agent_delivery
 
-List what site agents did not carry out: resources whose reported QoS disagrees with their pause or downscale, resources that never confirm the syncs asked of them, and outdated or silent agents. Read-only. Exits 1 when anything is found.
+List what site agents did not carry out: resources whose reported QoS disagrees with their pause or downscale, resources that never confirm the syncs asked of them, offerings whose resync is stalled, and outdated or silent agents. Read-only. Exits 1 when anything is found.
 
 ```bash
 
