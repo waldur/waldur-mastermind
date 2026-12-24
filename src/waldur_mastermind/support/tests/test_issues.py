@@ -135,7 +135,7 @@ class IssueCreateBaseTest(base.BaseTest):
         self.url = factories.IssueFactory.get_list_url()
         self.caller = structure_factories.UserFactory()
 
-    def _mock_jira(self, user=None):
+    def _mock_jira(self):
         mock.patch.stopall()
 
         backend_patch = mock.patch("waldur_mastermind.support.views.backend")
@@ -187,18 +187,6 @@ class IssueCreateBaseTest(base.BaseTest):
             ]
 
         self.mock_service_desk_instance.get.side_effect = mock_get
-
-        # Mock user response
-        mock_backend_users = [
-            {
-                "key": "user_1",
-                "active": True,
-                "name": user.email if user else "user_1@example.com",
-            }
-        ]
-        self.mock_service_desk_instance.waldur_search_users.return_value = (
-            mock_backend_users
-        )
 
     def _get_valid_payload(self, **additional):
         is_reported_manually = additional.get("is_reported_manually")
