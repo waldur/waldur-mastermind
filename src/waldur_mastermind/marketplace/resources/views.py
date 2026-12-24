@@ -388,6 +388,7 @@ class BaseResourceViewSet(
         resource: resources_models.Resource,
         switch_price=None,
         order_author=None,
+        accepting_terms_of_service: bool | None = None,
         **kwargs,
     ):
         """Place an order for an action on an existing resource.
@@ -401,10 +402,12 @@ class BaseResourceViewSet(
         ``placed_automatically``: ``created_by`` says who it is for, and
         ``utils.get_order_processing_user`` keeps the work on the robot.
         """
+        if accepting_terms_of_service is None:
+            accepting_terms_of_service = self._accepting_terms_of_service(request)
         order = resources_services.place_resource_order(
             resource=resource,
             actor=orders_services.OrderActor.from_request(request),
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=accepting_terms_of_service,
             order_author=order_author,
             cost=switch_price,
             **kwargs,
@@ -438,7 +441,11 @@ class BaseResourceViewSet(
 
     @staticmethod
     def _accepting_terms_of_service(request) -> bool:
-        return bool(request_object(request).get("accepting_terms_of_service", False))
+        serializer = resources_serializers.TermsOfServiceAcceptanceSerializer(
+            data=request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data["accepting_terms_of_service"]
 
     @extend_schema(
         summary="Terminate a resource",
@@ -456,7 +463,9 @@ class BaseResourceViewSet(
             resource=resource,
             actor=orders_services.OrderActor.from_request(request),
             attributes=serializer.validated_data.get("attributes", {}),
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=serializer.validated_data[
+                "accepting_terms_of_service"
+            ],
             order_author=order_author,
         )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
@@ -480,7 +489,8 @@ class BaseResourceViewSet(
         )
 
     @extend_schema(
-        responses={status.HTTP_200_OK: orders_serializers.OrderUUIDSerializer}
+        request=resources_serializers.ResourceRestoreSerializer,
+        responses={status.HTTP_200_OK: orders_serializers.OrderUUIDSerializer},
     )
     @action(detail=True, methods=["post"])
     def restore(self, request, uuid=None):
@@ -491,13 +501,18 @@ class BaseResourceViewSet(
                 _("Restoring resource is not supported for this offering type.")
             )
 
+        serializer = self.get_serializer(data=request_object(request))
+        serializer.is_valid(raise_exception=True)
         order = resources_services.request_restore(
             resource=resource,
             actor=orders_services.OrderActor.from_request(request),
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=serializer.validated_data[
+                "accepting_terms_of_service"
+            ],
         )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
+    restore_serializer_class = resources_serializers.ResourceRestoreSerializer
     restore_permissions = [
         permission_factory(
             PermissionEnum.SET_RESOURCE_STATE,
@@ -892,7 +907,7 @@ class BaseResourceViewSet(
     @extend_schema(
         summary="Update resource options",
         description="Updates the options of a resource. If the offering is configured to create orders for option changes, a new UPDATE order will be created. Otherwise, the options are updated directly.",
-        request=resources_serializers.ResourceOptionsSerializer,
+        request=resources_serializers.ResourceUpdateOptionsSerializer,
         responses={
             status.HTTP_200_OK: StatusSerializer,
             status.HTTP_201_CREATED: orders_serializers.OrderUUIDSerializer,
@@ -903,7 +918,7 @@ class BaseResourceViewSet(
     def update_options(self, request, uuid=None):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = cast(
-            resources_serializers.ResourceOptionsSerializer,
+            resources_serializers.ResourceUpdateOptionsSerializer,
             self.get_serializer(data=request.data, instance=resource),
         )
         serializer.is_valid(raise_exception=True)
@@ -913,7 +928,9 @@ class BaseResourceViewSet(
             options=serializer.validated_data.get("options"),
             submitted=serializer.submitted_options,
             secrets=serializer.option_secrets,
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=serializer.validated_data[
+                "accepting_terms_of_service"
+            ],
         )
         if order is not None:
             return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
@@ -929,7 +946,9 @@ class BaseResourceViewSet(
         ),
         orders_permissions.check_order_creation_permission_for_options,
     ]
-    update_options_serializer_class = resources_serializers.ResourceOptionsSerializer
+    update_options_serializer_class = (
+        resources_serializers.ResourceUpdateOptionsSerializer
+    )
     update_options_validators = [
         core_validators.StateValidator(ResourceStates.OK, state_enum=ResourceStates),
     ]
@@ -1410,7 +1429,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             resource=resource,
             actor=orders_services.OrderActor.from_request(request),
             plan=serializer.validated_data["plan"],
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=serializer.validated_data[
+                "accepting_terms_of_service"
+            ],
         )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
@@ -1500,6 +1521,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                     resources_releases.current_release(locked), release.version
                 ),
                 request_comment=comment,
+                accepting_terms_of_service=serializer.validated_data[
+                    "accepting_terms_of_service"
+                ],
             ),
         )
 
@@ -1531,7 +1555,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             limits=serializer.validated_data["limits"],
             request_comment=serializer.validated_data.get("request_comment", ""),
             attachment=serializer.validated_data.get("attachment"),
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=serializer.validated_data[
+                "accepting_terms_of_service"
+            ],
         )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
@@ -1647,7 +1673,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             target_resources=target_resources,
             limits=limits_to_reallocate,
             actor=orders_services.OrderActor.from_request(request),
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=serializer.validated_data[
+                "accepting_terms_of_service"
+            ],
         )
         return Response(
             {
@@ -1740,7 +1768,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             limits=serializer.validated_data.get("limits"),
             request_comment=serializer.validated_data.get("request_comment", ""),
             attachment=serializer.validated_data.get("attachment"),
-            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            accepting_terms_of_service=serializer.validated_data[
+                "accepting_terms_of_service"
+            ],
         )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 

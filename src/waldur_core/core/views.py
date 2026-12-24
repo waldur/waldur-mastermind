@@ -1124,7 +1124,15 @@ def override_settings_sources(request):
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Update feature flags",
     description="Allows administrators to enable or disable specific feature flags in the system. The request should be a dictionary where keys are feature sections and values are dictionaries of feature keys and their boolean state.",
-    request=dict,
+    request={
+        "application/json": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": {"type": "boolean"},
+            },
+        }
+    },
     responses={status.HTTP_200_OK: str},
     examples=[
         OpenApiExample(
@@ -1145,20 +1153,21 @@ def override_settings_sources(request):
 @api_view(["POST"])
 @permission_classes((PATScopeAwareIsAdminUser,))
 def feature_values(request):
-    if not isinstance(request.data, dict):
-        return Response(
-            data="Dictionary is expected.", status=status.HTTP_400_BAD_REQUEST
-        )
+    # By section, then by feature. Checked as a whole before anything is saved.
+    values = serializers.DictField(
+        child=serializers.DictField(child=serializers.BooleanField())
+    ).run_validation(request.data)
     updated = 0
-    for section in FEATURES:
-        for feature in section["items"]:
-            feature_value = request.data.get(section["key"], {}).get(feature["key"])
-            if feature_value is not None:
-                models.Feature.objects.update_or_create(
-                    key=f"{section['key']}.{feature['key']}",
-                    defaults=dict(value=feature_value),
-                )
-                updated += 1
+    with transaction.atomic():
+        for section in FEATURES:
+            for feature in section["items"]:
+                feature_value = values.get(section["key"], {}).get(feature["key"])
+                if feature_value is not None:
+                    models.Feature.objects.update_or_create(
+                        key=f"{section['key']}.{feature['key']}",
+                        defaults=dict(value=feature_value),
+                    )
+                    updated += 1
     return Response(data=f"{updated} features are updated.", status=status.HTTP_200_OK)
 
 

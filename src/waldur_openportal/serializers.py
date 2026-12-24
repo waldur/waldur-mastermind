@@ -397,6 +397,28 @@ class ProjectInfoSerializer(rf_serializers.HyperlinkedModelSerializer):
         }
 
 
+class SetProjectShortnameSerializer(rf_serializers.ModelSerializer):
+    class Meta:
+        model = models.ProjectInfo
+        fields = ("shortname",)
+        extra_kwargs = {
+            "shortname": {"required": True, "allow_null": False},
+        }
+
+
+class SetAllowedDestinationsSerializer(rf_serializers.ModelSerializer):
+    class Meta:
+        model = models.ProjectInfo
+        fields = ("allowed_destinations",)
+        extra_kwargs = {
+            "allowed_destinations": {
+                "required": True,
+                "help_text": "Comma-separated patterns, such as 'brics.aip1.*'. "
+                "Null or an empty string lifts the restriction.",
+            },
+        }
+
+
 def may_see_template_key(request, template) -> bool:
     """The template key is shared with the remote portal (#1015).
 

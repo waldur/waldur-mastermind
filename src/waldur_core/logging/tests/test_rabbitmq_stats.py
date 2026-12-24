@@ -239,7 +239,83 @@ class RabbitMQStatsPurgeTest(test.APITestCase):
         response = self.client.post(self.url, data={})
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("error", response.data)
+        self.assertIn("non_field_errors", response.data)
+
+    @data("false", False, 0)
+    @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
+    def test_wrong_type_false_flags_touch_no_queue(self, value, mock_backend_class):
+        mock_backend = mock_backend_class.return_value
+        mock_backend.list_all_subscription_queues.return_value = [
+            {"vhost": "abc123", "queues": [{"name": "q", "messages": 1}]}
+        ]
+        self.client.force_authenticate(self.fixture.staff)
+
+        for flag in (
+            "delete_all_subscription_queues",
+            "purge_all_subscription_queues",
+        ):
+            response = self.client.post(self.url, data={flag: value}, format="json")
+
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        mock_backend.delete_queue.assert_not_called()
+        mock_backend.purge_queue.assert_not_called()
+
+    @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
+    def test_wrong_type_false_delete_queue_only_purges(self, mock_backend_class):
+        mock_backend = mock_backend_class.return_value
+        mock_backend.list_queues.return_value = [{"name": "q", "messages": 1}]
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.post(
+            self.url,
+            data={"vhost": "v", "queue_name": "q", "delete_queue": "false"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_backend.delete_queue.assert_not_called()
+        mock_backend.purge_queue.assert_called_once_with("v", "q")
+
+    @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
+    def test_wrong_type_flag_is_refused(self, mock_backend_class):
+        self.client.force_authenticate(self.fixture.staff)
+
+        for value in ("garbage", ["x"], None):
+            response = self.client.post(
+                self.url, data={"delete_all_subscription_queues": value}, format="json"
+            )
+
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("delete_all_subscription_queues", response.data)
+        mock_backend_class.return_value.delete_queue.assert_not_called()
+
+    @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
+    def test_conflicting_all_and_target_flags_are_refused(self, mock_backend_class):
+        self.client.force_authenticate(self.fixture.staff)
+
+        for body in (
+            {
+                "vhost": "v",
+                "queue_name": "q",
+                "delete_all_subscription_queues": True,
+            },
+            {
+                "vhost": "v",
+                "queue_pattern": "*",
+                "purge_all_subscription_queues": True,
+            },
+            {
+                "purge_all_subscription_queues": True,
+                "delete_all_subscription_queues": True,
+            },
+        ):
+            with self.subTest(body=body):
+                response = self.client.post(self.url, data=body, format="json")
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("non_field_errors", response.data)
+        mock_backend_class.return_value.delete_queue.assert_not_called()
+        mock_backend_class.return_value.purge_queue.assert_not_called()
 
     @patch("waldur_core.logging.views.backend.RabbitMQManagementBackend")
     def test_purge_queue_not_found(self, mock_backend_class):

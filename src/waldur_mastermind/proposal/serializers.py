@@ -11955,6 +11955,25 @@ class CallSaveAsTemplateSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True)
 
 
+# The most rounds one request creates.
+MAX_ROUNDS_PER_REQUEST = 60
+
+
+class RoundRepeatQuerySerializer(serializers.Serializer):
+    repeat = serializers.BooleanField(
+        default=False,
+        help_text="When true and count > 1, create several rounds back to back, "
+        "each as long as the one in the body (which needs a cut-off); the "
+        "response is then a list of rounds.",
+    )
+    count = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_ROUNDS_PER_REQUEST,
+        default=1,
+        help_text="How many rounds to create when repeat is true.",
+    )
+
+
 class BulkRoundCreateRequestSerializer(serializers.ModelSerializer):
     """Request body for the rounds_bulk_set action.
 
@@ -11971,7 +11990,7 @@ class BulkRoundCreateRequestSerializer(serializers.ModelSerializer):
     )
     submission_window_days = serializers.IntegerField(min_value=1, required=True)
     number_of_rounds = serializers.IntegerField(
-        min_value=1, max_value=60, required=True
+        min_value=1, max_value=MAX_ROUNDS_PER_REQUEST, required=True
     )
 
     class Meta:

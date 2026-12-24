@@ -464,17 +464,12 @@ class ProjectInfoViewSet(core_views.ActionsViewSet):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
+        request=serializers.SetProjectShortnameSerializer,
         responses={status.HTTP_200_OK: serializers.ProjectInfoSerializer},
         description="Set shortname for project",
     )
     @action(detail=True, methods=["PUT"])
     def set_shortname(self, request, project=None):
-        try:
-            shortname = str(request.data["shortname"])
-        except Exception as e:
-            logger.error(f"You must provide the 'shortname' field: {e}")
-            return Response(status=status.HTTP_400_BAD_REQUEST)
-
         try:
             project = self._visible_project(project)
         except Exception as e:
@@ -493,8 +488,13 @@ class ProjectInfoViewSet(core_views.ActionsViewSet):
             logger.error(f"Error retrieving project {project}: {e}")
             return Response(status=status.HTTP_404_NOT_FOUND)
 
+        serializer = serializers.SetProjectShortnameSerializer(
+            instance=projectinfo, data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+
         try:
-            projectinfo.set_shortname(shortname)
+            projectinfo.set_shortname(serializer.validated_data["shortname"])
             projectinfo.save()
         except Exception as e:
             logger.error(f"Error setting shortname for project {project}: {e}")
@@ -507,17 +507,12 @@ class ProjectInfoViewSet(core_views.ActionsViewSet):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
+        request=serializers.SetAllowedDestinationsSerializer,
         responses={status.HTTP_200_OK: serializers.ProjectInfoSerializer},
         description="Set allowed destinations for project",
     )
     @action(detail=True, methods=["PUT"])
     def set_allowed_destinations(self, request, project=None):
-        try:
-            allowed_destinations = str(request.data["allowed_destinations"])
-        except Exception as e:
-            logger.error(f"You must provide the 'allowed_destinations' field: {e}")
-            return Response(status=status.HTTP_400_BAD_REQUEST)
-
         try:
             project = self._visible_project(project)
         except Exception as e:
@@ -530,6 +525,9 @@ class ProjectInfoViewSet(core_views.ActionsViewSet):
             )
             return Response(status=status.HTTP_403_FORBIDDEN)
 
+        serializer = serializers.SetAllowedDestinationsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
         try:
             projectinfo = self._get(project)
         except Exception as e:
@@ -537,7 +535,9 @@ class ProjectInfoViewSet(core_views.ActionsViewSet):
             return Response(status=status.HTTP_404_NOT_FOUND)
 
         try:
-            projectinfo.set_allowed_destinations(allowed_destinations)
+            projectinfo.set_allowed_destinations(
+                serializer.validated_data["allowed_destinations"]
+            )
             projectinfo.save()
         except Exception as e:
             logger.error(
