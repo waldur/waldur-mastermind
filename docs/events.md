@@ -451,6 +451,7 @@
 - proposal_panel_changed
 - proposal_rejected_at_round_completion
 - proposal_report_released
+- proposal_resubmission_reviewed
 - proposal_reviewers_notified
 - proposal_run_closed
 - proposal_run_opened

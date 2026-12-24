@@ -549,6 +549,16 @@ class Call(
         catalog_models.Offering, through="RequestedOffering"
     )
     documents = models.ManyToManyField(CallDocument, related_name="call_documents")
+    predecessor_calls = models.ManyToManyField(
+        "self",
+        symmetrical=False,
+        blank=True,
+        related_name="successor_calls",
+        help_text=(
+            "Earlier calls whose proposals can be resubmitted to this one, "
+            "besides its own."
+        ),
+    )
     external_url = models.URLField(blank=True, null=True)
 
     reviewer_identity_visible_to_submitters = models.BooleanField(
@@ -2402,6 +2412,15 @@ class CallWorkflowStep(
             "the applicant, such as a consolidated report or final feedback."
         ),
     )
+    starts_from_resubmission = models.BooleanField(
+        default=False,
+        help_text=(
+            "Assessment step with one report: on a proposal confirmed to "
+            "resubmit an earlier one, its form starts from the report this "
+            "step gave the earlier proposal. A call with such a step asks "
+            "its applicants which proposal they resubmit."
+        ),
+    )
     collects_reviewer_suggestions = models.BooleanField(
         default=False,
         help_text=(
@@ -2555,7 +2574,8 @@ class CallWorkflowStep(
         blank=True,
         help_text=(
             "The evaluation tracks a decision step gives proposals, one each: "
-            '[{"key": ..., "name": ..., "is_default": ...}]. Later steps run '
+            '[{"key": ..., "name": ..., "is_default": ..., '
+            '"for_resubmissions": ...}]. Later steps run '
             "on some of them through their run condition. Empty when the step "
             "assigns no track."
         ),
@@ -4043,6 +4063,22 @@ class CallWorkflowStep(
             )
         self._clean_self_completion(kind, source)
         self._clean_approval(kind, source)
+        if self.starts_from_resubmission and (
+            self.per_requested_offering
+            or self.round_scoped
+            or self.is_post_award
+            or source == enums.ContributorSources.NONE
+            or not (self.contributors_lead_only or self.max_contributions == 1)
+        ):
+            raise DjangoValidationError(
+                {
+                    "starts_from_resubmission": (
+                        "Only a step of the evaluation whose contributors write "
+                        "a single report per proposal starts from the report on "
+                        "an earlier one."
+                    )
+                }
+            )
         if (
             self.collects_reviewer_suggestions
             and source != enums.ContributorSources.PROPOSAL_ROLE
@@ -5604,6 +5640,33 @@ class Proposal(
         ),
     )
 
+    resubmission_of = models.ForeignKey["Proposal | None"](
+        "self",
+        null=True,
+        blank=True,
+        editable=False,
+        on_delete=models.SET_NULL,
+        related_name="resubmissions",
+        help_text=(
+            "The earlier proposal the applicant says this one resubmits. Its "
+            "evaluation is read only once the link is confirmed."
+        ),
+    )
+    resubmission_confirmed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the call's managers confirmed the resubmission.",
+    )
+    resubmission_confirmed_by = models.ForeignKey["core_models.User | None"](
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
+
     decision_held = models.BooleanField(
         default=False,
         editable=False,
@@ -5709,6 +5772,13 @@ class Proposal(
 
     class Meta:
         ordering = ["round__start_time", "id"]
+
+    @property
+    def is_confirmed_resubmission(self) -> bool:
+        return (
+            self.resubmission_of_id is not None
+            and self.resubmission_confirmed_at is not None
+        )
 
     @property
     def workflow_step(self) -> str | None:

@@ -927,6 +927,45 @@ later steps may run on some tracks only:
   A step the track leaves out reads as skipped, as one the call does not run: turn
   off `applicant_visible` on a step whose absence would tell the track.
 
+### Resubmissions
+
+An assessment step with a single report may start from the report on an earlier
+proposal (`CallWorkflowStep.starts_from_resubmission`). On a call with such a step:
+
+- The applicant names the earlier proposal on the draft:
+  `GET resubmission_candidates`, `POST set_resubmission`. Offered are the
+  proposals they may edit, of the same call or of one it names in
+  `predecessor_calls`, that were rejected and whose result is out. A decision
+  held for publication is never offered, and naming it is refused like a proposal
+  that does not exist. `resubmissions.eligible_q` is the one place that says which
+  proposals qualify.
+- Staff and the call's managers confirm the link or clear it
+  (`POST review_resubmission`), until a report that starts from it is submitted,
+  handed back since or not. A link is not confirmed once the earlier call is off
+  `predecessor_calls`, and not cleared while the proposal is on the track for
+  resubmissions: it skipped the evaluation the earlier report stands in for.
+  Both are logged (`proposal_resubmission_reviewed`). Until the link is confirmed,
+  nothing reads the earlier evaluation.
+- A confirmed resubmission takes the track marked `for_resubmissions` when
+  nobody picks one, if the earlier proposal has a report to start from. One turned
+  down before its report was written is evaluated as any other proposal. The step
+  that assigns the track says which it would be (`suggested_evaluation_track`).
+- The step's form is pre-filled with the answers the step of the same key gave the
+  earlier proposal, when that step also wrote a single report. Questions match by
+  identity, else by a text and type that only one question of each form has. A
+  score on another scale is left out, and so is an answer hidden from the
+  applicant to a question they read. Nothing is stored until the expert saves, and a `prefill_from`
+  answer goes first.
+- `GET earlier_reports?step_uuid=` returns that report with the earlier decision's
+  outcome and feedback, to whoever reads the step's inputs. It names neither the
+  earlier proposal nor its evaluators, leaves files out, and gives nothing to the
+  earlier proposal's team or author, nor to someone with a conflict of interest
+  on it.
+
+Only a user who may update the earlier call can add it to `predecessor_calls`: the
+evaluators of this call come to read its reports. The list is not copied with the
+call, nor exported.
+
 ### Steps run once per round
 
 A step with `round_scoped` -- a panel meeting, a committee's ranking, the

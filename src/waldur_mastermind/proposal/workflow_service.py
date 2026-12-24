@@ -30,6 +30,7 @@ from waldur_mastermind.proposal import (
     notification_rules,
     panels,
     proposal_roles,
+    resubmissions,
     round_reports,
     round_schedule,
     runs,
@@ -668,8 +669,7 @@ def complete_step(
     call_step = current_instance.call_step
     track = evaluation_tracks.choose(
         current_instance.evaluation_tracks,
-        evaluation_track,
-        current=proposal.evaluation_track,
+        evaluation_track or suggested_track(current_instance, proposal),
     )
     missing = (
         _enforce_override(current_instance, outcome) if gate_override_reason else ""
@@ -821,6 +821,20 @@ def _assign_track(proposal, source, track, user, reason=""):
     )
 
 
+def suggested_track(instance, proposal) -> str:
+    """The track the step of ``instance`` gives ``proposal`` when nobody picks
+    one; empty on a step that assigns none."""
+    tracks = instance.evaluation_tracks
+    if not tracks:
+        return ""
+    return evaluation_tracks.suggested_key(
+        tracks,
+        proposal.evaluation_track,
+        any(track.get("for_resubmissions") for track in tracks)
+        and resubmissions.has_earlier_report(proposal),
+    )
+
+
 def _settle_default_track(proposal):
     """Put the proposal on the default track once the step assigning it was
     skipped or lapsed, so nobody picked one."""
@@ -833,8 +847,8 @@ def _settle_default_track(proposal):
         )
     ):
         if source.evaluation_tracks:
-            default = evaluation_tracks.default_key(source.evaluation_tracks)
-            _assign_track(proposal, source, default, None)
+            track = suggested_track(source, proposal)
+            _assign_track(proposal, source, track, None)
             return
 
 

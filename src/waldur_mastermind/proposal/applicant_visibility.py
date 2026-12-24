@@ -6,8 +6,6 @@ serializers module, whose imports reach ``tasks`` and form a cycle when it is
 loaded first from another app's ``ready()``.
 """
 
-from waldur_core.permissions import enums as permissions_enums
-from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.fixtures import CallRole
 from waldur_mastermind.proposal import models, proposal_roles
 from waldur_mastermind.proposal import permissions as proposal_permissions
@@ -47,7 +45,7 @@ class ApplicantVisibility:
         self._held_proposal_ids = None
         self._provided_proposal_ids = None
         self._proposal_role_ids = None
-        self._call_managed = {}
+        self._managed_call_ids = None
         self._concealed_by_call = {}
 
     def _evaluates(self, proposal) -> bool:
@@ -84,17 +82,22 @@ class ApplicantVisibility:
             )
         return proposal.id in self._proposal_role_ids
 
+    def manages_call(self, call) -> bool:
+        """Whether the viewer manages ``call``, or its organisation does."""
+        return self._manages_call(call)
+
     def _manages_call(self, call) -> bool:
-        if call.id not in self._call_managed:
-            self._call_managed[call.id] = call.id in get_connected_calls(
-                self.user, CallRole.MANAGER
-            ) or permissions_utils.has_permission_on_any_source(
-                self.user,
-                permissions_enums.PermissionEnum.UPDATE_CALL,
-                call,
-                proposal_permissions.CALL_PERMISSION_SOURCES,
-            )
-        return self._call_managed[call.id]
+        # The calls are read once for the viewer, not once per row of a list.
+        if self.user.is_active and self.user.is_staff:
+            return True
+        if self._managed_call_ids is None:
+            self._managed_call_ids = {
+                *get_connected_calls(self.user, CallRole.MANAGER),
+                *proposal_permissions.calls_managed_by(self.user).values_list(
+                    "pk", flat=True
+                ),
+            }
+        return call.id in self._managed_call_ids
 
     def is_reviewer_only(self, proposal) -> bool:
         user = self.user

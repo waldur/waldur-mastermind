@@ -138,6 +138,7 @@ from waldur_mastermind.proposal import (
     rankings,
     reports,
     request_checklists,
+    resubmissions,
     review_scale,
     reviewer_membership,
     reviewer_pool,
@@ -2014,7 +2015,11 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     update_user_permissions = []
     delete_user_permissions = []
 
-    queryset = models.Call.objects.all().select_related("template")
+    queryset = (
+        models.Call.objects.all()
+        .select_related("template")
+        .prefetch_related("predecessor_calls")
+    )
 
     # Reads of the call's own rounds, offerings, templates, component rules,
     # evaluator roles and workflow steps: each looks the call up as retrieve
@@ -8143,6 +8148,12 @@ class ProposalViewSet(
                 "applicant step (step_inputs.can_read_inputs)."
             )
         ],
+        "earlier_reports": [
+            access.custom(
+                "Whoever reads the step's inputs (step_inputs.can_read_inputs); "
+                "nothing for someone on the earlier proposal's team."
+            )
+        ],
         "release_step_report": [
             access.custom(
                 "Users with the staff flag; otherwise, never from the applicant "
@@ -8334,6 +8345,8 @@ class ProposalViewSet(
                 "created_by",
                 "approved_by",
                 "project",
+                # Named by resubmission_of.
+                "resubmission_of__round__call",
             )
             .annotate(
                 _awaiting_manual_step=ExpressionWrapper(
@@ -8766,6 +8779,94 @@ class ProposalViewSet(
     set_evaluation_track_serializer_class = (
         serializers.ProposalSetEvaluationTrackSerializer
     )
+
+    @extend_schema(
+        description=(
+            "The earlier proposals the caller may name as the one this draft "
+            "resubmits: those they manage, of the same call or one of its "
+            "predecessors, whose evaluation ended without an award and whose "
+            "result is out. Empty on a call no step of which starts from an "
+            "earlier report."
+        ),
+        responses={200: serializers.ResubmittedProposalSerializer(many=True)},
+    )
+    @decorators.action(detail=True, methods=["get"], pagination_class=None)
+    def resubmission_candidates(self, request, uuid=None):
+        proposal = self.get_object()
+        return response.Response(
+            serializers.ResubmittedProposalSerializer(
+                resubmissions.candidates(proposal, request.user), many=True
+            ).data
+        )
+
+    resubmission_candidates_permissions = [proposal_permissions.can_update_proposal]
+
+    @extend_schema(
+        description=(
+            "Name the earlier proposal this draft resubmits, or none. The "
+            "call's managers confirm it before the evaluation reads the "
+            "earlier report."
+        ),
+        request=serializers.ProposalSetResubmissionSerializer,
+        responses={status.HTTP_200_OK: serializers.ProposalSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def set_resubmission(self, request, uuid=None):
+        proposal = self.get_object()
+        serializer = serializers.ProposalSetResubmissionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            resubmissions.choose(
+                proposal, serializer.validated_data["resubmission_of"], request.user
+            )
+        except resubmissions.ResubmissionError as error:
+            raise exceptions.ValidationError({"resubmission_of": str(error)})
+        return self._proposal_response(proposal)
+
+    set_resubmission_permissions = [proposal_permissions.can_update_proposal]
+    set_resubmission_validators = [core_validators.StateValidator(ProposalStates.DRAFT)]
+    set_resubmission_serializer_class = serializers.ProposalSetResubmissionSerializer
+
+    @extend_schema(
+        description=(
+            "Confirm that the proposal resubmits the earlier one its applicant "
+            "names, or clear the link. For those who manage the call, until "
+            "the report that starts from the earlier one is submitted. Logged "
+            "on the proposal's event feed, which the applicant team does not "
+            "read."
+        ),
+        request=serializers.ProposalReviewResubmissionSerializer,
+        responses={status.HTTP_200_OK: serializers.ProposalSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def review_resubmission(self, request, uuid=None):
+        proposal = self.get_object()
+        serializer = serializers.ProposalReviewResubmissionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            resubmissions.review(
+                proposal,
+                serializer.validated_data["confirmed"],
+                request.user,
+                serializer.validated_data["reason"],
+            )
+        except resubmissions.ResubmissionError as error:
+            raise exceptions.ValidationError({"confirmed": str(error)})
+        return self._proposal_response(proposal)
+
+    review_resubmission_permissions = [proposal_permissions.can_review_resubmission]
+    review_resubmission_serializer_class = (
+        serializers.ProposalReviewResubmissionSerializer
+    )
+
+    def _proposal_response(self, proposal):
+        return response.Response(
+            serializers.ProposalSerializer(
+                self.get_queryset().get(pk=proposal.pk),
+                context=self.get_serializer_context(),
+            ).data,
+            status=status.HTTP_200_OK,
+        )
 
     @staticmethod
     def validate_resource_requests_existing(proposal):
@@ -10138,6 +10239,27 @@ class ProposalViewSet(
         except (ValueError, DjangoValidationError):
             return None
 
+    def _readable_step_instance(self, request, proposal):
+        """The proposal's step the ``step_uuid`` parameter names, for whoever
+        reads its inputs (``step_inputs.can_read_inputs``)."""
+        step_uuid, _key = proposal_permissions.get_step_query_params(request)
+        if not step_uuid:
+            raise exceptions.ValidationError(
+                {"step_uuid": _("The step_uuid query parameter is required.")}
+            )
+        instance = self._step_instance_by_call_step(proposal, step_uuid)
+        if instance is None:
+            raise exceptions.ValidationError(
+                {"step_uuid": _("The proposal has not reached this workflow step.")}
+            )
+        if not step_inputs.can_read_inputs(
+            request.user, instance, contributions.access_for(request)
+        ):
+            raise exceptions.PermissionDenied(
+                _("You do not hold the work of this step.")
+            )
+        return instance
+
     @extend_schema(
         description=(
             "What the input steps of one of the proposal's workflow steps "
@@ -10166,21 +10288,8 @@ class ProposalViewSet(
     @decorators.action(detail=True, methods=["get"])
     def step_inputs(self, request, uuid=None):
         proposal = self.get_object()
-        step_uuid, _key = proposal_permissions.get_step_query_params(request)
-        if not step_uuid:
-            raise exceptions.ValidationError(
-                {"step_uuid": _("The step_uuid query parameter is required.")}
-            )
-        instance = self._step_instance_by_call_step(proposal, step_uuid)
-        if instance is None:
-            raise exceptions.ValidationError(
-                {"step_uuid": _("The proposal has not reached this workflow step.")}
-            )
+        instance = self._readable_step_instance(request, proposal)
         access = contributions.access_for(request)
-        if not step_inputs.can_read_inputs(request.user, instance, access):
-            raise exceptions.PermissionDenied(
-                _("You do not hold the work of this step.")
-            )
         step_context = self._step_instance_context(request, proposal)
         data = [
             {
@@ -10203,6 +10312,51 @@ class ProposalViewSet(
         return response.Response(data, status=status.HTTP_200_OK)
 
     step_inputs_permissions = []
+
+    @extend_schema(
+        description=(
+            "The report one of the proposal's workflow steps gave the earlier "
+            "proposal this one resubmits, with the feedback of the earlier "
+            "decision: one, or none when the step starts from none, the call's "
+            "managers have not confirmed the resubmission or the earlier "
+            "evaluation did not come to the step. For whoever holds the "
+            "step's work once it has started and for those overseeing the "
+            "call. Neither the earlier proposal nor its evaluators are named."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="step_uuid",
+                location=OpenApiParameter.QUERY,
+                required=True,
+                type=OpenApiTypes.UUID,
+                description="UUID of the call step whose earlier report is read.",
+                extensions={
+                    "x-waldur-operation-id": (
+                        "proposal_protected_calls_workflow_steps_list"
+                    )
+                },
+            ),
+        ],
+        responses={200: serializers.EarlierReportSerializer(many=True)},
+    )
+    @decorators.action(detail=True, methods=["get"], pagination_class=None)
+    def earlier_reports(self, request, uuid=None):
+        proposal = self.get_object()
+        instance = self._readable_step_instance(request, proposal)
+        report = (
+            resubmissions.earlier_report(instance, request.user)
+            if instance.call_step.kind != StepKinds.APPLICANT_ACTION
+            else None
+        )
+        return response.Response(
+            serializers.EarlierReportSerializer(
+                [report] if report else [],
+                many=True,
+                context=self.get_serializer_context(),
+            ).data
+        )
+
+    earlier_reports_permissions = []
 
     @extend_schema(
         description=(
@@ -11406,6 +11560,14 @@ class ProposalViewSet(
             # on the same resource, in a consistent lock order (proposal then
             # step instance) to avoid deadlocks.
             models.Proposal.objects.select_for_update().get(pk=proposal.pk)
+            # What the track is chosen by, as it stands under the lock.
+            proposal.refresh_from_db(
+                fields=[
+                    "evaluation_track",
+                    "resubmission_of",
+                    "resubmission_confirmed_at",
+                ]
+            )
             # Lock the step row to serialise concurrent completions: the
             # active step the request names, whichever of its stage it is.
             current_instance = (

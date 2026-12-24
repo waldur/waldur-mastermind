@@ -3,7 +3,9 @@
 A question of a workflow step's form may be shown on the answer to a question
 of the application form or of an earlier step's form (a condition,
 ``QuestionDependency``), or start from the answer an input step gave (a
-pre-fill, ``Question.prefill_from``). ``EarlierAnswers`` is the one place such
+pre-fill, ``Question.prefill_from``). On a step that starts from a
+resubmission, a question without such an answer starts from the report on the
+proposal resubmitted (``resubmissions``). ``EarlierAnswers`` is the one place such
 an answer is looked up on a proposal, and ``source_error`` the one place that
 says which question may be such a source in a call's workflow.
 
@@ -25,9 +27,15 @@ from django.db.models import F, Q
 from django.utils.translation import gettext as _
 
 from waldur_core.checklist import enums as checklist_enums
+from waldur_core.checklist import hidden_answers
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import utils as checklist_utils
-from waldur_mastermind.proposal import contributions, models
+from waldur_mastermind.proposal import (
+    contributions,
+    models,
+    resubmissions,
+    review_scale,
+)
 from waldur_mastermind.proposal.enums import (
     ContributorSources,
     StepKinds,
@@ -64,6 +72,7 @@ class EarlierAnswers:
         self.requested_offering_id = requested_offering_id
         self._answers = {}
         self._questions = {}
+        self._resubmitted = None
 
     def condition_met(self, dependency) -> bool:
         """Whether an answer given earlier meets ``dependency``, a condition
@@ -83,8 +92,74 @@ class EarlierAnswers:
         """The answer ``question`` starts from, with the name of the step that
         gave it; None when there is no single one that ``access``'s user reads
         as an input of the step, or it does not fit the question."""
+        if not self._started():
+            return None
+        return self._prefill_from_input(
+            question, access
+        ) or self._prefill_from_resubmitted(question, access)
+
+    def _prefill_from_resubmitted(self, question, access) -> dict | None:
+        """The answer to ``question`` in the report the same step gave the
+        proposal this one resubmits (``resubmissions.earlier_report``)."""
+        if not self.instance.call_step.starts_from_resubmission:
+            return None
+        if self._resubmitted is None:
+            self._resubmitted = self._read_resubmitted(access.user)
+        sources, answers, step_name, earlier_call = self._resubmitted
+        if not sources:
+            return None
+        source = resubmissions.matching_question(question, sources, self._own_form())
+        if source is None or source.pk not in answers:
+            return None
+        if hidden_answers.prefill_error(question, source):
+            return None
+        if question.question_type in checklist_enums.PREFILL_NUMBER_TYPES and (
+            self._range(question, self.instance.call_step.call)
+            != self._range(source, earlier_call)
+        ):
+            # A 4 out of 5 is not a 4 out of 10.
+            return None
+        value = _fitting_answer(question, source, answers[source.pk].answer_data)
+        if value is None:
+            return None
+        return {
+            "answer_data": value,
+            "step_name": _("%(step)s of the earlier proposal") % {"step": step_name},
+        }
+
+    @staticmethod
+    def _range(question, call):
+        scaled = review_scale.scaled_question(question, call)
+        return [getattr(scaled, field) for field in review_scale.QUESTION_FIELDS]
+
+    def _own_form(self):
+        """The questions of the step's own form."""
+        checklist = self.instance.call_step.checklist
+        if checklist is None:
+            return []
+        if checklist.pk not in self._questions:
+            self._questions[checklist.pk] = list(checklist.get_visibility_questions())
+        return self._questions[checklist.pk]
+
+    def _read_resubmitted(self, user):
+        """The questions and shown answers of the earlier report, its step's
+        name and its call."""
+        report = resubmissions.earlier_report(self.instance, user)
+        if report is None:
+            return [], {}, "", None
+        call_step = report.instance.call_step
+        if call_step.checklist is None:
+            return [], {}, "", None
+        return (
+            list(call_step.checklist.get_visibility_questions()),
+            self._shown_answers(report.contribution, call_step.checklist),
+            call_step.name or call_step.key,
+            report.instance.proposal.round.call,
+        )
+
+    def _prefill_from_input(self, question, access) -> dict | None:
         source = question.prefill_from
-        if source is None or not self._started():
+        if source is None:
             return None
         applicant_side = self.instance.call_step.kind == StepKinds.APPLICANT_ACTION
         if applicant_side and source.answers_hidden_from_applicant():

@@ -867,6 +867,7 @@ STEP_KINDS = [
             "passing_score_per_criterion",
             "criteria",
             "release_to_applicant",
+            "starts_from_resubmission",
             "collects_reviewer_suggestions",
             "allows_change_requests",
             "round_scoped",

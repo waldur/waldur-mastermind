@@ -1673,6 +1673,27 @@ def can_change_evaluation_track(request, view, obj=None):
         )
 
 
+def may_review_resubmission(request, proposal) -> bool:
+    if proposal_roles.is_on_applicant_team(request.user, proposal):
+        return False
+    return has_staff_access(request) or manages_proposal_workflow(
+        request.user, proposal
+    )
+
+
+@access.looks_up_object
+def can_review_resubmission(request, view, obj=None):
+    """Staff and the call's managers and organizers confirm which earlier
+    proposal a proposal resubmits, or clear the link; never someone on its
+    applicant team, staff included."""
+    if obj is None:
+        return
+    if not may_review_resubmission(request, obj):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers can confirm or clear a resubmission."
+        )
+
+
 @access.looks_up_object
 def can_read_call_panels(request, view, obj=None):
     """Read a call's panels: staff and support, whoever may update the call,

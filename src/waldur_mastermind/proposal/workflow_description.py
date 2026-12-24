@@ -1019,6 +1019,7 @@ class _Describer:
             "requires_coi_confirmation": bool(step.get("requires_coi_confirmation")),
             "coi_declaration": self.coi_declaration(step),
             "release_to_applicant": bool(step.get("release_to_applicant")),
+            "starts_from_resubmission": bool(step.get("starts_from_resubmission")),
             "collects_reviewer_suggestions": bool(
                 step.get("collects_reviewer_suggestions")
             ),

@@ -532,7 +532,12 @@ class ConfigureTracksTest(TracksMixin, test.APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(
             response.data["evaluation_tracks"][-1],
-            {"key": "fast_lane", "name": "Fast lane", "is_default": False},
+            {
+                "key": "fast_lane",
+                "name": "Fast lane",
+                "is_default": False,
+                "for_resubmissions": False,
+            },
         )
 
     def test_malformed_tracks_are_refused(self):
@@ -813,5 +818,8 @@ class TrackKeysTest(test.APISimpleTestCase):
             evaluation_tracks.clean([{"name": "a\x00b"}])
 
     def test_a_step_completed_again_keeps_the_track(self):
-        self.assertEqual(evaluation_tracks.choose(TRACKS, current=PRIORITY), PRIORITY)
+        self.assertEqual(
+            evaluation_tracks.suggested_key(TRACKS, PRIORITY),
+            PRIORITY,
+        )
         self.assertEqual(evaluation_tracks.choose(TRACKS), STANDARD)
