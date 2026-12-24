@@ -85,6 +85,26 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
         # below in validate() so create/update still get a clean 400.
         validators: list = []
 
+    @staticmethod
+    def _get_limit_policy(offering) -> str:
+        # Read the stored value rather than ResourceProjectsPluginOptions, which
+        # turns an unknown policy into None: that one must be refused, not
+        # treated as "none".
+        policy = (offering.plugin_options or {}).get("resource_projects_limit_policy")
+        if policy in (None, ""):
+            # Never set, or cleared by the provider.
+            return "none"
+        if policy not in ("none", "per_project", "aggregate"):
+            raise ValidationError(
+                {
+                    "limits": (
+                        f"Unknown resource_projects_limit_policy: '{policy}'. "
+                        "Allowed values: 'none', 'per_project', 'aggregate'."
+                    )
+                }
+            )
+        return policy
+
     def validate(self, attrs):
         # Resolve the resource: provided on create, taken from the instance on update.
         resource = attrs.get("resource") or (
@@ -159,18 +179,7 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
         ):
             catalog_limits.validate_min_max_limit(value, component)
 
-        policy = (offering.plugin_options or {}).get(
-            "resource_projects_limit_policy", "none"
-        )
-        if policy not in ("none", "per_project", "aggregate"):
-            raise ValidationError(
-                {
-                    "limits": (
-                        f"Unknown resource_projects_limit_policy: '{policy}'. "
-                        "Allowed values: 'none', 'per_project', 'aggregate'."
-                    )
-                }
-            )
+        policy = self._get_limit_policy(offering)
         if policy == "none":
             return attrs
 
