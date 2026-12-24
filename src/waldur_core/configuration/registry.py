@@ -9,6 +9,7 @@ after it is imported.
 
 Each ``CONSTANCE_CONFIG`` entry is ``(default, help_text[, field_type])``, where
 ``field_type`` is a Python type or a name from ``CONSTANCE_ADDITIONAL_FIELDS``.
+``CONFIGURATION_RULES`` holds the ``SettingRule`` of each setting of a typed group.
 """
 
 from django.conf import settings
@@ -41,6 +42,10 @@ def fieldsets():
 
 def choices():
     return getattr(settings, "CONSTANCE_CONFIG_CHOICES", {}) or {}
+
+
+def rules():
+    return getattr(settings, "CONFIGURATION_RULES", {}) or {}
 
 
 def has(key):

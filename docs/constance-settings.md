@@ -17,11 +17,14 @@ class PatSettings(
     prefix="PAT_",
 ):
     enabled: bool = setting(default=False, public=True, help_text="...")
-    max_lifetime_days: int = setting(default=365, help_text="...")
+    max_lifetime_days: int = setting(
+        default=365, min_value=1, max_value=1_000_000, help_text="..."
+    )
 ```
 
 - The key of a setting is the prefix and the field name in upper case: `PAT_MAX_LIFETIME_DAYS`.
 - `secret=True` encrypts the stored value and hides it in API responses and in the group's `repr()`. `public=True` serves the setting to everyone in `/api/configuration/`. `choices` makes a string a selection from a list.
+- `min_value` and `max_value` limit a whole number. See [Rules](#rules).
 - `fieldset` is the title of the settings section. Several groups may share one. HomePort looks sections up by title, so do not change it.
 - A group belongs to the lowest layer that reads it, or `tach` rejects the import.
 - An extension returns its groups from `WaldurExtension.settings_groups()`. Groups of `waldur_core` apps are listed in `base_settings.py`.
@@ -40,6 +43,18 @@ PatSettings.change(
 ```
 
 `load()` returns a snapshot: call it where the values are needed and do not keep it. Tests still use `override_config(PAT_ENABLED=True)`.
+
+### Rules
+
+The declared type, choices and limits are the rule of a setting. `Setting.objects.set()` applies it, so it holds for every writer: the settings API, the Django admin, `override_settings`, `PatSettings.change()` and `config.<KEY> = value`. A refused value raises `SettingRefused`, which an API endpoint returns as a 400 for that setting. `override_settings` reports the setting, skips it and applies the rest of the file.
+
+- Only a new value is checked. A value stored before the limit was added keeps working, writing the same value again is accepted, and other settings can still be saved.
+- `None`, which resets a setting to its default in Python writes (`Setting.objects.set()`, `PatSettings.change()`, `config.<KEY> = None`), is always accepted.
+- Startup fails if a default breaks its own rule.
+- `override_config` in tests is not checked.
+- Settings that are not in a group have no rule. Those that need checks have them in `ConstanceSettingsSerializer` and `SettingsForm`; move a check to the group when its setting is converted.
+
+A new limit can make a deployment file lose a value it has always set, so name it in the commit message, from which the changelog is written.
 
 Images, dictionaries, lists and other types that need their own field cannot be declared in a group yet; they and the settings not converted so far are described below.
 

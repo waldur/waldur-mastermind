@@ -999,9 +999,39 @@ class RenamingMultipleChoiceField(serializers.MultipleChoiceField):
         return super().to_internal_value(data)  # ty: ignore[invalid-argument-type]
 
 
+class SettingRuleValidator:
+    """Applies the rule that the typed group of a setting declares."""
+
+    def __init__(self, key):
+        self.key = key
+
+    def __call__(self, value):
+        errors = Setting.objects.refusal(self.key, value)
+        if errors:
+            raise serializers.ValidationError(errors)
+
+
+class SettingChoiceField(serializers.ChoiceField):
+    """Accepts the setting's currently stored choice too, so submitting an
+    unchanged value retired from choices does not block other settings."""
+
+    def __init__(self, *args, setting_key, **kwargs):
+        self.setting_key = setting_key
+        super().__init__(*args, **kwargs)
+
+    def to_internal_value(self, data):
+        try:
+            return super().to_internal_value(data)
+        except serializers.ValidationError:
+            if not Setting.objects.refusal(self.setting_key, data):
+                return data
+            raise
+
+
 class ConstanceSettingsSerializer(serializers.Serializer):
     def get_fields(self):
         fields = OrderedDict()
+        rules = registry.rules()
         for name, options in registry.definitions().items():
             default = options[0]
             if len(options) >= 3:
@@ -1085,6 +1115,9 @@ class ConstanceSettingsSerializer(serializers.Serializer):
                 kwargs["choices"] = getattr(
                     django_settings, "CONSTANCE_CONFIG_CHOICES", {}
                 ).get(name, [])
+                if name in rules:
+                    field_class = SettingChoiceField
+                    kwargs["setting_key"] = name
             if config_type == "multiple_choice_field":
                 kwargs["choices"] = getattr(
                     django_settings, "CONSTANCE_CONFIG_CHOICES", {}
@@ -1094,6 +1127,8 @@ class ConstanceSettingsSerializer(serializers.Serializer):
                     field_class = RenamingMultipleChoiceField
                     kwargs["legacy_names"] = LEGACY_CHOICE_NAMES[name]
             fields[name] = field_class(**kwargs)
+            if name in rules:
+                fields[name].validators.append(SettingRuleValidator(name))
         return fields
 
     def validate_WALDUR_SUPPORT_ISSUE_KEY_PREFIX(self, value):

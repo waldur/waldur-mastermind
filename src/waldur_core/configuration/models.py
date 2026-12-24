@@ -68,10 +68,17 @@ def setting_value_differs(key, old, new):
     """Whether ``new`` reads differently from ``old`` for setting ``key``.
 
     A multiple choice is a set of choices stored as a list in no particular
-    order, so a reordered list is the same value.
+    order, so a reordered list is the same value. Values that compare equal in
+    Python across numeric/boolean types (``False == 0``, ``True == 1``,
+    ``1 == 1.0``) differ in JSON and in typed groups, so they count as
+    different.
     """
     if registry.field_type(key) == MULTIPLE_CHOICE_FIELD_TYPE:
         return set(old or ()) != set(new or ())
+    if (isinstance(old, int | float) or isinstance(new, int | float)) and type(
+        old
+    ) is not type(new):
+        return True
     return old != new
 
 
@@ -87,6 +94,25 @@ class SettingLocked(ValidationError):
 
     def __init__(self, key, manager):
         super().__init__({key: [locked_message(key, manager)]})
+
+
+class SettingRefused(ValidationError):
+    """A new value breaks the rule its settings group declares."""
+
+    def __init__(self, key, errors=None):
+        if isinstance(key, dict):
+            super().__init__(key)
+        else:
+            super().__init__({key: errors})
+
+
+def _rule_errors(key, value):
+    """Why ``value`` breaks the rule of ``key``. None, which resets a setting to
+    its default, never does; a setting outside typed groups has no rule."""
+    rule = registry.rules().get(key)
+    if rule is None or value is None:
+        return []
+    return rule.errors(value)
 
 
 _unavailable_logged = False
@@ -243,6 +269,35 @@ class SettingManager(models.Manager):
         more. Their values stay as they are."""
         return self.filter(key__in=keys).update(locked=False, managed_by="")
 
+    def _rule_refusal(self, key, old_value, value):
+        errors = _rule_errors(key, value)
+        if errors and self._changed(key, old_value, value):
+            return errors
+        return []
+
+    def refusal(self, key, value):
+        """Why ``set`` would refuse ``value``, as messages, for a form to show
+        next to the field.
+
+        The value ``key`` has now is never refused, also when it breaks a rule
+        added after it was stored: a form that submits every setting must still
+        be able to change the others.
+        """
+        errors = _rule_errors(key, value)
+        if not errors:
+            return []
+        overridden = overrides.lookup(key)
+        if overridden is not overrides.MISSING:
+            return errors if setting_value_differs(key, overridden, value) else []
+        stored = self._stored(key)
+        old_value = None if stored is None else stored.get(key)
+        return errors if self._changed(key, old_value, value) else []
+
+    def _check_rule(self, key, old_value, value):
+        errors = self._rule_refusal(key, old_value, value)
+        if errors:
+            raise SettingRefused(key, errors)
+
     def set(
         self,
         key,
@@ -260,6 +315,9 @@ class SettingManager(models.Manager):
         they say what re-applies the setting, not who wrote it last. A locked
         setting cannot be changed through a source in ``LOCKABLE_SOURCES``;
         writing the value it already has is a no-op.
+
+        Raises ``SettingRefused`` if ``value`` is new and breaks the rule that
+        the typed group of ``key`` declares.
         """
         if not registry.has(key):
             raise AttributeError(key)
@@ -278,6 +336,7 @@ class SettingManager(models.Manager):
 
         if _in_memory():
             old_value = _memory.get(key)
+            self._check_rule(key, old_value, value)
             _memory[key] = stored
         else:
             old = list(
@@ -288,6 +347,7 @@ class SettingManager(models.Manager):
                 if not setting_value_differs(key, self._decode(key, old_value), value):
                     return
                 raise SettingLocked(key, old_manager)
+            self._check_rule(key, old_value, value)
             if managed_by is not None and managed_by != old_manager and locked is None:
                 # The lock belongs to what set it; another manager taking the
                 # setting over does not inherit it.
@@ -319,13 +379,59 @@ class SettingManager(models.Manager):
     def set_many(self, values, *, source, source_detail="", user=None):
         """Store ``values`` by key: all of them, or none if one is refused."""
         writer = {"source": source, "source_detail": source_detail, "user": user}
+        for key in values:
+            if not registry.has(key):
+                raise AttributeError(key)
         if _in_memory():
             # No transaction: this mode never opens a connection. Nothing is
-            # locked in it either.
+            # locked in it either, so only a rule can refuse a value.
+            refused = {}
+            for key, value in values.items():
+                normalized = (
+                    list(value) if isinstance(value, set | frozenset) else value
+                )
+                if registry.is_secret(key) and secrets.is_undecryptable_value(
+                    normalized
+                ):
+                    continue
+                errors = self._rule_refusal(key, _memory.get(key), normalized)
+                if errors:
+                    refused[key] = errors
+            if refused:
+                raise SettingRefused(refused)
             for key, value in values.items():
                 self.set(key, value, **writer)
             return
         with transaction.atomic(using=self.db):
+            existing = {
+                key: (old_value, was_locked, old_manager)
+                for key, old_value, was_locked, old_manager in self.filter(
+                    key__in=values
+                ).values_list("key", "value", "locked", "managed_by")
+            }
+            refused = {}
+            for key, value in values.items():
+                normalized = (
+                    list(value) if isinstance(value, set | frozenset) else value
+                )
+                if registry.is_secret(key) and secrets.is_undecryptable_value(
+                    normalized
+                ):
+                    continue
+                old_value, was_locked, old_manager = existing.get(
+                    key, (None, False, "")
+                )
+                if was_locked and source in LOCKABLE_SOURCES:
+                    if setting_value_differs(
+                        key, self._decode(key, old_value), normalized
+                    ):
+                        raise SettingLocked(key, old_manager)
+                    continue
+                errors = self._rule_refusal(key, old_value, normalized)
+                if errors:
+                    refused[key] = errors
+            if refused:
+                raise SettingRefused(refused)
             for key, value in values.items():
                 self.set(key, value, **writer)
 
