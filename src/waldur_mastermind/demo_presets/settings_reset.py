@@ -12,14 +12,12 @@ settings Waldur changes while it runs are owned whether stored or not. A
 preset may not set an owned setting.
 """
 
-from django.core.cache import cache
 from django.db.models import Q
 
 from waldur_core.configuration import registry
 from waldur_core.configuration.models import Setting, Source
+from waldur_core.core import public_settings_cache
 from waldur_core.core.models import Feature
-
-API_CONFIGURATION_CACHE_KEY = "API_CONFIGURATION"
 
 _OWNED_ROWS = Q(locked=True) | ~Q(managed_by="") | Q(source=Source.DEPLOYMENT)
 
@@ -64,4 +62,4 @@ def reset(owned: list[Setting]) -> None:
 
 def clear_configuration_cache() -> None:
     # Bulk writes send no setting_updated, which is what clears it otherwise.
-    cache.delete(API_CONFIGURATION_CACHE_KEY)
+    public_settings_cache.drop()

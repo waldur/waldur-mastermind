@@ -10,7 +10,6 @@ from uuid import UUID
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
-from django.core.cache import cache
 from django.core.exceptions import FieldError
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.management.base import BaseCommand, CommandError
@@ -2236,7 +2235,6 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         self.stdout.write("Importing features...")
 
         valid_keys = set(all_feature_keys())
-        touched = False
         for entry in features_data:
             key = entry.get("key")
             if key is None or "value" not in entry:
@@ -2255,19 +2253,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
             )
             if created:
                 self.stats["features"]["created"] += 1
-                touched = True
             elif obj.value != value:
                 obj.value = value
                 obj.save(update_fields=["value"])
                 self.stats["features"]["updated"] += 1
-                touched = True
             else:
                 self.stats["features"]["skipped"] += 1
-
-        if touched:
-            # Drop the cached public configuration so consumers see the new
-            # flag values without a backend restart.
-            cache.delete("API_CONFIGURATION")
 
     def import_users(self, users_data):
         """Import user data including system_robot."""
@@ -9444,11 +9435,6 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         except Exception as e:
             self.stdout.write(self.style.WARNING(f"Failed to import settings: {e}"))
             self.stats["constance_settings"]["errors"] += 1
-
-        if not self.dry_run:
-            # Public settings are cached without expiry; drop them so a running
-            # backend serves the imported branding and profile attributes.
-            cache.delete("API_CONFIGURATION")
 
     def import_call_managing_organisations(self, cmo_data):
         """Import call managing organisation data."""

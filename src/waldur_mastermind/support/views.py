@@ -4,7 +4,6 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, cast
 
 from django.conf import settings as django_settings
-from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Avg, Count, Prefetch, Q, QuerySet
 from django.http import JsonResponse
@@ -2529,9 +2528,6 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
                         "ATLASSIAN_DEFAULT_OFFERING_ISSUE_TYPE",
                         data["default_offering_issue_type"],
                     )
-
-            # Clear API configuration cache
-            cache.delete("API_CONFIGURATION")
 
             return response.Response(
                 {

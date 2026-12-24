@@ -195,6 +195,12 @@ Settings Waldur changes itself while running (`REMOTE_EDUTEAMS_REFRESH_TOKEN`, `
 
 `override_constance_settings` and `dump_constance_settings` are the former names of `override_settings` and `dump_settings` and still work, for deployments that call them.
 
+## Cached public configuration
+
+`/api/configuration/` serves a cached copy of the public settings, the feature flags and the default identity provider. A change drops the copy immediately, and a short safety-net timeout (`waldur_core.core.public_settings_cache.CACHE_TIMEOUT`) bounds recovery if a drop is bypassed or interrupted. Writes through `config`, `Setting.objects.set()` or a settings group, deleting a `Setting`, and saving or deleting a `Feature` or an `IdentityProvider` drop it on their own. A bulk write that sends no signals (`bulk_create`, `QuerySet.update()`, raw SQL) has to call `waldur_core.core.public_settings_cache.drop()` itself.
+
+Do not delete the cache key directly. Inside a transaction, a request can still read the old values before the commit and store them afterwards; `drop()` makes sure that such a copy is not served.
+
 ## Frontend Integration
 
 Settings are automatically exported to the frontend via:

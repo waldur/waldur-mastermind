@@ -125,7 +125,9 @@ class SettingChangeLogTest(TestCase):
         # connection instead, as outside tests, and hold them until "commit".
         with mock.patch(
             "waldur_core.core.handlers.transaction.on_commit",
-            lambda func, using=None: connection.on_commit(func),
+            lambda func, using=None, robust=False: connection.on_commit(
+                func, robust=robust
+            ),
         ):
             with logged_setting_changes() as records:
                 with self.captureOnCommitCallbacks() as callbacks:
