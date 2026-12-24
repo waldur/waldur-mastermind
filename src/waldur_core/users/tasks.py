@@ -86,6 +86,10 @@ def cancel_expired_invitations(invitations=None):
             )
             continue
 
+        # Nobody to notify.
+        if invitation.created_by is None:
+            continue
+
         # Robot-created invitations would notify SITE_EMAIL,
         # producing a helpdesk ticket per expired invitation
         if is_robot_user(invitation.created_by):
@@ -259,6 +263,10 @@ def send_invitation_rejected(invitation_uuid, sender):
             "the related scope has been deleted or terminated",
             invitation_uuid,
         )
+        return
+
+    # Nobody to notify.
+    if invitation.created_by is None:
         return
 
     context = utils.get_invitation_context(invitation, sender)

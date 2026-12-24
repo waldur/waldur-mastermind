@@ -12,7 +12,10 @@ from waldur_core.core import utils as core_utils
 from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.invoices.structures import InvoiceResourceLimitPeriodDict
+from waldur_mastermind.invoices.structures import (
+    InvoiceDetailsDict,
+    InvoiceResourceLimitPeriodDict,
+)
 from waldur_mastermind.invoices.utils import credit_compensation_q
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.billing_utils import (
@@ -418,7 +421,7 @@ class LimitPeriodProcessor:
             details[billing_discount.DISCOUNT_USAGE_KEY] = float(
                 -quantity if decrease else quantity
             )
-            details.update(extra)
+            details.update(cast("InvoiceDetailsDict", extra))
             invoice_models.InvoiceItem.objects.create(
                 name=f"{get_invoice_item_name(resource)} / {get_component_name(item_plan_component)}",
                 resource=resource,

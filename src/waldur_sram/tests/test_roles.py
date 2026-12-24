@@ -17,7 +17,7 @@ from waldur_core.permissions.models import Role, RoleAvailability, UserRole
 from waldur_core.permissions.utils import add_user
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_sram import models, roles
+from waldur_sram import models, roles, sync
 from waldur_sram.tests import payloads
 from waldur_sram.tests.base import SramScimTest
 
@@ -41,6 +41,18 @@ class PlaceholderRoleTest(SramScimTest):
                 role=group.role, is_active=True, **filters
             ).values_list("user__username", flat=True)
         )
+
+    def test_group_whose_organization_is_gone_is_left_as_is(self):
+        group = self.push(
+            payloads.sram_group(display_name="Research", member_ids=[self.roger["id"]])
+        )
+        role = group.role
+        models.SramGroup.objects.filter(pk=group.pk).update(customer=None)
+
+        sync.sync_group(models.SramGroup.objects.get(pk=group.pk))
+
+        group.refresh_from_db()
+        self.assertEqual(group.role, role)
 
     def test_collaboration_gets_a_private_role_held_by_its_members(self):
         group = self.push(

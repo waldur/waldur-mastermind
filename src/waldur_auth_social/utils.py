@@ -547,7 +547,7 @@ def create_or_update_oauth_user(
                 identity_provider, lookup_params["email"], is_interactive_login
             )
         else:
-            user = cast(User, User.all_objects.get(**lookup_params))
+            user = User.all_objects.get(**lookup_params)
     except User.MultipleObjectsReturned:
         # The lookup field need not be unique (email is not).
         field = identity_provider.user_field
@@ -1065,7 +1065,7 @@ def create_or_update_bridge_user(
         return cast(User, existing), False, set()
 
     if existing is not None:
-        user = cast(User, existing)
+        user = existing
         if not user.is_active:
             raise ParseError(f"User {username} is deactivated.")
         civil_number = (attributes.get("civil_number") or "").strip()
@@ -1134,7 +1134,7 @@ def create_or_update_bridge_user(
         existing, _ = find_bridge_user(username, attributes)
         if existing is None:
             raise ParseError("The account could not be created; push it again.")
-        return cast(User, existing), False, set()
+        return existing, False, set()
 
     return user, True, set(filtered_attrs.keys())
 

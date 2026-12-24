@@ -350,6 +350,7 @@ class User(
         _stored_email_changed_for: str
         _skip_revision: bool
         _change_source: str
+        _token_lifetime_explicitly_set: bool
         _email_change: list[str] | None
 
     username = models.CharField(
@@ -383,7 +384,7 @@ class User(
         default=False,
         help_text=_("Designates whether the user can log into this admin site."),
     )
-    is_active = models.BooleanField(
+    is_active: "models.BooleanField[bool, bool]" = models.BooleanField(
         _("active"),
         default=True,
         help_text=_(

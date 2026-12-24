@@ -120,9 +120,9 @@ def _configure_structlog_for_celery(loglevel, logfile, format, colorize, **kwarg
 
     config = settings.LOGGING
     if loglevel is not None:
-        level = (
-            loglevel if isinstance(loglevel, str) else logging.getLevelName(loglevel)
-        )
+        level = loglevel
+        if not isinstance(level, str):
+            level = logging.getLevelName(int(level))
         # Shallow copies: settings.LOGGING holds live structlog processor
         # instances, and must not be mutated for the rest of the process.
         config = {**config, "root": {**config["root"], "level": level}}

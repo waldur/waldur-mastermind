@@ -1064,8 +1064,10 @@ class OfferingMergeInvoiceSnapshotTest(TwoSupportOfferingsScenario, TestCase):
         offering_merge.undo(merge)
 
         self.open_item.refresh_from_db()
-        expected = billing_utils.get_component_details(self.resource_a, self.pc_a)
-        expected["resource_limit_periods"] = [{"x": 1}]
+        expected = dict(
+            billing_utils.get_component_details(self.resource_a, self.pc_a),
+            resource_limit_periods=[{"x": 1}],
+        )
         self.assertEqual(self.open_item.details, expected)
         self.assertEqual(self.open_item.plan_component, self.pc_a)
 

@@ -1565,6 +1565,22 @@ class InvitationCancelTest(BaseInvitationTest):
         self.assertEqual(invitation.state, InvitationState.EXPIRED)
         self.assertEqual(len(mail.outbox), 0)
 
+    def test_expired_invitation_without_a_creator_does_not_stop_the_others(self):
+        structure_factories.NotificationFactory(key="users.invitation_expired")
+        waldur_section = settings.WALDUR_CORE.copy()
+        waldur_section["INVITATION_LIFETIME"] = timedelta(weeks=1)
+
+        with self.settings(WALDUR_CORE=waldur_section):
+            created = timezone.now() - timedelta(weeks=1)
+            factories.ProjectInvitationFactory(created=created, created_by=None)
+            factories.ProjectInvitationFactory(
+                created=created, created_by=self.project_admin
+            )
+            tasks.cancel_expired_invitations(models.Invitation.objects.all())
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.project_admin.email])
+
     @freeze_time("2025-01-10")
     def test_invitation_with_future_project_start_does_not_expire_early(self):
         event_type = "invitation_expired"
@@ -2866,6 +2882,15 @@ class InvitationRejectTest(BaseInvitationTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.project_invitation.refresh_from_db()
         self.assertEqual(self.project_invitation.state, InvitationState.REJECTED)
+
+    def test_rejected_invitation_without_a_creator_notifies_nobody(self):
+        structure_factories.NotificationFactory(key="users.invitation_rejected")
+        self.project_invitation.created_by = None
+        self.project_invitation.save()
+
+        tasks.send_invitation_rejected(self.project_invitation.uuid.hex, "")
+
+        self.assertEqual(len(mail.outbox), 0)
 
     def test_anonymous_user_can_not_reject_rejected_invitation(self):
         self.project_invitation.state = InvitationState.REJECTED

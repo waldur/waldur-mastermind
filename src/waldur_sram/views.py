@@ -174,7 +174,7 @@ def _without_active(scim_body: dict) -> tuple[dict, bool | None]:
 def _apply_active(user: User, active: bool | None) -> None:
     if active is None or active == user.is_active:
         return
-    user.is_active = active  # ty: ignore[invalid-assignment]
+    user.is_active = active
     user.deactivation_reason = "" if active else "Suspended in SRAM"
     user._change_source = scim_source()
     user.save(update_fields=["is_active", "deactivation_reason"])

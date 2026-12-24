@@ -7,5 +7,5 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         for entry in LogEntry.objects.all():
-            if entry.content_type.model_class() is None:
+            if entry.content_type and entry.content_type.model_class() is None:
                 entry.delete()

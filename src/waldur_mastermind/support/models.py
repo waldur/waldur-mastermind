@@ -11,6 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField
+from drf_spectacular.utils import extend_schema_field
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
 from model_utils.tracker import FieldInstanceTracker
@@ -310,17 +311,13 @@ class Issue(
         return IssueStatus.check_success_status(self.status)
 
     def set_resolved(self):
-        self.status = (
-            IssueStatus.objects.filter(type=IssueStatus.Types.RESOLVED).first().name
-        )
+        self.status = IssueStatus.get_name(IssueStatus.Types.RESOLVED)
         self.state = CoreStates.OK
         self.sync_resolution_date()
         self.save()
 
     def set_canceled(self):
-        self.status = (
-            IssueStatus.objects.filter(type=IssueStatus.Types.CANCELED).first().name
-        )
+        self.status = IssueStatus.get_name(IssueStatus.Types.CANCELED)
         self.state = CoreStates.OK
         self.sync_resolution_date()
         self.save()
@@ -513,8 +510,10 @@ class FileMixin:
     if TYPE_CHECKING:
         file: models.FileField
 
+    # The API schema leaves out that these two are null without a file.
     @property
-    def file_size(self) -> int:
+    @extend_schema_field(int)
+    def file_size(self) -> int | None:
         if self.file:
             return (
                 media_models.File.objects.filter(name=self.file.name)
@@ -522,9 +521,11 @@ class FileMixin:
                 .get()
                 .size
             )
+        return None
 
     @property
-    def mime_type(self) -> str:
+    @extend_schema_field(str)
+    def mime_type(self) -> str | None:
         if self.file:
             return (
                 media_models.File.objects.filter(name=self.file.name)
@@ -532,6 +533,7 @@ class FileMixin:
                 .get()
                 .mime_type
             )
+        return None
 
 
 class Attachment(
@@ -619,7 +621,7 @@ class Attachment(
         return "support-attachment"
 
     def __str__(self):
-        return "{} | {}".format(self.issue, self.file.name.split("/")[-1])
+        return "{} | {}".format(self.issue, (self.file.name or "").split("/")[-1])
 
     def get_log_fields(self):
         return ("uuid", "issue", "author", "backend_id")
@@ -748,6 +750,14 @@ class IssueStatus(core_models.UuidMixin, models.Model):
     type = FSMIntegerField(
         default=IssueStatusTypes.RESOLVED, choices=IssueStatusTypes.choices
     )
+
+    @classmethod
+    def get_name(cls, type: IssueStatusTypes) -> str:
+        """The name of the first status of this type."""
+        status = cls.objects.filter(type=type).first()
+        if status is None:
+            raise cls.DoesNotExist(f"No issue status of type {type.label} exists.")
+        return status.name
 
     @classmethod
     def check_success_status(cls, status):
@@ -1110,7 +1120,7 @@ class CannedResponse(
     )
     category = models.CharField(max_length=255, blank=True)
     is_active = models.BooleanField(default=True)
-    created_by = models.ForeignKey(
+    created_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,

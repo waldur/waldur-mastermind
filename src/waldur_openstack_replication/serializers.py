@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import cast
+from typing import Any, cast
 
 from django.db import transaction
 from django.db.models import QuerySet
@@ -179,16 +179,16 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
             cast(QuerySet, src_field.queryset), user, sees_all=has_staff_access(request)
         )
         offering_field = cast(serializers.SlugRelatedField, fields["dst_offering"])
-        offering_field.queryset = (
-            offering_field.queryset.filter_by_ordering_availability_for_user(user)
-        )
+        offering_field.queryset = cast(
+            Any, offering_field.queryset
+        ).filter_by_ordering_availability_for_user(user)
         return fields
 
     def validate(self, attrs):
         src_resource: Resource = attrs["src_resource"]
         if not src_resource.limits:
             raise serializers.ValidationError(
-                {"Source resource does not have limits set."}
+                "Source resource does not have limits set."
             )
         src_tenant = cast(Tenant, src_resource.scope)
 

@@ -99,12 +99,15 @@ class InvoiceItemSerializer(serializers.HyperlinkedModelSerializer):
     billing_type = serializers.SerializerMethodField()
     credit = serializers.SerializerMethodField()
 
-    def get_billing_type(self, item: models.InvoiceItem) -> str:
+    # The API schema leaves out that this is null without a plan component.
+    @extend_schema_field(str)
+    def get_billing_type(self, item: models.InvoiceItem) -> str | None:
         plan_component = item.get_plan_component()
         if plan_component and plan_component.component:
             return billing_mode.resolve_component(
                 plan_component.component, plan_component.plan
             ).billing_type
+        return None
 
     def get_credit(self, item: models.InvoiceItem) -> bool:
         return item.credit is not None

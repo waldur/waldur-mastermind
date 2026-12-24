@@ -18,6 +18,7 @@ from django.test import TestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_openportal import config as openportal_config
 from waldur_openportal import models, tasks, utils
+from waldur_openportal.exceptions import OpenPortalError
 from waldur_openportal.remoteclient import RemoteOpenPortalClient
 
 
@@ -102,3 +103,12 @@ class RemoteClientDeleteUserTest(TestCase):
             client.delete_user("alice.proj.portal")
 
         run.assert_called_once_with("remote.brics remove_user alice.proj.portal")
+
+
+class RemoteClientGetAwardTest(TestCase):
+    @mock.patch("waldur_openportal.config.ensure_config_loaded", return_value=True)
+    def test_an_empty_answer_is_an_error(self, _):
+        client = RemoteOpenPortalClient("remote.brics", "default")
+        with mock.patch.object(client, "run", return_value=None):
+            with self.assertRaises(OpenPortalError):
+                client.get_award(openportal.ProjectIdentifier("proj.portal"))

@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
@@ -220,7 +221,9 @@ class VmwareVirtualMachineSerializer(structure_serializers.BaseResourceSerialize
         source="get_tools_state_display", read_only=True
     )
 
-    def get_guest_os_name(self, vm: models.VirtualMachine) -> str:
+    # The API schema leaves out that this is null for an unknown system.
+    @extend_schema_field(str)
+    def get_guest_os_name(self, vm: models.VirtualMachine) -> str | None:
         return constants.GUEST_OS_CHOICES.get(vm.guest_os)
 
     class Meta(structure_serializers.BaseResourceSerializer.Meta):
@@ -950,7 +953,9 @@ class VmwareTemplateSerializer(structure_serializers.BasePropertySerializer):
 
     guest_os_name = serializers.SerializerMethodField()
 
-    def get_guest_os_name(self, template) -> str:
+    # The API schema leaves out that this is null for an unknown system.
+    @extend_schema_field(str)
+    def get_guest_os_name(self, template) -> str | None:
         return constants.GUEST_OS_CHOICES.get(template.guest_os)
 
 

@@ -56,8 +56,8 @@ class BookingCreateProcessor(processors.BaseOrderProcessor):
 
             for value in [start, end]:
                 match = datetime_re.match(value)
-                kw = match.groupdict()
-                if list(
+                kw = match.groupdict() if match else {}
+                if not kw or list(
                     filter(
                         lambda x: not kw[x],
                         ["hour", "month", "second", "year", "tzinfo", "day", "minute"],

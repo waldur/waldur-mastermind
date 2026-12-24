@@ -10,6 +10,9 @@ from waldur_mastermind.marketplace.enums import (
 )
 
 if TYPE_CHECKING:
+    # tach-ignore(type-only: annotation names the details of an invoice item; nothing is imported at runtime)
+    from waldur_mastermind.invoices.structures import InvoiceDetailsDict
+
     # tach-ignore(type-only: annotations name the plan's and the offering's components; nothing is imported at runtime)
     from waldur_mastermind.marketplace.catalog.models import (
         OfferingComponent,
@@ -48,7 +51,7 @@ def get_component_details(
     plan_component: PlanComponent | None,
     offering_component: OfferingComponent | None = None,
     plan=None,
-):
+) -> InvoiceDetailsDict:
     """
     Generate detailed metadata for invoice items.
 

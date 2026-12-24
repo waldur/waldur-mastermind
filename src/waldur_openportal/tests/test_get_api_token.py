@@ -47,3 +47,11 @@ class GetApiTokenTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         token = Token.objects.get(user=self.user)
         self.assertEqual(response.json()["token"], token.key)
+
+    def test_missing_identity_provider_is_reported(self):
+        IdentityProvider.objects.all().delete()
+
+        response = self.client.get(self.url, HTTP_AUTHORIZATION="Bearer some-idp-token")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.json()["error"], "No active identity provider")

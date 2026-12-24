@@ -30,7 +30,7 @@ import statistics
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -192,8 +192,7 @@ def ensure_users() -> dict[str, User]:
             )
         user.is_staff = role == "staff"
         user.is_support = role == "support"
-        # The stubs of AbstractBaseUser declare a plain class attribute.
-        user.is_active = True  # ty: ignore[invalid-assignment]
+        user.is_active = True
         user.save()
         users[role] = user
     if not customer.has_user(users["owner"], CustomerRole.OWNER):
@@ -209,7 +208,7 @@ def _invalidate() -> None:
 
 
 @contextmanager
-def switched(switches: dict[str, bool]) -> Iterator[None]:
+def switched(switches: dict[str, bool]) -> Generator[None]:
     """Set settings and feature flags for one question, then put them back."""
     saved_settings, saved_features = {}, {}
     try:

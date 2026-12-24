@@ -382,6 +382,15 @@ class ImportVolumeTest(BaseBackendTest):
                 self.assertTrue(mock_logger.error.called)
 
 
+class DetachVolumeTest(BaseBackendTest):
+    def test_volume_without_an_instance_is_reported(self):
+        volume = factories.VolumeFactory(
+            instance=None, tenant=self.fixture.tenant, project=self.fixture.project
+        )
+        with self.assertRaisesMessage(OpenStackBackendError, "not attached"):
+            self.backend.detach_volume(volume)
+
+
 class PullVolumeTest(BaseBackendTest):
     def setUp(self):
         super().setUp()

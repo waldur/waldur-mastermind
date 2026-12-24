@@ -284,8 +284,14 @@ class InvoiceViewSet(
             customer = offering.customer
 
             service_category_title = offering.category.title
-            service_provider_name = customer.name
-            service_provider_uuid = customer.serviceprovider.uuid.hex
+            # A project-scoped private offering has no organization, and an
+            # organization may have no provider record. The API schema leaves
+            # out that the provider's UUID is null then.
+            service_provider = offering.service_provider
+            service_provider_name = customer.name if customer else ""
+            service_provider_uuid = (
+                service_provider.uuid.hex if service_provider else None
+            )
 
             if offering.uuid.hex not in offerings.keys():
                 offerings[offering.uuid.hex] = {

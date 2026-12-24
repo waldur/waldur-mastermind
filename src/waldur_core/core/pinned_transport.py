@@ -172,7 +172,7 @@ def _timeouts_within(timeouts: dict | None, budgets: Budgets) -> dict | None:
 
 
 @contextlib.contextmanager
-def _deadline_errors(budgets: Budgets) -> typing.Iterator[None]:
+def _deadline_errors(budgets: Budgets) -> typing.Generator[None]:
     """A timeout cut short by a call's deadline is that call's timeout."""
     try:
         yield
@@ -308,7 +308,7 @@ MAX_HEAD_BYTES = 1024 * 1024
 
 
 @contextlib.contextmanager
-def _httpx_exceptions() -> typing.Iterator[None]:
+def _httpx_exceptions() -> typing.Generator[None]:
     try:
         yield
     except Exception as exc:

@@ -848,6 +848,12 @@ def get_api_token(request):
 
     provider = IdentityProvider.objects.filter(is_active=True).first()
 
+    if provider is None:
+        return JsonResponse(
+            {"error": "No active identity provider"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     discovery_url = provider.discovery_url
     client_id = provider.client_id
     client_secret = provider.client_secret
@@ -1496,7 +1502,8 @@ def _search_by_email(requesting_user, email, can_query_all):
         if invitation.state in [InvitationState.PENDING, InvitationState.REQUESTED]:
             is_authorised = True
             email_in_waldur = invitation.email
-            invited_by = invitation.created_by.full_name
+            if invitation.created_by:
+                invited_by = invitation.created_by.full_name
             reason = None
             break
         elif reason is None:

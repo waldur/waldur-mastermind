@@ -221,6 +221,26 @@ class OrderCreateTest(test.APITestCase):
             '["The value 2019-01-05T00:00:00 does not match the format."]',
         )
 
+    def test_do_not_create_order_if_schedule_item_is_not_a_date(self):
+        add_payload = {
+            "offering": marketplace_factories.OfferingFactory.get_public_url(
+                self.offering
+            ),
+            "attributes": {
+                "schedules": [
+                    {"start": "tomorrow", "end": "2019-01-05T23:59:59.000000Z"},
+                ]
+            },
+        }
+        response = self.create_order(
+            self.user, offering=self.offering, add_payload=add_payload
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            str(response.content, "utf-8"),
+            '["The value tomorrow does not match the format."]',
+        )
+
     def test_do_not_create_order_if_schedules_are_not_valid(self):
         resource = marketplace_factories.ResourceFactory(
             offering=self.offering,

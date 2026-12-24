@@ -167,3 +167,27 @@ class OfferingEstimatedCostPolicyTriggerTest(test.APITestCase):
         invoice_item.save()
         self.policy.refresh_from_db()
         self.assertTrue(self.policy.has_fired)
+
+
+class OfferingPolicyLinkTest(test.APITestCase):
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        self.offering = marketplace_factories.OfferingFactory(customer=self.customer)
+        self.policy = factories.OfferingEstimatedCostPolicyFactory(scope=self.offering)
+
+    def test_link_leads_to_the_provider_page_of_the_offering(self):
+        self.assertIn(
+            f"/providers/{self.customer.uuid.hex}/",
+            self.policy.get_scope_homeport_url(),
+        )
+
+    def test_link_of_an_offering_without_an_organization_leads_to_its_public_page(
+        self,
+    ):
+        self.offering.customer = None
+
+        self.assertTrue(
+            self.policy.get_scope_homeport_url().endswith(
+                f"/marketplace-public-offering/{self.offering.uuid.hex}/"
+            )
+        )

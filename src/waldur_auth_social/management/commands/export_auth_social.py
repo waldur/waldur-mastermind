@@ -1,5 +1,3 @@
-import sys
-
 import yaml
 from django.core.management.base import BaseCommand
 
@@ -23,8 +21,10 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         providers = IdentityProvider.objects.all()
         serializer = IdentityProviderSerializer(instance=providers, many=True)
+        # YAML represents neither a generator nor DRF's own dictionaries.
+        data = [dict(item) for item in serializer.data]
         if options["output"] is None:
-            self.stdout.write(yaml.safe_dump(dict(x) for x in serializer.data))
+            self.stdout.write(yaml.safe_dump(data))
         else:
-            with open(options["output"] or sys.stdout, "w") as output_file:
-                yaml.safe_dump((dict(x) for x in serializer.data), output_file)
+            with open(options["output"], "w") as output_file:
+                yaml.safe_dump(data, output_file)

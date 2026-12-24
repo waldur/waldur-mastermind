@@ -1,4 +1,6 @@
-from waldur_core.core.models import User
+from typing import cast
+
+from waldur_core.core.models import User, UuidMixin
 from waldur_core.logging import event_logger
 from waldur_core.logging import utils as logging_utils
 from waldur_core.logging.enums import EventType
@@ -24,7 +26,7 @@ def get_invitation_scopes(invitation: models.Invitation):
 def get_invitation_event_context(
     invitation: models.Invitation, user: User | None = None
 ) -> dict:
-    scope = invitation.scope
+    scope = cast(UuidMixin, invitation.scope)
     context = {
         "invitation_uuid": invitation.uuid.hex,
         "invitation_email": invitation.email,

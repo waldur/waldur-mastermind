@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.shortcuts import get_object_or_404
@@ -397,12 +397,14 @@ def user_is_service_provider_owner_or_service_provider_manager(
     if not obj:
         return
 
+    # A remote offering is imported into an organization.
+    customer = cast(Customer, obj.offering.customer)
     if _has_owner_access(
-        request.user, obj.offering.customer, core_permissions.has_staff_access(request)
+        request.user, customer, core_permissions.has_staff_access(request)
     ):
         return
 
-    if obj.offering.customer.has_user(request.user, role=ServiceProviderRole.MANAGER):
+    if customer.has_user(request.user, role=ServiceProviderRole.MANAGER):
         return
 
     raise PermissionDenied()

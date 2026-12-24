@@ -160,6 +160,8 @@ class AustriaRegisterBackend(CompanyRegistryBackend):
             try:
                 wico_id = self._resolve_register_number(request.legal_person_identifier)
             except WiCoError:
+                wico_id = None
+            if wico_id is None:
                 raise WiCoError(
                     f"Company with registration code {request.legal_person_identifier} not found"
                 )

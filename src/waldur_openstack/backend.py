@@ -5600,11 +5600,13 @@ class OpenStackBackend(ServiceBackend):
             raise OpenStackBackendError(e)
         else:
             volume.instance = instance
-            volume.device = device
+            volume.device = device or ""
             volume.save(update_fields=["instance", "device"])
 
     @log_backend_action()
     def detach_volume(self, volume: models.Volume):
+        if volume.instance is None:
+            raise OpenStackBackendError("Volume is not attached to an instance.")
         session = get_tenant_session(volume.tenant)
         nova = get_nova_client(session)
         try:
@@ -6663,7 +6665,7 @@ class OpenStackBackend(ServiceBackend):
         else:
             # At the moment OpenStack does not provide any timezone info,
             # but in future it might do.
-            if timezone.is_naive(d):
+            if d and timezone.is_naive(d):
                 launch_time = timezone.make_aware(d, UTC)
 
         availability_zone = None
@@ -9035,7 +9037,7 @@ class OpenStackBackend(ServiceBackend):
 
     @log_backend_action()
     def set_load_balancer_vip_security_groups(
-        self, load_balancer: models.LoadBalancer, serialized_security_groups=None
+        self, load_balancer: models.LoadBalancer, serialized_security_groups
     ):
         """Set security groups on the load balancer VIP port."""
         security_groups = [

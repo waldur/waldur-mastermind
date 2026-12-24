@@ -1617,7 +1617,7 @@ def refresh_remote_project(remote_project):
             remote_project_service.touch_last_contact(remote_project)
             return remote_project.last_confirmed_details
 
-        confirmed_details_json = json.loads(details.to_json()) if details else None
+        confirmed_details_json = json.loads(details.to_json())
 
         if confirmed_details_json is not None:
             remote_project.last_confirmed_details = confirmed_details_json

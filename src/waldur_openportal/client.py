@@ -116,10 +116,10 @@ class OpenPortalClient:
 
     def _to_usage(self, usage) -> openportal.Usage:
         """
-        Convert the passed (any) object into a Usage object
+        Check that the passed object is a Usage object
         """
         if not isinstance(usage, openportal.Usage):
-            usage = openportal.Usage.parse(str(usage))
+            raise exceptions.OpenPortalError(f"Invalid usage: {usage!r}")
 
         return usage
 

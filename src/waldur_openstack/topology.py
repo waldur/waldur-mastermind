@@ -141,7 +141,7 @@ def build_tenant_topology(tenant: models.Tenant) -> dict:
             _node(
                 node_id,
                 "port",
-                port.name or f"port-{port.backend_id[:8]}",
+                port.name or f"port-{(port.backend_id or '')[:8]}",
                 uuid=port.uuid,
                 attrs={
                     "backend_id": port.backend_id,

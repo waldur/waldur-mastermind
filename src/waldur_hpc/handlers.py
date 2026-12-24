@@ -1,6 +1,5 @@
 import logging
 import re
-from typing import cast
 
 from django.conf import settings
 from django.db import transaction
@@ -95,25 +94,20 @@ def get_plan():
 
 def get_or_create_project(customer: Customer, user: User, wrong_customer: Customer):
     try:
-        return cast(Project, Project.objects.get(name=user.username, customer=customer))
+        return Project.objects.get(name=user.username, customer=customer)
     except Project.MultipleObjectsReturned:
         logger.warning("Multiple projects with the same name %s exist.", user.username)
         return
     except Project.DoesNotExist:
         try:
             # user has changed and has led to a change in INTERNAL/EXTERNAL decision
-            project = cast(
-                Project,
-                Project.objects.get(name=user.username, customer=wrong_customer),
-            )
+            project = Project.objects.get(name=user.username, customer=wrong_customer)
             move_project(project, customer)
             return project
         except Project.DoesNotExist:
             pass
 
-        project = cast(
-            Project, Project.objects.create(customer=customer, name=user.username)
-        )
+        project = Project.objects.create(customer=customer, name=user.username)
         project.add_user_or_skip(user, ProjectRole.ADMIN)
         return project
 

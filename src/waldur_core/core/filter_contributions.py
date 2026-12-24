@@ -364,7 +364,8 @@ def _match_prefix(
 
 
 def _prefix_aware_field_class(base_field_cls: type, prefixes: tuple[str, ...]) -> type:
-    class _PrefixChoiceField(base_field_cls):
+    # The base is the class of the filter being extended.
+    class _PrefixChoiceField(base_field_cls):  # ty: ignore[unsupported-base]
         def valid_value(self, value: Any) -> bool:
             if super().valid_value(value):
                 return True

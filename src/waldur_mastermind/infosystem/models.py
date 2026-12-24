@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -32,8 +32,9 @@ AVAILABILITY_VALIDATORS = [
 ]
 
 
-def availability_field(**kwargs):
-    return models.DecimalField(
+def availability_field(**kwargs: Any):
+    # The options pass through, so whether it is nullable is not known here.
+    return models.DecimalField(  # ty: ignore[deprecated]
         max_digits=6, decimal_places=3, validators=AVAILABILITY_VALIDATORS, **kwargs
     )
 

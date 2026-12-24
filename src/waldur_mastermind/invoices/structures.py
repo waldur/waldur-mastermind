@@ -22,12 +22,11 @@ class InvoiceResourceLimitPeriodDict(TypedDict):
 
 class InvoiceDetailsDict(TypedDict):
     """
-    Structured metadata for an invoice item, providing detailed context.
+    Details of an invoice item that bills a component of a marketplace resource.
 
-    This dictionary is stored in the `details` JSON field of an InvoiceItem.
-    It contains comprehensive information about the billed resource, its offering,
-    plan, components, and any applied promotions, facilitating detailed reporting
-    and analytics.
+    Built by `get_component_details` and stored in the `details` JSON field of an
+    InvoiceItem. The field itself is a plain dictionary: other items, such as those
+    of Arrow, hold keys of their own.
     """
 
     # --- Core Identification Fields (Always Present) ---
@@ -40,7 +39,8 @@ class InvoiceDetailsDict(TypedDict):
     offering_name: str  # Name of the marketplace offering.
     offering_type: str  # Type of the offering, used to identify the plugin handler (e.g., 'Marketplace.Basic').
     offering_uuid: str  # UUID of the marketplace offering.
-    plan_component_id: str  # Database ID of the plan component.
+    # Database ID of the plan component, null if the plan has none.
+    plan_component_id: int | None
     plan_name: str  # Name of the marketplace plan.
     plan_uuid: str  # UUID of the marketplace plan.
     resource_name: str  # Name of the provisioned marketplace resource.
@@ -64,3 +64,22 @@ class InvoiceDetailsDict(TypedDict):
     discount_usage: NotRequired[
         float
     ]  # The volume the item adds to the organization's volume discount.
+    # The volume is a prepaid allocation, counted once per resource in a month.
+    discount_usage_is_allocation: NotRequired[bool]
+    # The item gives back capacity bought in the same month.
+    discount_usage_is_reversal: NotRequired[bool]
+    # On a credit, the percent the capacity it gives back was charged at.
+    discount_percent_charged: NotRequired[str]
+    limit_period: NotRequired[str]  # Set to "total" if the limit is charged once.
+    is_supplementary: NotRequired[bool]  # A change of a prepaid limit within its term.
+    plan_period_uuid: NotRequired[str]  # For usage-based items.
+    is_overage: NotRequired[bool]  # Usage above the prepaid amount.
+
+    # --- Renewal of a prepaid resource ---
+    renewal_order_uuid: NotRequired[str]
+    renewal_term: NotRequired[str | None]  # The part of the renewal: see RenewalTerms.
+    extension_months: NotRequired[int]
+    old_end_date: NotRequired[str | None]
+    new_end_date: NotRequired[str | None]
+    term_start: NotRequired[str | None]
+    term_end: NotRequired[str | None]

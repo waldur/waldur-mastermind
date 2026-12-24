@@ -96,7 +96,10 @@ class InvoiceAdmin(
         self.message_user(request, message)
         return redirect(reverse("admin:invoices_invoice_changelist"))
 
-    send_invoice_report.short_description = _("Send invoice report as CSV to email")
+    # The label of the button; see ExtraActionsMixin.
+    send_invoice_report.name = _(  # ty: ignore[missing-attribute]
+        "Send invoice report as CSV to email"
+    )
 
     def update_cache(self, request):
         tasks.update_invoices_total_cost.delay()
@@ -104,7 +107,9 @@ class InvoiceAdmin(
         self.message_user(request, message)
         return redirect(reverse("admin:invoices_invoice_changelist"))
 
-    send_invoice_report.short_description = _("Update current cost for invoices")
+    update_cache.name = _(  # ty: ignore[missing-attribute]
+        "Update current cost for invoices"
+    )
 
 
 class PaymentProfileAdminForm(ModelForm):
