@@ -3,8 +3,17 @@ from unittest import mock
 import digitalocean
 from django.test import TestCase
 
+from waldur_core.core.enums import CoreStates
+from waldur_core.core.utils import serialize_instance
+from waldur_core.structure.tasks import ServiceResourcesPullTask
 from waldur_core.structure.tests.factories import SshPublicKeyFactory
-from waldur_digitalocean.backend import DigitalOceanBackend, NotFoundError
+from waldur_digitalocean.backend import (
+    DigitalOceanBackend,
+    DigitalOceanBackendError,
+    NotFoundError,
+    TokenScopeError,
+    UnauthorizedError,
+)
 
 from . import factories, fixtures
 
@@ -76,3 +85,48 @@ class DropletCreateTest(TestCase):
 
         self.droplet.refresh_from_db()
         self.assertEqual(self.droplet.backend_id, "")
+
+
+class ErrorHandlerTest(TestCase):
+    def setUp(self):
+        self.fixture = fixtures.DigitalOceanFixture()
+        patcher = mock.patch("digitalocean.Manager")
+        self.manager = patcher.start().return_value
+        self.addCleanup(patcher.stop)
+
+    def assert_error(self, message, expected_class):
+        error = digitalocean.DataReadError(message)
+        self.manager.get_all_droplets.side_effect = error
+
+        with self.assertRaises(DigitalOceanBackendError) as cm:
+            DigitalOceanBackend(self.fixture.settings).get_all_droplets()
+
+        self.assertIs(type(cm.exception), expected_class)
+        self.assertEqual(str(cm.exception), message)
+        self.assertIs(cm.exception.__cause__, error)
+
+    def test_known_message_is_converted_to_its_class(self):
+        for message, expected_class in (
+            ("You do not have access for the attempted action.", TokenScopeError),
+            ("The resource you were accessing could not be found.", NotFoundError),
+            ("Unable to authenticate you.", UnauthorizedError),
+        ):
+            with self.subTest(message=message):
+                self.assert_error(message, expected_class)
+
+    def test_unknown_message_is_converted_to_the_base_class(self):
+        self.assert_error("Too many requests", DigitalOceanBackendError)
+
+    def test_droplet_is_not_marked_as_erred_if_pull_fails(self):
+        droplet = self.fixture.droplet
+        self.manager.get_all_droplets.side_effect = digitalocean.DataReadError(
+            "Too many requests"
+        )
+
+        ServiceResourcesPullTask().run(serialize_instance(self.fixture.settings))
+
+        droplet.refresh_from_db()
+        self.assertEqual(droplet.state, CoreStates.OK)
+        self.fixture.settings.refresh_from_db()
+        self.assertEqual(self.fixture.settings.state, CoreStates.ERRED)
+        self.assertIn("Too many requests", self.fixture.settings.error_message)
