@@ -39,6 +39,8 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    NEGATIVE_STEP_OUTCOMES,
+    OPEN_CONTRIBUTION_STATUSES,
     AwardedItemResponses,
     CallStates,
     ChangeRequestResolutions,
@@ -631,7 +633,7 @@ def complete_step(
     )
     if (
         current_instance.is_allocation_decision
-        and outcome not in WorkflowStepOutcomes.NEGATIVE_OUTCOMES
+        and outcome not in NEGATIVE_STEP_OUTCOMES
     ):
         budgets.enforce(proposal, completed_by, budget_override_reason)
 
@@ -674,8 +676,7 @@ def complete_step(
     # A negative outcome that ends the workflow is a rejection for
     # notification purposes even though it arrives through complete_step.
     ends_workflow = (
-        outcome in WorkflowStepOutcomes.NEGATIVE_OUTCOMES
-        and not call_step.continues_on_negative
+        outcome in NEGATIVE_STEP_OUTCOMES and not call_step.continues_on_negative
     )
     _announce(
         current_instance,
@@ -1025,7 +1026,7 @@ def enforce_closed_scored_work(instance):
     if instance.call_step.min_score_threshold is None:
         return
     if instance.contributions.filter(
-        contributions.awaited_q(), status__in=StepContributionStatuses.OPEN
+        contributions.awaited_q(), status__in=OPEN_CONTRIBUTION_STATUSES
     ).exists():
         raise ValueError(
             f"Cannot complete {_step_label(instance)} while its evaluations "
@@ -1052,7 +1053,7 @@ def is_ready_to_complete(user, instance, reads_score=True) -> bool:
     if open_change_request(instance) is not None:
         return False
     if instance.contributions.filter(
-        contributions.awaited_q(), status__in=StepContributionStatuses.OPEN
+        contributions.awaited_q(), status__in=OPEN_CONTRIBUTION_STATUSES
     ).exists():
         return False
     if not instance.contributions.filter(
@@ -1105,7 +1106,7 @@ def complete_from_contributions(proposal, instance, completed_by):
         or instance.status != WorkflowStepInstanceStatuses.ACTIVE
         or instance.proposal_id != proposal.pk
         or instance.contributions.filter(
-            contributions.awaited_q(), status__in=StepContributionStatuses.OPEN
+            contributions.awaited_q(), status__in=OPEN_CONTRIBUTION_STATUSES
         ).exists()
     ):
         return False, None
@@ -1382,7 +1383,7 @@ def settle_expert_slots(call, user=None, call_round=None, last_attempt=False):
         contributor__isnull=False,
         requested_offering__isnull=True,
         review__isnull=True,
-        status__in=(*StepContributionStatuses.OPEN, contributions.LAPSED),
+        status__in=(*OPEN_CONTRIBUTION_STATUSES, contributions.LAPSED),
     )
     if call_round is not None:
         slots = slots.filter(proposal_step__proposal__round=call_round)
@@ -1458,10 +1459,7 @@ def _enforce_award_amounts(proposal, current_instance, outcome):
     API. Approving it would provision a resource with no quota. The rule is
     the one a proposal is submitted under. Declining is never blocked.
     """
-    if (
-        not current_instance.is_allocation_decision
-        or outcome in WorkflowStepOutcomes.NEGATIVE_OUTCOMES
-    ):
+    if not current_instance.is_allocation_decision or outcome in NEGATIVE_STEP_OUTCOMES:
         return
     # A proposal that reached the step without its activation has no award
     # yet; allocation would copy one from the request, so check that copy.
@@ -1987,9 +1985,7 @@ def release_held_decision(proposal):
         _announce(instance, NotificationRuleTriggers.STEP_EXPIRED)
         next_instance, _ = _continue_after_expiry(proposal, instance)
         return proposal.state if next_instance is None else None
-    if instance.outcome in (
-        WorkflowStepOutcomes.NEGATIVE_OUTCOMES | {WorkflowStepOutcomes.REJECTED}
-    ):
+    if instance.outcome in (NEGATIVE_STEP_OUTCOMES | {WorkflowStepOutcomes.REJECTED}):
         _announce(instance, NotificationRuleTriggers.STEP_REJECTED)
         proposal.state = ProposalStates.REJECTED
         proposal.current_step = None

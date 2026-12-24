@@ -103,12 +103,16 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    COI_RESOLUTION_CHOICES,
     COMMON_STEP_FIELDS,
     DEFAULT_CALL_STEPS_MAP,
+    NEGATIVE_STEP_OUTCOMES,
+    POST_AWARD_PHASES,
     PROJECT_DESCRIPTION_TEMPLATE_HELP,
     PROJECT_NAME_PLACEHOLDERS,
     PROJECT_NAME_TEMPLATE_HELP,
     PROPOSAL_CONFIGURABLE_FIELDS,
+    SYSTEM_RESERVED_OUTCOMES,
     AllocationTimes,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
@@ -1125,7 +1129,7 @@ class ProposalReviewSerializer(
 ):
     state = serializers.ReadOnlyField()
     rejection_cause = serializers.ChoiceField(
-        choices=ReviewRejectionCauses.CHOICES,
+        choices=ReviewRejectionCauses.choices,
         allow_blank=True,
         read_only=True,
         help_text=(
@@ -4307,13 +4311,13 @@ class OfferingTeamSlotSerializer(serializers.Serializer):
     step_name = serializers.CharField()
     step_key = serializers.CharField()
     phase = serializers.ChoiceField(
-        choices=WorkflowPhases.CHOICES,
+        choices=WorkflowPhases.choices,
         help_text=(
             "The phase the step runs in: the evaluation before the award, or "
             "an extension or closing after it."
         ),
     )
-    status = serializers.ChoiceField(choices=StepContributionStatuses.CHOICES)
+    status = serializers.ChoiceField(choices=StepContributionStatuses.choices)
     delegate_uuid = serializers.UUIDField(format="hex", allow_null=True)
     delegate_name = serializers.CharField(allow_null=True)
     delegate_accepted = serializers.BooleanField(
@@ -4368,8 +4372,8 @@ class OfferingTeamStepSerializer(serializers.Serializer):
     key = serializers.CharField()
     name = serializers.CharField()
     description = serializers.CharField(allow_blank=True)
-    kind = serializers.ChoiceField(choices=StepKinds.CHOICES)
-    phase = serializers.ChoiceField(choices=WorkflowPhases.CHOICES)
+    kind = serializers.ChoiceField(choices=StepKinds.choices)
+    phase = serializers.ChoiceField(choices=WorkflowPhases.choices)
     order = serializers.IntegerField()
     duration_in_days = serializers.IntegerField(allow_null=True)
     team_part = serializers.ChoiceField(
@@ -5763,7 +5767,7 @@ class StepDiscussionViewerSerializer(serializers.Serializer):
         ),
     )
     state = serializers.ChoiceField(
-        choices=enums.StepDiscussionStates.CHOICES,
+        choices=enums.StepDiscussionStates.choices,
         help_text="not_opened, open, or closed with its step.",
     )
     can_open = serializers.BooleanField(
@@ -7075,7 +7079,7 @@ class ExtendedContributionSerializer(serializers.Serializer):
     contribution_uuid = serializers.CharField(
         help_text="The contribution named, as hex."
     )
-    status = serializers.ChoiceField(choices=contribution_deadlines.BulkResults.CHOICES)
+    status = serializers.ChoiceField(choices=contribution_deadlines.BulkResults.choices)
     detail = serializers.CharField(help_text="Why it was refused, when it was.")
     proposal_uuid = serializers.CharField(
         allow_blank=True,
@@ -7973,7 +7977,7 @@ class ProposalSerializer(
         )
 
     @extend_schema_field(
-        serializers.ChoiceField(choices=PostAwardStatuses.CHOICES, allow_null=True)
+        serializers.ChoiceField(choices=PostAwardStatuses.choices, allow_null=True)
     )
     def get_post_award_status(self, obj):
         if not self._reads_runs(obj):
@@ -7991,7 +7995,7 @@ class ProposalSerializer(
         return run.uuid.hex if run else None
 
     @extend_schema_field(
-        serializers.ChoiceField(choices=WorkflowPhases.CHOICES, allow_null=True)
+        serializers.ChoiceField(choices=WorkflowPhases.choices, allow_null=True)
     )
     def get_open_run_phase(self, obj):
         if not self._reads_runs(obj):
@@ -8775,7 +8779,7 @@ class StepContributionSerializer(serializers.Serializer):
     contributor_uuid = serializers.SerializerMethodField()
     contributor_full_name = serializers.SerializerMethodField()
     is_lead = serializers.BooleanField()
-    status = serializers.ChoiceField(choices=StepContributionStatuses.CHOICES)
+    status = serializers.ChoiceField(choices=StepContributionStatuses.choices)
     outcome = serializers.CharField(allow_blank=True)
     conditions = serializers.CharField(allow_blank=True)
     recommended_limits = serializers.SerializerMethodField(
@@ -9328,9 +9332,9 @@ class OfferingAssessmentSerializer(serializers.Serializer):
             "reader who may not know who contributed."
         )
     )
-    status = serializers.ChoiceField(choices=StepContributionStatuses.CHOICES)
+    status = serializers.ChoiceField(choices=StepContributionStatuses.choices)
     outcome = serializers.ChoiceField(
-        choices=ContributionOutcomes.CHOICES, allow_blank=True
+        choices=ContributionOutcomes.choices, allow_blank=True
     )
     conditions = serializers.CharField(allow_blank=True)
     recommended_limits = serializers.SerializerMethodField(
@@ -9817,7 +9821,7 @@ class ReviewerRegistrySerializer(serializers.ModelSerializer):
 
 
 class ReviewerStandingSerializer(serializers.Serializer):
-    standing = serializers.ChoiceField(choices=ReviewerStandings.CHOICES)
+    standing = serializers.ChoiceField(choices=ReviewerStandings.choices)
     reason = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -9972,17 +9976,17 @@ class CallCOIConfigurationSerializer(
 
     # Explicitly type JSON array fields for proper OpenAPI schema generation.
     recusal_required_types = serializers.ListField(
-        child=serializers.ChoiceField(choices=COITypes.CHOICES),
+        child=serializers.ChoiceField(choices=COITypes.choices),
         required=False,
         help_text="COI types requiring automatic recusal",
     )
     management_allowed_types = serializers.ListField(
-        child=serializers.ChoiceField(choices=COITypes.CHOICES),
+        child=serializers.ChoiceField(choices=COITypes.choices),
         required=False,
         help_text="COI types allowing management plan",
     )
     disclosure_only_types = serializers.ListField(
-        child=serializers.ChoiceField(choices=COITypes.CHOICES),
+        child=serializers.ChoiceField(choices=COITypes.choices),
         required=False,
         help_text="COI types requiring disclosure only",
     )
@@ -10186,7 +10190,7 @@ class ConflictOfInterestSerializer(
 class COIStatusUpdateSerializer(serializers.Serializer):
     """Serializer for updating COI status (dismiss/waive/recuse)."""
 
-    status = serializers.ChoiceField(choices=COIStatuses.RESOLUTION_CHOICES)
+    status = serializers.ChoiceField(choices=COI_RESOLUTION_CHOICES)
     review_notes = serializers.CharField(required=False, allow_blank=True)
     management_plan = serializers.CharField(
         required=False,
@@ -10305,9 +10309,9 @@ class SelfDeclaredConflictSerializer(serializers.Serializer):
     """Serializer for reviewer self-declaring conflicts with specific proposals."""
 
     proposal_uuid = serializers.UUIDField()
-    coi_type = serializers.ChoiceField(choices=COITypes.CHOICES)
+    coi_type = serializers.ChoiceField(choices=COITypes.choices)
     severity = serializers.ChoiceField(
-        choices=COISeverityLevels.CHOICES,
+        choices=COISeverityLevels.choices,
         required=False,
         help_text="If omitted, the call's COI type handling decides it "
         "(recusal: real, management plan: apparent, disclosure only: "
@@ -10381,7 +10385,7 @@ class CallReviewerPoolSerializer(
     # so an invitation that can no longer be answered never reads as pending.
     invitation_status = serializers.ChoiceField(
         source="effective_invitation_status",
-        choices=ReviewerPoolInvitationStatuses.CHOICES,
+        choices=ReviewerPoolInvitationStatuses.choices,
         read_only=True,
     )
     invitation_status_display = serializers.CharField(
@@ -10418,7 +10422,7 @@ class CallReviewerPoolSerializer(
     )
 
     @extend_schema_field(
-        serializers.ChoiceField(choices=ReviewerStandings.CHOICES, allow_null=True)
+        serializers.ChoiceField(choices=ReviewerStandings.choices, allow_null=True)
     )
     def get_reviewer_standing(self, obj) -> str | None:
         return obj.reviewer.standing if obj.reviewer else None
@@ -10782,7 +10786,7 @@ class ReviewerSuggestionSerializer(
 
     @extend_schema_field(
         serializers.ChoiceField(
-            choices=ReviewerPoolInvitationStatuses.CHOICES, allow_null=True
+            choices=ReviewerPoolInvitationStatuses.choices, allow_null=True
         )
     )
     def get_pool_invitation_status(self, suggestion) -> str | None:
@@ -11447,7 +11451,7 @@ class CallTemplateStepSerializer(serializers.Serializer):
     kind = serializers.CharField(allow_null=True)
     order = serializers.IntegerField(allow_null=True)
     is_enabled = serializers.BooleanField()
-    phase = serializers.ChoiceField(choices=WorkflowPhases.CHOICES)
+    phase = serializers.ChoiceField(choices=WorkflowPhases.choices)
 
 
 class CallTemplateProgrammeSerializer(serializers.Serializer):
@@ -11768,7 +11772,7 @@ class GenerateSuggestionsRequestSerializer(serializers.Serializer):
 
     # A field named like an attribute of the base class.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
-        choices=SuggestionSourceTypes.CHOICES,
+        choices=SuggestionSourceTypes.choices,
         default=SuggestionSourceTypes.ALL_PROPOSALS,
         help_text="What content to match reviewers against",
     )
@@ -11791,7 +11795,7 @@ class GenerateSuggestionsRequestSerializer(serializers.Serializer):
 
     # Keyword search mode (for custom_keywords source)
     keyword_search_mode = serializers.ChoiceField(
-        choices=KeywordSearchModes.CHOICES,
+        choices=KeywordSearchModes.choices,
         default=KeywordSearchModes.EXPERTISE_ONLY,
         required=False,
         help_text="How to search for custom keywords",
@@ -12052,7 +12056,7 @@ class ReviewerBidSubmitSerializer(serializers.Serializer):
     """Serializer for submitting a bid on a proposal."""
 
     proposal_uuid = serializers.UUIDField()
-    bid = serializers.ChoiceField(choices=ReviewerBidChoices.CHOICES)
+    bid = serializers.ChoiceField(choices=ReviewerBidChoices.choices)
     comment = serializers.CharField(required=False, allow_blank=True, default="")
 
 
@@ -12071,15 +12075,15 @@ class InvitationCOIConfigurationSerializer(serializers.Serializer):
     """COI configuration info for invitation display."""
 
     recusal_required_types = serializers.ListField(
-        child=serializers.ChoiceField(choices=COITypes.CHOICES),
+        child=serializers.ChoiceField(choices=COITypes.choices),
         help_text="COI types requiring automatic recusal",
     )
     management_allowed_types = serializers.ListField(
-        child=serializers.ChoiceField(choices=COITypes.CHOICES),
+        child=serializers.ChoiceField(choices=COITypes.choices),
         help_text="COI types where a management plan can be submitted",
     )
     disclosure_only_types = serializers.ListField(
-        child=serializers.ChoiceField(choices=COITypes.CHOICES),
+        child=serializers.ChoiceField(choices=COITypes.choices),
         help_text="COI types that only need disclosure",
     )
     proposal_disclosure_level = serializers.CharField(
@@ -12241,7 +12245,7 @@ class AssignmentItemSerializer(
     # so an item that can no longer be answered never reads as pending.
     status = serializers.ChoiceField(
         source="effective_status",
-        choices=AssignmentItemStatuses.CHOICES,
+        choices=AssignmentItemStatuses.choices,
         read_only=True,
     )
     status_display = serializers.CharField(
@@ -12361,7 +12365,7 @@ class AssignmentBatchSerializer(
     # has stored that.
     status = serializers.ChoiceField(
         source="effective_status",
-        choices=AssignmentBatchStatuses.CHOICES,
+        choices=AssignmentBatchStatuses.choices,
         read_only=True,
     )
     status_display = serializers.CharField(
@@ -12741,7 +12745,7 @@ class AssignmentImportRowSerializer(serializers.Serializer):
     proposal_slug = serializers.CharField(allow_blank=True)
     proposal_name = serializers.CharField(allow_blank=True)
     reviewer_email = serializers.CharField(allow_blank=True)
-    status = serializers.ChoiceField(choices=assignments.ImportStatuses.CHOICES)
+    status = serializers.ChoiceField(choices=assignments.ImportStatuses.choices)
     reason = serializers.CharField(allow_blank=True)
 
 
@@ -12964,9 +12968,9 @@ class ConflictCheckSerializer(serializers.Serializer):
 
 
 class ReportConflictSerializer(serializers.Serializer):
-    coi_type = serializers.ChoiceField(choices=COITypes.CHOICES)
+    coi_type = serializers.ChoiceField(choices=COITypes.choices)
     severity = serializers.ChoiceField(
-        choices=COISeverityLevels.CHOICES,
+        choices=COISeverityLevels.choices,
         required=False,
         help_text="If omitted, the call's COI type handling decides it.",
     )
@@ -13121,7 +13125,7 @@ class UncontractedQuerySerializer(serializers.Serializer):
 class ExpertAssignmentSerializer(serializers.Serializer):
     """One thing an expert was named for on a round."""
 
-    kind = serializers.ChoiceField(choices=expert_activation.AssignmentKinds.CHOICES)
+    kind = serializers.ChoiceField(choices=expert_activation.AssignmentKinds.choices)
     name = serializers.CharField()
     proposal_uuid = serializers.CharField(allow_null=True)
     proposal_name = serializers.CharField(allow_null=True)
@@ -13290,7 +13294,7 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
     revoked_by_full_name = serializers.SerializerMethodField()
     is_active = serializers.BooleanField(read_only=True)
     approval_state = serializers.ChoiceField(
-        choices=PickApprovalStates.CHOICES,
+        choices=PickApprovalStates.choices,
         read_only=True,
         help_text=(
             "On a call whose picks wait for a call manager's approval: "
@@ -13512,7 +13516,7 @@ class ProposalRoleCandidateSerializer(serializers.Serializer):
         ),
     )
     conflict_type = serializers.ChoiceField(
-        choices=COITypes.CHOICES,
+        choices=COITypes.choices,
         allow_null=True,
         help_text=(
             "The type of the conflict of interest recorded for the user and "
@@ -13556,7 +13560,7 @@ class ProposalRoleCandidateSerializer(serializers.Serializer):
         ),
     )
     availability = serializers.ChoiceField(
-        choices=ExpertAvailabilityAnswers.CHOICES,
+        choices=ExpertAvailabilityAnswers.choices,
         allow_null=True,
         help_text=(
             "Whether the expert is available for the proposal's round: as "
@@ -13614,14 +13618,14 @@ class ExpertAvailabilitySerializer(serializers.Serializer):
         many=True, help_text="The call's panels the expert chairs or sits on."
     )
     expert_answer = serializers.ChoiceField(
-        choices=ExpertAvailabilityAnswers.CHOICES,
+        choices=ExpertAvailabilityAnswers.choices,
         allow_null=True,
         help_text="The expert's own answer; null until they give one.",
     )
     expert_note = serializers.CharField(allow_blank=True)
     expert_answered_at = serializers.DateTimeField(allow_null=True)
     office_decision = serializers.ChoiceField(
-        choices=ExpertAvailabilityAnswers.CHOICES,
+        choices=ExpertAvailabilityAnswers.choices,
         allow_null=True,
         help_text=(
             "The call managers' decision, which counts over the expert's "
@@ -13646,7 +13650,7 @@ class ExpertAvailabilityDecisionSerializer(serializers.Serializer):
     round_uuid = serializers.UUIDField(help_text="A round of the call.")
     user_uuid = serializers.UUIDField(help_text="A panel member of the round.")
     decision = serializers.ChoiceField(
-        choices=ExpertAvailabilityAnswers.CHOICES,
+        choices=ExpertAvailabilityAnswers.choices,
         allow_null=True,
         allow_blank=True,
         help_text=(
@@ -13664,7 +13668,7 @@ class PanelAssignmentSummaryHoldingSerializer(serializers.Serializer):
     role_uuid = serializers.UUIDField(format="hex")
     role_name = serializers.CharField()
     is_lead = serializers.BooleanField()
-    approval_state = serializers.ChoiceField(choices=PickApprovalStates.CHOICES)
+    approval_state = serializers.ChoiceField(choices=PickApprovalStates.choices)
     report_state = serializers.ChoiceField(
         choices=ReportStates.choices,
         allow_null=True,
@@ -13692,7 +13696,7 @@ class PanelAssignmentSummaryExpertSerializer(serializers.Serializer):
     panel_name = serializers.CharField()
     is_chair = serializers.BooleanField()
     availability = serializers.ChoiceField(
-        choices=ExpertAvailabilityAnswers.CHOICES, allow_null=True
+        choices=ExpertAvailabilityAnswers.choices, allow_null=True
     )
     availability_set_by_office = serializers.BooleanField()
     contract_state = serializers.ChoiceField(
@@ -14163,7 +14167,7 @@ class CallWorkflowStepSerializer(
         help_text="Deprecated alias of key.",
     )
     kind = serializers.ChoiceField(
-        choices=StepKinds.CHOICES,
+        choices=StepKinds.choices,
         required=False,
         help_text=(
             "Behavior of the step; see the workflow_step_kinds endpoint. "
@@ -14184,7 +14188,7 @@ class CallWorkflowStepSerializer(
     # Deprecated alias of completer, kept for one release.
     responsible_role = serializers.ChoiceField(
         source="completer",
-        choices=ResponsibleRoles.CHOICES,
+        choices=ResponsibleRoles.choices,
         required=False,
         allow_null=True,
         help_text="Deprecated alias of completer.",
@@ -15293,7 +15297,7 @@ class StepKindNotificationRuleSerializer(serializers.Serializer):
 class StepKindSerializer(serializers.Serializer):
     """A kind call steps are made of, for the workflow configuration UI."""
 
-    id = serializers.ChoiceField(choices=StepKinds.CHOICES)
+    id = serializers.ChoiceField(choices=StepKinds.choices)
     name = serializers.CharField()
     description = serializers.CharField()
     outcome_sets = serializers.SerializerMethodField()
@@ -15305,12 +15309,12 @@ class StepKindSerializer(serializers.Serializer):
 
     @extend_schema_field(StepOutcomeSetSerializer(many=True))
     def get_outcome_sets(self, kind):
-        names = dict(enums.OutcomeSets.CHOICES)
+        names = dict(enums.OutcomeSets.choices)
         return [
             {
                 "id": outcome_set,
                 "name": names[outcome_set],
-                "outcomes": list(enums.OutcomeSets.OUTCOMES[outcome_set]),
+                "outcomes": list(enums.STEP_OUTCOMES_BY_SET[outcome_set]),
             }
             for outcome_set in kind.outcome_sets
         ]
@@ -15422,7 +15426,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         source="call_step.uuid", read_only=True, format="hex"
     )
     kind = serializers.ChoiceField(
-        source="call_step.kind", choices=StepKinds.CHOICES, read_only=True
+        source="call_step.kind", choices=StepKinds.choices, read_only=True
     )
     outcome_set = serializers.ReadOnlyField(source="call_step.outcome_set")
     allowed_outcomes = serializers.ListField(
@@ -15493,7 +15497,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
     )
     on_negative = serializers.ChoiceField(
         source="call_step.on_negative",
-        choices=OnNegativeOutcomes.CHOICES,
+        choices=OnNegativeOutcomes.choices,
         read_only=True,
     )
     contribution_outcomes = serializers.ListField(
@@ -15690,7 +15694,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         ),
     )
     phase = serializers.ChoiceField(
-        source="call_step.phase", choices=WorkflowPhases.CHOICES, read_only=True
+        source="call_step.phase", choices=WorkflowPhases.choices, read_only=True
     )
     is_overdue = serializers.SerializerMethodField(
         help_text=(
@@ -15819,7 +15823,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             call_step.kind == StepKinds.DECISION
             and call_step.outcome_set == OutcomeSets.APPROVAL
             and not instance.is_allocation_decision
-            and call_step.phase not in WorkflowPhases.POST_AWARD
+            and call_step.phase not in POST_AWARD_PHASES
         )
 
     def _context_flag(self, name, instance) -> bool:
@@ -16193,7 +16197,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         if instance.outcome == WorkflowStepOutcomes.REJECTED:
             return True
         return (
-            instance.outcome in WorkflowStepOutcomes.NEGATIVE_OUTCOMES
+            instance.outcome in NEGATIVE_STEP_OUTCOMES
             and instance.call_step.on_negative != OnNegativeOutcomes.CONTINUE
         )
 
@@ -16539,7 +16543,7 @@ class CompleteWorkflowStepSerializer(serializers.Serializer):
         ),
     )
     outcome = serializers.ChoiceField(
-        choices=WorkflowStepOutcomes.CHOICES,
+        choices=WorkflowStepOutcomes.choices,
         required=True,
         help_text=(
             "Step outcome. Must be in the active step's outcome set. "
@@ -16605,7 +16609,7 @@ class CompleteWorkflowStepSerializer(serializers.Serializer):
         return attrs
 
     def validate_outcome(self, value):
-        if value in WorkflowStepOutcomes.SYSTEM_RESERVED:
+        if value in SYSTEM_RESERVED_OUTCOMES:
             raise serializers.ValidationError(
                 f"'{value}' is system-reserved and cannot be supplied here."
             )
@@ -16875,7 +16879,7 @@ class ProposalReviewerSuggestionSerializer(serializers.ModelSerializer):
     )
     status = serializers.ChoiceField(
         source="current_status",
-        choices=enums.ProposalReviewerSuggestionStatuses.CHOICES,
+        choices=enums.ProposalReviewerSuggestionStatuses.choices,
         read_only=True,
         help_text="Where the suggestion stands; follows its pool invitation.",
     )
@@ -16968,7 +16972,7 @@ class ReviewerSuggestionCandidateSerializer(serializers.Serializer):
     pool_status = serializers.ChoiceField(
         choices=[
             choice
-            for choice in enums.ProposalReviewerSuggestionStatuses.CHOICES
+            for choice in enums.ProposalReviewerSuggestionStatuses.choices
             if choice[0]
             in (
                 enums.ProposalReviewerSuggestionStatuses.INVITED,
@@ -17009,7 +17013,7 @@ class SuggestedReviewerSerializer(serializers.Serializer):
         ),
     )
     status = serializers.ChoiceField(
-        choices=enums.ProposalReviewerSuggestionStatuses.CHOICES
+        choices=enums.ProposalReviewerSuggestionStatuses.choices
     )
     pool_entry_uuid = serializers.UUIDField(
         source="pool_entry.uuid", format="hex", allow_null=True, default=None
@@ -17030,7 +17034,7 @@ class SuggestedReviewerSerializer(serializers.Serializer):
     is_on_applicant_team = serializers.BooleanField()
     already_in_pool = serializers.BooleanField()
     assignment_batch_status = serializers.ChoiceField(
-        choices=enums.AssignmentBatchStatuses.CHOICES,
+        choices=enums.AssignmentBatchStatuses.choices,
         allow_null=True,
         default=None,
         help_text=(
@@ -17064,7 +17068,7 @@ class SuggestedReviewersActionSerializer(serializers.Serializer):
 class SuggestedReviewerInvitationSerializer(serializers.Serializer):
     candidate = SuggestedReviewerSerializer()
     outcome = serializers.ChoiceField(
-        choices=enums.ReviewerInvitationOutcomes.CHOICES,
+        choices=enums.ReviewerInvitationOutcomes.choices,
         help_text=(
             "invited: a new pool invitation was sent; resent: their expired "
             "invitation was sent again; linked: linked to the pool entry they "
@@ -17725,7 +17729,7 @@ class CompleteStepForSelectionSerializer(_RoundStepChoiceMixin, serializers.Seri
         ),
     )
     outcome = serializers.ChoiceField(
-        choices=WorkflowStepOutcomes.CHOICES,
+        choices=WorkflowStepOutcomes.choices,
         required=False,
         help_text=(
             "The outcome every proposal is completed with; may be left out "
@@ -17761,7 +17765,7 @@ class CompleteStepForSelectionSerializer(_RoundStepChoiceMixin, serializers.Seri
         allowed = [
             value
             for value in call_step.allowed_outcomes
-            if value not in WorkflowStepOutcomes.SYSTEM_RESERVED
+            if value not in SYSTEM_RESERVED_OUTCOMES
         ]
         if outcome is None:
             if len(allowed) != 1:
@@ -18101,7 +18105,7 @@ class CompleteRoundWorkflowStepSerializer(
         help_text="Key of the call step to complete. Either this or step_uuid.",
     )
     outcome = serializers.ChoiceField(
-        choices=WorkflowStepOutcomes.CHOICES,
+        choices=WorkflowStepOutcomes.choices,
         help_text="The outcome every proposal at the step is completed with.",
     )
     feedback = ProposalFeedbackSerializer(
@@ -18137,7 +18141,7 @@ class CompleteRoundWorkflowStepSerializer(
                 }
             )
         outcome = attrs["outcome"]
-        if outcome in WorkflowStepOutcomes.SYSTEM_RESERVED:
+        if outcome in SYSTEM_RESERVED_OUTCOMES:
             raise serializers.ValidationError(
                 {"outcome": _("This outcome is reserved for the system.")}
             )
@@ -18289,7 +18293,7 @@ class MyTaskProgressSerializer(serializers.Serializer):
     """How far the form of a contribution the user fills is."""
 
     status = serializers.ChoiceField(
-        choices=my_tasks.ProgressStatuses.CHOICES,
+        choices=my_tasks.ProgressStatuses.choices,
         help_text=(
             "not_started: no answer saved yet; draft: answers saved and the "
             "contribution not submitted."
@@ -18322,7 +18326,7 @@ class MyTaskSerializer(serializers.Serializer):
         help_text="Identifies the task among the user's tasks; stable while it is open."
     )
     needed = serializers.ChoiceField(
-        choices=my_tasks.Needs.CHOICES,
+        choices=my_tasks.Needs.choices,
         help_text=(
             "What the task asks of the user. An upcoming step is contribute, "
             "a step the user's evaluator role only completes included."
@@ -18393,13 +18397,13 @@ class MyTaskSerializer(serializers.Serializer):
     )
     step_kind = serializers.ChoiceField(
         source="instance.call_step.kind",
-        choices=StepKinds.CHOICES,
+        choices=StepKinds.choices,
         allow_null=True,
         default=None,
     )
     phase = serializers.ChoiceField(
         source="instance.call_step.phase",
-        choices=WorkflowPhases.CHOICES,
+        choices=WorkflowPhases.choices,
         allow_null=True,
         default=None,
         help_text=(
@@ -18410,7 +18414,7 @@ class MyTaskSerializer(serializers.Serializer):
     due_at = serializers.DateTimeField(allow_null=True)
     is_overdue = serializers.BooleanField()
     target = serializers.ChoiceField(
-        choices=my_tasks.Targets.CHOICES,
+        choices=my_tasks.Targets.choices,
         help_text="The page the UI opens the task on.",
     )
     target_section = serializers.CharField(
@@ -18437,7 +18441,7 @@ class MyTaskSerializer(serializers.Serializer):
         ),
     )
     view = serializers.ChoiceField(
-        choices=my_tasks.Views.CHOICES,
+        choices=my_tasks.Views.choices,
         allow_null=True,
         help_text=(
             "Whose view of the proposal page opens a task on a proposal, by "
@@ -18682,7 +18686,7 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
     parallel_with_previous = serializers.BooleanField()
     enabled = serializers.BooleanField()
     phase = serializers.ChoiceField(
-        choices=WorkflowPhases.CHOICES,
+        choices=WorkflowPhases.choices,
         help_text=(
             "When the step runs: in the evaluation, or after the award in an "
             "extension or the closing."
@@ -18705,7 +18709,7 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
     is_allocation_decision = serializers.BooleanField()
     decides_automatically = serializers.BooleanField()
     automatic_decision_guard = serializers.ChoiceField(
-        choices=enums.AutomaticDecisionGuards.CHOICES,
+        choices=enums.AutomaticDecisionGuards.choices,
         allow_null=True,
         help_text=(
             "What stops an unsuitable proposal before the automatic decision "
@@ -18828,7 +18832,7 @@ class WorkflowDescriptionPlannedStepSerializer(serializers.Serializer):
 
 
 class WorkflowDescriptionPostAwardScheduleSerializer(serializers.Serializer):
-    phase = serializers.ChoiceField(choices=WorkflowPhases.CHOICES)
+    phase = serializers.ChoiceField(choices=WorkflowPhases.choices)
     project_end_offset_days = serializers.IntegerField(allow_null=True)
     stages = WorkflowDescriptionStageSerializer(many=True)
     steps = WorkflowDescriptionPlannedStepSerializer(
@@ -19134,7 +19138,7 @@ class WorkflowProgressStepSerializer(serializers.Serializer):
     key = serializers.CharField()
     name = serializers.CharField()
     enabled = serializers.BooleanField()
-    phase = serializers.ChoiceField(choices=WorkflowPhases.CHOICES)
+    phase = serializers.ChoiceField(choices=WorkflowPhases.choices)
     round_scoped = serializers.BooleanField()
     rounds = WorkflowProgressRoundStepSerializer(
         many=True, help_text="Per round, for a step run once per round."
@@ -19610,7 +19614,7 @@ class DryRunStepStateSerializer(serializers.Serializer):
     name = serializers.CharField()
     order = serializers.IntegerField()
     stage = serializers.IntegerField()
-    phase = serializers.ChoiceField(choices=WorkflowPhases.CHOICES)
+    phase = serializers.ChoiceField(choices=WorkflowPhases.choices)
     run = serializers.IntegerField(
         allow_null=True,
         help_text="Which extension request or final report, counted from 1.",
@@ -19795,7 +19799,7 @@ ASSERTION_MAX = 60
 CHECK_TEXT_MAX = 2000
 CHECK_KEY_MAX = 150
 
-STEP_STATUSES = [status for status, _ in WorkflowStepInstanceStatuses.CHOICES]
+STEP_STATUSES = WorkflowStepInstanceStatuses.values
 PROPOSAL_STATE_VALUES = [state for state, _ in ProposalStates.choices]
 LABEL_AUDIENCES = list(step_status_labels.AUDIENCES)
 
@@ -20025,7 +20029,7 @@ class CallScenarioSummarySerializer(serializers.Serializer):
 
 class CallWorkflowScenariosSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
-        choices=CheckRunStatuses.CHOICES,
+        choices=CheckRunStatuses.choices,
         help_text=(
             "'running' while a run asked for with run-workflow-scenarios has "
             "not finished."
@@ -20845,7 +20849,7 @@ class DecideWorkflowStepsSerializer(serializers.Serializer):
         ),
     )
     outcome = serializers.ChoiceField(
-        choices=WorkflowStepOutcomes.CHOICES,
+        choices=WorkflowStepOutcomes.choices,
         help_text="The outcome every proposal is decided with.",
     )
     outcome_reason = serializers.CharField(
@@ -20880,7 +20884,7 @@ class DecideWorkflowStepsSerializer(serializers.Serializer):
                 {"call_step_uuid": _("The call has no such step.")}
             )
         outcome = attrs["outcome"]
-        if outcome in WorkflowStepOutcomes.SYSTEM_RESERVED:
+        if outcome in SYSTEM_RESERVED_OUTCOMES:
             raise serializers.ValidationError(
                 {"outcome": _("This outcome is reserved for the system.")}
             )
@@ -20904,7 +20908,7 @@ class BulkStepDecisionResultSerializer(serializers.Serializer):
             "user may not act on: of those only the id and the reason are told."
         ),
     )
-    status = serializers.ChoiceField(choices=BulkStepDecisionResults.CHOICES)
+    status = serializers.ChoiceField(choices=BulkStepDecisionResults.choices)
     detail = serializers.CharField(
         help_text="What deciding it did, or why it was refused."
     )
@@ -20944,7 +20948,7 @@ class BulkStepDecisionSummarySerializer(serializers.Serializer):
     dry_run = serializers.BooleanField(
         help_text="A preview: nothing is decided, each result tells what would be."
     )
-    state = serializers.ChoiceField(choices=BulkStepDecisionStates.CHOICES)
+    state = serializers.ChoiceField(choices=BulkStepDecisionStates.choices)
     call_uuid = serializers.UUIDField(source="call.uuid", format="hex")
     call_name = serializers.CharField(source="call.name")
     call_step_uuid = serializers.UUIDField(

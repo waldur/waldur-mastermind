@@ -66,6 +66,8 @@ from waldur_mastermind.proposal.enums import (
     PROPOSAL_CONFIGURABLE_FIELDS,
     PROPOSAL_STATES_UNDER_EVALUATION,
     PUBLISHED_ROUND_STATES,
+    REVIEWER_BID_WEIGHTS,
+    SENT_TO_REVIEWER_BATCH_STATUSES,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     AssignmentSources,
@@ -1508,7 +1510,7 @@ class CallProposalRole(
     description = models.TextField(blank=True)
     eligible_from = models.CharField(
         max_length=32,
-        choices=enums.ProposalRoleEligibility.CHOICES,
+        choices=enums.ProposalRoleEligibility.choices,
         default=enums.ProposalRoleEligibility.CALL_PANEL_MEMBER,
         help_text="Who may hold the role.",
     )
@@ -1843,7 +1845,7 @@ class ExpertAvailability(TimeStampedModel, core_models.UuidMixin):
     )
     expert_answer = models.CharField(
         max_length=20,
-        choices=ExpertAvailabilityAnswers.CHOICES,
+        choices=ExpertAvailabilityAnswers.choices,
         blank=True,
         help_text="The expert's own answer; empty until they give one.",
     )
@@ -1851,7 +1853,7 @@ class ExpertAvailability(TimeStampedModel, core_models.UuidMixin):
     expert_answered_at = models.DateTimeField(null=True, blank=True)
     office_decision = models.CharField(
         max_length=20,
-        choices=ExpertAvailabilityAnswers.CHOICES,
+        choices=ExpertAvailabilityAnswers.choices,
         blank=True,
         help_text=(
             "The call managers' decision, which overrides the expert's answer; "
@@ -2101,7 +2103,7 @@ class CallWorkflowStep(
     )
     kind = models.CharField(
         max_length=32,
-        choices=enums.StepKinds.CHOICES,
+        choices=enums.StepKinds.choices,
         help_text="Behavior of the step.",
     )
     name = models.CharField(max_length=255)
@@ -2111,12 +2113,12 @@ class CallWorkflowStep(
     )
     outcome_set = models.CharField(
         max_length=32,
-        choices=enums.OutcomeSets.CHOICES,
+        choices=enums.OutcomeSets.choices,
         help_text="Outcomes the step can be completed with.",
     )
     on_negative = models.CharField(
         max_length=16,
-        choices=enums.OnNegativeOutcomes.CHOICES,
+        choices=enums.OnNegativeOutcomes.choices,
         default=enums.OnNegativeOutcomes.REJECT,
         help_text="What a negative outcome does to the proposal.",
     )
@@ -2187,7 +2189,7 @@ class CallWorkflowStep(
     )
     on_deadline = models.CharField(
         max_length=16,
-        choices=enums.OnDeadline.CHOICES,
+        choices=enums.OnDeadline.choices,
         default=enums.OnDeadline.LAPSE,
         help_text=(
             "What the step's deadline does while the step is open: lapse "
@@ -2297,7 +2299,7 @@ class CallWorkflowStep(
     # Responsibility and transition behavior
     completer = models.CharField(
         max_length=32,
-        choices=enums.ResponsibleRoles.CHOICES,
+        choices=enums.ResponsibleRoles.choices,
         null=True,
         blank=True,
         help_text="Role expected to complete this step.",
@@ -2384,7 +2386,7 @@ class CallWorkflowStep(
     )
     transition_mode = models.CharField(
         max_length=32,
-        choices=enums.TransitionModes.CHOICES,
+        choices=enums.TransitionModes.choices,
         default=enums.TransitionModes.AUTOMATIC_ON_COMPLETION,
         help_text=(
             "How this step advances once a human completes it. 'Automatic' "
@@ -2454,7 +2456,7 @@ class CallWorkflowStep(
     )
     phase = models.CharField(
         max_length=16,
-        choices=enums.WorkflowPhases.CHOICES,
+        choices=enums.WorkflowPhases.choices,
         default=enums.WorkflowPhases.EVALUATION,
         help_text=(
             "When the step runs: in the evaluation, from submission to the "
@@ -2514,7 +2516,7 @@ class CallWorkflowStep(
     )
     automatic_decision_guard = models.CharField(
         max_length=20,
-        choices=enums.AutomaticDecisionGuards.CHOICES,
+        choices=enums.AutomaticDecisionGuards.choices,
         default=enums.AutomaticDecisionGuards.EARLIER_STEP,
         help_text=(
             "Automatic decision: what stops an unsuitable proposal -- an "
@@ -2525,7 +2527,7 @@ class CallWorkflowStep(
     )
     allocation_time = models.CharField(
         max_length=15,
-        choices=enums.AllocationTimes.CHOICES,
+        choices=enums.AllocationTimes.choices,
         default=enums.AllocationTimes.ON_DECISION,
         help_text=(
             "Allocation decision: when a granted proposal takes effect — "
@@ -2600,18 +2602,18 @@ class CallWorkflowStep(
     @property
     def derives_outcome(self):
         """Whether the step outcome follows from its contributions' outcomes."""
-        return self.outcome_set in enums.OutcomeSets.DERIVED
+        return self.outcome_set in enums.DERIVED_OUTCOME_SETS
 
     @property
     def contribution_outcomes(self):
         """Outcomes a contribution to the step may conclude with."""
-        return enums.ContributionOutcomes.for_step(
+        return enums.contribution_outcomes_for_step(
             self.outcome_set, self.allows_conditional_acceptance
         )
 
     @property
     def allowed_outcomes(self):
-        return enums.OutcomeSets.OUTCOMES.get(self.outcome_set, ())
+        return enums.STEP_OUTCOMES_BY_SET.get(self.outcome_set, ())
 
     @property
     def cancels_on_negative(self):
@@ -2626,7 +2628,7 @@ class CallWorkflowStep(
             self.kind in (enums.StepKinds.ASSESSMENT, enums.StepKinds.DECISION)
             and not self.continues_on_negative
             and any(
-                outcome in enums.WorkflowStepOutcomes.NEGATIVE_OUTCOMES
+                outcome in enums.NEGATIVE_STEP_OUTCOMES
                 for outcome in self.allowed_outcomes
             )
         )
@@ -3610,7 +3612,7 @@ class CallWorkflowStep(
     @property
     def is_post_award(self) -> bool:
         """Whether the step runs on an accepted proposal, in a run."""
-        return self.phase in enums.WorkflowPhases.POST_AWARD
+        return self.phase in enums.POST_AWARD_PHASES
 
     @classmethod
     def phase_steps(cls, call_id, phase):
@@ -3757,7 +3759,7 @@ class CallWorkflowStep(
                     }
                 )
             # The kind's outcome set stands in until the step is saved.
-            outcomes = enums.OutcomeSets.OUTCOMES.get(
+            outcomes = enums.STEP_OUTCOMES_BY_SET.get(
                 self.outcome_set or kind.default_outcome_set, ()
             )
             if self.derives_outcome or len(outcomes) != 1:
@@ -4029,8 +4031,7 @@ def is_internal_step(call_step):
     if kind and kind.applicant_facing:
         return False
     if call_step.kind == enums.StepKinds.DECISION and (
-        call_step.applicant_visible
-        or call_step.phase in enums.WorkflowPhases.POST_AWARD
+        call_step.applicant_visible or call_step.phase in enums.POST_AWARD_PHASES
     ):
         return False
     return True
@@ -6611,12 +6612,12 @@ class ProposalRun(TimeStampedModel, core_models.UuidMixin):
     )
     phase = models.CharField(
         max_length=16,
-        choices=enums.WorkflowPhases.CHOICES,
+        choices=enums.WorkflowPhases.choices,
         help_text="The post-award phase the run walks: extension or closing.",
     )
     state = models.CharField(
         max_length=16,
-        choices=enums.ProposalRunStates.CHOICES,
+        choices=enums.ProposalRunStates.choices,
         default=enums.ProposalRunStates.OPEN,
         db_index=True,
     )
@@ -6761,7 +6762,7 @@ class ProposalWorkflowStepInstance(
     run_id: int | None
     status = models.CharField(
         max_length=20,
-        choices=enums.WorkflowStepInstanceStatuses.CHOICES,
+        choices=enums.WorkflowStepInstanceStatuses.choices,
         default=enums.WorkflowStepInstanceStatuses.PENDING,
     )
     outcome = models.CharField(
@@ -7008,7 +7009,7 @@ class ProposalRoleAssignment(
     )
     approval_state = models.CharField(
         max_length=10,
-        choices=PickApprovalStates.CHOICES,
+        choices=PickApprovalStates.choices,
         default=PickApprovalStates.NOT_REQUIRED,
         blank=True,
         help_text=(
@@ -7104,7 +7105,7 @@ class Review(
     proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT)
     state = models.CharField(
         default=States.IN_REVIEW,  # Changed from CREATED
-        choices=States.CHOICES,
+        choices=States.choices,
         db_index=True,
         max_length=10,
     )
@@ -7132,7 +7133,7 @@ class Review(
     rejection_cause = models.CharField(
         max_length=20,
         blank=True,
-        choices=enums.ReviewRejectionCauses.CHOICES,
+        choices=enums.ReviewRejectionCauses.choices,
         help_text=(
             "Why a rejected review was closed: declined by the reviewer, "
             "expired at its deadline, withdrawn when the reviewer joined "
@@ -7381,7 +7382,7 @@ class ReviewerProfile(
     # the staff reviewer registry only, so every change is logged.
     standing = models.CharField(
         max_length=20,
-        choices=enums.ReviewerStandings.CHOICES,
+        choices=enums.ReviewerStandings.choices,
         default=enums.ReviewerStandings.ACTIVE,
         db_index=True,
         help_text=_(
@@ -7551,7 +7552,7 @@ class ReviewerAffiliation(
     is_primary = models.BooleanField(default=False)
     affiliation_type = models.CharField(
         max_length=20,
-        choices=ReviewerAffiliationTypes.CHOICES,
+        choices=ReviewerAffiliationTypes.choices,
         default=ReviewerAffiliationTypes.EMPLOYMENT,
     )
 
@@ -7649,7 +7650,7 @@ class ReviewerExpertise(
     )
     proficiency_level = models.CharField(
         max_length=20,
-        choices=ExpertiseProficiencyLevels.CHOICES,
+        choices=ExpertiseProficiencyLevels.choices,
         default=ExpertiseProficiencyLevels.FAMILIAR,
     )
     years_experience = models.PositiveIntegerField(null=True, blank=True)
@@ -7701,7 +7702,7 @@ class ReviewerPublication(
     )
     venue_type = models.CharField(
         max_length=20,
-        choices=PublicationVenueTypes.CHOICES,
+        choices=PublicationVenueTypes.choices,
         default=PublicationVenueTypes.JOURNAL,
     )
     abstract = models.TextField(blank=True)
@@ -7820,7 +7821,7 @@ class CallCOIConfiguration(
     # Invitation disclosure settings
     invitation_proposal_disclosure = models.CharField(
         max_length=30,
-        choices=ProposalDisclosureLevels.CHOICES,
+        choices=ProposalDisclosureLevels.choices,
         default=ProposalDisclosureLevels.TITLES_ONLY,
         help_text=_("Level of proposal information disclosed in reviewer invitations"),
     )
@@ -7852,7 +7853,7 @@ class CallCOIConfiguration(
     @classmethod
     def find_unknown_types(cls, rules) -> dict[str, list[str]]:
         """Map each rule name to the type codes it holds that are not valid COI types."""
-        known = {choice[0] for choice in COITypes.CHOICES}
+        known = set(COITypes.values)
         problems = {}
         for field in cls.RULE_FIELDS:
             unknown = [
@@ -7939,19 +7940,19 @@ class ConflictOfInterest(
     # Conflict details
     coi_type = models.CharField(
         max_length=20,
-        choices=COITypes.CHOICES,
+        choices=COITypes.choices,
         db_index=True,
     )
     severity = models.CharField(
         max_length=20,
-        choices=COISeverityLevels.CHOICES,
+        choices=COISeverityLevels.choices,
         db_index=True,
     )
 
     # Detection source
     detection_method = models.CharField(
         max_length=20,
-        choices=COIDetectionMethods.CHOICES,
+        choices=COIDetectionMethods.choices,
     )
     detected_at = models.DateTimeField(auto_now_add=True)
 
@@ -7968,7 +7969,7 @@ class ConflictOfInterest(
     # Status
     status = models.CharField(
         max_length=20,
-        choices=COIStatuses.CHOICES,
+        choices=COIStatuses.choices,
         default=COIStatuses.PENDING,
         db_index=True,
     )
@@ -8120,15 +8121,15 @@ class COIDisclosureFinancialInterest(
     entity_name = models.CharField(max_length=255)
     entity_type = models.CharField(
         max_length=20,
-        choices=FinancialInterestEntityTypes.CHOICES,
+        choices=FinancialInterestEntityTypes.choices,
     )
     relationship_type = models.CharField(
         max_length=20,
-        choices=FinancialInterestRelationshipTypes.CHOICES,
+        choices=FinancialInterestRelationshipTypes.choices,
     )
     amount_range = models.CharField(
         max_length=20,
-        choices=FinancialInterestAmountRanges.CHOICES,
+        choices=FinancialInterestAmountRanges.choices,
     )
     is_ongoing = models.BooleanField(default=True)
     description = models.TextField(blank=True)
@@ -8220,7 +8221,7 @@ class CallReviewerPool(
     invited_at = models.DateTimeField(auto_now_add=True)
     invitation_status = models.CharField(
         max_length=20,
-        choices=ReviewerPoolInvitationStatuses.CHOICES,
+        choices=ReviewerPoolInvitationStatuses.choices,
         default=ReviewerPoolInvitationStatuses.PENDING,
         db_index=True,
     )
@@ -8396,7 +8397,7 @@ class CallReviewerPool(
 
     def get_effective_invitation_status_display(self) -> str:
         return str(
-            dict(ReviewerPoolInvitationStatuses.CHOICES)[
+            dict(ReviewerPoolInvitationStatuses.choices)[
                 self.effective_invitation_status
             ]
         )
@@ -8467,7 +8468,7 @@ class ReviewerSuggestion(
     # Status
     status = models.CharField(
         max_length=20,
-        choices=ReviewerSuggestionStatuses.CHOICES,
+        choices=ReviewerSuggestionStatuses.choices,
         default=ReviewerSuggestionStatuses.PENDING,
         db_index=True,
     )
@@ -8500,7 +8501,7 @@ class ReviewerSuggestion(
     # Track what source was used for this suggestion
     source_type = models.CharField(
         max_length=30,
-        choices=SuggestionSourceTypes.CHOICES,
+        choices=SuggestionSourceTypes.choices,
         default=SuggestionSourceTypes.ALL_PROPOSALS,
         help_text=_("What content was used to generate this suggestion"),
     )
@@ -8531,11 +8532,11 @@ class COIDetectionJob(
     call = models.ForeignKey(Call, on_delete=models.CASCADE, related_name="coi_jobs")
     job_type = models.CharField(
         max_length=20,
-        choices=COIDetectionJobTypes.CHOICES,
+        choices=COIDetectionJobTypes.choices,
     )
     state = models.CharField(
         max_length=20,
-        choices=COIDetectionJobStates.CHOICES,
+        choices=COIDetectionJobStates.choices,
         default=COIDetectionJobStates.PENDING,
     )
 
@@ -8616,7 +8617,7 @@ class BulkStepDecision(TimeStampedModel, core_models.UuidMixin):
     acts_as_staff = models.BooleanField(default=False)
     state = models.CharField(
         max_length=20,
-        choices=enums.BulkStepDecisionStates.CHOICES,
+        choices=enums.BulkStepDecisionStates.choices,
         default=enums.BulkStepDecisionStates.PENDING,
     )
     # The proposals named, as uuid hex, in the order named; the first
@@ -8657,7 +8658,7 @@ class BulkStepDecisionResult(models.Model):
     # why are recorded.
     proposal_name = models.CharField(max_length=255, blank=True)
     status = models.CharField(
-        max_length=20, choices=enums.BulkStepDecisionResults.CHOICES
+        max_length=20, choices=enums.BulkStepDecisionResults.choices
     )
     detail = models.TextField(blank=True)
     proposal_state = models.CharField(max_length=30, blank=True)
@@ -8697,7 +8698,7 @@ class MatchingConfiguration(
     # Affinity computation
     affinity_method = models.CharField(
         max_length=20,
-        choices=MatchingAffinityMethods.CHOICES,
+        choices=MatchingAffinityMethods.choices,
         default=MatchingAffinityMethods.COMBINED,
     )
     keyword_weight = models.FloatField(
@@ -8718,7 +8719,7 @@ class MatchingConfiguration(
     # Algorithm selection
     algorithm = models.CharField(
         max_length=20,
-        choices=MatchingAlgorithms.CHOICES,
+        choices=MatchingAlgorithms.choices,
         default=MatchingAlgorithms.MINMAX,
     )
     min_affinity_threshold = models.FloatField(
@@ -8828,7 +8829,7 @@ class ProposedAssignment(
     affinity_score = models.FloatField()
     algorithm_used = models.CharField(
         max_length=20,
-        choices=MatchingAlgorithms.CHOICES,
+        choices=MatchingAlgorithms.choices,
     )
     rank = models.PositiveIntegerField(
         default=0,
@@ -8884,7 +8885,7 @@ class ReviewerBid(
 
     bid = models.CharField(
         max_length=20,
-        choices=ReviewerBidChoices.CHOICES,
+        choices=ReviewerBidChoices.choices,
         help_text=_("Reviewer's preference for reviewing this proposal"),
     )
 
@@ -8910,7 +8911,7 @@ class ReviewerBid(
     @property
     def bid_weight(self) -> float:
         """Get the weight for this bid for matching algorithm."""
-        return ReviewerBidChoices.WEIGHTS.get(self.bid, 0.0)
+        return REVIEWER_BID_WEIGHTS.get(self.bid, 0.0)
 
 
 # =============================================================================
@@ -8979,7 +8980,7 @@ def filter_assignment_batches(user):
         # Reviewer's own batches, once they have been sent
         Q(
             reviewer_pool_entry__reviewer__user=user,
-            status__in=AssignmentBatchStatuses.SENT_TO_REVIEWER,
+            status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
         )
         | Q(call__in=managers.get_connected_calls(user, RoleEnum.CALL_MANAGER))
     )
@@ -9027,7 +9028,7 @@ class AssignmentBatch(
     # Batch status
     status = models.CharField(
         max_length=20,
-        choices=AssignmentBatchStatuses.CHOICES,
+        choices=AssignmentBatchStatuses.choices,
         default=AssignmentBatchStatuses.DRAFT,
         db_index=True,
     )
@@ -9052,7 +9053,7 @@ class AssignmentBatch(
     # Source and audit
     source = models.CharField(
         max_length=20,
-        choices=AssignmentSources.CHOICES,
+        choices=AssignmentSources.choices,
         default=AssignmentSources.ALGORITHM,
     )
     created_by = models.ForeignKey["core_models.User | None"](
@@ -9144,7 +9145,7 @@ class AssignmentBatch(
         return self.status
 
     def get_effective_status_display(self) -> str:
-        return str(dict(AssignmentBatchStatuses.CHOICES)[self.effective_status])
+        return str(AssignmentBatchStatuses(self.effective_status).label)
 
     @property
     def items_pending_count(self) -> int:
@@ -9196,7 +9197,7 @@ def filter_assignment_items(user):
         # Reviewer's own items, once their batch has been sent
         Q(
             batch__reviewer_pool_entry__reviewer__user=user,
-            batch__status__in=AssignmentBatchStatuses.SENT_TO_REVIEWER,
+            batch__status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
         )
         | Q(batch__call__in=managers.get_connected_calls(user, RoleEnum.CALL_MANAGER))
     )
@@ -9229,7 +9230,7 @@ class AssignmentItem(
     # Status
     status = models.CharField(
         max_length=20,
-        choices=AssignmentItemStatuses.CHOICES,
+        choices=AssignmentItemStatuses.choices,
         default=AssignmentItemStatuses.PENDING,
         db_index=True,
     )
@@ -9347,7 +9348,7 @@ class AssignmentItem(
         return self.status
 
     def get_effective_status_display(self) -> str:
-        return str(dict(AssignmentItemStatuses.CHOICES)[self.effective_status])
+        return str(AssignmentItemStatuses(self.effective_status).label)
 
     def accept(self, user=None):
         """
@@ -9542,7 +9543,7 @@ class StepContribution(
     )
     status = models.CharField(
         max_length=16,
-        choices=enums.StepContributionStatuses.CHOICES,
+        choices=enums.StepContributionStatuses.choices,
         default=enums.StepContributionStatuses.PENDING,
         db_index=True,
     )
@@ -9755,16 +9756,10 @@ class StepContributionCoiConfirmation(models.Model):
     platform's standard declaration, which an empty text stands for.
     """
 
-    class Sources:
-        STEP = "step"
-        CALL = "call"
-        PLATFORM = "platform"
-
-        CHOICES = (
-            (STEP, "Step"),
-            (CALL, "Call"),
-            (PLATFORM, "Platform"),
-        )
+    class Sources(models.TextChoices):
+        STEP = "step", "Step"
+        CALL = "call", "Call"
+        PLATFORM = "platform", "Platform"
 
     contribution = models.ForeignKey(
         StepContribution, on_delete=models.CASCADE, related_name="coi_confirmations"
@@ -9784,7 +9779,7 @@ class StepContributionCoiConfirmation(models.Model):
             "platform's standard one."
         ),
     )
-    declaration_source = models.CharField(max_length=16, choices=Sources.CHOICES)
+    declaration_source = models.CharField(max_length=16, choices=Sources.choices)
 
     class Meta:
         ordering = ["confirmed_at", "id"]
@@ -9864,7 +9859,7 @@ class ProposalChangeRequest(TimeStampedModel, core_models.UuidMixin):
     )
     resolution = models.CharField(
         max_length=16,
-        choices=enums.ChangeRequestResolutions.CHOICES,
+        choices=enums.ChangeRequestResolutions.choices,
         blank=True,
         help_text="How the request was closed; empty while it is open.",
     )

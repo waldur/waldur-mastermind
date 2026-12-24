@@ -34,6 +34,7 @@ from waldur_mastermind.proposal import (
     workflow_service,
 )
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     CallStates,
     ChangeRequestParts,
     ContributionOutcomes,
@@ -45,7 +46,6 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     ResponsibleRoles,
     RoundLifecycleStates,
-    StepContributionStatuses,
     StepKinds,
     UndecidedAtRoundCompletion,
     WorkflowPhases,
@@ -822,7 +822,7 @@ class ApprovalTest(PostAwardBase):
         )
         self.assertFalse(
             run.step_instances.get(call_step=self.assessment_step)
-            .contributions.filter(status__in=StepContributionStatuses.OPEN)
+            .contributions.filter(status__in=OPEN_CONTRIBUTION_STATUSES)
             .exists()
         )
 

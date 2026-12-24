@@ -6,7 +6,7 @@ from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.proposal import contributions, review_scale, reviewer_stats
 from waldur_mastermind.proposal.enums import (
-    AssignmentBatchStatuses,
+    SENT_TO_REVIEWER_BATCH_STATUSES,
     AssignmentItemStatuses,
     ReviewerPoolInvitationStatuses,
 )
@@ -119,7 +119,7 @@ proposals_reviewer in the same search_tools batch.\
             batch__reviewer_pool_entry__invitation_status=(
                 ReviewerPoolInvitationStatuses.ACCEPTED
             ),
-            batch__status__in=AssignmentBatchStatuses.SENT_TO_REVIEWER,
+            batch__status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
             status=AssignmentItemStatuses.PENDING,
         ).select_related(
             "proposal",

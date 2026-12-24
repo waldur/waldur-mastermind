@@ -114,6 +114,9 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import tripwires as tripwires_module
 from waldur_mastermind.proposal.enums import (
+    NEGATIVE_STEP_OUTCOMES,
+    OPEN_CONTRIBUTION_STATUSES,
+    PANEL_BASED_ELIGIBILITY,
     SCORE_SPREAD_ABOVE,
     ContributionOutcomes,
     ContributorSources,
@@ -1354,7 +1357,7 @@ class _Run:
         allowed = call_step.contribution_outcomes
         if not allowed:
             return ""
-        if step_outcome in WorkflowStepOutcomes.NEGATIVE_OUTCOMES and position == 0:
+        if step_outcome in NEGATIVE_STEP_OUTCOMES and position == 0:
             return ContributionOutcomes.REJECTED
         return ContributionOutcomes.ACCEPTED
 
@@ -1431,7 +1434,7 @@ class _Run:
     def submit_named(self, instance, items, action):
         for item in items:
             contribution = self.slot(instance, item, action)
-            if contribution.status not in StepContributionStatuses.OPEN:
+            if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
                 raise DryRunError(
                     f"The work of {self.slot_label(contribution)} on "
                     f"{self.label(instance)} is {contribution.status}.",
@@ -1451,7 +1454,7 @@ class _Run:
         call_step = instance.call_step
         for position, contribution in enumerate(
             self.slots(
-                instance, status__in=StepContributionStatuses.OPEN, review__isnull=True
+                instance, status__in=OPEN_CONTRIBUTION_STATUSES, review__isnull=True
             )
         ):
             self.submit_contribution(
@@ -1976,7 +1979,7 @@ def _contributions(run, action, index):
     instance = run.locked(instance)
     run.submit_named(instance, action["contributions"], index)
     if not instance.contributions.filter(
-        status__in=StepContributionStatuses.OPEN
+        status__in=OPEN_CONTRIBUTION_STATUSES
     ).exists():
         run.at_step_end(instance)
     workflow_service.complete_from_contributions(
@@ -2312,7 +2315,7 @@ def _next_actions(run, states):
             open_slots = [
                 row
                 for row in states[instance.pk]["contributions"]
-                if row["status"] in StepContributionStatuses.OPEN
+                if row["status"] in OPEN_CONTRIBUTION_STATUSES
             ]
             submitted = [
                 row
@@ -2545,7 +2548,7 @@ def _viewer(run, view_as):
                 coi_confirmation_required=False,
                 coi_declaration_only=True,
             )
-        if role.eligible_from in ProposalRoleEligibility.PANEL_BASED:
+        if role.eligible_from in PANEL_BASED_ELIGIBILITY:
             _seat_on_panel(run, assignment.user, role)
         return assignment.user, (f"the lead {role.name}" if lead else f"a {role.name}")
     if kind == "panel_member":

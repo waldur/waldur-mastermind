@@ -56,6 +56,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     CallStates,
     ContributorSources,
     PickApprovalStates,
@@ -75,7 +76,7 @@ MODERATOR = 50
 
 # Contributions whose holders are still part of the step's work.
 LIVE_CONTRIBUTIONS = (
-    *StepContributionStatuses.OPEN,
+    *OPEN_CONTRIBUTION_STATUSES,
     StepContributionStatuses.SUBMITTED,
 )
 UNDER_EVALUATION = (ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW)

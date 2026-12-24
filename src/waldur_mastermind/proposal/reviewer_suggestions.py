@@ -40,6 +40,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     AssignmentBatchStatuses,
     COIStatuses,
     ProposalReviewerSuggestionStatuses,
@@ -47,7 +48,6 @@ from waldur_mastermind.proposal.enums import (
     ReviewerInvitationOutcomes,
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
-    StepContributionStatuses,
     WorkflowStepInstanceStatuses,
 )
 
@@ -163,7 +163,7 @@ def suggestion_contribution(user, proposal):
         raise exceptions.PermissionDenied(
             "Only the holders of the step's evaluator role suggest reviewers."
         )
-    if contribution.status not in StepContributionStatuses.OPEN:
+    if contribution.status not in OPEN_CONTRIBUTION_STATUSES:
         raise exceptions.ValidationError(
             f"Your contribution is {contribution.status}; no more suggestions."
         )
@@ -193,7 +193,7 @@ def may_suggest(user, instance) -> bool:
         return contributions._may_open_own_slot(user, instance)
     return (
         contribution.contributor_id == user.id
-        and contribution.status in StepContributionStatuses.OPEN
+        and contribution.status in OPEN_CONTRIBUTION_STATUSES
     )
 
 

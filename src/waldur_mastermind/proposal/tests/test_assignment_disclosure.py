@@ -272,7 +272,7 @@ class ProposalDisclosureTest(AssignmentDisclosureBaseTest):
         self.assert_summary(SUMMARY)
 
     def test_coi_blocked_item_shows_title_only_at_every_level(self):
-        levels = [None] + [level for level, _ in ProposalDisclosureLevels.CHOICES]
+        levels = [None] + ProposalDisclosureLevels.values
         for level in levels:
             models.CallCOIConfiguration.objects.filter(call=self.call).delete()
             if level:

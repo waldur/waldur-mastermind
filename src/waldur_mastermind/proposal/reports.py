@@ -440,9 +440,7 @@ _STEP_COUNTS = (
 
 
 # Evaluation first, then the phases that run on an accepted proposal.
-_PHASE_ORDER = {
-    phase: index for index, (phase, _label) in enumerate(WorkflowPhases.CHOICES)
-}
+_PHASE_ORDER = {phase: index for index, phase in enumerate(WorkflowPhases)}
 
 
 def _step_figures(now):

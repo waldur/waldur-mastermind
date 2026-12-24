@@ -41,7 +41,7 @@ from waldur_mastermind.invoices.models import (
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.proposal.enums import (
-    AssignmentBatchStatuses,
+    SENT_TO_REVIEWER_BATCH_STATUSES,
     AssignmentItemStatuses,
     ReviewerPoolInvitationStatuses,
     ReviewStates,
@@ -104,7 +104,7 @@ def has_review_work(access: AccessContext) -> bool:
         batch__reviewer_pool_entry__invitation_status=(
             ReviewerPoolInvitationStatuses.ACCEPTED
         ),
-        batch__status__in=AssignmentBatchStatuses.SENT_TO_REVIEWER,
+        batch__status__in=SENT_TO_REVIEWER_BATCH_STATUSES,
         status=AssignmentItemStatuses.PENDING,
     ).exists()
 

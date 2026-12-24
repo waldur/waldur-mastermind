@@ -23,6 +23,7 @@ from waldur_mastermind.proposal import (
     workflow_service,
 )
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     CallStates,
     ContributionOutcomes,
     ContributorSources,
@@ -402,7 +403,7 @@ class ParallelStageTest(ParallelStageBase):
         self.assertEqual(self._instance("technical_assessment").status, WITHDRAWN)
         self.assertFalse(
             self._instance("technical_assessment")
-            .contributions.filter(status__in=StepContributionStatuses.OPEN)
+            .contributions.filter(status__in=OPEN_CONTRIBUTION_STATUSES)
             .exists()
         )
 

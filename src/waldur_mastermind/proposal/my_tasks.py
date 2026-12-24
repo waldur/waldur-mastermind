@@ -35,7 +35,7 @@ import datetime
 from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, TextChoices
 from django.utils import timezone
 
 from waldur_core.configuration import config
@@ -61,6 +61,9 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    CLOSED_CONTRIBUTION_STATUSES,
+    ENDED_STEP_STATUSES,
+    OPEN_CONTRIBUTION_STATUSES,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     CallStates,
@@ -84,104 +87,65 @@ Statuses = StepContributionStatuses
 OPEN_PROPOSAL_STATES = (ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW)
 
 
-class Needs:
+class Needs(TextChoices):
     """What a task asks of the user."""
 
-    CONTRIBUTE = "contribute"
-    REVIEW = "review"
-    COMPLETE = "complete"
-    ASSIGN = "assign"
-    DECIDE = "decide"
-    RESPOND = "respond"
-    ACCEPT_AWARD = "accept_award"
-    ADVANCE = "advance"
-    RELEASE_REPORT = "release_report"
-    CONFIRM_NO_COI = "confirm_no_coi"
-    ANSWER_ASSIGNMENT = "answer_assignment"
-    ANSWER_INVITATION = "answer_invitation"
-    ACCEPT_DELEGATION = "accept_delegation"
-    SUBMIT_CHANGES = "submit_changes"
-    WRITE_ROUND_REPORT = "write_round_report"
-    OPEN_ROUND_STEP = "open_round_step"
-    COMPLETE_ROUND_STEP = "complete_round_step"
-    ANSWER_OFFERING_REQUEST = "answer_offering_request"
-
-    CHOICES = (
-        (CONTRIBUTE, "Submit your contribution"),
-        (REVIEW, "Write your review"),
-        (COMPLETE, "Complete the step"),
-        (ASSIGN, "Assign evaluators"),
-        (DECIDE, "Record the decision"),
-        (RESPOND, "Respond for the applicant"),
-        (ACCEPT_AWARD, "Accept or decline the award"),
-        (ADVANCE, "Advance the workflow"),
-        (RELEASE_REPORT, "Release the report to the applicant"),
-        (CONFIRM_NO_COI, "Confirm you have no conflict of interest"),
-        (ANSWER_ASSIGNMENT, "Accept or decline the assignment"),
-        (ANSWER_INVITATION, "Accept or decline the invitation"),
-        (ACCEPT_DELEGATION, "Accept or decline the contribution handed to you"),
-        (SUBMIT_CHANGES, "Make and submit the changes requested"),
-        (WRITE_ROUND_REPORT, "Write and submit your round report"),
-        (OPEN_ROUND_STEP, "Open the step for the round"),
-        (COMPLETE_ROUND_STEP, "Complete the step for the round"),
-        (ANSWER_OFFERING_REQUEST, "Accept or reject the request for your offering"),
+    CONTRIBUTE = "contribute", "Submit your contribution"
+    REVIEW = "review", "Write your review"
+    COMPLETE = "complete", "Complete the step"
+    ASSIGN = "assign", "Assign evaluators"
+    DECIDE = "decide", "Record the decision"
+    RESPOND = "respond", "Respond for the applicant"
+    ACCEPT_AWARD = "accept_award", "Accept or decline the award"
+    ADVANCE = "advance", "Advance the workflow"
+    RELEASE_REPORT = "release_report", "Release the report to the applicant"
+    CONFIRM_NO_COI = "confirm_no_coi", "Confirm you have no conflict of interest"
+    ANSWER_ASSIGNMENT = "answer_assignment", "Accept or decline the assignment"
+    ANSWER_INVITATION = "answer_invitation", "Accept or decline the invitation"
+    ACCEPT_DELEGATION = (
+        "accept_delegation",
+        "Accept or decline the contribution handed to you",
     )
-    LABELS = dict(CHOICES)
+    SUBMIT_CHANGES = "submit_changes", "Make and submit the changes requested"
+    WRITE_ROUND_REPORT = "write_round_report", "Write and submit your round report"
+    OPEN_ROUND_STEP = "open_round_step", "Open the step for the round"
+    COMPLETE_ROUND_STEP = "complete_round_step", "Complete the step for the round"
+    ANSWER_OFFERING_REQUEST = (
+        "answer_offering_request",
+        "Accept or reject the request for your offering",
+    )
 
 
-class Targets:
+class Targets(TextChoices):
     """Where the UI opens a task."""
 
-    PROPOSAL = "proposal"
-    REVIEW = "review"
-    ASSIGNMENTS = "assignments"
-    INVITATIONS = "invitations"
-    EVALUATOR_ROLES = "evaluator_roles"
-    ROUND_REPORT = "round_report"
-    ROUND = "round"
-    OFFERING_REQUESTS = "offering_requests"
-
-    CHOICES = (
-        (PROPOSAL, "The proposal's page"),
-        (REVIEW, "The review's page"),
-        (ASSIGNMENTS, "The user's assignment batches"),
-        (INVITATIONS, "The user's reviewer pool invitations"),
-        (EVALUATOR_ROLES, "The user's evaluator roles"),
-        (ROUND_REPORT, "The round report's page"),
-        (ROUND, "The round on its call's page"),
-        (OFFERING_REQUESTS, "The provider's requests for offerings"),
-    )
+    PROPOSAL = "proposal", "The proposal's page"
+    REVIEW = "review", "The review's page"
+    ASSIGNMENTS = "assignments", "The user's assignment batches"
+    INVITATIONS = "invitations", "The user's reviewer pool invitations"
+    EVALUATOR_ROLES = "evaluator_roles", "The user's evaluator roles"
+    ROUND_REPORT = "round_report", "The round report's page"
+    ROUND = "round", "The round on its call's page"
+    OFFERING_REQUESTS = "offering_requests", "The provider's requests for offerings"
 
 
-class Views:
+class Views(TextChoices):
     """Whose view of the proposal page a task opens: the call team's, run
     by the organisation managing the call; the offering team's, with its
     provider's chain back; the applicant's; or, for an evaluator or someone
     a slot was handed to, the plain page."""
 
-    CALL_TEAM = "call_team"
-    OFFERING_TEAM = "offering_team"
-    APPLICANT = "applicant"
-    PARTICIPANT = "participant"
-
-    CHOICES = (
-        (CALL_TEAM, "The call team's view"),
-        (OFFERING_TEAM, "The offering team's view"),
-        (APPLICANT, "The applicant's view"),
-        (PARTICIPANT, "The proposal page of an evaluator or delegate"),
-    )
+    CALL_TEAM = "call_team", "The call team's view"
+    OFFERING_TEAM = "offering_team", "The offering team's view"
+    APPLICANT = "applicant", "The applicant's view"
+    PARTICIPANT = "participant", "The proposal page of an evaluator or delegate"
 
 
-class ProgressStatuses:
+class ProgressStatuses(TextChoices):
     """How far the user is with the form of a contribution of theirs."""
 
-    NOT_STARTED = "not_started"
-    DRAFT = "draft"
-
-    CHOICES = (
-        (NOT_STARTED, "No answer given yet"),
-        (DRAFT, "Answers saved, not submitted"),
-    )
+    NOT_STARTED = "not_started", "No answer given yet"
+    DRAFT = "draft", "Answers saved, not submitted"
 
 
 @dataclasses.dataclass
@@ -269,7 +233,7 @@ class Task:
 
     @property
     def needed_label(self) -> str:
-        return Needs.LABELS[self.needed]
+        return str(Needs(self.needed).label)
 
     @property
     def is_overdue(self) -> bool:
@@ -631,7 +595,7 @@ class StepWork:
         if role == ResponsibleRoles.REVIEWER:
             return any(
                 slot.contributor_id == self.user.pk
-                and slot.status not in Statuses.CLOSED
+                and slot.status not in CLOSED_CONTRIBUTION_STATUSES
                 for slot in self.slots
             )
         return True
@@ -686,7 +650,7 @@ class StepWork:
             return (
                 any(
                     slot.contributor_id == self.user.pk
-                    and slot.status not in StepContributionStatuses.CLOSED
+                    and slot.status not in CLOSED_CONTRIBUTION_STATUSES
                     for slot in self.slots
                 )
                 and proposal.pk not in standing.conflicted_proposal_ids
@@ -756,7 +720,7 @@ class StepWork:
             return []
         result = []
         for slot in self.slots:
-            if slot.status not in Statuses.OPEN or slot.review_id:
+            if slot.status not in OPEN_CONTRIBUTION_STATUSES or slot.review_id:
                 continue
             if self.delegate_of(slot) is not None:
                 # Handed to someone: theirs to fill (``delegated_slots``).
@@ -786,7 +750,7 @@ class StepWork:
         return [
             slot
             for slot in self.slots
-            if slot.status in Statuses.OPEN
+            if slot.status in OPEN_CONTRIBUTION_STATUSES
             and slot.delegate_id == self.user.pk
             and self.delegate_of(slot) == self.user.pk
         ]
@@ -858,7 +822,7 @@ class StepWork:
             for slot in self.slots
             if slot.requested_offering_id
             and not slot.is_additional
-            and slot.status in Statuses.OPEN
+            and slot.status in OPEN_CONTRIBUTION_STATUSES
             and not slot.review_id
             and slot.requested_offering.offering_id
             not in self.standing.staffed_offering_ids
@@ -873,7 +837,7 @@ class StepWork:
         if (
             call_step.contributor_source_kind != ContributorSources.ASSIGNED_REVIEWERS
             or not needed
-            or any(slot.status in Statuses.OPEN for slot in self.slots)
+            or any(slot.status in OPEN_CONTRIBUTION_STATUSES for slot in self.slots)
         ):
             return ""
         submitted = sum(
@@ -1077,7 +1041,7 @@ class StepWork:
                 else STAND_IN_COMPLETER
             )
             detail = wording.format(
-                role=dict(ResponsibleRoles.CHOICES).get(unheld, unheld).lower()
+                role=dict(ResponsibleRoles.choices).get(unheld, unheld).lower()
             )
         awaiting = self._offerings_awaiting_pick()
         to_pick = [
@@ -1134,7 +1098,7 @@ class StepWork:
         ):
             return True
         return not any(
-            slot.status in Statuses.OPEN
+            slot.status in OPEN_CONTRIBUTION_STATUSES
             # An additional assessment is waited for while it is revised.
             and (not slot.is_additional or contributions.open_reopening(slot))
             for slot in self.slots
@@ -1817,7 +1781,7 @@ def _upcoming_tasks(standing, confirming_proposal_ids):
         models.ProposalWorkflowStepInstance.objects.filter(
             proposal_id__in={i.proposal_id for i in instances}, run__isnull=True
         )
-        .exclude(status__in=WorkflowStepInstanceStatuses.ENDED)
+        .exclude(status__in=ENDED_STEP_STATUSES)
         .values_list("proposal_id", "call_step_id")
     )
     theirs = []
@@ -1976,18 +1940,14 @@ def _progress_of(checklist, slot, questions, instance):
     )
 
 
-class Due:
+class Due(TextChoices):
     """How close a task is to its deadline, as the list can be narrowed to.
 
     Disjoint: a task past its deadline is overdue, not also due soon, so the
     counts of the two add up to the tasks that need attention first."""
 
-    OVERDUE = "overdue"
-    SOON = "due_soon"
-    CHOICES = (
-        (OVERDUE, "Overdue"),
-        (SOON, "Due soon"),
-    )
+    OVERDUE = "overdue", "Overdue"
+    SOON = "due_soon", "Due soon"
 
 
 def due_soon_days():

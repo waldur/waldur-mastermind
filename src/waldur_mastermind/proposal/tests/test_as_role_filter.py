@@ -180,7 +180,7 @@ class ProposalAsRoleFilterTest(test.APITestCase):
         )
 
     def test_the_filter_never_widens_the_readable_set(self):
-        for role, _ in ResponsibleRoles.CHOICES:
+        for role in ResponsibleRoles:
             with self.subTest(role=role):
                 self.assertNotIn(self.unrelated_proposal.name, self._names(role))
 

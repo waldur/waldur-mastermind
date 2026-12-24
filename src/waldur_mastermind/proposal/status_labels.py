@@ -42,9 +42,9 @@ import re
 from django.core.exceptions import ValidationError as DjangoValidationError
 
 from waldur_mastermind.proposal.enums import (
-    OutcomeSets,
+    POST_AWARD_PHASES,
+    STEP_OUTCOMES_BY_SET,
     StepKinds,
-    WorkflowPhases,
     WorkflowStepInstanceStatuses,
 )
 
@@ -134,7 +134,7 @@ def clean(labels, outcome_set):
             f"Unknown audience(s): {', '.join(sorted(unknown))}. "
             f"Allowed: {', '.join(AUDIENCES)}."
         )
-    allowed_outcomes = OutcomeSets.OUTCOMES.get(outcome_set, ())
+    allowed_outcomes = STEP_OUTCOMES_BY_SET.get(outcome_set, ())
     cleaned = {}
     for audience in AUDIENCES:
         entry = labels.get(audience)
@@ -200,7 +200,7 @@ def applies_to_applicant(step) -> bool:
         values.get("applicant_visible")
         or values.get("is_allocation_decision")
         or (
-            values.get("phase") in WorkflowPhases.POST_AWARD
+            values.get("phase") in POST_AWARD_PHASES
             and values.get("kind") == StepKinds.DECISION
         )
     )

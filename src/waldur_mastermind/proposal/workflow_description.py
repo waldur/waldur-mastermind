@@ -46,8 +46,12 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import panels as call_panels
 from waldur_mastermind.proposal.enums import (
+    NEGATIVE_STEP_OUTCOMES,
+    PANEL_BASED_ELIGIBILITY,
+    POST_AWARD_PHASES,
     SCORE_SPREAD_ABOVE,
     STEP_KINDS_MAP,
+    STEP_OUTCOMES_BY_SET,
     ApplicantVisibilityTimings,
     AutomaticDecisionGuards,
     BudgetEnforcement,
@@ -61,7 +65,6 @@ from waldur_mastermind.proposal.enums import (
     ResponsibleRoles,
     StepKinds,
     WorkflowPhases,
-    WorkflowStepOutcomes,
     parse_contributor_source,
     parse_delegation_target,
 )
@@ -478,7 +481,7 @@ def is_review_step(step) -> bool:
         step.get("kind") == StepKinds.DECISION
         and step.get("outcome_set") == OutcomeSets.APPROVAL
         and not step.get("is_allocation_decision")
-        and step.get("phase") not in WorkflowPhases.POST_AWARD
+        and step.get("phase") not in POST_AWARD_PHASES
     )
 
 
@@ -829,7 +832,7 @@ class _Describer:
         if step.get("is_allocation_decision"):
             _set(applicant_reads, ref("step", "is_allocation_decision", key))
         if (
-            step.get("phase") in WorkflowPhases.POST_AWARD
+            step.get("phase") in POST_AWARD_PHASES
             and step.get("kind") == StepKinds.DECISION
         ):
             # The team's own extension request or final report, decided.
@@ -918,10 +921,10 @@ class _Describer:
             {
                 "value": outcome,
                 "polarity": "negative"
-                if outcome in WorkflowStepOutcomes.NEGATIVE_OUTCOMES
+                if outcome in NEGATIVE_STEP_OUTCOMES
                 else "positive",
             }
-            for outcome in OutcomeSets.OUTCOMES.get(step.get("outcome_set"), ())
+            for outcome in STEP_OUTCOMES_BY_SET.get(step.get("outcome_set"), ())
         ]
         condition = step.get("run_condition") or {}
         checklist = step.get("checklist")
@@ -936,7 +939,7 @@ class _Describer:
             "enabled": bool(step.get("is_enabled", True)),
             "phase": step.get("phase") or WorkflowPhases.EVALUATION,
             "project_end_offset_days": step.get("project_end_offset_days")
-            if step.get("phase") in WorkflowPhases.POST_AWARD
+            if step.get("phase") in POST_AWARD_PHASES
             else None,
             "outcome_set": step.get("outcome_set"),
             "outcomes": outcomes,
@@ -1675,7 +1678,7 @@ def _panel_step_extension(step, describer):
         {"role": key, "eligible_from": describer.role_by_key[key]["eligible_from"]}
         for key in dict.fromkeys(k for k in keys if k)
         if (describer.role_by_key.get(key) or {}).get("eligible_from")
-        in ProposalRoleEligibility.PANEL_BASED
+        in PANEL_BASED_ELIGIBILITY
     ]
     return {"panel_roles": roles} if roles else {}
 
@@ -1704,7 +1707,7 @@ def _panels_call_extension(document, describer):
     roles = [
         role.get("key")
         for role in describer.roles
-        if role.get("eligible_from") in ProposalRoleEligibility.PANEL_BASED
+        if role.get("eligible_from") in PANEL_BASED_ELIGIBILITY
     ]
     return {"panels": panels, "panel_roles": roles}
 

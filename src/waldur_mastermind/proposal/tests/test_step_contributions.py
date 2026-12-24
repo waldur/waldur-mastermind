@@ -36,6 +36,7 @@ from waldur_mastermind.proposal import (
     workflow_service,
 )
 from waldur_mastermind.proposal.enums import (
+    OPEN_CONTRIBUTION_STATUSES,
     AssignmentBatchStatuses,
     ContributionOutcomes,
     ContributorSources,
@@ -637,7 +638,7 @@ class PerOfferingOutcomeTest(PerOfferingAssessmentBase):
         workflow_service.expire_step(self.instance)
         self.assertFalse(
             self.instance.contributions.filter(
-                status__in=StepContributionStatuses.OPEN
+                status__in=OPEN_CONTRIBUTION_STATUSES
             ).exists()
         )
 

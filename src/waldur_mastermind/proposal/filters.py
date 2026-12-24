@@ -16,6 +16,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.proposal.enums import (
+    POST_AWARD_PHASES,
     CallStates,
     PickApprovalStates,
     PostAwardStatuses,
@@ -346,26 +347,26 @@ class ProposalFilter(django_filters.FilterSet):
         label="Only proposals waiting on changes asked of their applicant",
     )
     as_role = django_filters.ChoiceFilter(
-        choices=ResponsibleRoles.CHOICES,
+        choices=ResponsibleRoles.choices,
         method="filter_as_role",
         label="Only proposals the current user holds this role on",
     )
     post_award_status = django_filters.MultipleChoiceFilter(
-        choices=PostAwardStatuses.CHOICES,
+        choices=PostAwardStatuses.choices,
         method="filter_post_award_status",
         label="Where an accepted proposal's extension or final report stands",
     )
     run_phase = django_filters.ChoiceFilter(
         choices=[
             choice
-            for choice in WorkflowPhases.CHOICES
-            if choice[0] in WorkflowPhases.POST_AWARD
+            for choice in WorkflowPhases.choices
+            if choice[0] in POST_AWARD_PHASES
         ],
         method="filter_run_phase",
         label="Only proposals with a run of this phase",
     )
     run_state = django_filters.ChoiceFilter(
-        choices=ProposalRunStates.CHOICES,
+        choices=ProposalRunStates.choices,
         method="filter_run_state",
         label="Only proposals with a run in this state",
     )
@@ -681,7 +682,7 @@ class ProposalRoleAssignmentFilter(django_filters.FilterSet):
         view_name="call-round-detail", field_name="proposal__round__uuid"
     )
     approval_state = django_filters.ChoiceFilter(
-        choices=PickApprovalStates.CHOICES,
+        choices=PickApprovalStates.choices,
         label="Where a pick waiting for a call manager's approval stands",
     )
 
@@ -734,7 +735,7 @@ class ReviewFilter(django_filters.FilterSet):
         method="filter_reviewer_uuid",
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=models.Review.States.CHOICES, distinct=False
+        choices=models.Review.States.choices, distinct=False
     )
     due_within_days = django_filters.NumberFilter(
         method="filter_due_within_days",
@@ -1017,7 +1018,7 @@ class ExpertiseCategoryFilter(django_filters.FilterSet):
 class ReviewerRegistryFilter(django_filters.FilterSet):
     query = django_filters.CharFilter(method="filter_query")
     standing = django_filters.MultipleChoiceFilter(
-        choices=ReviewerStandings.CHOICES, distinct=False
+        choices=ReviewerStandings.choices, distinct=False
     )
     publication_pending = django_filters.BooleanFilter(
         method="filter_publication_pending", widget=BooleanWidget
@@ -1586,7 +1587,7 @@ REVIEW_FACETS = (
         "state",
         field="state",
         params=("state",),
-        labels=models.Review.States.CHOICES,
+        labels=models.Review.States.choices,
     ),
     Facet(
         "call",

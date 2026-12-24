@@ -34,6 +34,7 @@ from waldur_mastermind.proposal import (
     science_fields,
 )
 from waldur_mastermind.proposal.enums import (
+    PANEL_BASED_ELIGIBILITY,
     ProposalRoleEligibility,
     ProposalStates,
     RoundLifecycleStates,
@@ -49,7 +50,7 @@ PANEL_CHANGEABLE_STATES = (ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW)
 
 def is_panel_based(role) -> bool:
     """Whether who may hold ``role`` depends on the proposal's panel."""
-    return role.eligible_from in ProposalRoleEligibility.PANEL_BASED
+    return role.eligible_from in PANEL_BASED_ELIGIBILITY
 
 
 # -- reading ------------------------------------------------------------------
@@ -239,7 +240,7 @@ def held_panel_roles(proposal):
     return models.ProposalRoleAssignment.objects.filter(
         proposal=proposal,
         revoked_at__isnull=True,
-        role__eligible_from__in=ProposalRoleEligibility.PANEL_BASED,
+        role__eligible_from__in=PANEL_BASED_ELIGIBILITY,
     )
 
 
