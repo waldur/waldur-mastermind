@@ -125,10 +125,10 @@ def enqueue(
         )
     if (
         operation == enums.DROperations.BACKUP
-        and policy.store.encryption in enums.DREncryption.UNSUPPORTED
+        and policy.store.encryption in enums.UNSUPPORTED_DR_ENCRYPTION
     ):
         raise exceptions.ValidationError(
-            {"store": enums.DREncryption.UNSUPPORTED_MESSAGE}
+            {"store": enums.UNSUPPORTED_DR_ENCRYPTION_MESSAGE}
         )
     if not has_dr_service(environment):
         raise exceptions.ValidationError({"dr_services": NO_DR_SERVICE})

@@ -371,7 +371,7 @@ def derive(
     throughput = (descriptor or {}).get("throughput") or {}
 
     gate_entries = gates.manifest_gates(manifest, enums.DROperations.RECOVER)
-    by_position = {position: [] for position in enums.DRGatePositions.ALL}
+    by_position = {position: [] for position in enums.DRGatePositions.values}
     for entry in gate_entries:
         if entry.get("position") in by_position:
             by_position[entry["position"]].append(entry)

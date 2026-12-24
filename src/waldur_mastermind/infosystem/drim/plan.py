@@ -20,7 +20,7 @@ not known in advance.
 
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
@@ -32,6 +32,9 @@ from .. import enums, models
 from .. import permissions as environment_permissions
 from . import durations, gates, recovery, service
 from . import manifest as manifest_module
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrOrPromise
 
 FREEZE = "freeze"
 CAPTURE = "capture"
@@ -112,7 +115,7 @@ POSITION_STAGES = {
 # The slot labels in the portal's language; gates.POSITION_TEXT keeps the
 # English phrases the manifest's runbook is written in. A before-level slot
 # names its level and components (_boot).
-SLOT_LABELS = {
+SLOT_LABELS: dict[str, StrOrPromise] = {
     enums.DRGatePositions.BEFORE_FREEZE: gettext_lazy(
         "Before writes stop at the DR site"
     ),
@@ -135,7 +138,7 @@ SLOT_LABELS = {
 _P = enums.DRGatePositions
 # Each operation in run order: a gate position, a step, or the boot (where
 # the before-level and before-applications positions are).
-SEQUENCES = {
+SEQUENCES: dict[str, tuple[str, ...]] = {
     enums.DRGateOperations.RECOVER: (
         _P.BEFORE_TRANSFER,
         TRANSFER,
@@ -288,7 +291,7 @@ def derive(
     estimates, boot_estimates = (
         _estimates(manifest, descriptor, rto_seconds, measured) if steps else ({}, [])
     )
-    by_position = {position: [] for position in enums.DRGatePositions.ALL}
+    by_position = {position: [] for position in enums.DRGatePositions.values}
     for gate in operation_gates:
         if gate.position in by_position:
             by_position[gate.position].append(gate)

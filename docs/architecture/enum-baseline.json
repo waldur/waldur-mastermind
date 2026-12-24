@@ -183,33 +183,6 @@
       "FeedbackReport.States",
       "FeedbackRequest.States"
     ],
-    "src/waldur_mastermind/infosystem/enums.py": [
-      "BindingOrigins",
-      "ComponentKinds",
-      "ComponentRoles",
-      "DRAddressModes",
-      "DRCheckVerdicts",
-      "DRConsistency",
-      "DREncryption",
-      "DREventSources",
-      "DRGateActionKinds",
-      "DRGateKinds",
-      "DRGateOperations",
-      "DRGatePositions",
-      "DRGateRunStates",
-      "DROperations",
-      "DRStates",
-      "DRValidationLevels",
-      "DRValidationVerdicts",
-      "DependencyCriticalities",
-      "DependencyOrigins",
-      "DependencyTypes",
-      "EnvironmentKinds",
-      "InfosystemStates",
-      "PromiseSources",
-      "SelectorTypes",
-      "TemplateStates"
-    ],
     "src/waldur_mastermind/invoices/enums.py": [
       "CompensateIn",
       "CreditTransactionChannel"

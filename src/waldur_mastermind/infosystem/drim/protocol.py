@@ -68,8 +68,8 @@ CONSISTENCY_SCHEMA = {
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "requested": {"enum": [c for c, _ in enums.DRConsistency.CHOICES]},
-            "achieved": {"enum": [c for c, _ in enums.DRConsistency.CHOICES]},
+            "requested": {"enum": enums.DRConsistency.values},
+            "achieved": {"enum": enums.DRConsistency.values},
             "method": {
                 "enum": [
                     "fs-freeze",
@@ -104,7 +104,7 @@ INDEX_SCHEMA = {
         "encryption": {
             "type": "object",
             "additionalProperties": False,
-            "properties": {"mode": {"enum": list(dict(enums.DREncryption.CHOICES))}},
+            "properties": {"mode": {"enum": enums.DREncryption.values}},
         },
         "artifacts": {
             "type": "object",
@@ -441,12 +441,12 @@ def _validate(event: str, data: dict):
     ):
         raise exceptions.ValidationError({"progressPercent": "0 to 100."})
     if event == enums.DREvents.VALIDATION_SUMMARY and data.get("verdict") not in (
-        enums.DRValidationVerdicts.ALL
+        enums.DRValidationVerdicts.values
     ):
         raise exceptions.ValidationError(
             {
                 "verdict": "A validation summary's verdict is one of "
-                + ", ".join(enums.DRValidationVerdicts.ALL)
+                + ", ".join(enums.DRValidationVerdicts.values)
                 + "."
             }
         )
@@ -524,7 +524,7 @@ def apply_event(operation: models.DROperation, user, data: dict) -> bool:
             )
         if seq <= locked.last_seq:
             return False
-        if locked.state in enums.DRStates.TERMINAL:
+        if locked.state in enums.TERMINAL_DR_STATES:
             raise exceptions.ValidationError(
                 {"event": f"The operation has already ended ({locked.state})."}
             )
@@ -691,7 +691,7 @@ def abort(operation: models.DROperation, user=None):
     staff need not wait at all: the operation ends at once."""
     with transaction.atomic():
         locked = models.DROperation.objects.select_for_update().get(pk=operation.pk)
-        if locked.state in enums.DRStates.TERMINAL:
+        if locked.state in enums.TERMINAL_DR_STATES:
             raise exceptions.ValidationError(
                 {
                     "state": _("The operation has already ended (%(state)s).")
@@ -744,7 +744,7 @@ def fail_stale(now=None) -> list[models.DROperation]:
     stale_after: timedelta = dr_setting("DR_STALE_AFTER")
     failed = []
     candidates = models.DROperation.objects.exclude(
-        state__in=enums.DRStates.TERMINAL
+        state__in=enums.TERMINAL_DR_STATES
     ).filter(modified__lt=now - stale_after)
     for candidate in candidates:
         with transaction.atomic():
@@ -753,7 +753,7 @@ def fail_stale(now=None) -> list[models.DROperation]:
                 .select_related("environment", "environment__customer")
                 .get(pk=candidate.pk)
             )
-            if locked.state in enums.DRStates.TERMINAL:
+            if locked.state in enums.TERMINAL_DR_STATES:
                 continue
             # A recovery waiting at a gate is waiting for people, not for its
             # DR service: the gate's own deadline (gates.expire) ends it.

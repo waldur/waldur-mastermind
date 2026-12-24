@@ -174,13 +174,13 @@ SPECTACULAR_SETTINGS = {
         "AgentHealthProblemEnum": AgentHealthProblems.CHOICES,
         # Infosystems: the kind of an environment, a template's state, and
         # the role of a component, shared by components and template ones.
-        "EnvironmentKindEnum": infosystem_enums.EnvironmentKinds.CHOICES,
-        "InfosystemTemplateStateEnum": infosystem_enums.TemplateStates.CHOICES,
-        "ComponentRoleEnum": infosystem_enums.ComponentRoles.CHOICES,
-        "InfosystemStateEnum": infosystem_enums.InfosystemStates.CHOICES,
+        "EnvironmentKindEnum": infosystem_enums.EnvironmentKinds,
+        "InfosystemTemplateStateEnum": infosystem_enums.TemplateStates,
+        "ComponentRoleEnum": infosystem_enums.ComponentRoles,
+        "InfosystemStateEnum": infosystem_enums.InfosystemStates,
         # DR validation runs: a run's verdict, a check's or level's, and the
         # check level, on runs, policies and the public status.
-        "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts.CHOICES,
+        "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts,
         # Infosystem availability: why a component does not count toward the
         # service, and why one on the path is a single point of failure.
         "AvailabilityStatusEnum": list(infosystem_availability.STATUSES),
@@ -189,29 +189,29 @@ SPECTACULAR_SETTINGS = {
             infosystem_availability.EXCLUSION_REASONS
         ),
         "SinglePointOfFailureReasonEnum": list(infosystem_availability.SPOF_REASONS),
-        "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts.CHOICES,
-        "DRValidationLevelEnum": infosystem_enums.DRValidationLevels.CHOICES,
+        "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts,
+        "DRValidationLevelEnum": infosystem_enums.DRValidationLevels,
         "DRProtectionStatusEnum": list(infosystem_enums.DRProtectionStatuses.ALL),
         # Recovery gates: their kind and position, and a run's state, on the
         # gates, operations and commands.
-        "DRGateKindEnum": infosystem_enums.DRGateKinds.CHOICES,
-        "DRGatePositionEnum": infosystem_enums.DRGatePositions.CHOICES,
-        "DRGateRunStateEnum": infosystem_enums.DRGateRunStates.CHOICES,
+        "DRGateKindEnum": infosystem_enums.DRGateKinds,
+        "DRGatePositionEnum": infosystem_enums.DRGatePositions,
+        "DRGateRunStateEnum": infosystem_enums.DRGateRunStates,
         # Why an operation failed (DRIM §9.7), who wrote a timeline event, and
         # the boot phase of a recovery plan's stage: named so that the SDKs do
         # not get a bare CauseEnum, ResourceEnum or LimitEnum.
         "DRFailureCauseEnum": list(infosystem_enums.DRFailureCauses.ALL),
         "DRFailureResourceEnum": list(infosystem_enums.DRFailureResources.ALL),
         "DRFailureLimitEnum": list(infosystem_enums.DRFailureLimits.ALL),
-        "DREventSourceEnum": infosystem_enums.DREventSources.CHOICES,
+        "DREventSourceEnum": infosystem_enums.DREventSources,
         "DRRecoveryPhaseEnum": list(infosystem_enums.DRRecoveryPhases.ALL),
         # The operation a gate stops, a plan row's type (a step or a gate,
         # also a recovery plan stage's kind) and a plan finding's severity
         # (drim/plan.py).
-        "DRGateOperationEnum": infosystem_enums.DRGateOperations.CHOICES,
+        "DRGateOperationEnum": infosystem_enums.DRGateOperations,
         # A DR operation's kind keeps the name it had before the gates'
         # operation joined the schema.
-        "OperationEnum": infosystem_enums.DROperations.CHOICES,
+        "OperationEnum": infosystem_enums.DROperations,
         "DRPlanRowTypeEnum": infosystem_enums.DRPlanRowTypes,
         # Shared by the findings of the role hygiene, call workflow and DR plan
         # checks.

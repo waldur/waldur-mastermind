@@ -14,7 +14,7 @@ from . import durations, protection
 
 LEVEL_COLUMNS = [
     column
-    for level in enums.DRValidationLevels.ALL
+    for level in enums.DRValidationLevels.values
     for column in (f"{level}_verdict", f"{level}_seconds")
 ]
 COLUMNS = [
@@ -114,7 +114,7 @@ def report_html(environment, runs, period_from, period_to) -> str:
     runs = list(runs)
     counts = {
         verdict: sum(1 for run in runs if run.verdict == verdict)
-        for verdict in enums.DRValidationVerdicts.ALL
+        for verdict in enums.DRValidationVerdicts.values
     }
     return render_to_string(
         "infosystem/dr_validation_report.html",
@@ -126,7 +126,7 @@ def report_html(environment, runs, period_from, period_to) -> str:
             "validate_every": durations.normalize(policy.validate_every_seconds),
             "protection": state,
             "runs": runs,
-            "levels": enums.DRValidationLevels.ALL,
+            "levels": enums.DRValidationLevels.values,
             "counts": counts,
             "period_from": period_from,
             "period_to": period_to,

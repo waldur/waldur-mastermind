@@ -201,7 +201,9 @@ class DRSections(ImportCommandHost):
                     "access_key": row["access_key"],
                     "secret_key": row["secret_key"],
                     "verify_ssl": row.get("verify_ssl", True),
-                    "encryption": row.get("encryption", "none"),
+                    "encryption": row.get(
+                        "encryption", infosystem_enums.DREncryption.NONE
+                    ),
                     "object_lock_days": row.get("object_lock_days"),
                 },
             )
@@ -345,7 +347,7 @@ class DRSections(ImportCommandHost):
                 "environment",
             )
             policy = environment.dr_policy
-            if row.get("state") not in infosystem_enums.DRStates.TERMINAL:
+            if row.get("state") not in infosystem_enums.TERMINAL_DR_STATES:
                 raise ValueError("a preset operation must be over")
             # Rewritten whole: its events, run and gate runs go with it, and
             # its package, which would otherwise outlive it.
@@ -426,7 +428,7 @@ class DRSections(ImportCommandHost):
                 payload=event.get("payload", {}),
                 emitted_at=at,
                 received_at=at,
-                source=event.get("source", "service"),
+                source=event.get("source", infosystem_enums.DREventSources.SERVICE),
                 user=self._dr_user(event.get("user_uuid")),
             )
         operation.last_seq = len(events) - 1
@@ -492,7 +494,7 @@ class DRSections(ImportCommandHost):
             signature_algorithm="ed25519",
             public_key_fingerprint=row.get("public_key_fingerprint", ""),
         )
-        for position, level in enumerate(infosystem_enums.DRValidationLevels.ALL):
+        for position, level in enumerate(infosystem_enums.DRValidationLevels.values):
             infosystem_models.DRValidationLevel.objects.create(
                 run=run,
                 level=level,
@@ -511,7 +513,7 @@ class DRSections(ImportCommandHost):
                         "verdict": verdict,
                         "durationSeconds": seconds.get(level),
                     }
-                    for level in infosystem_enums.DRValidationLevels.ALL
+                    for level in infosystem_enums.DRValidationLevels.values
                 ],
             }
             package.last_validated = finished

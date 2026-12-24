@@ -124,7 +124,7 @@ class InfosystemEnvironment(
     )
     kind = models.CharField(
         max_length=16,
-        choices=enums.EnvironmentKinds.CHOICES,
+        choices=enums.EnvironmentKinds.choices,
         default=enums.EnvironmentKinds.PRODUCTION,
     )
     # The organization of the infosystem, kept here too since every
@@ -149,7 +149,7 @@ class InfosystemEnvironment(
     )
     state = models.CharField(
         max_length=16,
-        choices=enums.InfosystemStates.CHOICES,
+        choices=enums.InfosystemStates.choices,
         default=enums.InfosystemStates.DRAFT,
     )
     availability_target = availability_field(
@@ -220,12 +220,12 @@ class Component(
     )
     role = models.CharField(
         max_length=32,
-        choices=enums.ComponentRoles.CHOICES,
+        choices=enums.ComponentRoles.choices,
         default=enums.ComponentRoles.OTHER,
     )
     kind = models.CharField(
         max_length=16,
-        choices=enums.ComponentKinds.CHOICES,
+        choices=enums.ComponentKinds.choices,
         default=enums.ComponentKinds.BOUND,
     )
     selector = models.JSONField(
@@ -383,7 +383,7 @@ class Binding(core_models.UuidMixin, models.Model):
     scope_name = models.CharField(max_length=255, blank=True)
     origin = models.CharField(
         max_length=16,
-        choices=enums.BindingOrigins.CHOICES,
+        choices=enums.BindingOrigins.choices,
         default=enums.BindingOrigins.SELECTOR,
     )
     bound_at = models.DateTimeField(default=timezone.now)
@@ -469,7 +469,7 @@ class OfferingPromise(core_models.UuidMixin, TimeStampedModel):
     )
     source = models.CharField(
         max_length=16,
-        choices=enums.PromiseSources.CHOICES,
+        choices=enums.PromiseSources.choices,
         default=enums.PromiseSources.CONTRACT,
     )
     note = models.TextField(blank=True, default="")
@@ -518,19 +518,19 @@ class Dependency(core_models.UuidMixin, TimeStampedModel):
     )
     type = models.CharField(
         max_length=16,
-        choices=enums.DependencyTypes.CHOICES,
+        choices=enums.DependencyTypes.choices,
         default=enums.DependencyTypes.DEPENDS_ON,
     )
     criticality = models.CharField(
         max_length=8,
-        choices=enums.DependencyCriticalities.CHOICES,
+        choices=enums.DependencyCriticalities.choices,
         default=enums.DependencyCriticalities.HARD,
     )
     port = models.PositiveIntegerField(null=True, blank=True)
     protocol = models.CharField(max_length=16, null=True, blank=True)
     origin = models.CharField(
         max_length=16,
-        choices=enums.DependencyOrigins.CHOICES,
+        choices=enums.DependencyOrigins.choices,
         default=enums.DependencyOrigins.USER,
     )
     confirmed = models.BooleanField(default=False)
@@ -603,7 +603,7 @@ class DRStore(core_models.UuidMixin, core_models.NameMixin, TimeStampedModel):
     verify_ssl = models.BooleanField(default=True)
     encryption = models.CharField(
         max_length=16,
-        choices=enums.DREncryption.CHOICES,
+        choices=enums.DREncryption.choices,
         default=enums.DREncryption.NONE,
         help_text=_("How packages are encrypted at rest; recorded in each package."),
     )
@@ -709,12 +709,12 @@ class DRPolicy(TimeStampedModel):
     rpo_breach_reported_since = models.DateTimeField(null=True, blank=True)
     consistency = models.CharField(
         max_length=16,
-        choices=enums.DRConsistency.CHOICES,
+        choices=enums.DRConsistency.choices,
         default=enums.DRConsistency.CRASH,
     )
     address_mode = models.CharField(
         max_length=16,
-        choices=enums.DRAddressModes.CHOICES,
+        choices=enums.DRAddressModes.choices,
         default=enums.DRAddressModes.STATIC_REMAP,
     )
     secrets_required = models.JSONField(
@@ -759,7 +759,7 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
     environment = models.ForeignKey(
         InfosystemEnvironment, on_delete=models.CASCADE, related_name="dr_operations"
     )
-    operation = models.CharField(max_length=16, choices=enums.DROperations.CHOICES)
+    operation = models.CharField(max_length=16, choices=enums.DROperations.choices)
     parameters = models.JSONField(default=dict, blank=True)
     # The manifest Waldur generated for a backup, frozen when it was enqueued.
     manifest = models.JSONField(default=dict, blank=True)
@@ -769,7 +769,7 @@ class DROperation(core_models.UuidMixin, TimeStampedModel):
     gate_specs = models.JSONField(default=dict, blank=True)
     state = models.CharField(
         max_length=16,
-        choices=enums.DRStates.CHOICES,
+        choices=enums.DRStates.choices,
         default=enums.DRStates.PENDING,
     )
     stage = models.CharField(max_length=32, blank=True, default="")
@@ -831,7 +831,7 @@ class DREvent(models.Model):
     received_at = models.DateTimeField(default=timezone.now)
     source = models.CharField(
         max_length=16,
-        choices=enums.DREventSources.CHOICES,
+        choices=enums.DREventSources.choices,
         default=enums.DREventSources.SERVICE,
     )
     # Who made the portal end the operation, for an abort they asked for.
@@ -928,7 +928,7 @@ class DRValidationRun(core_models.UuidMixin, TimeStampedModel):
     # The infosystem's runs counted from 1.
     number = models.PositiveIntegerField()
     verdict = models.CharField(
-        max_length=16, choices=enums.DRValidationVerdicts.CHOICES
+        max_length=16, choices=enums.DRValidationVerdicts.choices
     )
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
@@ -985,10 +985,10 @@ class DRValidationLevel(models.Model):
     run = models.ForeignKey(
         DRValidationRun, on_delete=models.CASCADE, related_name="levels"
     )
-    level = models.CharField(max_length=16, choices=enums.DRValidationLevels.CHOICES)
+    level = models.CharField(max_length=16, choices=enums.DRValidationLevels.choices)
     # The level's place in DRIM §8.1, to list them in the order they run.
     position = models.PositiveSmallIntegerField(default=0)
-    verdict = models.CharField(max_length=16, choices=enums.DRCheckVerdicts.CHOICES)
+    verdict = models.CharField(max_length=16, choices=enums.DRCheckVerdicts.choices)
     seconds = models.PositiveIntegerField(null=True, blank=True)
     checks = models.JSONField(
         default=list,
@@ -1061,13 +1061,13 @@ class DRGate(core_models.UuidMixin, TimeStampedModel):
     policy = models.ForeignKey(DRPolicy, on_delete=models.CASCADE, related_name="gates")
     operation = models.CharField(
         max_length=16,
-        choices=enums.DRGateOperations.CHOICES,
+        choices=enums.DRGateOperations.choices,
         default=enums.DRGateOperations.RECOVER,
         help_text=_("The operation the gate stops."),
     )
     position = models.CharField(
         max_length=32,
-        choices=enums.DRGatePositions.CHOICES,
+        choices=enums.DRGatePositions.choices,
         default=enums.DRGatePositions.BEFORE_HANDOVER,
     )
     level = models.PositiveSmallIntegerField(
@@ -1081,7 +1081,7 @@ class DRGate(core_models.UuidMixin, TimeStampedModel):
     # The gate's place among the gates of the policy; gates at the same
     # position are passed in this order.
     order = models.PositiveIntegerField(default=0)
-    kind = models.CharField(max_length=16, choices=enums.DRGateKinds.CHOICES)
+    kind = models.CharField(max_length=16, choices=enums.DRGateKinds.choices)
     title = models.CharField(max_length=255)
     instructions = models.TextField(
         blank=True, default="", help_text=_("Shown while the recovery waits; Markdown.")
@@ -1142,7 +1142,7 @@ class DRGateRun(core_models.UuidMixin, TimeStampedModel):
     spec = models.JSONField(default=dict, blank=True)
     state = models.CharField(
         max_length=16,
-        choices=enums.DRGateRunStates.CHOICES,
+        choices=enums.DRGateRunStates.choices,
         default=enums.DRGateRunStates.PENDING,
     )
     opened_at = models.DateTimeField(default=timezone.now)
@@ -1175,7 +1175,7 @@ class DRGateAction(models.Model):
     )
     # Kept with the action: the record says who it was after the account goes.
     user_name = models.CharField(max_length=255, blank=True, default="")
-    kind = models.CharField(max_length=16, choices=enums.DRGateActionKinds.CHOICES)
+    kind = models.CharField(max_length=16, choices=enums.DRGateActionKinds.choices)
     secret_name = models.CharField(max_length=255, blank=True, default="")
     comment = models.TextField(blank=True, default="")
     created = models.DateTimeField(default=timezone.now)
@@ -1210,7 +1210,7 @@ class InfosystemTemplate(
 
     state = models.CharField(
         max_length=16,
-        choices=enums.TemplateStates.CHOICES,
+        choices=enums.TemplateStates.choices,
         default=enums.TemplateStates.DRAFT,
     )
     version = models.PositiveIntegerField(default=1)
@@ -1248,7 +1248,7 @@ class TemplateComponent(
     )
     role = models.CharField(
         max_length=32,
-        choices=enums.ComponentRoles.CHOICES,
+        choices=enums.ComponentRoles.choices,
         default=enums.ComponentRoles.OTHER,
     )
     category = models.ForeignKey(
@@ -1295,7 +1295,7 @@ class TemplateDependency(core_models.UuidMixin):
     )
     type = models.CharField(
         max_length=16,
-        choices=enums.DependencyTypes.CHOICES,
+        choices=enums.DependencyTypes.choices,
         default=enums.DependencyTypes.DEPENDS_ON,
     )
     port = models.PositiveIntegerField(null=True, blank=True)

@@ -316,7 +316,7 @@ class InfosystemEnvironmentDRMixin(_ViewSetHost):
         parameters=[
             OpenApiParameter(
                 "operation",
-                {"type": "string", "enum": list(enums.DRGateOperations.ALL)},
+                {"type": "string", "enum": enums.DRGateOperations.values},
                 description="The operation to plan; recover by default.",
             ),
             OpenApiParameter(

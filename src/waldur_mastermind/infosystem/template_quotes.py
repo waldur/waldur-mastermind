@@ -558,7 +558,7 @@ def apply(
         customer=infosystem.customer,
         project=project,
         kind=kind,
-        name=_unique_name(infosystem, name or str(enums.EnvironmentKinds.label(kind))),
+        name=_unique_name(infosystem, name or str(enums.environment_kind_label(kind))),
     )
     _add_components(environment, template, result)
     return environment
@@ -589,7 +589,7 @@ def _add_components(environment, template, result, only=None) -> dict:
             description=component.description,
             role=component.role,
             kind=enums.ComponentKinds.PLANNED,
-            selector={"type": "manual"},
+            selector={"type": enums.SelectorTypes.MANUAL},
             category=component.category,
             intended_plan=chosen.plan if chosen else None,
             planned_limits=chosen.limits if chosen else {},
@@ -662,7 +662,7 @@ def clone(
         customer=source.customer,
         project=project or source.project,
         kind=kind,
-        name=_unique_name(infosystem, name or str(enums.EnvironmentKinds.label(kind))),
+        name=_unique_name(infosystem, name or str(enums.environment_kind_label(kind))),
         availability_target=None,
     )
     created = {}
@@ -689,7 +689,7 @@ def clone(
             description=component.description,
             role=component.role,
             kind=enums.ComponentKinds.PLANNED,
-            selector={"type": "manual"},
+            selector={"type": enums.SelectorTypes.MANUAL},
             category=component.category or (plan.offering.category if plan else None),
             intended_plan=plan,
             planned_limits=limits,

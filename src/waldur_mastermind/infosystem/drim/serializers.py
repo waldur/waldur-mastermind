@@ -127,8 +127,8 @@ class DRStoreSerializer(serializers.HyperlinkedModelSerializer):
         return validate_store_endpoint(value)
 
     def validate_encryption(self, value):
-        if value in enums.DREncryption.UNSUPPORTED:
-            raise serializers.ValidationError(enums.DREncryption.UNSUPPORTED_MESSAGE)
+        if value in enums.UNSUPPORTED_DR_ENCRYPTION:
+            raise serializers.ValidationError(enums.UNSUPPORTED_DR_ENCRYPTION_MESSAGE)
         return value
 
     def to_representation(self, store):
@@ -360,7 +360,7 @@ class DRProtectionStatusSerializer(serializers.Serializer):
 class DRLastValidationSerializer(serializers.Serializer):
     run_uuid = serializers.CharField()
     number = serializers.IntegerField()
-    verdict = serializers.ChoiceField(choices=enums.DRValidationVerdicts.CHOICES)
+    verdict = serializers.ChoiceField(choices=enums.DRValidationVerdicts.choices)
     finished_at = serializers.DateTimeField(allow_null=True)
 
 
@@ -606,7 +606,7 @@ class DRPolicySerializer(serializers.ModelSerializer):
 
 
 class DRRequestSerializer(serializers.Serializer):
-    operation = serializers.ChoiceField(choices=enums.DROperations.CHOICES)
+    operation = serializers.ChoiceField(choices=enums.DROperations.choices)
     revision = serializers.CharField(
         required=False,
         max_length=64,
@@ -782,14 +782,14 @@ class DRGateRunSerializer(serializers.Serializer):
     uuid = serializers.CharField()
     gate = serializers.CharField(help_text="The gate's id: its uuid.")
     title = serializers.CharField()
-    kind = serializers.ChoiceField(choices=enums.DRGateKinds.CHOICES)
-    operation = serializers.ChoiceField(choices=enums.DRGateOperations.CHOICES)
-    position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    kind = serializers.ChoiceField(choices=enums.DRGateKinds.choices)
+    operation = serializers.ChoiceField(choices=enums.DRGateOperations.choices)
+    position = serializers.ChoiceField(choices=enums.DRGatePositions.choices)
     level = serializers.IntegerField(
         allow_null=True, help_text="A before-level gate's boot level."
     )
     instructions = serializers.CharField(allow_blank=True)
-    state = serializers.ChoiceField(choices=enums.DRGateRunStates.CHOICES)
+    state = serializers.ChoiceField(choices=enums.DRGateRunStates.choices)
     opened_at = serializers.DateTimeField()
     deadline = serializers.DateTimeField()
     cleared_at = serializers.DateTimeField(allow_null=True)
@@ -946,12 +946,12 @@ class DRCommandGateSerializer(serializers.Serializer):
     ``state`` is cleared, the service moves on from WAITING_INPUT."""
 
     id = serializers.CharField()
-    position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    position = serializers.ChoiceField(choices=enums.DRGatePositions.choices)
     level = serializers.IntegerField(
         required=False, help_text="before-level only: the boot level."
     )
-    kind = serializers.ChoiceField(choices=enums.DRGateKinds.CHOICES)
-    state = serializers.ChoiceField(choices=enums.DRGateRunStates.CHOICES)
+    kind = serializers.ChoiceField(choices=enums.DRGateKinds.choices)
+    state = serializers.ChoiceField(choices=enums.DRGateRunStates.choices)
     clearedAt = serializers.CharField(allow_null=True)
 
 
@@ -1096,7 +1096,7 @@ class DRPreflightSerializer(serializers.Serializer):
 
 class DRValidationCheckSerializer(serializers.Serializer):
     name = serializers.CharField()
-    verdict = serializers.ChoiceField(choices=enums.DRCheckVerdicts.CHOICES)
+    verdict = serializers.ChoiceField(choices=enums.DRCheckVerdicts.choices)
     modeAchieved = serializers.CharField(required=False)
 
 
@@ -1229,7 +1229,7 @@ class DRStatusLinkCreatedSerializer(DRStatusLinkSerializer):
 
 
 class DRPublicValidationSerializer(serializers.Serializer):
-    verdict = serializers.ChoiceField(choices=enums.DRValidationVerdicts.CHOICES)
+    verdict = serializers.ChoiceField(choices=enums.DRValidationVerdicts.choices)
     finished_at = serializers.DateTimeField(allow_null=True)
 
 
@@ -1310,7 +1310,7 @@ class DRPlanFindingSerializer(serializers.Serializer):
 class DRPlanSlotSerializer(serializers.Serializer):
     """A place a gate may be added, in run order."""
 
-    position = serializers.ChoiceField(choices=enums.DRGatePositions.CHOICES)
+    position = serializers.ChoiceField(choices=enums.DRGatePositions.choices)
     level = serializers.IntegerField(
         allow_null=True, help_text="before-level: the boot level."
     )
@@ -1604,7 +1604,7 @@ class DRPlanSerializer(serializers.Serializer):
     gates in run order, where a gate may be added, and what stands in the
     way."""
 
-    operation = serializers.ChoiceField(choices=enums.DRGateOperations.CHOICES)
+    operation = serializers.ChoiceField(choices=enums.DRGateOperations.choices)
     available = serializers.BooleanField(
         help_text="Whether the operation can be requested now."
     )
@@ -1623,6 +1623,6 @@ class DRPlanSerializer(serializers.Serializer):
 
 class DRPlanQuerySerializer(serializers.Serializer):
     operation = serializers.ChoiceField(
-        choices=enums.DRGateOperations.CHOICES,
+        choices=enums.DRGateOperations.choices,
         default=enums.DRGateOperations.RECOVER,
     )

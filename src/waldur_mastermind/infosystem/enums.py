@@ -12,158 +12,93 @@ MODULES = (RESILIENCE, COST_ESTIMATION, DISASTER_RECOVERY)
 CONCEAL_PRICES = "marketplace.conceal_prices"
 
 
-class InfosystemStates:
-    DRAFT = "draft"
-    ACTIVE = "active"
-    RETIRED = "retired"
-
-    CHOICES = (
-        (DRAFT, _("Draft")),
-        (ACTIVE, _("Active")),
-        (RETIRED, _("Retired")),
-    )
+class InfosystemStates(models.TextChoices):
+    DRAFT = "draft", _("Draft")
+    ACTIVE = "active", _("Active")
+    RETIRED = "retired", _("Retired")
 
 
-class TemplateStates:
-    DRAFT = "draft"
-    PUBLISHED = "published"
-
-    CHOICES = (
-        (DRAFT, _("Draft")),
-        (PUBLISHED, _("Published")),
-    )
+class TemplateStates(models.TextChoices):
+    DRAFT = "draft", _("Draft")
+    PUBLISHED = "published", _("Published")
 
 
-class EnvironmentKinds:
-    PRODUCTION = "production"
-    STAGING = "staging"
-    TEST = "test"
-    DEVELOPMENT = "development"
-
-    CHOICES = (
-        (PRODUCTION, _("Production")),
-        (STAGING, _("Staging")),
-        (TEST, _("Test")),
-        (DEVELOPMENT, _("Development")),
-    )
-
-    @classmethod
-    def label(cls, kind):
-        return dict(cls.CHOICES).get(kind, kind)
+class EnvironmentKinds(models.TextChoices):
+    PRODUCTION = "production", _("Production")
+    STAGING = "staging", _("Staging")
+    TEST = "test", _("Test")
+    DEVELOPMENT = "development", _("Development")
 
 
-class ComponentRoles:
+def environment_kind_label(kind):
+    return dict(EnvironmentKinds.choices).get(kind, kind)
+
+
+class ComponentRoles(models.TextChoices):
     """One vocabulary for every aspect of an infosystem."""
 
-    DATABASE = "database"
-    APPLICATION = "application"
-    WEB = "web"
+    DATABASE = "database", _("Database")
+    APPLICATION = "application", _("Application")
+    WEB = "web", _("Web")
     # The way in: a bastion, a jump host, a VPN gateway.
-    ACCESS = "access"
-    CACHE = "cache"
-    QUEUE = "queue"
-    LOAD_BALANCER = "load-balancer"
-    MONITORING = "monitoring"
-    OTHER = "other"
-
-    CHOICES = (
-        (DATABASE, _("Database")),
-        (APPLICATION, _("Application")),
-        (WEB, _("Web")),
-        (ACCESS, _("Access")),
-        (CACHE, _("Cache")),
-        (QUEUE, _("Queue")),
-        (LOAD_BALANCER, _("Load balancer")),
-        (MONITORING, _("Monitoring")),
-        (OTHER, _("Other")),
-    )
+    ACCESS = "access", _("Access")
+    CACHE = "cache", _("Cache")
+    QUEUE = "queue", _("Queue")
+    LOAD_BALANCER = "load-balancer", _("Load balancer")
+    MONITORING = "monitoring", _("Monitoring")
+    OTHER = "other", _("Other")
 
 
-class ComponentKinds:
+class ComponentKinds(models.TextChoices):
     # Backed by resources in Waldur, found by a selector or bound by hand.
-    BOUND = "bound"
+    BOUND = "bound", _("Bound")
     # Outside Waldur: described by declared values only.
-    EXTERNAL = "external"
+    EXTERNAL = "external", _("External")
     # Not ordered yet: priced from its intended plan.
-    PLANNED = "planned"
+    PLANNED = "planned", _("Planned")
     # A component another infosystem of the organisation owns, used here too:
     # its resources are the owner's, and it binds none of its own.
-    REFERENCE = "reference"
-
-    CHOICES = (
-        (BOUND, _("Bound")),
-        (EXTERNAL, _("External")),
-        (PLANNED, _("Planned")),
-        (REFERENCE, _("Reference")),
-    )
+    REFERENCE = "reference", _("Reference")
 
 
-class SelectorTypes:
+class SelectorTypes(models.TextChoices):
     RESOURCE = "resource"
     MANUAL = "manual"
 
-    CHOICES = (RESOURCE, MANUAL)
+
+class BindingOrigins(models.TextChoices):
+    SELECTOR = "selector", _("Selector")
+    MANUAL = "manual", _("Manual")
 
 
-class BindingOrigins:
-    SELECTOR = "selector"
-    MANUAL = "manual"
-
-    CHOICES = (
-        (SELECTOR, _("Selector")),
-        (MANUAL, _("Manual")),
-    )
-
-
-class DependencyTypes:
+class DependencyTypes(models.TextChoices):
     # The dependant does not start, or does not work, without the other end.
     # Only these edges are kept free of cycles: they give a start order.
-    DEPENDS_ON = "depends_on"
+    DEPENDS_ON = "depends_on", _("Depends on")
     # Traffic flows between the two, but neither waits for the other.
-    CONNECTS_TO = "connects_to"
-
-    CHOICES = (
-        (DEPENDS_ON, _("Depends on")),
-        (CONNECTS_TO, _("Connects to")),
-    )
+    CONNECTS_TO = "connects_to", _("Connects to")
 
 
-class DependencyCriticalities:
+class DependencyCriticalities(models.TextChoices):
     # The dependant fails when the other end fails.
-    HARD = "hard"
+    HARD = "hard", _("Hard")
     # The dependant degrades but keeps working.
-    SOFT = "soft"
-
-    CHOICES = (
-        (HARD, _("Hard")),
-        (SOFT, _("Soft")),
-    )
+    SOFT = "soft", _("Soft")
 
 
-class PromiseSources:
+class PromiseSources(models.TextChoices):
     # Stated in the provider's contract or service level agreement.
-    CONTRACT = "contract"
+    CONTRACT = "contract", _("Contract")
     # What the provider aims for, without a commitment.
-    TARGET = "target"
+    TARGET = "target", _("Target")
     # What was observed over a past period.
-    MEASURED = "measured"
-
-    CHOICES = (
-        (CONTRACT, _("Contract")),
-        (TARGET, _("Target")),
-        (MEASURED, _("Measured")),
-    )
+    MEASURED = "measured", _("Measured")
 
 
-class DependencyOrigins:
+class DependencyOrigins(models.TextChoices):
     # Suggested from what the cloud knows, such as security-group rules.
-    DETECTED = "detected"
-    USER = "user"
-
-    CHOICES = (
-        (DETECTED, _("Detected")),
-        (USER, _("User")),
-    )
+    DETECTED = "detected", _("Detected")
+    USER = "user", _("User")
 
 
 # Disaster recovery (DRIM, drim/v1beta1). The vocabulary below is the whole
@@ -174,39 +109,24 @@ DRIM_API_VERSION = "drim/v1beta1"
 DRIM_PROTOCOL_VERSION = "1.0"
 
 
-class DROperations:
-    BACKUP = "backup"
-    VALIDATE = "validate"
-    RECOVER = "recover"
-    ABORT = "abort"
-    PRUNE = "prune"
-
-    CHOICES = (
-        (BACKUP, _("Backup")),
-        (VALIDATE, _("Validate")),
-        (RECOVER, _("Recover")),
-        (ABORT, _("Abort")),
-        (PRUNE, _("Prune")),
-    )
+class DROperations(models.TextChoices):
+    BACKUP = "backup", _("Backup")
+    VALIDATE = "validate", _("Validate")
+    RECOVER = "recover", _("Recover")
+    ABORT = "abort", _("Abort")
+    PRUNE = "prune", _("Prune")
 
 
-class DRStates:
-    PENDING = "PENDING"
-    RUNNING = "RUNNING"
-    WAITING_INPUT = "WAITING_INPUT"
-    COMPLETED = "COMPLETED"
-    FAILED = "FAILED"
-    ABORTED = "ABORTED"
+class DRStates(models.TextChoices):
+    PENDING = "PENDING", _("Pending")
+    RUNNING = "RUNNING", _("Running")
+    WAITING_INPUT = "WAITING_INPUT", _("Waiting for input")
+    COMPLETED = "COMPLETED", _("Completed")
+    FAILED = "FAILED", _("Failed")
+    ABORTED = "ABORTED", _("Aborted")
 
-    CHOICES = (
-        (PENDING, _("Pending")),
-        (RUNNING, _("Running")),
-        (WAITING_INPUT, _("Waiting for input")),
-        (COMPLETED, _("Completed")),
-        (FAILED, _("Failed")),
-        (ABORTED, _("Aborted")),
-    )
-    TERMINAL = (COMPLETED, FAILED, ABORTED)
+
+TERMINAL_DR_STATES = frozenset({DRStates.COMPLETED, DRStates.FAILED, DRStates.ABORTED})
 
 
 class DREvents:
@@ -428,104 +348,67 @@ class DRRecoveryPhases:
     ALL = (INFRASTRUCTURE, APPLICATIONS)
 
 
-class DREventSources:
+class DREventSources(models.TextChoices):
     """Who wrote an event of an operation's timeline: the DR service, or
     Waldur when it ended the operation itself (a gate timeout, an abort, the
     watchdog)."""
 
-    SERVICE = "service"
-    WALDUR = "waldur"
-
-    CHOICES = ((SERVICE, _("DR service")), (WALDUR, _("Portal")))
+    SERVICE = "service", _("DR service")
+    WALDUR = "waldur", _("Portal")
 
 
-class DRConsistency:
-    CRASH = "crash"
-    QUIESCED = "quiesced"
-
-    CHOICES = ((CRASH, _("Crash-consistent")), (QUIESCED, _("Quiesced")))
+class DRConsistency(models.TextChoices):
+    CRASH = "crash", _("Crash-consistent")
+    QUIESCED = "quiesced", _("Quiesced")
 
 
-class DREncryption:
-    NONE = "none"
-    CLIENT_SIDE = "client-side"
-    SSE_KMS = "sse-kms"
-
-    CHOICES = (
-        (NONE, _("None")),
-        (CLIENT_SIDE, _("Client-side")),
-        (SSE_KMS, _("Server-side with KMS")),
-    )
-    # Defined by the specification, but no DR service encrypts packages
-    # itself yet: a package sent to such a store would be plain text.
-    UNSUPPORTED = (CLIENT_SIDE,)
-    UNSUPPORTED_MESSAGE = _(
-        "Client-side encryption is not available yet: no DR service encrypts "
-        "packages itself. Choose server-side encryption with KMS or none."
-    )
+class DREncryption(models.TextChoices):
+    NONE = "none", _("None")
+    CLIENT_SIDE = "client-side", _("Client-side")
+    SSE_KMS = "sse-kms", _("Server-side with KMS")
 
 
-class DRAddressModes:
-    STATIC_REMAP = "static-remap"
-    DHCP = "dhcp"
-    PRESERVE = "preserve"
-
-    CHOICES = (
-        (STATIC_REMAP, _("Remap static addresses")),
-        (DHCP, _("DHCP")),
-        (PRESERVE, _("Preserve addresses")),
-    )
+# Defined by the specification, but no DR service encrypts packages itself yet:
+# a package sent to such a store would be plain text.
+UNSUPPORTED_DR_ENCRYPTION = frozenset({DREncryption.CLIENT_SIDE})
+UNSUPPORTED_DR_ENCRYPTION_MESSAGE = _(
+    "Client-side encryption is not available yet: no DR service encrypts "
+    "packages itself. Choose server-side encryption with KMS or none."
+)
 
 
-class DRValidationVerdicts:
+class DRAddressModes(models.TextChoices):
+    STATIC_REMAP = "static-remap", _("Remap static addresses")
+    DHCP = "dhcp", _("DHCP")
+    PRESERVE = "preserve", _("Preserve addresses")
+
+
+class DRValidationVerdicts(models.TextChoices):
     """A validation run's verdict (DRIM §8): a run that could not establish
     what it set out to is inconclusive, never passed."""
 
-    PASSED = "passed"
-    FAILED = "failed"
-    INCONCLUSIVE = "inconclusive"
-
-    CHOICES = (
-        (PASSED, _("Passed")),
-        (FAILED, _("Failed")),
-        (INCONCLUSIVE, _("Inconclusive")),
-    )
-    ALL = (PASSED, FAILED, INCONCLUSIVE)
+    PASSED = "passed", _("Passed")
+    FAILED = "failed", _("Failed")
+    INCONCLUSIVE = "inconclusive", _("Inconclusive")
 
 
-class DRCheckVerdicts:
+class DRCheckVerdicts(models.TextChoices):
     """The verdict of one check or level: a level whose checks were all
     skipped, or a stub that cannot honour its contract (§8.3), is skipped."""
 
-    PASSED = "passed"
-    FAILED = "failed"
-    INCONCLUSIVE = "inconclusive"
-    SKIPPED = "skipped"
-
-    CHOICES = (
-        (PASSED, _("Passed")),
-        (FAILED, _("Failed")),
-        (INCONCLUSIVE, _("Inconclusive")),
-        (SKIPPED, _("Skipped")),
-    )
-    ALL = (PASSED, FAILED, INCONCLUSIVE, SKIPPED)
+    PASSED = "passed", _("Passed")
+    FAILED = "failed", _("Failed")
+    INCONCLUSIVE = "inconclusive", _("Inconclusive")
+    SKIPPED = "skipped", _("Skipped")
 
 
-class DRValidationLevels:
+class DRValidationLevels(models.TextChoices):
     """The check levels of DRIM §8.1, in the order they run."""
 
-    PACKAGE = "package"
-    INFRASTRUCTURE = "infrastructure"
-    CONNECTIVITY = "connectivity"
-    APPLICATION = "application"
-
-    CHOICES = (
-        (PACKAGE, _("Package")),
-        (INFRASTRUCTURE, _("Infrastructure")),
-        (CONNECTIVITY, _("Connectivity")),
-        (APPLICATION, _("Application")),
-    )
-    ALL = (PACKAGE, INFRASTRUCTURE, CONNECTIVITY, APPLICATION)
+    PACKAGE = "package", _("Package")
+    INFRASTRUCTURE = "infrastructure", _("Infrastructure")
+    CONNECTIVITY = "connectivity", _("Connectivity")
+    APPLICATION = "application", _("Application")
 
 
 class DRProtectionStatuses:
@@ -539,133 +422,86 @@ class DRProtectionStatuses:
     ALL = (OK, STALE, NONE)
 
 
-class DRGateOperations:
+class DRGateOperations(models.TextChoices):
     """The operations that stop at gates (DRIM §9.6): those that restore
     something. A backup has none."""
 
-    RECOVER = "recover"
-    VALIDATE = "validate"
-    FAILBACK = "failback"
-
-    CHOICES = (
-        (RECOVER, _("Recover")),
-        (VALIDATE, _("Validate")),
-        (FAILBACK, _("Failback")),
-    )
-    ALL = (RECOVER, VALIDATE, FAILBACK)
+    RECOVER = "recover", _("Recover")
+    VALIDATE = "validate", _("Validate")
+    FAILBACK = "failback", _("Failback")
 
 
-class DRGatePositions:
+class DRGatePositions(models.TextChoices):
     """Where in an operation a gate stops it, in the order an operation
     passes them (DRIM §9.6)."""
 
-    BEFORE_FREEZE = "before-freeze"
-    BEFORE_TRANSFER = "before-transfer"
-    AFTER_RESTORE = "after-restore"
-    BEFORE_LEVEL = "before-level"
-    BEFORE_APPLICATIONS = "before-applications"
-    BEFORE_CHECKS = "before-checks"
-    BEFORE_SWITCHOVER = "before-switchover"
-    BEFORE_HANDOVER = "before-handover"
-    BEFORE_TEARDOWN = "before-teardown"
-    BEFORE_DECOMMISSION = "before-decommission"
-
-    CHOICES = (
-        (BEFORE_FREEZE, _("Before writes stop at the DR site")),
-        (BEFORE_TRANSFER, _("Before the transfer")),
-        (AFTER_RESTORE, _("After the volumes are restored")),
-        (BEFORE_LEVEL, _("Before a boot level")),
-        (BEFORE_APPLICATIONS, _("Before the applications")),
-        (BEFORE_CHECKS, _("Before the application checks")),
-        (BEFORE_SWITCHOVER, _("Before traffic moves back")),
-        (BEFORE_HANDOVER, _("Before the hand-over")),
-        (BEFORE_TEARDOWN, _("Before the validation clone is deleted")),
-        (BEFORE_DECOMMISSION, _("Before the DR site's copy is deleted")),
+    BEFORE_FREEZE = "before-freeze", _("Before writes stop at the DR site")
+    BEFORE_TRANSFER = "before-transfer", _("Before the transfer")
+    AFTER_RESTORE = "after-restore", _("After the volumes are restored")
+    BEFORE_LEVEL = "before-level", _("Before a boot level")
+    BEFORE_APPLICATIONS = "before-applications", _("Before the applications")
+    BEFORE_CHECKS = "before-checks", _("Before the application checks")
+    BEFORE_SWITCHOVER = "before-switchover", _("Before traffic moves back")
+    BEFORE_HANDOVER = "before-handover", _("Before the hand-over")
+    BEFORE_TEARDOWN = "before-teardown", _("Before the validation clone is deleted")
+    BEFORE_DECOMMISSION = (
+        "before-decommission",
+        _("Before the DR site's copy is deleted"),
     )
-    ALL = (
-        BEFORE_FREEZE,
-        BEFORE_TRANSFER,
-        AFTER_RESTORE,
-        BEFORE_LEVEL,
-        BEFORE_APPLICATIONS,
-        BEFORE_CHECKS,
-        BEFORE_SWITCHOVER,
-        BEFORE_HANDOVER,
-        BEFORE_TEARDOWN,
-        BEFORE_DECOMMISSION,
-    )
-    # The positions each operation has, in the order it passes them.
-    OF_OPERATION = {
-        DRGateOperations.RECOVER: (
-            BEFORE_TRANSFER,
-            AFTER_RESTORE,
-            BEFORE_LEVEL,
-            BEFORE_APPLICATIONS,
-            BEFORE_CHECKS,
-            BEFORE_HANDOVER,
-        ),
-        DRGateOperations.VALIDATE: (
-            BEFORE_TRANSFER,
-            AFTER_RESTORE,
-            BEFORE_LEVEL,
-            BEFORE_APPLICATIONS,
-            BEFORE_CHECKS,
-            BEFORE_TEARDOWN,
-        ),
-        DRGateOperations.FAILBACK: (
-            BEFORE_FREEZE,
-            BEFORE_TRANSFER,
-            AFTER_RESTORE,
-            BEFORE_LEVEL,
-            BEFORE_APPLICATIONS,
-            BEFORE_CHECKS,
-            BEFORE_SWITCHOVER,
-            BEFORE_HANDOVER,
-            BEFORE_DECOMMISSION,
-        ),
-    }
 
 
-class DRGateKinds:
+# The positions each operation has, in the order it passes them.
+DR_GATE_POSITIONS_BY_OPERATION: dict[str, tuple[str, ...]] = {
+    DRGateOperations.RECOVER: (
+        DRGatePositions.BEFORE_TRANSFER,
+        DRGatePositions.AFTER_RESTORE,
+        DRGatePositions.BEFORE_LEVEL,
+        DRGatePositions.BEFORE_APPLICATIONS,
+        DRGatePositions.BEFORE_CHECKS,
+        DRGatePositions.BEFORE_HANDOVER,
+    ),
+    DRGateOperations.VALIDATE: (
+        DRGatePositions.BEFORE_TRANSFER,
+        DRGatePositions.AFTER_RESTORE,
+        DRGatePositions.BEFORE_LEVEL,
+        DRGatePositions.BEFORE_APPLICATIONS,
+        DRGatePositions.BEFORE_CHECKS,
+        DRGatePositions.BEFORE_TEARDOWN,
+    ),
+    DRGateOperations.FAILBACK: (
+        DRGatePositions.BEFORE_FREEZE,
+        DRGatePositions.BEFORE_TRANSFER,
+        DRGatePositions.AFTER_RESTORE,
+        DRGatePositions.BEFORE_LEVEL,
+        DRGatePositions.BEFORE_APPLICATIONS,
+        DRGatePositions.BEFORE_CHECKS,
+        DRGatePositions.BEFORE_SWITCHOVER,
+        DRGatePositions.BEFORE_HANDOVER,
+        DRGatePositions.BEFORE_DECOMMISSION,
+    ),
+}
+
+
+class DRGateKinds(models.TextChoices):
     # Distinct DR approvers, never the one who asked for the recovery.
-    APPROVAL = "approval"
+    APPROVAL = "approval", _("Approval")
     # Custodians of the named secrets confirm they supplied them on the
     # target; the values never reach the portal.
-    SECRET = "secret"
+    SECRET = "secret", _("Secret confirmation")
     # A step someone performs and marks done.
-    MANUAL = "manual"
-
-    CHOICES = (
-        (APPROVAL, _("Approval")),
-        (SECRET, _("Secret confirmation")),
-        (MANUAL, _("Manual step")),
-    )
-    ALL = (APPROVAL, SECRET, MANUAL)
+    MANUAL = "manual", _("Manual step")
 
 
-class DRGateRunStates:
-    PENDING = "pending"
-    CLEARED = "cleared"
-    TIMED_OUT = "timed-out"
-
-    CHOICES = (
-        (PENDING, _("Pending")),
-        (CLEARED, _("Cleared")),
-        (TIMED_OUT, _("Timed out")),
-    )
-    ALL = (PENDING, CLEARED, TIMED_OUT)
+class DRGateRunStates(models.TextChoices):
+    PENDING = "pending", _("Pending")
+    CLEARED = "cleared", _("Cleared")
+    TIMED_OUT = "timed-out", _("Timed out")
 
 
-class DRGateActionKinds:
-    APPROVE = "approve"
-    CONFIRM = "confirm"
-    COMPLETE = "complete"
-
-    CHOICES = (
-        (APPROVE, _("Approved")),
-        (CONFIRM, _("Confirmed a secret")),
-        (COMPLETE, _("Completed")),
-    )
+class DRGateActionKinds(models.TextChoices):
+    APPROVE = "approve", _("Approved")
+    CONFIRM = "confirm", _("Confirmed a secret")
+    COMPLETE = "complete", _("Completed")
 
 
 class DRPlanRowTypes(models.TextChoices):

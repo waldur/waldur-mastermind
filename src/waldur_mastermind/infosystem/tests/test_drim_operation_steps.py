@@ -68,9 +68,9 @@ class GatePositionTest(RecoverBase):
         )
 
     def test_each_operation_takes_its_own_positions_only(self):
-        for operation in enums.DRGateOperations.ALL:
-            allowed = P.OF_OPERATION[operation]
-            for position in P.ALL:
+        for operation in enums.DRGateOperations.values:
+            allowed = enums.DR_GATE_POSITIONS_BY_OPERATION[operation]
+            for position in P.values:
                 level = 2 if position == P.BEFORE_LEVEL else None
                 response = self.create(
                     operation=operation, position=position, level=level

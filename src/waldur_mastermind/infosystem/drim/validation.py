@@ -134,8 +134,8 @@ def _checks(value, names: set) -> list:
         verdict = item.get("verdict")
         name = check_name(item.get("name"), names)
         if (
-            level not in enums.DRValidationLevels.ALL
-            or verdict not in enums.DRCheckVerdicts.ALL
+            level not in enums.DRValidationLevels.values
+            or verdict not in enums.DRCheckVerdicts.values
             or name is None
         ):
             continue
@@ -157,8 +157,8 @@ def _levels(value) -> list:
         level = item.get("level")
         verdict = item.get("verdict")
         if (
-            level not in enums.DRValidationLevels.ALL
-            or verdict not in enums.DRCheckVerdicts.ALL
+            level not in enums.DRValidationLevels.values
+            or verdict not in enums.DRCheckVerdicts.values
             or level in seen
         ):
             continue
@@ -167,7 +167,7 @@ def _levels(value) -> list:
         if seconds is not None:
             row["durationSeconds"] = seconds
         seen[level] = row
-    return [seen[level] for level in enums.DRValidationLevels.ALL if level in seen]
+    return [seen[level] for level in enums.DRValidationLevels.values if level in seen]
 
 
 def _report(value) -> dict:
@@ -194,7 +194,7 @@ def clean_summary(payload: dict, manifest: dict | None) -> dict:
     cleaned = {}
     if isinstance(payload.get("revision"), str):
         cleaned["revision"] = payload["revision"][:64]
-    if payload.get("verdict") in enums.DRValidationVerdicts.ALL:
+    if payload.get("verdict") in enums.DRValidationVerdicts.values:
         cleaned["verdict"] = payload["verdict"]
     executed = payload.get("executed")
     if isinstance(executed, int) and not isinstance(executed, bool) and executed >= 0:
@@ -274,7 +274,7 @@ def record(
 
     checks = summary.get("checks") or []
     reported = {row["level"]: row for row in summary.get("levels") or []}
-    for position, level in enumerate(enums.DRValidationLevels.ALL):
+    for position, level in enumerate(enums.DRValidationLevels.values):
         level_checks = [
             {key: value for key, value in check.items() if key != "level"}
             for check in checks
