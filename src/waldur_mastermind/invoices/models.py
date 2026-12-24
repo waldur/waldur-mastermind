@@ -165,7 +165,9 @@ class Invoice(
         """Update cached total_cost and total_price fields if they have changed."""
         updates = {}
 
-        current_total = self.total
+        # Read once: each access of ``price`` or ``total`` loads every item.
+        current_price = self.price
+        current_total = self._add_tax(current_price)
         # Convert to Decimal if not already and compare numeric values
         stored_total = (
             decimal.Decimal(self.total_cost)
@@ -175,7 +177,6 @@ class Invoice(
         if stored_total != current_total:
             updates["total_cost"] = current_total
 
-        current_price = self.price
         # Convert to Decimal if not already and compare numeric values
         stored_price = (
             decimal.Decimal(self.total_price)
@@ -205,9 +206,12 @@ class Invoice(
     def tax(self) -> decimal.Decimal:
         return self.price * self.tax_percent / 100
 
+    def _add_tax(self, price: decimal.Decimal) -> decimal.Decimal:
+        return price + price * self.tax_percent / 100
+
     @property
     def total(self) -> decimal.Decimal:
-        return self.price + self.tax
+        return self._add_tax(self.price)
 
     @property
     def price(self) -> decimal.Decimal:

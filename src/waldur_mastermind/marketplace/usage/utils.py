@@ -3,6 +3,7 @@ import datetime
 import decimal
 import logging
 from collections import defaultdict
+from dataclasses import dataclass
 
 from django.db import transaction
 from django.db.models import (
@@ -779,7 +780,7 @@ def filter_resources_for_usage_stats(
     can count are kept: this month for `for_current_month`, else the current
     limit period of the usage's component, as `_in_usage_period` checks it.
     Older usage is never counted, so loading every resource the scope ever
-    had would only cost queries: each one kept costs several per component.
+    had would only cost time and memory.
 
     The component's own `limit_period` is used, not the one a plan's billing
     mode resolves to. A plan only ever narrows it to a month, so the rows
@@ -820,6 +821,108 @@ def filter_resources_for_usage_stats(
         "resource_id"
     )
     return resources.filter(~Q(state=terminated) | Q(id__in=with_usage))
+
+
+def _load_usage_totals(resources, for_current_month) -> dict:
+    """What each usage-billed component of ``resources`` reported in one month.
+
+    Keyed by resource and component id: the usage and its billing period, for
+    this month or else for the latest month reported. A plan switch leaves a
+    row per plan period in its month; accumulated usage, so they add up.
+    """
+    usages = usage_models.ComponentUsage.objects.filter(
+        resource__in=resources, component__billing_type=BillingTypes.USAGE
+    )
+    if for_current_month:
+        today = datetime.date.today()
+        usages = usages.filter(
+            billing_period__year=today.year, billing_period__month=today.month
+        )
+    else:
+        later = usage_models.ComponentUsage.objects.filter(
+            resource=OuterRef("resource"),
+            component=OuterRef("component"),
+            billing_period__gt=OuterRef("billing_period"),
+        )
+        usages = usages.filter(~Exists(later))
+    totals = {}
+    for resource_id, component_id, usage, billing_period in usages.values_list(
+        "resource_id", "component_id", "usage", "billing_period"
+    ):
+        key = (resource_id, component_id)
+        total, _period = totals.get(key, (0, None))
+        totals[key] = (total + usage, billing_period)
+    return totals
+
+
+@dataclass(frozen=True)
+class _PlanPeriodRow:
+    plan: billing_mode.PlanModeStub
+
+
+@dataclass(frozen=True)
+class _UsageRow:
+    """What ``get_current_period_usage`` reads of a ComponentUsage.
+
+    A scope's whole history can be tens of thousands of rows, and building
+    that many model instances takes far longer than querying them.
+    """
+
+    component_id: int
+    billing_period: datetime.date
+    usage: decimal.Decimal
+    plan_period: _PlanPeriodRow | None
+
+
+def _load_limit_component_usages(resources, limit_period=None) -> dict:
+    """The rows ``get_current_period_usage`` reads for the limit-billed
+    components of ``resources``, per resource id.
+
+    Unlike ``load_current_period_usages``, which serves the resource panel, it
+    covers resources without a plan and leaves out other components. A plan
+    only ever narrows a component's own limit period to a month, so the rows
+    loaded by the own period are a superset of the rows counted.
+    """
+    usages = usage_models.ComponentUsage.objects.filter(
+        resource__in=resources, component__billing_type=BillingTypes.LIMIT
+    )
+    today = datetime.date.today()
+    if limit_period == LimitPeriods.MONTH:
+        usages = usages.filter(billing_period=core_utils.month_start(today))
+    else:
+        usages = usages.filter(
+            Q(billing_period__gte=datetime.date(today.year, 1, 1))
+            | ~Q(
+                component__limit_period__in=(
+                    LimitPeriods.MONTH,
+                    LimitPeriods.QUARTERLY,
+                    LimitPeriods.ANNUAL,
+                )
+            )
+        )
+    result = defaultdict(list)
+    for (
+        resource_id,
+        component_id,
+        billing_period,
+        usage,
+        plan_period_id,
+        mode,
+    ) in usages.values_list(
+        "resource_id",
+        "component_id",
+        "billing_period",
+        "usage",
+        "plan_period_id",
+        "plan_period__plan__billing_mode",
+    ):
+        plan_period = (
+            _PlanPeriodRow(billing_mode.PlanModeStub(mode)) if plan_period_id else None
+        )
+        result[resource_id].append(
+            _UsageRow(component_id, billing_period, usage, plan_period)
+        )
+    return result
 
 
 def get_components_usage_data(resources, for_current_month=False):
@@ -870,24 +973,28 @@ def get_components_usage_data(resources, for_current_month=False):
     component_usage_terminated = defaultdict(float)
     component_limit_usage_terminated = defaultdict(float)
 
-    current_date = datetime.date.today()
+    # One query per relation for the whole scope; the loop below asks nothing.
+    resources = list(resources.prefetch_related("offering__components", "plan"))
+    usage_totals = _load_usage_totals(resources, for_current_month)
+    limit_override = LimitPeriods.MONTH if for_current_month else None
+    limit_usages = _load_limit_component_usages(resources, limit_override)
 
     for resource in resources:
         is_terminated = resource.state == resources_models.Resource.States.TERMINATED
-        usage_components = resource.offering.components.filter(
-            billing_type=BillingTypes.USAGE
-        )
-        limit_components = resource.offering.components.filter(
-            billing_type=BillingTypes.LIMIT
-        )
+        offering_components = resource.offering.components.all()
+        usage_components = [
+            c for c in offering_components if c.billing_type == BillingTypes.USAGE
+        ]
+        limit_components = [
+            c for c in offering_components if c.billing_type == BillingTypes.LIMIT
+        ]
+        usage_types = {c.type for c in usage_components}
 
         for component_type, limit in resource.limits.items():
             if limit is None or is_terminated:
                 continue
             # Assign limit to the correct billing_type bucket
-            if limit_components.filter(type=component_type).exists():
-                key = (component_type, BillingTypes.LIMIT)
-            elif usage_components.filter(type=component_type).exists():
+            if component_type in usage_types:
                 key = (component_type, BillingTypes.USAGE)
             else:
                 key = (component_type, BillingTypes.LIMIT)
@@ -895,38 +1002,27 @@ def get_components_usage_data(resources, for_current_month=False):
 
         for component in usage_components:
             key = (component.type, BillingTypes.USAGE)
-            if for_current_month:
-                usages = usage_models.ComponentUsage.objects.filter(
-                    resource=resource,
-                    component=component,
-                    billing_period__year=current_date.year,
-                    billing_period__month=current_date.month,
-                )
-                total_usage = float(usages.aggregate(total=Sum("usage"))["total"] or 0)
-            else:
-                latest = (
-                    usage_models.ComponentUsage.objects.filter(
-                        resource=resource, component=component
-                    )
-                    .order_by("-billing_period")
-                    .first()
-                )
-                total_usage = float(latest.usage) if latest else 0
-                if (
-                    latest
-                    and is_terminated
-                    and not _in_usage_period(
-                        latest.billing_period, component.limit_period
-                    )
-                ):
-                    total_usage = 0
+            usage, billing_period = usage_totals.get(
+                (resource.id, component.id), (0, None)
+            )
+            total_usage = float(usage)
+            if (
+                billing_period
+                and is_terminated
+                and not _in_usage_period(billing_period, component.limit_period)
+            ):
+                total_usage = 0
             component_usage[key] += total_usage
             if is_terminated:
                 component_usage_terminated[key] += total_usage
 
-        limit_override = LimitPeriods.MONTH if for_current_month else None
+        if not limit_components:
+            continue
         limit_period_usage = get_current_period_usage(
-            resource, limit_period=limit_override
+            resource,
+            limit_period=limit_override,
+            usages=limit_usages.get(resource.id, []),
+            component_types={c.type for c in limit_components},
         )
         for component in limit_components:
             key = (component.type, BillingTypes.LIMIT)

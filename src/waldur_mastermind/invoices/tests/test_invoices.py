@@ -4,7 +4,9 @@ from unittest import mock
 
 from ddt import data, ddt
 from django.core import mail
+from django.db import connection, transaction
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from freezegun import freeze_time
@@ -539,17 +541,13 @@ class InvoiceUpdateCacheTest(test.APITestCase):
         self.invoice.total_price = Decimal("0.00")
         self.invoice.save()
 
-        # Mock the total and price properties to return the same values
+        # Mock the price property to return the same values
         with (
-            mock.patch.object(
-                models.Invoice, "total", new_callable=mock.PropertyMock
-            ) as mock_total,
             mock.patch.object(
                 models.Invoice, "price", new_callable=mock.PropertyMock
             ) as mock_price,
             mock.patch.object(models.Invoice, "save") as mock_save,
         ):
-            mock_total.return_value = Decimal("0.0000")
             mock_price.return_value = Decimal("0.00")
 
             # Act
@@ -565,17 +563,13 @@ class InvoiceUpdateCacheTest(test.APITestCase):
         self.invoice.total_price = Decimal("0.00")
         self.invoice.save()
 
-        # Mock the total and price properties to return different values
+        # Mock the price property to return different values
         with (
-            mock.patch.object(
-                models.Invoice, "total", new_callable=mock.PropertyMock
-            ) as mock_total,
             mock.patch.object(
                 models.Invoice, "price", new_callable=mock.PropertyMock
             ) as mock_price,
             mock.patch.object(models.Invoice, "save") as mock_save,
         ):
-            mock_total.return_value = Decimal("10.0000")
             mock_price.return_value = Decimal("10.00")
 
             # Act
@@ -593,18 +587,14 @@ class InvoiceUpdateCacheTest(test.APITestCase):
         self.invoice.total_price = Decimal("0.00")
         self.invoice.save()
 
-        # Mock the total and price properties to return different precision but same values
+        # Mock the price property to return different precision but same values
         with (
-            mock.patch.object(
-                models.Invoice, "total", new_callable=mock.PropertyMock
-            ) as mock_total,
             mock.patch.object(
                 models.Invoice, "price", new_callable=mock.PropertyMock
             ) as mock_price,
             mock.patch.object(models.Invoice, "save") as mock_save,
         ):
             # Same value as stored, but with different precision
-            mock_total.return_value = Decimal("0.00")  # Different precision from 0.0000
             mock_price.return_value = Decimal("0.0000")  # Different precision from 0.00
 
             # Act
@@ -678,17 +668,13 @@ class InvoiceUpdateCacheTest(test.APITestCase):
         self.invoice.total_price = Decimal("10.00")
         self.invoice.save()
 
-        # Mock the total and price properties to return slightly different values
+        # Mock the price property to return slightly different values
         with (
-            mock.patch.object(
-                models.Invoice, "total", new_callable=mock.PropertyMock
-            ) as mock_total,
             mock.patch.object(
                 models.Invoice, "price", new_callable=mock.PropertyMock
             ) as mock_price,
             mock.patch.object(models.Invoice, "save") as mock_save,
         ):
-            mock_total.return_value = Decimal("10.0001")  # Slightly different
             mock_price.return_value = Decimal("10.01")  # Slightly different
 
             # Act
@@ -698,3 +684,99 @@ class InvoiceUpdateCacheTest(test.APITestCase):
             mock_save.assert_called_once_with(
                 update_fields=["total_cost", "total_price"]
             )
+
+
+class InvoiceCacheAfterCommitTest(test.APITestCase):
+    """The cached totals are recalculated once per invoice and transaction."""
+
+    def setUp(self):
+        self.invoice = factories.InvoiceFactory()
+
+    def run_and_commit(self, change):
+        """Run ``change`` and then its on-commit callbacks, as a commit does.
+
+        Returns how many times all items of an invoice were read.
+        """
+
+        # The test suite runs every callback at once; a commit runs them last.
+        def on_commit(func, using=None, robust=False):
+            connection.on_commit(func, robust=robust)
+
+        with mock.patch.object(transaction, "on_commit", on_commit):
+            with self.captureOnCommitCallbacks() as callbacks:
+                change()
+            with CaptureQueriesContext(connection) as context:
+                for callback in callbacks:
+                    callback()
+        return sum('FROM "invoices_invoiceitem"' in query["sql"] for query in context)
+
+    def add_item(self, invoice=None, price=10):
+        return factories.InvoiceItemFactory(
+            invoice=invoice or self.invoice, unit_price=price, quantity=1
+        )
+
+    def assert_total(self, invoice, price):
+        self.assertEqual(invoice.total_price, price)
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.total_price, price)
+
+    def test_items_are_read_once_however_many_were_added(self):
+        reads = self.run_and_commit(lambda: [self.add_item() for _ in range(5)])
+        self.assertEqual(reads, 1)
+        self.assert_total(self.invoice, 50)
+
+    def test_every_instance_of_the_invoice_gets_the_totals(self):
+        other = models.Invoice.objects.get(pk=self.invoice.pk)
+
+        def change():
+            self.add_item()
+            self.add_item(other)
+
+        self.assertEqual(self.run_and_commit(change), 1)
+        self.assertEqual(self.invoice.total_price, 20)
+        self.assert_total(other, 20)
+
+    def test_every_invoice_is_recalculated(self):
+        other = factories.InvoiceFactory()
+
+        def change():
+            self.add_item()
+            self.add_item(other, price=7)
+
+        self.assertEqual(self.run_and_commit(change), 2)
+        self.assert_total(self.invoice, 10)
+        self.assert_total(other, 7)
+
+    def test_next_transaction_recalculates_again(self):
+        self.run_and_commit(self.add_item)
+        self.assertEqual(self.run_and_commit(self.add_item), 1)
+        self.assert_total(self.invoice, 20)
+
+    def test_rolled_back_item_does_not_stop_the_recalculation(self):
+        def change():
+            with self.assertRaises(ZeroDivisionError), transaction.atomic():
+                self.add_item()
+                raise ZeroDivisionError
+            self.add_item(price=3)
+
+        self.assertEqual(self.run_and_commit(change), 1)
+        self.assert_total(self.invoice, 3)
+
+    def test_deleted_items_are_recalculated_once(self):
+        self.run_and_commit(lambda: [self.add_item() for _ in range(3)])
+
+        def change():
+            for item in self.invoice.items.all()[:2]:
+                item.delete()
+
+        self.assertEqual(self.run_and_commit(change), 1)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.total_price, 10)
+
+    def test_deleted_invoice_is_skipped(self):
+        def change():
+            self.add_item()
+            models.Invoice.objects.filter(pk=self.invoice.pk).delete()
+
+        self.run_and_commit(change)
+        self.assertFalse(models.Invoice.objects.filter(pk=self.invoice.pk).exists())
