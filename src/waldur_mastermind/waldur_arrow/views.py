@@ -945,8 +945,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
                     )
 
         except Exception as e:
-            if not error_msg:
-                error_msg = f"Failed to fetch consumption data: {e}"
+            error_msg = f"Failed to fetch consumption data: {e}"
             logger.warning(f"Error fetching consumption: {e}")
 
         data = {

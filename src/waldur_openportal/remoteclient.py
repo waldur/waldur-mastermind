@@ -75,10 +75,10 @@ class RemoteOpenPortalClient:
 
     def _to_usage(self, usage) -> openportal.Usage:
         """
-        Convert the passed (any) object into a Usage object
+        Check that the passed object is a Usage object
         """
         if not isinstance(usage, openportal.Usage):
-            usage = openportal.Usage.parse(str(usage))
+            raise exceptions.OpenPortalError(f"Invalid usage: {usage!r}")
 
         return usage
 
@@ -316,7 +316,10 @@ class RemoteOpenPortalClient:
         Raises exceptions.OpenPortalError on failure.
         """
         project = self._to_project_identifier(project)
-        return self.run(f"{self.destination()} get_award {project}")
+        details = self.run(f"{self.destination()} get_award {project}")
+        if details is None:
+            raise exceptions.OpenPortalError(f"No award was returned for {project}")
+        return details
 
     def run(self, command: str):
         """

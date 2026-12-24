@@ -750,6 +750,7 @@ def post_invitation_to_url(url: str, context):
     access_token = token_response.json()["access_token"]
 
     invitation: models.Invitation = context["invitation"]
+    created_by = invitation.created_by
     invitation_payload = {
         "email": invitation.email,
         "role_name": invitation.role.name,
@@ -759,8 +760,8 @@ def post_invitation_to_url(url: str, context):
         "scope_uuid": cast("UuidMixin", invitation.scope).uuid.hex,
         "scope_slug": getattr(invitation.scope, "slug", ""),
         "extra_invitation_text": context["extra_invitation_text"],
-        "created_by_full_name": invitation.created_by.full_name,
-        "created_by_username": invitation.created_by.username,
+        "created_by_full_name": created_by.full_name if created_by else "",
+        "created_by_username": created_by.username if created_by else "",
         "expires": invitation.get_expiration_time().isoformat(),
         "redirect_scope_url": context["scope_link"],
         "redirect_url": context["link"],

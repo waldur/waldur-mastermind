@@ -83,7 +83,7 @@ class WaldurOpenApiInspector(AutoSchema):
         # with @count_action (e.g. `/projects/{uuid}/list_users/`), and a
         # collection action returning a single object can opt out with
         # @no_count_action (e.g. `/users/dashboard-general-stats/`).
-        if method == "HEAD":
+        if operation is not None and method == "HEAD":
             if self._count_action_disabled():
                 return None
             if getattr(self.view, "detail", False) and not self._count_action_enabled():

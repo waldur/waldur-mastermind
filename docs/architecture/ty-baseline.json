@@ -23,14 +23,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_auth_social/management/commands/export_auth_social.py": [
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 17,
-        "endColumn": 59,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_auth_social/tests/oidc_helpers.py": [
       {
         "rule": "possibly-missing-submodule",
@@ -737,45 +729,11 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_auth_social/utils.py": [
-      {
-        "rule": "redundant-cast",
-        "startColumn": 19,
-        "endColumn": 68,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-cast",
-        "startColumn": 15,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-cast",
-        "startColumn": 15,
-        "endColumn": 35,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_auth_valimo/migrations/0001_initial.py": [
       {
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_auth_valimo/serializers.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 15,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 15,
-        "endColumn": 19,
         "lineCount": 1
       }
     ],
@@ -888,14 +846,6 @@
         "rule": "invalid-assignment",
         "startColumn": 8,
         "endColumn": 61,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_aws/management/commands/import_ami_catalog.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 26,
-        "endColumn": 34,
         "lineCount": 1
       }
     ],
@@ -1329,33 +1279,11 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/checklist/utils.py": [
-      {
-        "rule": "unsupported-operator",
-        "startColumn": 19,
-        "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-iterable",
-        "startColumn": 55,
-        "endColumn": 69,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/configuration/migrations/0001_initial.py": [
       {
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/configuration/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 17,
-        "endColumn": 34,
         "lineCount": 1
       }
     ],
@@ -1381,50 +1309,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/core/contributions.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 5,
-        "endColumn": 19,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/fields.py": [
-      {
-        "rule": "not-iterable",
-        "startColumn": 40,
-        "endColumn": 47,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-iterable",
-        "startColumn": 46,
-        "endColumn": 53,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-cast",
-        "startColumn": 17,
-        "endColumn": 54,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/filter_contributions.py": [
-      {
-        "rule": "unsupported-base",
-        "startColumn": 29,
-        "endColumn": 43,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/management/commands/removestalect.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 15,
-        "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/core/migrations/0001_squashed_0029.py": [
       {
         "rule": "possibly-missing-submodule",
@@ -1446,68 +1330,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 16,
         "endColumn": 78,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/openapi_inspector.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 38,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 24,
-        "endColumn": 37,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 20,
-        "endColumn": 44,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 20,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/pinned_transport.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 1,
-        "endColumn": 26,
-        "lineCount": 1
-      },
-      {
-        "rule": "deprecated",
-        "startColumn": 1,
-        "endColumn": 26,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/shims.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 15,
-        "endColumn": 26,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/tasks.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 19,
-        "endColumn": 43,
         "lineCount": 1
       }
     ],
@@ -2617,12 +2439,6 @@
         "startColumn": 12,
         "endColumn": 42,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 28,
-        "lineCount": 1
       }
     ],
     "src/waldur_core/core/tests/test_validators.py": [
@@ -2646,36 +2462,6 @@
         "rule": "unsupported-operator",
         "startColumn": 25,
         "endColumn": 55,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/core/yaml_utils.py": [
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 31,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/logging/admin.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 4,
-        "endColumn": 29,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 4,
-        "endColumn": 29,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/logging/log.py": [
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 22,
-        "endColumn": 38,
         "lineCount": 1
       }
     ],
@@ -2732,20 +2518,6 @@
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/logging/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 11,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "deprecated",
-        "startColumn": 15,
-        "endColumn": 32,
         "lineCount": 1
       }
     ],
@@ -2897,22 +2669,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/logging/tests/test_event_consumer_ephemeral.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/logging/tests/test_event_consumer_webhook.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 26,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/logging/tests/test_event_message_template.py": [
       {
         "rule": "missing-attribute",
@@ -2961,33 +2717,9 @@
     ],
     "src/waldur_core/logging/tests/test_global_event_dispatch.py": [
       {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-union-attribute",
         "startColumn": 8,
         "endColumn": 61,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
         "lineCount": 1
       }
     ],
@@ -3247,80 +2979,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/logging/views.py": [
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 33,
-        "endColumn": 59,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 22,
-        "endColumn": 47,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 14,
-        "endColumn": 39,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 18,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/media/tests/test_access_registry.py": [
       {
         "rule": "invalid-argument-type",
@@ -3498,14 +3156,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 42,
         "endColumn": 72,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/onboarding/backends/austria.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 68,
-        "endColumn": 75,
         "lineCount": 1
       }
     ],
@@ -3717,40 +3367,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/passkeys/tests/test_enforcement.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 28,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/permissions/handlers.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 4,
-        "endColumn": 18,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 4,
-        "endColumn": 18,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 17,
-        "endColumn": 37,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 22,
-        "endColumn": 41,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/permissions/migrations/0001_initial.py": [
       {
         "rule": "deprecated",
@@ -3781,39 +3397,11 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/permissions/serializers.py": [
-      {
-        "rule": "invalid-implicit-return",
-        "startColumn": 53,
-        "endColumn": 62,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 39,
-        "endColumn": 49,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/permissions/tests/test_complex_permissions.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/permissions/tests/test_global_scope.py": [
       {
         "rule": "invalid-argument-type",
         "startColumn": 12,
         "endColumn": 80,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 29,
         "lineCount": 1
       }
     ],
@@ -4041,51 +3629,15 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-attribute",
         "startColumn": 12,
         "endColumn": 49,
         "lineCount": 1
       },
       {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 36,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-attribute",
         "startColumn": 24,
         "endColumn": 46,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
         "lineCount": 1
       },
       {
@@ -4119,49 +3671,9 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-attribute",
         "startColumn": 15,
         "endColumn": 32,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/server/celeryconf.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 55,
-        "endColumn": 75,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/server/dev_settings_web_shell.py": [
-      {
-        "rule": "unresolved-reference",
-        "startColumn": 0,
-        "endColumn": 11,
-        "lineCount": 1
-      },
-      {
-        "rule": "unresolved-reference",
-        "startColumn": 0,
-        "endColumn": 11,
         "lineCount": 1
       }
     ],
@@ -4429,34 +3941,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/structure/serializers.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 8,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/structure/tasks.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 15,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-callable",
-        "startColumn": 12,
-        "endColumn": 28,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/structure/tests/factories.py": [
       {
         "rule": "unsupported-operator",
@@ -4721,12 +4205,6 @@
         "startColumn": 12,
         "endColumn": 35,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 40,
-        "lineCount": 1
       }
     ],
     "src/waldur_core/structure/tests/test_notifications.py": [
@@ -4778,18 +4256,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 22,
         "endColumn": 72,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 33,
         "lineCount": 1
       },
       {
@@ -5325,20 +4791,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_core/users/log.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 22,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 22,
-        "endColumn": 32,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_core/users/migrations/0001_squashed_0012.py": [
       {
         "rule": "deprecated",
@@ -5410,48 +4862,6 @@
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/users/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 17,
-        "endColumn": 34,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/users/scim/server/users_view.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 24,
-        "endColumn": 38,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/users/tasks.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 16,
-        "endColumn": 46,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 59,
-        "endColumn": 86,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 22,
-        "endColumn": 49,
         "lineCount": 1
       }
     ],
@@ -5709,12 +5119,6 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 30,
-        "lineCount": 1
-      },
-      {
         "rule": "invalid-argument-type",
         "startColumn": 58,
         "endColumn": 62,
@@ -5748,36 +5152,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 29,
         "endColumn": 50,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/users/tests/test_scim_tasks.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/users/utils.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 32,
-        "endColumn": 63,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 31,
-        "endColumn": 61,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_core/web_shell/tests/test_server.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 28,
         "lineCount": 1
       }
     ],
@@ -6005,26 +5379,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_hpc/handlers.py": [
-      {
-        "rule": "redundant-cast",
-        "startColumn": 15,
-        "endColumn": 88,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-cast",
-        "startColumn": 22,
-        "endColumn": 13,
-        "lineCount": 4
-      },
-      {
-        "rule": "redundant-cast",
-        "startColumn": 18,
-        "endColumn": 9,
-        "lineCount": 3
-      }
-    ],
     "src/waldur_keycloak/migrations/0001_squashed_0005.py": [
       {
         "rule": "deprecated",
@@ -6038,20 +5392,6 @@
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_lexis/executors.py": [
-      {
-        "rule": "unknown-argument",
-        "startColumn": 35,
-        "endColumn": 49,
-        "lineCount": 1
-      },
-      {
-        "rule": "unknown-argument",
-        "startColumn": 51,
-        "endColumn": 77,
         "lineCount": 1
       }
     ],
@@ -6142,14 +5482,6 @@
         "rule": "invalid-assignment",
         "startColumn": 8,
         "endColumn": 60,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/booking/processors.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 21,
-        "endColumn": 36,
         "lineCount": 1
       }
     ],
@@ -6300,14 +5632,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 25,
         "endColumn": 42,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/chat/docs/evaluation.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 1,
-        "endColumn": 15,
         "lineCount": 1
       }
     ],
@@ -6606,12 +5930,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 31,
         "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 33,
         "lineCount": 1
       }
     ],
@@ -7208,12 +6526,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 21,
         "endColumn": 79,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 29,
         "lineCount": 1
       }
     ],
@@ -8689,28 +8001,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/common/utils.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 1,
-        "endColumn": 15,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/demo_presets/management/commands/cleanup_structure.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 26,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "deprecated",
-        "startColumn": 30,
-        "endColumn": 39,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/demo_presets/management/commands/export_structure.py": [
       {
         "rule": "missing-union-attribute",
@@ -8722,26 +8012,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 43,
         "endColumn": 68,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/demo_presets/management/commands/import_structure.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 24,
-        "endColumn": 47,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 24,
-        "endColumn": 59,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 32,
-        "endColumn": 49,
         "lineCount": 1
       }
     ],
@@ -8780,14 +8050,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 12,
         "endColumn": 71,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/demo_presets/tests/test_demo_preset_matrix_links.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 25,
-        "endColumn": 49,
         "lineCount": 1
       }
     ],
@@ -9451,26 +8713,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/infosystem/drim/manifest.py": [
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 16,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 16,
-        "endColumn": 29,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 16,
-        "endColumn": 29,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/infosystem/migrations/0001_initial.py": [
       {
         "rule": "deprecated",
@@ -9506,14 +8748,6 @@
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/infosystem/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 11,
-        "endColumn": 30,
         "lineCount": 1
       }
     ],
@@ -9637,14 +8871,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/infosystem/tests/test_drim_gate_integrity.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 30,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/infosystem/tests/test_drim_hardening.py": [
       {
         "rule": "missing-attribute",
@@ -9738,84 +8964,6 @@
         "rule": "missing-attribute",
         "startColumn": 59,
         "endColumn": 75,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/invoices/admin.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 4,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 4,
-        "endColumn": 41,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/invoices/models.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 37,
-        "endColumn": 51,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 19,
-        "endColumn": 20,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 19,
-        "endColumn": 20,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 12,
-        "endColumn": 18,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 15,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 15,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 15,
-        "endColumn": 69,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/invoices/serializers.py": [
-      {
-        "rule": "invalid-implicit-return",
-        "startColumn": 60,
-        "endColumn": 63,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-condition",
-        "startColumn": 11,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-condition",
-        "startColumn": 11,
-        "endColumn": 22,
         "lineCount": 1
       }
     ],
@@ -10020,12 +9168,6 @@
       }
     ],
     "src/waldur_mastermind/invoices/tests/test_non_billable_migration.py": [
-      {
-        "rule": "redundant-condition",
-        "startColumn": 40,
-        "endColumn": 52,
-        "lineCount": 1
-      },
       {
         "rule": "missing-union-attribute",
         "startColumn": 25,
@@ -10301,26 +9443,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/invoices/views.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 36,
-        "endColumn": 49,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 36,
-        "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-condition",
-        "startColumn": 15,
-        "endColumn": 35,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/marketplace/accounts/handlers.py": [
       {
         "rule": "missing-attribute",
@@ -10482,12 +9604,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 63,
         "endColumn": 66,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
         "lineCount": 1
       }
     ],
@@ -15951,21 +15067,9 @@
         "startColumn": 45,
         "endColumn": 57,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 29,
-        "lineCount": 1
       }
     ],
     "src/waldur_mastermind/marketplace/tests/test_offering_users.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 36,
-        "lineCount": 1
-      },
       {
         "rule": "missing-union-attribute",
         "startColumn": 30,
@@ -18494,12 +17598,6 @@
         "rule": "missing-attribute",
         "startColumn": 67,
         "endColumn": 81,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 30,
         "lineCount": 1
       }
     ],
@@ -21727,14 +20825,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/marketplace_metrics/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 17,
-        "endColumn": 34,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/marketplace_metrics/tests/factories.py": [
       {
         "rule": "missing-union-attribute",
@@ -21843,51 +20933,11 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/marketplace_openstack/chat_tools/helpers.py": [
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 22,
-        "endColumn": 45,
-        "lineCount": 1
-      },
-      {
-        "rule": "possibly-missing-submodule",
-        "startColumn": 22,
-        "endColumn": 45,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 44,
-        "endColumn": 68,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 13,
-        "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/marketplace_openstack/migrations/0020_instance_metrics.py": [
       {
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/marketplace_openstack/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 19,
-        "endColumn": 36,
         "lineCount": 1
       }
     ],
@@ -22751,20 +21801,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/marketplace_remote/views.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 22,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 7,
-        "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/marketplace_script/tests/test_order.py": [
       {
         "rule": "not-callable",
@@ -23189,14 +22225,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/marketplace_site_agent/tests/test_reconcile.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 28,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/marketplace_site_agent/tests/test_release_capabilities.py": [
       {
         "rule": "not-subscriptable",
@@ -23306,20 +22334,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 25,
         "endColumn": 43,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/marketplace_support/tests/test_issue_caller.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 25,
         "lineCount": 1
       }
     ],
@@ -23536,14 +22550,6 @@
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/matrix_chat/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 17,
-        "endColumn": 34,
         "lineCount": 1
       }
     ],
@@ -23857,20 +22863,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/matrix_chat/tests/test_handlers.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/matrix_chat/tests/test_history_backfill.py": [
       {
         "rule": "not-subscriptable",
@@ -23908,12 +22900,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 24,
         "endColumn": 47,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
         "lineCount": 1
       }
     ],
@@ -23984,38 +22970,6 @@
         "rule": "not-subscriptable",
         "startColumn": 8,
         "endColumn": 40,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/matrix_chat/tests/test_revocation.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
         "lineCount": 1
       }
     ],
@@ -24307,36 +23261,6 @@
         "startColumn": 26,
         "endColumn": 58,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 27,
-        "lineCount": 1
       }
     ],
     "src/waldur_mastermind/mcp/tests/test_protocol.py": [
@@ -24485,14 +23409,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/mcp/views.py": [
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 44,
-        "endColumn": 70,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/notifications/migrations/0001_initial.py": [
       {
         "rule": "deprecated",
@@ -24580,14 +23496,6 @@
         "rule": "deprecated",
         "startColumn": 18,
         "endColumn": 35,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/policy/models.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 26,
-        "endColumn": 50,
         "lineCount": 1
       }
     ],
@@ -25821,14 +24729,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/proposal/tests/test_call_calendar.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 30,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/proposal/tests/test_call_customer_performance.py": [
       {
         "rule": "missing-attribute",
@@ -25855,14 +24755,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/proposal/tests/test_call_guards.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 25,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/proposal/tests/test_call_import_bounds.py": [
       {
         "rule": "missing-union-attribute",
@@ -25876,26 +24768,6 @@
         "rule": "missing-attribute",
         "startColumn": 8,
         "endColumn": 22,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/proposal/tests/test_call_model_validation.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 23,
         "lineCount": 1
       }
     ],
@@ -26118,18 +24990,6 @@
       }
     ],
     "src/waldur_mastermind/proposal/tests/test_call_team.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 26,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 26,
-        "lineCount": 1
-      },
       {
         "rule": "missing-union-attribute",
         "startColumn": 36,
@@ -27139,20 +25999,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/proposal/tests/test_my_tasks.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 29,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 29,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/proposal/tests/test_notification_overrides.py": [
       {
         "rule": "missing-attribute",
@@ -27796,14 +26642,6 @@
         "rule": "invalid-assignment",
         "startColumn": 8,
         "endColumn": 16,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/proposal/tests/test_provider_team.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 31,
         "lineCount": 1
       }
     ],
@@ -29089,14 +27927,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/support/management/commands/check_provider_helpdesks.py": [
-      {
-        "rule": "not-callable",
-        "startColumn": 20,
-        "endColumn": 42,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/support/migrations/0001_squashed_0019.py": [
       {
         "rule": "deprecated",
@@ -29136,44 +27966,6 @@
         "rule": "deprecated",
         "startColumn": 20,
         "endColumn": 37,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/support/models.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 84,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 84,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-implicit-return",
-        "startColumn": 27,
-        "endColumn": 30,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-implicit-return",
-        "startColumn": 27,
-        "endColumn": 30,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 44,
-        "endColumn": 64,
-        "lineCount": 1
-      },
-      {
-        "rule": "deprecated",
-        "startColumn": 17,
-        "endColumn": 34,
         "lineCount": 1
       }
     ],
@@ -29787,32 +28579,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/waldur_arrow/tasks.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 12,
-        "endColumn": 39,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 32,
-        "endColumn": 52,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/waldur_arrow/tests/test_backend.py": [
       {
         "rule": "invalid-assignment",
@@ -29949,22 +28715,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/waldur_arrow/tests/test_tasks.py": [
-      {
-        "rule": "invalid-typed-dict-key",
-        "startColumn": 38,
-        "endColumn": 54,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/waldur_arrow/views.py": [
-      {
-        "rule": "redundant-condition",
-        "startColumn": 19,
-        "endColumn": 28,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_openportal/admin.py": [
       {
         "rule": "invalid-attribute-access",
@@ -30003,46 +28753,12 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_openportal/api.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 20,
-        "endColumn": 42,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 16,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 20,
-        "endColumn": 42,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 25,
-        "endColumn": 56,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_openportal/board.py": [
       {
         "rule": "missing-attribute",
         "startColumn": 20,
         "endColumn": 39,
         "lineCount": 4
-      }
-    ],
-    "src/waldur_openportal/client.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 20,
-        "endColumn": 42,
-        "lineCount": 1
       }
     ],
     "src/waldur_openportal/migrations/0001_squashed_0028_delete_remoteallocationuserusage.py": [
@@ -30131,120 +28847,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_openportal/models.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 11,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "deprecated",
-        "startColumn": 11,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "deprecated",
-        "startColumn": 11,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 28,
-        "endColumn": 57,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 20,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 20,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 20,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 20,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 39,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 12,
-        "endColumn": 48,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 28,
-        "endColumn": 51,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 52,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 19,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 27,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 22,
-        "endColumn": 38,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 44,
-        "endColumn": 59,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openportal/remoteclient.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 20,
-        "endColumn": 42,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openportal/tasks.py": [
-      {
-        "rule": "redundant-condition",
-        "startColumn": 11,
-        "endColumn": 18,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_openportal/tests/test_award_links.py": [
       {
         "rule": "not-subscriptable",
@@ -30308,14 +28910,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 8,
         "endColumn": 74,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openportal/tests/test_membership_utils.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 8,
-        "endColumn": 22,
         "lineCount": 1
       }
     ],
@@ -30838,90 +29432,6 @@
         "rule": "missing-attribute",
         "startColumn": 53,
         "endColumn": 67,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openportal/utils.py": [
-      {
-        "rule": "unsupported-operator",
-        "startColumn": 12,
-        "endColumn": 73,
-        "lineCount": 1
-      },
-      {
-        "rule": "unsupported-operator",
-        "startColumn": 20,
-        "endColumn": 81,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-condition",
-        "startColumn": 66,
-        "endColumn": 73,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openportal/views.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 19,
-        "endColumn": 47,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openstack/backend.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 28,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 16,
-        "endColumn": 42,
-        "lineCount": 1
-      },
-      {
-        "rule": "no-matching-overload",
-        "startColumn": 15,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 50,
-        "endColumn": 51,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-iterable",
-        "startColumn": 58,
-        "endColumn": 84,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openstack/management/commands/validate_openstack_services.py": [
-      {
-        "rule": "redundant-condition",
-        "startColumn": 39,
-        "endColumn": 54,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openstack/models.py": [
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 12,
-        "endColumn": 35,
-        "lineCount": 3
-      }
-    ],
-    "src/waldur_openstack/serializers.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 19,
-        "endColumn": 76,
         "lineCount": 1
       }
     ],
@@ -31867,36 +30377,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_openstack/topology.py": [
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 37,
-        "endColumn": 56,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openstack/views.py": [
-      {
-        "rule": "redundant-condition",
-        "startColumn": 15,
-        "endColumn": 41,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openstack_replication/serializers.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 76,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 16,
-        "endColumn": 61,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_openstack_replication/tests/test_migration.py": [
       {
         "rule": "missing-union-attribute",
@@ -31946,20 +30426,6 @@
         "rule": "invalid-assignment",
         "startColumn": 8,
         "endColumn": 21,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_rancher/executors.py": [
-      {
-        "rule": "unknown-argument",
-        "startColumn": 32,
-        "endColumn": 46,
-        "lineCount": 1
-      },
-      {
-        "rule": "unknown-argument",
-        "startColumn": 48,
-        "endColumn": 74,
         "lineCount": 1
       }
     ],
@@ -32105,28 +30571,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_sram/roles.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 32,
-        "endColumn": 51,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 18,
-        "endColumn": 29,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_sram/rules.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 1,
-        "endColumn": 26,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_sram/tests/test_organizations.py": [
       {
         "rule": "missing-union-attribute",
@@ -32146,20 +30590,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 25,
         "endColumn": 49,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_vmware/serializers.py": [
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 15,
-        "endColumn": 58,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-explicit-return",
-        "startColumn": 15,
-        "endColumn": 64,
         "lineCount": 1
       }
     ],

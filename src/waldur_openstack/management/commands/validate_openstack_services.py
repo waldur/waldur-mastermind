@@ -1043,8 +1043,7 @@ class Command(BaseCommand):
                                     name=f"temp-project-{uuid.uuid4().hex[:8]}",
                                     customer=offering.customer,
                                 )
-                                if not created_project:
-                                    created_project = test_project
+                                created_project = test_project
 
                             # Create minimal Waldur tenant for backend method
                             waldur_tenant = models.Tenant.objects.create(

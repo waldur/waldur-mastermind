@@ -2,7 +2,8 @@ import fnmatch
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-import rest_framework
+import rest_framework.exceptions
+import rest_framework.serializers
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import connection, transaction

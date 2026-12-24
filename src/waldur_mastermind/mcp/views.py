@@ -186,7 +186,7 @@ class DynamicClientRegistrationView(oauth2_views.DynamicClientRegistrationView):
                     "address. Try again later.",
                 },
                 status=429,
-                headers={"Retry-After": str(math.ceil(throttle.wait()))},
+                headers={"Retry-After": str(math.ceil(throttle.wait() or 0))},
             )
         return (
             disallowed_grant_types_response(request)

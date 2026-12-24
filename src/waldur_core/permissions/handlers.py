@@ -1,4 +1,5 @@
 import logging
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -7,7 +8,7 @@ from django.utils import timezone
 
 from waldur_core.configuration import config
 from waldur_core.core.middleware import get_skip_side_effects
-from waldur_core.core.models import User
+from waldur_core.core.models import User, UuidMixin
 from waldur_core.logging import event_logger
 from waldur_core.logging import utils as logging_utils
 from waldur_core.logging.enums import EventType
@@ -210,13 +211,14 @@ def log(
     acting_user: User | None = None,
     audit_context: dict | None = None,
 ):
-    model_name = instance.scope._meta.model_name
+    scope = cast(UuidMixin, instance.scope)
+    model_name = scope._meta.model_name
     role_name = instance.role.name
     customer = get_scope_customer(instance.scope)
     event_context = {
         "scope": instance.scope,
         "scope_type": model_name,
-        "scope_uuid": instance.scope.uuid.hex,
+        "scope_uuid": scope.uuid.hex,
         "scope_name": get_scope_name(instance.scope),
         "customer": customer,
         "affected_user": instance.user,

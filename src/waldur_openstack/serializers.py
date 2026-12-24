@@ -5947,17 +5947,6 @@ class OpenStackInstanceSerializer(structure_serializers.VirtualMachineSerializer
 
         return fields
 
-    @staticmethod
-    def eager_load(queryset, request):
-        queryset = structure_serializers.VirtualMachineSerializer.eager_load(
-            queryset, request
-        )
-        return queryset.prefetch_related(
-            "security_groups",
-            "security_groups__rules",
-            "volumes",
-        )
-
     def validate_name(self, name):
         _validate_instance_name(name)
         return name

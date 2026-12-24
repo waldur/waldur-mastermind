@@ -664,7 +664,7 @@ class NotificationDelivery(UuidMixin):
         DISABLED = "disabled", _("Disabled on this site")
         OPTED_OUT = "opted_out", _("Opted out by the user")
 
-    user = models.ForeignKey(
+    user = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         null=True,
@@ -850,7 +850,7 @@ class UserDataAccessLog(UuidMixin):
         related_name="data_access_logs",
         help_text=_("The user whose data was accessed"),
     )
-    accessor = models.ForeignKey(
+    accessor = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,

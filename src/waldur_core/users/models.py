@@ -436,7 +436,7 @@ class FeatureRule(
             "any value matches. A value ending in '*' matches by prefix."
         ),
     )
-    created_by = models.ForeignKey(
+    created_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,

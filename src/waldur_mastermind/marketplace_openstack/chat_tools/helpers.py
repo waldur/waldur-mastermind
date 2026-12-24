@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import models as django_models
+from django.db.models.functions import Length
 from django.urls import reverse
 
 from waldur_core.configuration import config
@@ -236,7 +237,7 @@ def resolve_flavor(tenant: Tenant, flavor_query: str) -> Flavor:
         # Try partial match, prefer shortest name (closest match)
         flavor = (
             Flavor.objects.filter(tenants=tenant, name__icontains=flavor_query)
-            .order_by(django_models.functions.Length("name"))
+            .order_by(Length("name"))
             .first()
         )
 
@@ -275,7 +276,7 @@ def resolve_image(tenant: Tenant, image_query: str) -> Image:
         # Try partial match, prefer shortest name (closest match)
         image = (
             Image.objects.filter(tenants=tenant, name__icontains=image_query)
-            .order_by(django_models.functions.Length("name"))
+            .order_by(Length("name"))
             .first()
         )
 
@@ -559,7 +560,7 @@ def price_display(plan: Plan | None) -> tuple[str, list[str]]:
     resolved = billing_mode.resolve_plan(plan)
     components = []
     for plan_component in plan.components.select_related("component"):
-        if not plan_component.price:
+        if not plan_component.price or plan_component.component is None:
             continue
         effective = resolved.get(
             plan_component.component.type
@@ -714,7 +715,11 @@ def plan_prices(plan: Plan | None) -> dict | None:
         "unit_price": str(plan.unit_price),
         "billing_mode": plan.billing_mode,
         "components": sorted(
-            [component.component.type, str(component.price), component.amount]
+            [
+                component.component.type if component.component else "",
+                str(component.price),
+                component.amount,
+            ]
             for component in plan.components.select_related("component")
         ),
     }

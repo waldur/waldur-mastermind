@@ -1,4 +1,3 @@
-import argparse
 from csv import DictReader
 
 from django.core.management.base import BaseCommand, CommandError
@@ -12,7 +11,6 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument(
             "file",
-            type=argparse.FileType("r"),
             metavar="FILE",
             help="AMI catalog file.",
         )

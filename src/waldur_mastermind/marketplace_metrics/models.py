@@ -385,7 +385,7 @@ class MetricGoal(core_models.UuidMixin, TimeStampedModel):
         choices=enums.GoalPeriods.CHOICES,
         default=enums.GoalPeriods.MONTH,
     )
-    created_by = models.ForeignKey(
+    created_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,

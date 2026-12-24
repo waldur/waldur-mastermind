@@ -17,7 +17,7 @@ import contextlib
 import contextvars
 import logging
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 
 from django.contrib.contenttypes.models import ContentType
@@ -50,7 +50,7 @@ _syncing = contextvars.ContextVar("waldur_sram_syncing", default=False)
 
 
 @contextlib.contextmanager
-def deferred() -> Iterator[None]:
+def deferred() -> Generator[None]:
     token = _syncing.set(True)
     try:
         yield

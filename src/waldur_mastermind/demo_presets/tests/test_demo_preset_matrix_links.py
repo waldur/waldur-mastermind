@@ -196,7 +196,7 @@ class MatrixLinksTest(DeploymentPresetsMixin, TransactionTestCase):
         self.assertEqual(room.room_id, "!room:example.org")
         self.assertEqual(room.room_alias, "#waldur-chat:example.org")
         self.assertEqual(room.scope, Project.objects.get(uuid=PROJECT_UUID))
-        self.assertEqual(room.created_by.username, "owner")
+        self.assertEqual(room.created_by, User.objects.get(username="owner"))
         # With their memberships: the sync would announce everyone as new.
         self.assertEqual(
             sorted(room.members.values_list("user__username", flat=True)),

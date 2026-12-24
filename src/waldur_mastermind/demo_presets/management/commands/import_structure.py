@@ -6419,6 +6419,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         plan_component_by_type = {
             (str(pc.plan.uuid), pc.component.type): pc
             for pc in PlanComponent.objects.select_related("plan", "component")
+            if pc.component
         }
         existing_items = {str(ii.uuid): ii for ii in InvoiceItem.objects.all()}
 

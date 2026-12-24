@@ -3,7 +3,7 @@ import decimal
 import logging
 from calendar import monthrange
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from dateutil.parser import parse as parse_datetime
 from dateutil.relativedelta import relativedelta
@@ -16,6 +16,7 @@ from django.db.models.aggregates import Sum
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField
+from drf_spectacular.utils import extend_schema_field
 from model_utils import FieldTracker
 from model_utils.tracker import FieldInstanceTracker
 from rest_framework import exceptions as rf_exceptions
@@ -30,7 +31,6 @@ from waldur_core.structure.managers import project_billing_q, project_credit_q
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices.enums import PolicyPeriods
-from waldur_mastermind.invoices.structures import InvoiceDetailsDict
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
@@ -330,7 +330,9 @@ class InvoiceItem(
         blank=True,
     )
     name = models.TextField(default="")
-    details: "InvoiceDetailsDict" = models.JSONField(
+    # InvoiceDetailsDict names what a marketplace item holds; plugins and discount
+    # lines have keys of their own.
+    details: dict[str, Any] = models.JSONField(
         default=dict, blank=True, help_text=_("Stores data about scope")
     )  # type: ignore
 
@@ -597,8 +599,6 @@ class PaymentProfile(core_models.UuidMixin, core_models.NameMixin, models.Model)
     attributes = models.JSONField(default=dict, blank=True)
     is_active = models.BooleanField(null=True, default=True)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
-
     def __str__(self):
         return f"{self.organization.name} ({self.payment_type})"
 
@@ -613,7 +613,7 @@ class PaymentProfile(core_models.UuidMixin, core_models.NameMixin, models.Model)
         if self.is_active is False:
             self.is_active = None
 
-        if not self.tracker.previous(self.is_active) and self.is_active:
+        if self.is_active:
             self.__class__.objects.filter(organization=self.organization).exclude(
                 pk=self.pk
             ).update(is_active=None)
@@ -819,7 +819,8 @@ class BaseCredit(core_models.UuidMixin, core_models.TimeStampedModel):
         )
 
     @property
-    def minimal_consumption(self) -> decimal.Decimal:
+    @extend_schema_field(decimal.Decimal)
+    def minimal_consumption(self) -> decimal.Decimal | int:
         if not self.apply_as_minimal_consumption:
             return 0
 
@@ -870,7 +871,8 @@ class CustomerCredit(BaseCredit):
         customer_path = "customer"
 
     @property
-    def allocated_to_projects(self) -> float:
+    @extend_schema_field(float)
+    def allocated_to_projects(self) -> decimal.Decimal | int:
         return (
             ProjectCredit.objects.filter(project__customer=self.customer).aggregate(
                 sum=Sum("value")
@@ -878,8 +880,10 @@ class CustomerCredit(BaseCredit):
             or 0
         )
 
+    # The API schema leaves out that this is null without an invoice.
     @property
-    def consumption_last_month(self) -> float:
+    @extend_schema_field(float)
+    def consumption_last_month(self) -> decimal.Decimal | int | None:
         last_month = core_utils.get_last_month()
         invoice = Invoice.objects.filter(
             year=last_month.year,
@@ -888,7 +892,7 @@ class CustomerCredit(BaseCredit):
         ).first()
 
         if not invoice:
-            return
+            return None
 
         # A payment of an earlier invoice is a one-off, not the month's
         # consumption; counting it would read as a burn rate.
@@ -991,7 +995,8 @@ class ProjectCredit(BaseCredit):
     )
 
     @property
-    def consumption_last_month(self) -> float | None:
+    @extend_schema_field(float | None)  # ty: ignore[invalid-argument-type]
+    def consumption_last_month(self) -> decimal.Decimal | int | None:
         """Credit drawn by this project in the previous month.
 
         None when that month has no invoice at all — no billing period is not
@@ -1029,7 +1034,7 @@ class ProjectCredit(BaseCredit):
         return consumption * -1
 
     @property
-    def creditable_cost_this_month(self) -> float | None:
+    def creditable_cost_this_month(self) -> decimal.Decimal | int | None:
         """Cost booked so far this month that this credit will be drawn against.
 
         Not a draw: compensation is written when the month is closed, so until

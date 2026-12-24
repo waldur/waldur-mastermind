@@ -928,8 +928,6 @@ class ManagedProjectViewSet(core_views.ActionsViewSet):
     def get_serializer_class(self):
         if self.action == "attach":
             return self.attach_serializer_class
-        elif self.action == "detach":
-            return self.detach_serializer_class
         elif self.action == "approve":
             return self.approve_serializer_class
         elif self.action == "reject":

@@ -297,6 +297,23 @@ class InvoiceStatsTest(test.APITestCase):
         self.resource_4.save()
 
     @freeze_time("2019-01-01")
+    def test_invoice_stats_of_an_offering_without_an_organization(self):
+        tasks.create_monthly_invoices()
+        invoice = models.Invoice.objects.get(customer=self.customer, year=2019, month=1)
+        # A project-scoped private offering.
+        type(self.offering).objects.filter(pk=self.offering.pk).update(customer=None)
+
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+        response = self.client.get(
+            factories.InvoiceFactory.get_url(invoice=invoice, action="stats")
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        stats = {row["uuid"]: row for row in response.data}[self.offering.uuid.hex]
+        self.assertEqual(stats["service_provider_name"], "")
+        self.assertIsNone(stats["service_provider_uuid"])
+
+    @freeze_time("2019-01-01")
     def test_invoice_stats(self):
         tasks.create_monthly_invoices()
         invoice = models.Invoice.objects.get(customer=self.customer, year=2019, month=1)

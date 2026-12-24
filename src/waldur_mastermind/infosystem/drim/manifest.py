@@ -340,7 +340,8 @@ def expand_checks(checks: list, machines: dict[str, list[str]]) -> list:
         variants = [{}]
         target = check.get("target")
         if isinstance(target, str):
-            parts = TARGET.match(target)
+            # The pattern matches any single line.
+            parts = cast("re.Match[str]", TARGET.match(target))
             scheme, host, rest = (
                 parts["scheme"] or "",
                 parts["host"],

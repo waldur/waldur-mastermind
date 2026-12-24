@@ -579,7 +579,10 @@ def apply_operator(user_answer: Any, required_value: Any, operator: str) -> bool
     elif operator == enums.ConditionOperators.NOT_EQUALS:
         return not _answers_equal(user_answer, required_value)
     elif operator == enums.ConditionOperators.CONTAINS:
-        return any(substr in user_answer for substr in required_value)
+        # Not offered for questions about a date.
+        answer: Any = user_answer
+        substrings: Any = required_value
+        return any(substr in answer for substr in substrings)
     elif operator == enums.ConditionOperators.IN:
         if isinstance(required_value, list):
             return any(a in required_value for a in _answer_items(user_answer))

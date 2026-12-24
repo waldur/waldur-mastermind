@@ -2108,11 +2108,7 @@ class Instance(
             floating_ips = floating_ips.union(
                 set(self.directly_connected_ips.split(","))
             )
-        return (
-            list(floating_ips - set(self.internal_ips))
-            if self.internal_ips
-            else list(floating_ips)
-        )
+        return [ip for ip in floating_ips - set(self.internal_ips or ()) if ip]
 
     @property
     def external_address(self) -> set[str]:

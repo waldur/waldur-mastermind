@@ -2,6 +2,7 @@ import contextlib
 import datetime
 import json
 import logging
+import logging.handlers
 import os
 import re
 import socket
@@ -87,7 +88,7 @@ class TCPEventHandler(logging.handlers.SocketHandler):
         self.formatter = EventFormatter()
 
     def makePickle(self, record):
-        return self.formatter.format(record).encode("utf-8") + b"\n"
+        return self.format(record).encode("utf-8") + b"\n"
 
 
 _SENSITIVE_KEY_TERMS = (

@@ -159,13 +159,16 @@ class RoleDetailsSerializer(RestrictedSerializerMixin, TranslatedModelSerializer
             return None
         return models.UserRole.objects.filter(is_active=True, role=role).count()
 
-    def get_content_type(self, role: models.Role) -> TYPE_KEYS:
+    # The API schema leaves out that this is null for a type not in TYPE_MAP.
+    @extend_schema_field(TYPE_KEYS)  # ty: ignore[invalid-argument-type]
+    def get_content_type(self, role: models.Role) -> TYPE_KEYS | None:
         for external_ct_id, (app_label, model) in TYPE_MAP.items():
             if (
                 role.content_type.app_label == app_label
                 and role.content_type.model == model
             ):
                 return cast(TYPE_KEYS, external_ct_id)
+        return None
 
 
 class RoleModifySerializer(RoleDetailsSerializer):
@@ -828,7 +831,7 @@ class UserRoleMutateSerializer(serializers.Serializer):
         get_parents = getattr(view, "get_role_management_parents", None)
         parents = get_parents(scope) if get_parents else []
 
-        if not has_permission(request, permission, customer):
+        if permission is None or not has_permission(request, permission, customer):
             if not has_scope_team_permission(request, permission, scope, parents):
                 # UserRoleMixin views may admit someone without the scope's
                 # team permission for particular roles, e.g. those overseeing

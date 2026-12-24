@@ -2690,7 +2690,7 @@ class PortViewSet(structure_views.ResourceViewSet):
             status=status.HTTP_202_ACCEPTED,
         )
 
-    def port_security_enabled(port):
+    def port_security_enabled(port: models.Port):
         if not port.port_security_enabled:
             raise core_exceptions.IncorrectStateException(
                 _("Port security must be enabled.")

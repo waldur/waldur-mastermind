@@ -1,6 +1,6 @@
 import copy
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import ROUND_UP, Decimal
@@ -62,7 +62,7 @@ def _call_view(view: Callable, request, **kwargs) -> Response:
 
 
 @contextmanager
-def acting_as(user: core_models.User) -> Iterator[Request]:
+def acting_as(user: core_models.User) -> Generator[Request]:
     """A request authenticated as ``user``, for work a task does on their behalf.
 
     Checks that read the caller's request get one for ``user``, and events

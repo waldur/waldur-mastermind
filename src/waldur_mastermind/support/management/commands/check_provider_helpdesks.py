@@ -21,8 +21,9 @@ class Command(BaseCommand):
             try:
                 backend = get_backend_for_provider(helpdesk)
                 # BasicBackend is always healthy; EmailBackend can be checked too
-                if hasattr(backend, "health_check"):
-                    backend.health_check()
+                health_check = getattr(backend, "health_check", None)
+                if health_check:
+                    health_check()
                 self.stdout.write(self.style.SUCCESS(" OK"))
                 helpdesk.last_health_status = "ok"
             except Exception as e:

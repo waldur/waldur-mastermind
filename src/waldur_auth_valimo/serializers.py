@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
 
 from . import models
@@ -45,7 +46,10 @@ def check_phone_login_limit(phone):
         )
         if not limit or unsuccessful.count() < limit:
             return
-        wait = unsuccessful.first().created + timedelta(hours=1) - now
+        oldest = unsuccessful.first()
+        if oldest is None:
+            return
+        wait = oldest.created + timedelta(hours=1) - now
     raise exceptions.Throttled(
         wait=max(wait.total_seconds(), 1),
         detail=str(_("Too many Mobile ID logins for this phone number.")),
@@ -83,7 +87,9 @@ class AuthResultSerializer(serializers.ModelSerializer):
     def validate_phone(self, phone):
         return normalize_phone(phone)
 
-    def get_token(self, auth_result) -> str:
+    # The API schema leaves out that this is null until the login succeeds.
+    @extend_schema_field(str)
+    def get_token(self, auth_result) -> str | None:
         if auth_result.user:
             return auth_result.user.auth_token.key
         return None

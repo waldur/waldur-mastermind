@@ -69,8 +69,6 @@ class EventAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     def format_context(self, obj):
         return format_json_field(obj.context)
 
-    format_context.allow_tags = True
-
 
 class BaseHookAdmin(admin.ModelAdmin):
     form = BaseHookForm
@@ -128,8 +126,6 @@ class SystemLogAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     @admin.display(description=_("Context"))
     def format_context(self, obj):
         return format_json_field(obj.context)
-
-    format_context.allow_tags = True
 
 
 # This hack is needed because core admin is imported several times.

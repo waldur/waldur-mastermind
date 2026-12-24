@@ -562,7 +562,7 @@ class BackgroundTask(CeleryTask, metaclass=TaskType):
         Runs on Success, Failure, and SoftTimeLimitExceeded.
         Does NOT run on SIGKILL (Hard Crash).
         """
-        lock_key = self.request.headers.get("__waldur_lock_key")
+        lock_key = (self.request.headers or {}).get("__waldur_lock_key")
 
         if lock_key:
             # Check if we own the lock before deleting

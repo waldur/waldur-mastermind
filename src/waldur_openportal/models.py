@@ -2,7 +2,7 @@ import decimal
 import json
 import logging
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import openportal
 from django.conf import settings
@@ -790,7 +790,7 @@ class Association(core_models.UuidMixin):
     )
 
     # This is the Waldur user which is associated with the allocation.
-    user = models.ForeignKey(
+    user = models.ForeignKey["core_models.User | None"](
         to=settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="op-associations-user+",
@@ -927,7 +927,7 @@ class RemoteAssociation(core_models.UuidMixin):
     )
 
     # This is the Waldur user which is associated with the allocation.
-    user = models.ForeignKey(
+    user = models.ForeignKey["core_models.User | None"](
         to=settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="op-remote_associations-user+",
@@ -962,7 +962,7 @@ class AllocationUserUsage(UsageMixin):
         validators=[MinValueValidator(1), MaxValueValidator(12)]
     )
 
-    user = models.ForeignKey(
+    user = models.ForeignKey["core_models.User | None"](
         to=settings.AUTH_USER_MODEL,
         related_name="op-allocationuser-user+",
         on_delete=models.CASCADE,
@@ -1403,10 +1403,11 @@ class ProjectInfo(models.Model):
         project short_name field, if such a field exists
         (it will be removed in the future)
         """
+        project: Any = self.project
         if hasattr(self.project, "short_name"):
             if self.shortname is None and self.project.short_name is not None:
                 # copy if from the project (for legacy projects)
-                shortname = self.project.short_name.strip()
+                shortname = project.short_name.strip()
 
                 if len(shortname) == 0:
                     logger.warning(
@@ -1444,13 +1445,13 @@ class ProjectInfo(models.Model):
                     self.shortname = shortname
                     self.save(force_accept_changed_shortname=True)
 
-                    self.project.short_name = shortname
+                    project.short_name = shortname
                     self.project.save()
 
             elif self.shortname is not None:
                 # copy to the project so that it matches
                 if self.project.short_name is None:
-                    self.project.short_name = self.shortname
+                    project.short_name = self.shortname
                     self.project.save()
                 else:
                     if self.shortname != self.project.short_name:
@@ -1458,7 +1459,7 @@ class ProjectInfo(models.Model):
                             f"Project {self.project} has a different short_name ({self.project.short_name}) than the one set in OpenPortal ({self.shortname})."
                         )
 
-                    self.project.short_name = self.shortname
+                    project.short_name = self.shortname
                     self.project.save()
             else:
                 # no shortname set - need to get it from the slug
@@ -1482,7 +1483,7 @@ class ProjectInfo(models.Model):
                 self.save(force_accept_changed_shortname=True)
 
                 try:
-                    self.project.short_name = shortname
+                    project.short_name = shortname
                     self.project.save()
                 except Exception as e:
                     logger.warning(
@@ -1511,7 +1512,7 @@ class ProjectInfo(models.Model):
             self.save(force_accept_changed_shortname=True)
 
             try:
-                self.project.short_name = shortname
+                project.short_name = shortname
                 self.project.save()
             except Exception as e:
                 logger.warning(
@@ -1549,12 +1550,13 @@ class ProjectInfo(models.Model):
 
         if self.project:
             # Set flag to prevent circular updates
-            self.project._syncing_to_projectinfo = True
+            project: Any = self.project
+            project._syncing_to_projectinfo = True
             try:
                 if hasattr(self.project, "short_name"):
                     if self.project.short_name != shortname:
                         try:
-                            self.project.short_name = shortname
+                            project.short_name = shortname
                             self.project.save(update_fields=["short_name"])
                         except Exception as e:
                             logger.warning(
@@ -1571,7 +1573,7 @@ class ProjectInfo(models.Model):
                     self.project.slug = shortname
                     self.project.save(update_fields=["slug"])
             finally:
-                self.project._syncing_to_projectinfo = False
+                project._syncing_to_projectinfo = False
 
     def has_shortname(self) -> bool:
         """
@@ -2066,7 +2068,7 @@ class ProjectTemplate(core_models.UuidMixin, models.Model):
             logger.warning(
                 f"Allocation units {allocation.units} not found in project class {self.name}. Defaulting to 1 to 1 mapping."
             )
-            return allocation.size
+            return allocation.size or 0.0
 
     def get_offering(self) -> str:
         """
@@ -2511,7 +2513,7 @@ class ManagedProject(ReviewMixin, models.Model):
             try:
                 link.url = format_homeport_link(f"/projects/{self.project.uuid}/")
             except Exception:
-                link.url = None
+                link.clear_url()
             return link
         else:
             return None
@@ -2766,7 +2768,7 @@ class ManagedProject(ReviewMixin, models.Model):
             # The inverse of ProjectTemplate.convert_to_credits.
             size = float(credits * decimal.Decimal(str(scale)))
             details.allocation = openportal.Allocation.from_size_and_units(
-                size, allocation.units
+                size, cast(str, allocation.units)
             )
             self.set_details(details)
 
@@ -3484,7 +3486,7 @@ class RemoteProject(core_models.UuidMixin, models.Model):
         return openportal.Destination(self.destination)
 
     def get_identifier(self) -> openportal.ProjectIdentifier:
-        return openportal.ProjectIdentifier(self.identifier)
+        return openportal.ProjectIdentifier(cast(str, self.identifier))
 
     def _load_award_details(self, field) -> "openportal.AwardDetails | None":
         if field is None:

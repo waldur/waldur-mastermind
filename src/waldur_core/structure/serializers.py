@@ -1095,10 +1095,11 @@ class OrganizationGroupsSerializer(serializers.Serializer):
 
     def save(self, **kwargs):
         organization_groups = self.validated_data["organization_groups"]
-        self.instance.organization_groups.clear()
+        customer = cast(models.Customer, self.instance)
+        customer.organization_groups.clear()
 
         if organization_groups:
-            self.instance.organization_groups.add(*organization_groups)
+            customer.organization_groups.add(*organization_groups)
 
 
 class CustomerContactUpdateSerializer(serializers.ModelSerializer):

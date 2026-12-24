@@ -221,7 +221,7 @@ class MatrixRoom(core_models.UuidMixin, TimeStampedModel):
         blank=True,
         related_name="+",
     )
-    created_by = models.ForeignKey(
+    created_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,

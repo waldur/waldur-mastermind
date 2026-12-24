@@ -336,7 +336,8 @@ class Command(BaseCommand):
         test tables), the savepoint is rolled back so the rest of the
         transaction can continue.
         """
-        sid = transaction.savepoint()
+        # The stubs name savepoint_create, which Django does not have yet.
+        sid = transaction.savepoint()  # ty: ignore[deprecated]
         try:
             cleanup_func()
             transaction.savepoint_commit(sid)
@@ -620,7 +621,7 @@ class Command(BaseCommand):
         unhandled foreign key dependencies.
         """
         for attempt in range(max_retries):
-            sid = transaction.savepoint()
+            sid = transaction.savepoint()  # ty: ignore[deprecated]
             try:
                 cursor.execute(f"SELECT COUNT(*) FROM {table_name}")  # noqa: S608
                 count = cursor.fetchone()[0]

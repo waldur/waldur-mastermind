@@ -1,7 +1,7 @@
 import copy
 import json
 import uuid
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from cryptography.fernet import InvalidToken
 from django.core.exceptions import ValidationError
@@ -101,7 +101,7 @@ class MappedChoiceField(serializers.ChoiceField):
 
 
 class NaturalChoiceField(MappedChoiceField):
-    def __init__(self, choices=None, **kwargs):
+    def __init__(self, choices, **kwargs):
         super().__init__(
             choices=[(v, v) for k, v in choices],
             choice_mappings={v: k for k, v in choices},
@@ -127,7 +127,7 @@ class TimestampField(serializers.Field):
 
 
 COUNTRIES = ISO_3166_1 + [("EU", "European Union")]
-COUNTRIES_DICT = cast(dict[str, str], dict(COUNTRIES))
+COUNTRIES_DICT = dict(COUNTRIES)
 
 
 class StringUUID(uuid.UUID):

@@ -66,6 +66,25 @@ class AustriaRegisterBackendTest(TestCase):
 
         self.assertTrue(response.is_valid)
 
+    def test_unknown_register_number_is_reported_as_not_found(self):
+        request = ValidationRequest(
+            country="AT",
+            person_identifier=AUTHORIZED_PERSON_IDENTIFIER,
+            legal_person_identifier=LEGAL_PERSON_IDENTIFIER,
+            legal_name=LEGAL_NAME,
+        )
+
+        with mock.patch.object(
+            self.backend, "_resolve_register_number", return_value=None
+        ):
+            response = self.backend.validate_company(request)
+
+        self.assertFalse(response.is_valid)
+        self.assertIn(
+            f"Company with registration code {LEGAL_PERSON_IDENTIFIER} not found",
+            response.error_message or "",
+        )
+
     def test_first_name_mismatch_results_in_not_authorized(self):
         request = ValidationRequest(
             country="AT",

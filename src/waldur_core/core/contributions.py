@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import copy
 import functools
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from operator import attrgetter
@@ -370,7 +370,7 @@ class Registry:
             fields[name] = contributed
 
     @contextmanager
-    def override(self) -> Iterator[Registry]:
+    def override(self) -> Generator[Registry]:
         """Register contributions for one test and drop them afterwards."""
         saved = {target: list(own) for target, own in self._own.items()}
         try:

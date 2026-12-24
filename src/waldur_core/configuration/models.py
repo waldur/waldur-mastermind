@@ -1,5 +1,6 @@
 import copy
 import logging
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import DatabaseError, connections, models
@@ -7,6 +8,9 @@ from rest_framework.exceptions import ValidationError
 
 from waldur_core.configuration import overrides, registry, secrets
 from waldur_core.configuration.signals import setting_updated
+
+if TYPE_CHECKING:
+    from waldur_core.core import models as core_models  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -336,7 +340,7 @@ class Setting(models.Model):
         "deploy does, such as for a value the deployment only seeded.",
     )
     updated_at = models.DateTimeField(auto_now=True)
-    updated_by = models.ForeignKey(
+    updated_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         null=True,
         blank=True,

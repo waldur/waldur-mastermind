@@ -1,7 +1,7 @@
 import functools
 import logging
 from datetime import timedelta
-from typing import cast
+from typing import Any, cast
 
 from celery import shared_task
 from django.core.exceptions import FieldDoesNotExist
@@ -129,8 +129,8 @@ class BackgroundPullTask(core_tasks.BackgroundTask):
 class BackgroundListPullTask(core_tasks.BackgroundTask):
     """Schedules pull task for each stable object of the model."""
 
-    model = NotImplemented
-    pull_task = NotImplemented
+    model: Any = NotImplemented
+    pull_task: Any = NotImplemented
 
     def get_pulled_objects(self):
         return self.model.objects.filter(

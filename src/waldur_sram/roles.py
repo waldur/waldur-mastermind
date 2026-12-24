@@ -70,10 +70,10 @@ def _segment(value: str) -> str:
     return _NAME_SEGMENT_RE.sub("_", value).strip("_") or "_"
 
 
-def role_name(group: models.SramGroup) -> str:
+def role_name(group: models.SramGroup, customer: Customer) -> str:
     parts = group.urn_parts[1:] or [group.uuid.hex]
     segments = ".".join(_segment(part) for part in parts)
-    return f"CUSTOMER.{_segment(group.customer.slug)}.SRAM.{segments}"
+    return f"CUSTOMER.{_segment(customer.slug)}.SRAM.{segments}"
 
 
 def _sync_permissions(role: Role, template: Role | None) -> None:
@@ -89,7 +89,7 @@ def _sync_permissions(role: Role, template: Role | None) -> None:
         role.delete_permission(permission)
 
 
-def ensure_role(group: models.SramGroup) -> Role:
+def ensure_role(group: models.SramGroup, customer: Customer) -> Role:
     """Create or refresh the group's placeholder role. Call inside a transaction."""
     template = placeholder_template()
     customer_ct = _customer_ct()
@@ -97,7 +97,7 @@ def ensure_role(group: models.SramGroup) -> Role:
     if role is None:
         role = Role(content_type=customer_ct, is_system_role=False)
     role.description = group.display_name
-    name = role_name(group)
+    name = role_name(group, customer)
     if not role.pk or _COLLISION_SUFFIX_RE.sub("", role.name) != name:
         role.name = ensure_unique_role_name(name, exclude_id=role.pk)
     role.save()
@@ -131,8 +131,11 @@ def _revoke(role: Role, user_roles, group: models.SramGroup, reason=None) -> Non
 
 def sync_members(group: models.SramGroup) -> None:
     """Make the role's holders follow SRAM's member list."""
-    role = ensure_role(group)
     customer = group.customer
+    if customer is None:
+        # Its organization was deleted; the next push of the group maps it anew.
+        return
+    role = ensure_role(group, customer)
     held = UserRole.objects.filter(
         role=role,
         content_type=_customer_ct(),
@@ -190,7 +193,7 @@ def rename_roles_for_customer(customer: Customer) -> None:
     for group in models.SramGroup.objects.filter(
         customer=customer, role__isnull=False
     ).select_related("role", "customer"):
-        name = role_name(group)
+        name = role_name(group, customer)
         if _COLLISION_SUFFIX_RE.sub("", group.role.name) != name:
             group.role.name = ensure_unique_role_name(name, exclude_id=group.role_id)
             group.role.save(update_fields=["name"])

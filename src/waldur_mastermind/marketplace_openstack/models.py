@@ -1,8 +1,13 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.db import models
 from model_utils.models import TimeStampedModel
 
 from waldur_openstack import models as openstack_models
+
+if TYPE_CHECKING:
+    from waldur_core.core import models as core_models  # noqa: F401
 
 
 class InstanceMetricSample(models.Model):
@@ -49,7 +54,7 @@ class InstanceMetricSchedule(TimeStampedModel):
     )
     interval = models.PositiveIntegerField(help_text="Minutes.")
     until = models.DateTimeField()
-    requested_by = models.ForeignKey(
+    requested_by = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         null=True,

@@ -858,9 +858,15 @@ class OfferingPolicy(Policy):
         return resource.offering
 
     def get_scope_homeport_url(self):
+        customer = self.scope.customer
+        if customer is None:
+            # A project-scoped private offering has no provider pages.
+            return core_utils.format_homeport_link(
+                "/marketplace-public-offering/{uuid}/", uuid=self.scope.uuid.hex
+            )
         return core_utils.format_homeport_link(
             "/providers/{customer_uuid}/marketplace-provider-offering-details/{uuid}/",
-            customer_uuid=self.scope.customer.uuid.hex,
+            customer_uuid=customer.uuid.hex,
             uuid=self.scope.uuid.hex,
         )
 

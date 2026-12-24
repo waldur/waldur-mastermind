@@ -10,6 +10,7 @@ are held to a size.
 import json
 
 import yaml
+import yaml.composer
 from rest_framework import serializers
 
 

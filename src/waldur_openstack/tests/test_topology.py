@@ -79,6 +79,21 @@ class TenantTopologyTest(test.APITestCase):
         }
         self.assertIn((router_id, ext_id, "gateway"), edge_pairs)
 
+    def test_unnamed_port_not_created_in_openstack_yet_is_shown(self):
+        port = factories.PortFactory(
+            tenant=self.tenant,
+            project=self.tenant.project,
+            network=self.fixture.network,
+            name="",
+            backend_id=None,
+        )
+
+        response = self._get(self.fixture.staff)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        names = {n["id"]: n["name"] for n in response.data["nodes"]}
+        self.assertEqual(names[f"port:{port.uuid.hex}"], "port-")
+
     def test_floating_ip_attached_to_port_is_linked(self):
         port = factories.PortFactory(
             tenant=self.tenant,

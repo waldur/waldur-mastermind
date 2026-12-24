@@ -2267,8 +2267,7 @@ def accept_remote_award(destination: str, local_identifier: str):
     try:
         board = OpenPortalBoard(dest)
         details = board.refetch_award(local_id)
-        if details:
-            confirmed_details_json = json.loads(details.to_json())
+        confirmed_details_json = json.loads(details.to_json())
     except Exception as e:
         logger.warning(
             f"accept_remote_award: could not refetch award details for "
