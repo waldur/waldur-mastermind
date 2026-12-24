@@ -731,6 +731,8 @@ EVENT_GROUP_MAPPING = {
         EventType.MICRO_APP_SETTING_UPDATED,
     ],
     EventGroup.AUTH: [
+        EventType.AUTH_LOGGED_IN_WITH_SAML2,
+        EventType.AUTH_LOGGED_OUT_WITH_SAML2,
         EventType.AUTH_LOGGED_IN_WITH_USERNAME,
         EventType.AUTH_LOGGED_IN_WITH_OAUTH,
         EventType.AUTH_LOGGED_IN_WITH_VALIMO,
@@ -1294,8 +1296,6 @@ EVENT_GROUP_MAPPING = {
         EventType.ISSUE_UPDATE_SUCCEEDED,
     ],
     EventGroup.USERS: [
-        EventType.AUTH_LOGGED_IN_WITH_SAML2,
-        EventType.AUTH_LOGGED_OUT_WITH_SAML2,
         EventType.FREEIPA_PROFILE_CREATED,
         EventType.FREEIPA_PROFILE_DELETED,
         EventType.FREEIPA_PROFILE_DISABLED,
