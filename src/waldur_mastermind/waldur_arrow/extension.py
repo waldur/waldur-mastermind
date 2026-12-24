@@ -28,7 +28,7 @@ class ArrowExtension(WaldurExtension):
 
     @staticmethod
     def celery_tasks():
-        # Use default sync intervals - dynamic config is checked in the task itself
+        # Whether the consumption sync is enabled is checked in the task itself.
         return {
             "sync-arrow-billing": {
                 "task": "waldur_mastermind.waldur_arrow.sync_arrow_billing_scheduled",

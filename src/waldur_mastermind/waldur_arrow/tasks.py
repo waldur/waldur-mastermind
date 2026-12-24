@@ -197,7 +197,7 @@ def sync_arrow_billing_scheduled():
     """
     Scheduled task to sync Arrow billing for the current month.
 
-    Runs every ARROW_SYNC_INTERVAL_HOURS hours.
+    Runs every 6 hours.
     """
     settings = models.ArrowSettings.get_active()
     if not settings:
@@ -285,7 +285,7 @@ def sync_arrow_consumption_scheduled():
     """
     Scheduled task to sync real-time consumption data from Arrow.
 
-    Runs every ARROW_CONSUMPTION_SYNC_INTERVAL_HOURS (default: hourly).
+    Runs every hour.
     Updates ArrowConsumptionRecord and ComponentUsage for each resource with
     an arrow_license_reference attribute.
     """
@@ -708,7 +708,7 @@ def check_billing_export_scheduled():
     """
     Scheduled task to check for finalized billing export and reconcile.
 
-    Runs every ARROW_BILLING_CHECK_INTERVAL_HOURS (default: 6 hours).
+    Runs every 6 hours.
     Checks the previous month; the current one is not final yet.
     """
     if not getattr(config, "ARROW_CONSUMPTION_SYNC_ENABLED", False):

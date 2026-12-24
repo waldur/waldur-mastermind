@@ -38,10 +38,7 @@ All settings are runtime settings, changed without a restart:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `ARROW_AUTO_RECONCILIATION` | `False` | Auto-apply compensations when Arrow validates billing |
-| `ARROW_SYNC_INTERVAL_HOURS` | `6` | Billing sync interval in hours |
 | `ARROW_CONSUMPTION_SYNC_ENABLED` | `False` | Enable real-time consumption sync from Arrow API |
-| `ARROW_CONSUMPTION_SYNC_INTERVAL_HOURS` | `1` | Consumption sync interval in hours |
-| `ARROW_BILLING_CHECK_INTERVAL_HOURS` | `6` | Billing export check interval for reconciliation |
 
 ### Arrow Settings Record
 

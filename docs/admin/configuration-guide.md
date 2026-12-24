@@ -1350,12 +1350,6 @@ Text content rendered in the disclaimer area below the footer.
 
 ### Marketplace Branding
 
-#### SITE_ADDRESS
-
-**Type:** str
-
-It is used in marketplace order header.
-
 #### SITE_EMAIL
 
 **Type:** str
@@ -1417,14 +1411,6 @@ It is used in organization creation dialog in order to limit country choices to 
 **Default value:** True
 
 Allow anonymous users to see shared offerings in active, paused and archived states
-
-#### ANONYMOUS_USER_CAN_VIEW_PLANS
-
-**Type:** bool
-
-**Default value:** True
-
-Allow anonymous users to see plans
 
 #### RESTRICTED_OFFERING_VISIBILITY_MODE
 
@@ -1666,12 +1652,6 @@ Options for docker client. See also: <https://docker-py.readthedocs.io/en/stable
 
 Options for the script containers, passed to docker-py's containers.create: <https://docker-py.readthedocs.io/en/stable/containers.html#docker.models.containers.ContainerCollection.create>. remove, detach, stdout, stderr, stream and auto_remove are ignored. read_only is not supported: the script is copied into the container before it starts.
 
-#### DOCKER_SCRIPT_DIR
-
-**Type:** str
-
-Not used: scripts are copied into their container. Kept so that existing configuration stays valid.
-
 #### DOCKER_REMOVE_CONTAINER
 
 **Type:** bool
@@ -1687,14 +1667,6 @@ Remove Docker container after script execution
 **Default value:** {'python': {'image': 'python:3.12-alpine', 'command': 'python'}, 'shell': {'image': 'alpine:3', 'command': 'sh'}, 'ansible': {'image': 'alpine/ansible:2.18.6', 'command': 'ansible-playbook'}}
 
 Key is command to execute script, value is a dictionary of image name and command.
-
-#### DOCKER_VOLUME_NAME
-
-**Type:** str
-
-**Default value:** waldur-docker-compose_waldur_script_launchzone
-
-Not used: scripts are copied into their container rather than shared through a volume. Kept so that existing configuration stays valid.
 
 #### K8S_NAMESPACE
 
@@ -1765,14 +1737,6 @@ How many minutes before scheduled maintenance users should be notified.
 **Default value:** 60
 
 Minutes the announcement banner stays visible after maintenance completes
-
-#### MAINTENANCE_ANNOUNCEMENT_NOTIFY_SYSTEM
-
-**Type:** multiple_choice_field
-
-**Default value:** ['AdminAnnouncement']
-
-How maintenance notifications are delivered.
 
 #### NOTIFICATIONS_MATCH_BY_ADDRESS
 
@@ -2502,30 +2466,6 @@ Require reviewers to file a certified, current conflict of interest disclosure f
 
 Allow automated reviewer matching: reviewer suggestions, affinity scores and generated assignments.
 
-#### COI_COAUTHORSHIP_LOOKBACK_YEARS
-
-**Type:** int
-
-**Default value:** 5
-
-Default number of years to look back for co-authorship COI detection.
-
-#### COI_COAUTHORSHIP_THRESHOLD_PAPERS
-
-**Type:** int
-
-**Default value:** 2
-
-Default number of co-authored papers to trigger a COI.
-
-#### COI_INSTITUTIONAL_LOOKBACK_YEARS
-
-**Type:** int
-
-**Default value:** 3
-
-Default number of years after leaving institution before COI expires.
-
 ### ORCID integration settings
 
 #### ORCID_CLIENT_ID
@@ -3009,12 +2949,6 @@ Bearer token for outbound SCIM pull.
 Source label written to User.attribute_sources for attributes pulled from a remote SCIM directory.
 
 ### API token authentication
-
-#### OIDC_AUTH_URL
-
-**Type:** str
-
-OIDC authorization endpoint URL. Reserved for future OAuth 2.0 authorization code flow integration.
 
 #### OIDC_INTROSPECTION_URL
 
@@ -3666,35 +3600,11 @@ Default reminder schedule (days before expiration) for expiring resources. Can b
 
 Auto-apply compensations when Arrow validates billing
 
-#### ARROW_SYNC_INTERVAL_HOURS
-
-**Type:** int
-
-**Default value:** 6
-
-Billing sync interval in hours
-
 #### ARROW_CONSUMPTION_SYNC_ENABLED
 
 **Type:** bool
 
 Enable real-time consumption sync from Arrow API
-
-#### ARROW_CONSUMPTION_SYNC_INTERVAL_HOURS
-
-**Type:** int
-
-**Default value:** 1
-
-Consumption sync interval in hours (default: hourly)
-
-#### ARROW_BILLING_CHECK_INTERVAL_HOURS
-
-**Type:** int
-
-**Default value:** 6
-
-Billing export check interval in hours for reconciliation
 
 ### SLURM Policy
 

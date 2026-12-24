@@ -133,11 +133,6 @@ MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES = ExternalLoginMethods.choices
 
 AI_ASSISTANT_ENABLED_ROLES_CHOICES = AssistantEnabledRoles.choices
 
-NOTIFY_SYSTEM_CHOICES = [
-    ("AdminAnnouncement", "AdminAnnouncement"),
-    ("BroadcastMessage", "BroadcastMessage"),
-]
-
 ONBOARDING_VALIDATION_CHOICES = [(value, value) for value in ValidationMethod.VALUES]
 
 DEACTIVATION_POLICY_CHOICES = IdentityDeactivationPolicies.choices
@@ -328,7 +323,6 @@ CONSTANCE_CONFIG_CHOICES = {
     "INVITATION_ALLOWED_FIELDS": USER_ATTRIBUTE_CHOICES,
     "ENABLED_USER_PROFILE_ATTRIBUTES": USER_ATTRIBUTE_CHOICES,
     "MANDATORY_USER_ATTRIBUTES": USER_ATTRIBUTE_CHOICES,
-    "MAINTENANCE_ANNOUNCEMENT_NOTIFY_SYSTEM": NOTIFY_SYSTEM_CHOICES,
     "DISABLED_OFFERING_TYPES": OFFERING_TYPE_CHOICES,
     "ONBOARDING_VALIDATION_METHODS": ONBOARDING_VALIDATION_CHOICES,
     "FEDERATED_IDENTITY_SYNC_ALLOWED_ATTRIBUTES": USER_ATTRIBUTE_CHOICES,
@@ -375,7 +369,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         "Markdown content of the About us page.",
         "markdown_field",
     ),
-    "SITE_ADDRESS": ("", "It is used in marketplace order header."),
     "SITE_EMAIL": ("", "It is used in marketplace order header and UI footer."),
     "SITE_PHONE": ("", "It is used in marketplace order header and UI footer."),
     "CURRENCY_NAME": (
@@ -402,7 +395,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         False,
         "Show offering cover image as a banner above the name on the offering page.",
     ),
-    "ANONYMOUS_USER_CAN_VIEW_PLANS": (True, "Allow anonymous users to see plans"),
     "RESTRICTED_OFFERING_VISIBILITY_MODE": (
         marketplace_enums.OfferingVisibilityModes.SHOW_ALL.value,
         "Controls offering visibility for regular users. "
@@ -529,10 +521,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         "Options for the script containers, passed to docker-py's containers.create: <https://docker-py.readthedocs.io/en/stable/containers.html#docker.models.containers.ContainerCollection.create>. remove, detach, stdout, stderr, stream and auto_remove are ignored. read_only is not supported: the script is copied into the container before it starts.",
         "dict_field",
     ),
-    "DOCKER_SCRIPT_DIR": (
-        "",
-        "Not used: scripts are copied into their container. Kept so that existing configuration stays valid.",
-    ),
     "DOCKER_REMOVE_CONTAINER": (True, "Remove Docker container after script execution"),
     "DOCKER_IMAGES": (
         {
@@ -545,10 +533,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         },
         "Key is command to execute script, value is a dictionary of image name and command.",
         "dict_field",
-    ),
-    "DOCKER_VOLUME_NAME": (
-        "waldur-docker-compose_waldur_script_launchzone",
-        "Not used: scripts are copied into their container rather than shared through a volume. Kept so that existing configuration stays valid.",
     ),
     "K8S_NAMESPACE": ("default", "Kubernetes namespace where jobs will be executed"),
     "K8S_CONFIG_PATH": ("~/.kube/config", "Path to Kubernetes configuration file"),
@@ -1064,18 +1048,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         "Allow automated reviewer matching: reviewer suggestions, affinity "
         "scores and generated assignments.",
     ),
-    "COI_COAUTHORSHIP_LOOKBACK_YEARS": (
-        5,
-        "Default number of years to look back for co-authorship COI detection.",
-    ),
-    "COI_COAUTHORSHIP_THRESHOLD_PAPERS": (
-        2,
-        "Default number of co-authored papers to trigger a COI.",
-    ),
-    "COI_INSTITUTIONAL_LOOKBACK_YEARS": (
-        3,
-        "Default number of years after leaving institution before COI expires.",
-    ),
     "USER_TABLE_COLUMNS": ("", "Comma-separated list of columns for users table."),
     "AUTO_APPROVE_USER_TOS": (
         False,
@@ -1253,10 +1225,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         "It is used in organization creation dialog in order to limit country choices to predefined set.",
         "country_list_field",
     ),
-    "OIDC_AUTH_URL": (
-        "",
-        "OIDC authorization endpoint URL. Reserved for future OAuth 2.0 authorization code flow integration.",
-    ),
     "OIDC_INTROSPECTION_URL": (
         "",
         "RFC 7662 Token Introspection endpoint URL. Used to validate API bearer tokens. "
@@ -1411,11 +1379,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
     "MAINTENANCE_ANNOUNCEMENT_TRAILING_BUFFER_MINUTES": (
         60,
         "Minutes the announcement banner stays visible after maintenance completes",
-    ),
-    "MAINTENANCE_ANNOUNCEMENT_NOTIFY_SYSTEM": (
-        ["AdminAnnouncement"],
-        "How maintenance notifications are delivered.",
-        "multiple_choice_field",
     ),
     "NOTIFICATIONS_MATCH_BY_ADDRESS": (
         False,
@@ -1843,21 +1806,9 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         False,
         "Auto-apply compensations when Arrow validates billing",
     ),
-    "ARROW_SYNC_INTERVAL_HOURS": (
-        6,
-        "Billing sync interval in hours",
-    ),
     "ARROW_CONSUMPTION_SYNC_ENABLED": (
         False,
         "Enable real-time consumption sync from Arrow API",
-    ),
-    "ARROW_CONSUMPTION_SYNC_INTERVAL_HOURS": (
-        1,
-        "Consumption sync interval in hours (default: hourly)",
-    ),
-    "ARROW_BILLING_CHECK_INTERVAL_HOURS": (
-        6,
-        "Billing export check interval in hours for reconciliation",
     ),
     # Custom metrics
     "METRICS_LATE_DATA_DAYS": (
@@ -2250,7 +2201,6 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "DISCLAIMER_AREA_TEXT",
     ),
     "Marketplace Branding": (
-        "SITE_ADDRESS",
         "SITE_EMAIL",
         "SITE_PHONE",
         "CURRENCY_NAME",
@@ -2261,7 +2211,6 @@ CONSTANCE_CONFIG_FIELDSETS = {
     ),
     "Marketplace visibility & access": (
         "ANONYMOUS_USER_CAN_VIEW_OFFERINGS",
-        "ANONYMOUS_USER_CAN_VIEW_PLANS",
         "RESTRICTED_OFFERING_VISIBILITY_MODE",
         "SERVICE_ACCESS_MODE",
         "SHOW_OFFERING_COVER_IMAGE",
@@ -2307,10 +2256,8 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "SCRIPT_RUN_MODE",
         "DOCKER_CLIENT",
         "DOCKER_RUN_OPTIONS",
-        "DOCKER_SCRIPT_DIR",
         "DOCKER_REMOVE_CONTAINER",
         "DOCKER_IMAGES",
-        "DOCKER_VOLUME_NAME",
         "K8S_NAMESPACE",
         "K8S_CONFIG_PATH",
         "K8S_JOB_TIMEOUT",
@@ -2322,7 +2269,6 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "COMMON_FOOTER_HTML",
         "MAINTENANCE_ANNOUNCEMENT_NOTIFY_BEFORE_MINUTES",
         "MAINTENANCE_ANNOUNCEMENT_TRAILING_BUFFER_MINUTES",
-        "MAINTENANCE_ANNOUNCEMENT_NOTIFY_SYSTEM",
         "NOTIFICATIONS_MATCH_BY_ADDRESS",
     ),
     "Links": (
@@ -2448,9 +2394,6 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "COI_DETECTION_ENABLED",
         "COI_DISCLOSURE_REQUIRED",
         "AUTOMATED_MATCHING_ENABLED",
-        "COI_COAUTHORSHIP_LOOKBACK_YEARS",
-        "COI_COAUTHORSHIP_THRESHOLD_PAPERS",
-        "COI_INSTITUTIONAL_LOOKBACK_YEARS",
     ),
     "ORCID integration settings": (
         "ORCID_CLIENT_ID",
@@ -2539,7 +2482,6 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "SCIM_PULL_SOURCE_NAME",
     ),
     "API token authentication": (
-        "OIDC_AUTH_URL",
         "OIDC_INTROSPECTION_URL",
         "OIDC_CLIENT_ID",
         "OIDC_CLIENT_SECRET",
@@ -2656,10 +2598,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
     ),
     "Arrow Integration": (
         "ARROW_AUTO_RECONCILIATION",
-        "ARROW_SYNC_INTERVAL_HOURS",
         "ARROW_CONSUMPTION_SYNC_ENABLED",
-        "ARROW_CONSUMPTION_SYNC_INTERVAL_HOURS",
-        "ARROW_BILLING_CHECK_INTERVAL_HOURS",
     ),
     "SLURM Policy": (
         "SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS",
@@ -2743,7 +2682,6 @@ PUBLIC_CONSTANCE_SETTINGS = (
     # Whitelabeling settings
     "SITE_NAME",
     "SITE_DESCRIPTION",
-    "SITE_ADDRESS",
     "SITE_EMAIL",
     "SITE_PHONE",
     "CURRENCY_NAME",
