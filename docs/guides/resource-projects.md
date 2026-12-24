@@ -185,6 +185,8 @@ this setting.
 }
 ```
 
+Clearing the option (`null` or an empty string) is the same as `none`.
+
 If `Resource.limits` does not contain an entry for a given component, that
 component is unconstrained for projects (the parent never set a cap).
 

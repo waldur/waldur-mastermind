@@ -2,7 +2,7 @@
 
 Three policies are supported:
   - ``"none"`` (default): limits are accepted as-is, no comparison with parent
-    Resource limits.
+    Resource limits. A cleared option (``null`` or ``""``) means the same.
   - ``"per_project"``: each ``ResourceProject.limits[c] <= Resource.limits[c]``.
   - ``"aggregate"``: the SUM of all sibling ``ResourceProject.limits[c]`` plus
     this project's value must stay within ``Resource.limits[c]``.
@@ -17,6 +17,7 @@ from rest_framework.reverse import reverse
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 
 
@@ -34,7 +35,7 @@ class _Base(test.APITestCase):
     """Common fixture: one offering with two limit components, one resource
     with parent-side limits, one staff caller (avoids permission noise)."""
 
-    POLICY: str = "none"
+    POLICY: str | None = "none"
     RESOURCE_LIMITS = {"cpu": 100, "ram": 1000}
 
     def setUp(self):
@@ -98,6 +99,64 @@ class PolicyNoneTest(_Base):
         self.assertEqual(
             models.ResourceProject.objects.filter(resource=self.resource).count(), 3
         )
+
+
+class PolicyClearedToNullTest(_Base):
+    """A cleared policy is stored as null and means 'none'."""
+
+    POLICY = None
+
+    def test_create_above_parent_is_accepted(self):
+        response = self._create("p1", {"cpu": 1000})
+        self.assertEqual(
+            response.status_code, status.HTTP_201_CREATED, response.content
+        )
+
+    def test_patch_above_parent_is_accepted(self):
+        rp = models.ResourceProject.objects.create(
+            resource=self.resource, name="p1", limits={"cpu": 50}
+        )
+        response = self._patch(rp, {"cpu": 1000})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+
+
+class PolicyClearedToBlankTest(PolicyClearedToNullTest):
+    """The API also accepts an empty string for a cleared policy."""
+
+    POLICY = ""
+
+
+class PolicyClearedThroughApiTest(_Base):
+    """Clearing the policy of an offering lifts the cap it enforced."""
+
+    POLICY = "per_project"
+
+    def test_limits_are_accepted_after_policy_is_cleared(self):
+        response = self._create("p1", {"cpu": 1000})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        for name, cleared in (("p2", None), ("p3", "")):
+            with self.subTest(cleared=cleared):
+                response = self.client.post(
+                    marketplace_factories.OfferingFactory.get_url(
+                        self.offering, "update_integration"
+                    ),
+                    {"plugin_options": {"resource_projects_limit_policy": cleared}},
+                    format="json",
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.content
+                )
+                self.offering.refresh_from_db()
+                self.assertEqual(
+                    self.offering.plugin_options["resource_projects_limit_policy"],
+                    cleared,
+                )
+
+                response = self._create(name, {"cpu": 1000})
+                self.assertEqual(
+                    response.status_code, status.HTTP_201_CREATED, response.content
+                )
 
 
 class PolicyPerProjectTest(_Base):
