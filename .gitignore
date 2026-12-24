@@ -27,6 +27,7 @@ src/waldur_core/server/test_settings_*.py
 TEST-*.xml
 coverage.xml
 test_report.xml
+ty-codequality.json
 .cache/
 .pytest_cache/
 pytest.ini

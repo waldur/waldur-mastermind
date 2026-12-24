@@ -1075,7 +1075,16 @@ Run type checkings:
   script:
     # The whole of src/. Errors that predate the check are recorded in
     # docs/architecture/ty-baseline.json; see docs/guides/type-checking.md.
-    - uv run ty check
+    # Emit a GitLab Code Quality report on every run (including failures) so MR
+    # diffs show inline diagnostics, and print human-readable output on failure.
+    - |
+      ty_exit=0
+      uv run --no-sync ty check --no-progress --output-format gitlab > ty-codequality.json || ty_exit=$?
+      if [ "$ty_exit" -ne 0 ]; then
+        uv run --no-sync ty check || true
+        exit "$ty_exit"
+      fi
+      echo "All checks passed!"
     # A merge request may not record more of them than it started from.
     - |
       if [ -n "$CI_MERGE_REQUEST_DIFF_BASE_SHA" ]; then
@@ -1083,6 +1092,11 @@ Run type checkings:
         uv run python scripts/check_ty_baseline.py --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
       fi
     - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_ty_baseline.py
+  artifacts:
+    when: always
+    expire_in: 1 week
+    reports:
+      codequality: ty-codequality.json
 
 Check API access coverage:
   extends: .Unit test runner
