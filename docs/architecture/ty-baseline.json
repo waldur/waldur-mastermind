@@ -29125,32 +29125,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/support/management/commands/switching_backend_server.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 8,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 26,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 31,
-        "endColumn": 50,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 42,
-        "endColumn": 13,
-        "lineCount": 3
-      }
-    ],
     "src/waldur_mastermind/support/migrations/0001_squashed_0019.py": [
       {
         "rule": "deprecated",

@@ -2023,10 +2023,6 @@ Re-apply the last SCIM payload SRAM pushed for every group, e.g. after upgrading
 
 Check status of Waldur MasterMind configured services
 
-## switching_backend_server
-
-Backend data update if a server was switched.
-
 ## sync_arrow_resources
 
 Sync Arrow IAAS subscriptions to Waldur Resources
