@@ -50,8 +50,8 @@ fi
 # A GET endpoint whose 200 response declares no body still generates, but
 # without sync()/asyncio(): sync_detailed().parsed is always None, and the
 # client cannot read what the endpoint returns. Only these are expected to have
-# no typed body: login redirects, a fire-and-forget trigger, and PDF downloads
-# (the generator does not type application/pdf; read sync_detailed().content).
+# no typed body: login redirects and a fire-and-forget trigger. File downloads
+# (PDF, ZIP) are typed as File by the generator.
 untyped_get_allowed='
 api_auth_default_init_retrieve
 api_auth_eduteams_complete_retrieve
@@ -61,9 +61,6 @@ api_auth_keycloak_init_retrieve
 api_auth_saml2_logout_retrieve
 api_auth_tara_complete_retrieve
 api_auth_tara_init_retrieve
-hpc_workspaces_jobs_performance_pdf_retrieve
-proposal_proposals_pdf_retrieve
-proposal_protected_calls_workflow_report_retrieve
 sync_issues_retrieve
 '
 # Module names of the GET endpoints, and of the endpoints that got a sync().
