@@ -511,6 +511,35 @@ class DeploymentLockTest(SettingsFileMixin, TestCase):
         )
         self.assertEqual(self.managed(), {})
 
+    def test_a_value_outside_the_limits_is_reported_and_skipped(self):
+        self.apply({"SITE_NAME": "Portal", "PAT_MAX_LIFETIME_DAYS": 30})
+
+        output = self.apply({"SITE_NAME": "Other", "PAT_MAX_LIFETIME_DAYS": -5})
+
+        self.assertIn(
+            "Failed to save setting PAT_MAX_LIFETIME_DAYS due to error: "
+            "Must be at least 1.",
+            output,
+        )
+        self.assertNotIn("PAT_MAX_LIFETIME_DAYS has been set", output)
+        self.assertEqual(config.SITE_NAME, "Other")
+        self.assertEqual(config.PAT_MAX_LIFETIME_DAYS, 30)
+        # The file still holds the setting, so it stays the deployment's.
+        self.assertIn("PAT_MAX_LIFETIME_DAYS", self.locked())
+
+    def test_a_stored_value_outside_the_limits_is_accepted_on_reapply(self):
+        Setting.objects.update_or_create(
+            key="PAT_MAX_LIFETIME_DAYS",
+            defaults={"value": -5, "source": Source.DEPLOYMENT},
+        )
+
+        output = self.apply({"SITE_NAME": "Portal", "PAT_MAX_LIFETIME_DAYS": -5})
+
+        self.assertNotIn("Failed to save setting PAT_MAX_LIFETIME_DAYS", output)
+        self.assertEqual(config.SITE_NAME, "Portal")
+        self.assertEqual(config.PAT_MAX_LIFETIME_DAYS, -5)
+        self.assertIn("PAT_MAX_LIFETIME_DAYS", self.locked())
+
     def test_unlock_lasts_until_the_next_deploy(self):
         self.apply({"SITE_NAME": "Portal"})
 

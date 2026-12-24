@@ -124,6 +124,7 @@ class SettingsForm(forms.Form):
             widget=forms.HiddenInput,
             initial=",".join(sorted(self.locked)),
         )
+        rules = registry.rules()
         for key in registry.definitions():
             if key in self.locked:
                 self.fields[key] = locked_field(key, self.locked[key])
@@ -134,7 +135,17 @@ class SettingsForm(forms.Form):
                     value = json.dumps(value)
                 self.initial[key] = value
             else:
-                self.fields[key] = form_field(key)
+                field = form_field(key)
+                if (
+                    key in rules
+                    and isinstance(field, forms.ChoiceField)
+                    and not isinstance(field, forms.MultipleChoiceField)
+                ):
+                    current = self.initial.get(key)
+                    choice_values = {choice[0] for choice in field.choices}
+                    if isinstance(current, str) and current not in choice_values:
+                        field.choices = [*field.choices, (current, current)]
+                self.fields[key] = field
 
     def clean_OIDC_ALLOWED_USER_EMAIL_PATTERNS(self):
         # Mirrors ConstanceSettingsSerializer: an unusable pattern never matches,
@@ -179,6 +190,14 @@ class SettingsForm(forms.Form):
         if value < 1:
             raise forms.ValidationError(_("Must be at least 1 MB."))
         return value
+
+    def clean(self):
+        for key in registry.rules():
+            if key in self.cleaned_data and key not in self.locked:
+                errors = Setting.objects.refusal(key, self.cleaned_data[key])
+                if errors:
+                    self.add_error(key, errors)
+        return self.cleaned_data
 
     def _posted(self, key):
         """What was typed into the input of ``key``, cleaned by its own

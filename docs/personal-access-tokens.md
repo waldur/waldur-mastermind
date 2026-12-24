@@ -391,8 +391,10 @@ Before this rule, a user needed both `PAT_ENABLED` and the flag. On upgrade, mig
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `PAT_ENABLED` | `False` | Give tokens to every user; while off, only users with the per-user flag have them (see [Who May Have Tokens](#who-may-have-tokens)) |
-| `PAT_MAX_LIFETIME_DAYS` | `365` | Maximum token lifetime in days |
-| `PAT_MAX_TOKENS_PER_USER` | `20` | Maximum active tokens per user |
+| `PAT_MAX_LIFETIME_DAYS` | `365` | Maximum token lifetime in days, from 1 to 1,000,000 |
+| `PAT_MAX_TOKENS_PER_USER` | `20` | Maximum active tokens per user, 0 or more |
+| `PAT_MAX_ACL_ENTRIES` | `20` | Maximum network ACL entries per token, 0 or more |
+| `PAT_MAX_AUDIT_EVENTS_PER_HOUR` | `50` | Maximum audit events per token and hour, 0 or more |
 
 These settings are in the "Personal Access Tokens" fieldset of the settings page in the Waldur admin (*Configuration → Settings*).
 

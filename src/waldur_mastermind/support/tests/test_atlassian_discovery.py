@@ -2,10 +2,12 @@ from unittest import mock
 
 import pytest
 import responses
+from django.test import override_settings
 from rest_framework import status, test
 
-from waldur_core.configuration import config
+from waldur_core.configuration import config, registry
 from waldur_core.configuration.models import Setting, Source
+from waldur_core.configuration.rules import SettingRule
 from waldur_core.configuration.testing import override_config
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.support.backend import SupportBackendType
@@ -585,6 +587,36 @@ class TestAtlassianSettingsDiscoveryViewSet(test.APITestCase):
         assert "support.yaml" in response.data["error"]
         assert config.ATLASSIAN_PROJECT_ID == "OPS"
         # Written before the locked one, and rolled back with it.
+        assert not Setting.objects.filter(key="ATLASSIAN_API_URL").exists()
+
+    def test_save_settings_returns_400_when_a_setting_is_refused(self):
+        self.client.force_authenticate(self.staff_user)
+        with (
+            override_settings(
+                CONFIGURATION_RULES={
+                    **registry.rules(),
+                    "ATLASSIAN_PROJECT_ID": SettingRule(str, choices=(("OPS", "OPS"),)),
+                }
+            ),
+            mock.patch(
+                "waldur_mastermind.support.backend.atlassian_discovery.AtlassianDiscoveryService.validate_credentials"
+            ) as mock_validate,
+        ):
+            mock_validate.return_value = {"valid": True}
+            response = self.client.post(
+                self.get_save_settings_url(),
+                {
+                    "api_url": "https://test.atlassian.net",
+                    "auth_method": "api_token",
+                    "email": "test@example.com",
+                    "token": "test-token",
+                    "project_id": "SD",
+                    "confirm_save": True,
+                },
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Must be one of the choices." in response.data["error"]
         assert not Setting.objects.filter(key="ATLASSIAN_API_URL").exists()
 
     OAUTH2_CREDENTIALS = {

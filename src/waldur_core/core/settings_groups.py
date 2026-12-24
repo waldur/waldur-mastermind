@@ -19,18 +19,24 @@ class PatSettings(
     )
     max_lifetime_days: int = setting(
         default=365,
+        min_value=1,
+        # Adding many more days to a date overflows it.
+        max_value=1_000_000,
         help_text="Maximum PAT lifetime in days.",
     )
     max_tokens_per_user: int = setting(
         default=20,
+        min_value=0,
         help_text="Maximum number of active PATs per user.",
     )
     max_acl_entries: int = setting(
         default=20,
+        min_value=0,
         help_text="Maximum number of network ACL entries per personal access token.",
     )
     max_audit_events_per_hour: int = setting(
         default=50,
+        min_value=0,
         help_text="Maximum audit events a single personal access token may generate per "
         "hour, counted separately for source-address changes and for "
         "rejections. Bounds the event table against a caller who holds one "

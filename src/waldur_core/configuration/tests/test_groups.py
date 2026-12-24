@@ -6,7 +6,12 @@ from django.test import SimpleTestCase, TestCase
 
 from waldur_core.configuration import config, groups, registry
 from waldur_core.configuration.groups import SettingsGroup, assemble, setting
-from waldur_core.configuration.models import Setting, SettingLocked, Source
+from waldur_core.configuration.models import (
+    Setting,
+    SettingLocked,
+    SettingRefused,
+    Source,
+)
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.settings_groups import PatSettings
 
@@ -48,7 +53,7 @@ class LoadTest(TestCase):
 
     def test_value_of_another_type_reads_as_the_default_and_is_reported_once(self):
         self.addCleanup(groups._reported_keys.discard, "PAT_ENABLED")
-        Setting.objects.set("PAT_ENABLED", "false", source=Source.MIGRATION)
+        Setting.objects.create(key="PAT_ENABLED", value="false", source=Source.API)
         with self.assertLogs(groups.logger, "WARNING") as logs:
             self.assertIs(PatSettings.load().enabled, False)
             PatSettings.load()
@@ -97,11 +102,11 @@ class ChangeTest(TestCase):
         self.assertEqual(PatSettings.load().max_lifetime_days, 365)
 
     def test_unknown_field_and_wrong_type_are_refused(self):
-        for changes in (
-            {"enabled": True, "max_lifetme_days": 30},
-            {"enabled": True, "max_lifetime_days": "30"},
+        for changes, error in (
+            ({"enabled": True, "max_lifetme_days": 30}, TypeError),
+            ({"enabled": True, "max_lifetime_days": "30"}, SettingRefused),
         ):
-            with self.subTest(changes), self.assertRaises(TypeError):
+            with self.subTest(changes), self.assertRaises(error):
                 PatSettings.change(changes, source=Source.CLI)
         self.assertFalse(Setting.objects.exists())
 

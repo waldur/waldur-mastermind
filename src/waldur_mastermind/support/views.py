@@ -27,7 +27,12 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 
 from waldur_core.configuration import config
-from waldur_core.configuration.models import Setting, SettingLocked, Source
+from waldur_core.configuration.models import (
+    Setting,
+    SettingLocked,
+    SettingRefused,
+    Source,
+)
 from waldur_core.core import access
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import permissions as core_permissions
@@ -2537,7 +2542,7 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
                 status=status.HTTP_200_OK,
             )
 
-        except SettingLocked as e:
+        except (SettingLocked, SettingRefused) as e:
             detail = cast(dict[str, list[str]], e.detail)
             return response.Response(
                 {"saved": False, "error": " ".join(sum(detail.values(), []))},
