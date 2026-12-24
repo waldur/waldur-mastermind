@@ -19,7 +19,6 @@ from waldur_core.server.constance_settings import (
     MARKETPLACE_CARD_STYLE_CHOICES,
     MARKETPLACE_LAYOUT_MODE_CHOICES,
     MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
-    NOTIFY_SYSTEM_CHOICES,
     OFFERING_TYPE_CHOICES,
     OFFERING_VISIBILITY_CHOICES,
     ONBOARDING_VALIDATION_CHOICES,
@@ -446,7 +445,6 @@ SPECTACULAR_SETTINGS = {
         "ProposalConfigurableFieldEnum": PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
         "OfferingTypeEnum": OFFERING_TYPE_CHOICES,
         "OnboardingValidationEnum": ONBOARDING_VALIDATION_CHOICES,
-        "NotifySystemEnum": NOTIFY_SYSTEM_CHOICES,
         # The other Constance settings with choices. Without an entry here a
         # setting's enum is named after its key, e.g. "SIDEBARSTYLEEnum".
         "AiAssistantEnabledRolesEnum": AI_ASSISTANT_ENABLED_ROLES_CHOICES,

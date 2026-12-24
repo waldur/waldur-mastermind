@@ -3441,7 +3441,6 @@
     "SITE_DESCRIPTION": "Secure government cloud infrastructure platform providing GDPR-compliant virtual machines, object storage, and managed database services for public sector organizations.",
     "MARKETPLACE_LANDING_PAGE": "Government Services",
     "CURRENCY_NAME": "EUR",
-    "ANONYMOUS_USER_CAN_VIEW_OFFERINGS": false,
-    "ANONYMOUS_USER_CAN_VIEW_PLANS": false
+    "ANONYMOUS_USER_CAN_VIEW_OFFERINGS": false
   }
 }

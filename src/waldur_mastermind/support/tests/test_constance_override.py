@@ -502,6 +502,15 @@ class DeploymentLockTest(SettingsFileMixin, TestCase):
         self.assertNotIn("SUPPORT_EMAIL has been set", output)
         self.assertEqual(self.locked(), {"SITE_NAME": "settings.yaml"})
 
+    def test_a_file_holding_only_a_removed_setting_is_applied(self):
+        # As marketplace-script.yaml of Docker Compose does.
+        output = self.apply({"DOCKER_SCRIPT_DIR": "/var/lib/waldur/scripts"})
+
+        self.assertIn(
+            "DOCKER_SCRIPT_DIR is not a setting Waldur knows, skipped.", output
+        )
+        self.assertEqual(self.managed(), {})
+
     def test_unlock_lasts_until_the_next_deploy(self):
         self.apply({"SITE_NAME": "Portal"})
 

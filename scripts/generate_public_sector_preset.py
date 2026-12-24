@@ -1755,13 +1755,11 @@ class Builder:
                 "reported quarterly to the Public Governance Body."
             ),
             "SITE_EMAIL": "service@scsc.example.gov",
-            "SITE_ADDRESS": "1 Government Square, Tallinn",
             "CURRENCY_NAME": "EUR",
             "BRAND_COLOR": "#1F4E79",
             "SIDEBAR_STYLE": "dark",
             "LOGIN_PAGE_LAYOUT": "centered-card",
             "ANONYMOUS_USER_CAN_VIEW_OFFERINGS": False,
-            "ANONYMOUS_USER_CAN_VIEW_PLANS": False,
             "USER_DATA_ACCESS_LOGGING_ENABLED": True,
             # Demographic reports only chart attributes the profile shows.
             "ENABLED_USER_PROFILE_ATTRIBUTES": [
