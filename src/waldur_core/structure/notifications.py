@@ -1640,7 +1640,9 @@ class WorkflowStepEventContext(BaseModel):
             "Workflow event: step_started, step_completed, step_rejected, "
             "step_expired, deadline_approaching, changes_requested, "
             "changes_submitted, changes_lapsed, contribution_reopened, "
-            "contribution_submitted or contribution_declined."
+            "contribution_submitted, contribution_declined, "
+            "approval_requested, approval_due, contribution_approved or "
+            "review_closed."
         )
     )
     step_name: str = Field(description="Human-readable workflow step name.")
@@ -1667,7 +1669,8 @@ class WorkflowStepEventContext(BaseModel):
         default=None, description="Step deadline, if the step has one."
     )
     days_before: int | None = Field(
-        default=None, description="Lead time in days for deadline_approaching."
+        default=None,
+        description="Lead time in days for deadline_approaching and approval_due.",
     )
     outcome: str | None = Field(
         default=None, description="Step outcome; omitted for the applicant audience."
@@ -1710,7 +1713,12 @@ class WorkflowStepEventContext(BaseModel):
         description="For changes_requested: the parts the applicant may edit.",
     )
     due_at: Any = Field(
-        default=None, description="For changes_requested: when the changes are due."
+        default=None,
+        description=(
+            "For changes_requested and contribution_reopened: when the changes "
+            "are due. For approval_requested and approval_due: when the "
+            "approval is."
+        ),
     )
     submitted_requests: list[dict] = Field(
         default_factory=list,

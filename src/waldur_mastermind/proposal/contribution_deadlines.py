@@ -492,6 +492,7 @@ def waits_without_lapse_q(now) -> Q:
     )
     return Exists(contributions_of.filter(contributions.holds_step_q(now))) & (
         Q(call_step__on_deadline=OnDeadline.HOLD)
+        | Q(call_step__approved_by_step__isnull=False)
         | ~Exists(contributions_of.filter(_open_past_due(now)))
     )
 

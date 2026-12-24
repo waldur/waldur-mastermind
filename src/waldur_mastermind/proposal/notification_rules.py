@@ -33,6 +33,7 @@ from waldur_mastermind.proposal.enums import (
     CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
     PANEL_CHAIR_CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
     PANEL_CHAIR_NOTIFICATION_RULES,
+    REVIEW_CLOSED,
     ROLE_NAMING_RECIPIENTS,
     ContributorSources,
     ManagerMessageRecipients,
@@ -651,6 +652,49 @@ def dispatch_change_request(change_request, trigger):
         return
     transaction.on_commit(
         lambda: tasks.notify_change_request.delay(change_request_uuid, event)
+    )
+
+
+def dispatch_approval(contribution, event, user_ids):
+    """Queue the mail about approving ``contribution``
+    (``enums.ApprovalEvents``) to the users ``user_ids``, once the
+    transaction commits."""
+    from waldur_mastermind.proposal import tasks
+
+    user_ids = list(user_ids)
+    collector = dry_run_context.current()
+    if collector is not None:
+        collector.mails(
+            tasks.approval_mails(contribution, event, user_ids),
+            event,
+            contribution.proposal_step,
+        )
+        return
+    contribution_uuid = contribution.uuid.hex
+    transaction.on_commit(
+        lambda: tasks.notify_contribution_approval.delay(
+            contribution_uuid, event, user_ids
+        )
+    )
+
+
+def dispatch_reviews_closed(reviews, instance):
+    """Queue the mail telling the reviewers of ``reviews`` that the step
+    ``instance`` was completed without them, once the transaction commits."""
+    from waldur_mastermind.proposal import tasks
+
+    if not reviews:
+        return
+    collector = dry_run_context.current()
+    if collector is not None:
+        collector.mails(
+            tasks.reviews_closed_mails(reviews, instance), REVIEW_CLOSED, instance
+        )
+        return
+    review_uuids = [review.uuid.hex for review in reviews]
+    instance_uuid = instance.uuid.hex
+    transaction.on_commit(
+        lambda: tasks.notify_reviews_closed.delay(review_uuids, instance_uuid)
     )
 
 

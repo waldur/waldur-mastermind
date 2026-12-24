@@ -1358,6 +1358,46 @@ def input_not_earlier(context):
 
 
 @rule(
+    "approving_step_off",
+    ERROR,
+    gettext_lazy("Contribution approved by a step that does not run"),
+)
+def approving_step_off(context):
+    """A step whose contribution the contributors of another step approve,
+    which the call does not have, does not read, or has switched off: nobody
+    would be asked."""
+    findings = []
+    for step in context.enabled:
+        approving_key = step["approved_by_step"]
+        if not approving_key:
+            continue
+        source = context.by_key.get(approving_key)
+        if (
+            source is not None
+            and source["enabled"]
+            and (approving_key in step["input_steps"])
+        ):
+            continue
+        findings.append(
+            context.finding(
+                step["key"],
+                "approved_by_step",
+                _(
+                    "The contribution of step '%(step)s' is to be approved by "
+                    "the contributors of step '%(approving)s', which is off, or "
+                    "is not among the steps it reads: nobody would be asked."
+                )
+                % {
+                    "step": step["name"],
+                    "approving": source["name"] if source else approving_key,
+                },
+                [_ref("step", "approved_by_step", step["key"], detail=approving_key)],
+            )
+        )
+    return findings
+
+
+@rule(
     "applicant_input_at_results",
     WARNING,
     gettext_lazy("Applicant reads a step shown at results publication"),

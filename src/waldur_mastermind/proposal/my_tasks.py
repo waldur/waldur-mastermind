@@ -51,12 +51,14 @@ from waldur_mastermind.proposal import (
     call_team,
     change_requests,
     coi_declarations,
+    contribution_approvals,
     contribution_deadlines,
     contributions,
     expert_contracts,
     managers,
     models,
     proposal_roles,
+    workflow_service,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
@@ -91,6 +93,7 @@ class Needs(TextChoices):
     """What a task asks of the user."""
 
     CONTRIBUTE = "contribute", "Submit your contribution"
+    APPROVE = "approve", "Approve or return the contribution"
     REVIEW = "review", "Write your review"
     COMPLETE = "complete", "Complete the step"
     ASSIGN = "assign", "Assign evaluators"
@@ -1092,6 +1095,17 @@ class StepWork:
         them. A completer overseeing others' work is always on the hook."""
         if not self.call_step.collects_contributions:
             return True
+        if (
+            self.call_step.approved_by_step_id
+            and self.call_step.completes_on_contributions
+        ):
+            # Its last approval completes it. The managers are on the hook
+            # once it cannot come, or is late.
+            return bool(
+                contributions.why_step_waits(self.instance)
+                or contribution_approvals.why_step_waits(self.instance)
+                or workflow_service.is_overdue(self.instance)
+            )
         if not (
             contributions._completer_is_a_contributor(self.call_step)
             or self._completer_role_contributes()
@@ -1483,6 +1497,27 @@ def _round_step_tasks(standing):
     return tasks
 
 
+def _approval_tasks(standing):
+    """Contributions the user is asked to approve and may now
+    (``contribution_approvals.pending_of``), each due at their own date."""
+    return [
+        Task(
+            key=f"approval:{approval.uuid.hex}",
+            needed=Needs.APPROVE,
+            target=Targets.PROPOSAL,
+            proposal=approval.contribution.proposal_step.proposal,
+            call=approval.contribution.proposal_step.proposal.round.call,
+            call_round=approval.contribution.proposal_step.proposal.round,
+            instance=approval.contribution.proposal_step,
+            due_at=approval.due_at,
+            section=contributions_section(
+                approval.contribution.proposal_step.call_step
+            ),
+        )
+        for approval in contribution_approvals.pending_of(standing.user)
+    ]
+
+
 def _change_request_tasks(standing):
     """Changes asked of the applicant and not yet submitted, for the
     proposal's managers, who submit them (``change_requests.
@@ -1832,6 +1867,7 @@ def tasks_of(user, offering_uuid=None, provider_uuid=None, include_upcoming=Fals
     tasks = [
         *_active_step_tasks(standing),
         *_revision_tasks(standing),
+        *_approval_tasks(standing),
         *_release_tasks(standing),
         *_advance_tasks(standing),
         *_round_report_tasks(standing),

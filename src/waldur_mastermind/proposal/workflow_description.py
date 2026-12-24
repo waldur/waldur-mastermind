@@ -224,6 +224,8 @@ ALWAYS_SENT = (
     ),
     ("notify_change_request", "change_request", [APPLICANT, "step_actor"]),
     ("notify_changes_submitted", "changes_submitted", ["step_actor"]),
+    ("notify_contribution_approval", "contribution_approval", ["step_actor"]),
+    ("notify_reviews_closed", "reviews_closed", [REVIEWER]),
     (
         "notify_call_managers_about_round_step",
         "round_step_opened",
@@ -258,6 +260,7 @@ RULE_DRIVEN_TASKS = frozenset(
         "notify_workflow_step_event",
         "send_workflow_step_deadline_reminders",
         "_send_contribution_deadline_reminders",
+        "_send_approval_reminders",
         "_send_step_event",
     }
 )
@@ -955,6 +958,7 @@ class _Describer:
             if condition.get("step")
             else None,
             "input_steps": list(step["input_steps"]),
+            "approved_by_step": step.get("approved_by_step") or None,
             "is_allocation_decision": bool(step.get("is_allocation_decision")),
             "decides_automatically": bool(
                 step.get("is_allocation_decision") and step.get("decides_automatically")

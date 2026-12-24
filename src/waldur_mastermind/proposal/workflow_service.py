@@ -21,6 +21,7 @@ from waldur_mastermind.proposal import (
     archive,
     budgets,
     change_requests,
+    contribution_approvals,
     contribution_versions,
     contributions,
     dry_run_context,
@@ -50,6 +51,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalRunStates,
     ProposalStates,
     RequestedOfferingStates,
+    ReviewRejectionCauses,
     StepContributionStatuses,
     StepKinds,
     TransitionModes,
@@ -323,6 +325,7 @@ def _withdraw_siblings(proposal, instance):
         sibling.completed_at = now
         sibling.save(update_fields=["status", "completed_at"])
         contributions.withdraw_open(sibling)
+        contribution_approvals.sync(sibling)
         # Nor are the changes asked of the applicant there.
         change_requests.close_open_of_step(sibling, ChangeRequestResolutions.CANCELLED)
         activity.log_step_withdrawn(sibling)
@@ -586,6 +589,7 @@ def complete_step(
     budget_override_reason="",
     declined_awarded_resources=(),
     next_deadline=None,
+    gate_override_reason="",
 ):
     """Complete an active step. Advance only if transition_mode is automatic.
 
@@ -620,14 +624,27 @@ def complete_step(
     ``next_deadline``, when given, is the deadline of the steps this
     completion starts, in place of their duration and the round's date for
     them; steps started later, by another completion, count their own.
+
+    ``gate_override_reason`` completes the step below its minimum of
+    contributions, or without the approvals of its contribution, for the
+    reason given (``overridable_shortfall``); every other gate still holds.
+    What was missing and the reason are recorded on the step, and reviews
+    still being written are closed and their reviewers told. Whether the
+    user may is the caller's to check
+    (``permissions.user_may_override_gates``).
     """
     archive.refuse_step(proposal, current_instance)
     call_step = current_instance.call_step
+    missing = (
+        _enforce_override(current_instance, outcome) if gate_override_reason else ""
+    )
     if current_instance.is_allocation_decision:
         # Decided, its gates included, on what was submitted: a contribution
         # still being revised is too late.
         contribution_versions.end_revisions(proposal)
-    enforce_completion_gates(proposal, current_instance, outcome)
+    enforce_completion_gates(
+        proposal, current_instance, outcome, overrides=bool(missing)
+    )
     record_award_item_responses(
         proposal, current_instance, outcome, declined_awarded_resources
     )
@@ -637,6 +654,7 @@ def complete_step(
     ):
         budgets.enforce(proposal, completed_by, budget_override_reason)
 
+    contributions.withdraw_earlier_reports(current_instance)
     current_instance.status = WorkflowStepInstanceStatuses.COMPLETED
     current_instance.outcome = outcome
     current_instance.outcome_reason = outcome_reason or ""
@@ -666,7 +684,11 @@ def complete_step(
     # The form the completer filled is the step's output; work still open
     # when the step ends is no longer wanted.
     contributions.submit_completer_form(current_instance, completed_by)
+    if missing:
+        _record_override(current_instance, missing, gate_override_reason, completed_by)
     contributions.withdraw_open(current_instance)
+    # Nobody is asked to approve the contribution of a step that has ended.
+    contribution_approvals.sync(current_instance)
     if _decision_is_withheld(proposal, current_instance):
         # Recorded on the instance; the step's notifications, the proposal's
         # final state and anything that follows wait for publication.
@@ -792,20 +814,95 @@ def record_award_item_responses(proposal, instance, outcome, declined_uuids=()):
     return [item for item in items if item.uuid.hex in declined]
 
 
-def enforce_completion_gates(proposal, current_instance, outcome):
+def overridable_shortfall(instance) -> str:
+    """What the active step ``instance`` lacks that the call's managers may
+    complete it without, giving a reason, as told to them; empty when it
+    lacks none of it: its minimum of contributions, and the approvals of its
+    contribution. Never its form, an offering's assessment or its score."""
+    missing = []
+    work = contributions.work_shortfall(instance)
+    if work:
+        count, required, noun = work
+        missing.append(f"{count} of {required} required {noun} submitted")
+    approvals = contribution_approvals.shortfall(instance)
+    if approvals:
+        approved, needed = approvals
+        missing.append(
+            f"{approved} of {needed} required approvals given"
+            if needed
+            else "nobody left to approve the contribution"
+        )
+    return " and ".join(missing)
+
+
+def may_be_overridden(instance) -> bool:
+    """Whether the step has any work to go on with: one without a single
+    submitted contribution is not completed by an override."""
+    return contributions.gate_work(instance)[1] > 0
+
+
+def _enforce_override(instance, outcome) -> str:
+    """What completing ``instance`` with ``outcome`` overrides; raises when
+    there is nothing to go on with. Declining needs no override."""
+    if outcome == WorkflowStepOutcomes.DECLINED:
+        return ""
+    missing = overridable_shortfall(instance)
+    if missing and not may_be_overridden(instance):
+        raise ValueError(
+            f"Cannot complete {_step_label(instance)}: nothing has been "
+            "submitted to it yet, so there is no work to go on with."
+        )
+    return missing
+
+
+def _record_override(instance, missing, reason, user):
+    """Record what the step was completed without, and why, and close the
+    reviews still being written for it."""
+    instance.gate_override_detail = missing
+    instance.gate_override_reason = reason
+    instance.save(update_fields=["gate_override_detail", "gate_override_reason"])
+    activity.log_step_gate_overridden(instance, user)
+    _close_open_reviews(instance)
+
+
+def _close_open_reviews(instance):
+    """Close the reviews still being written for ``instance`` and tell their
+    reviewers: the step went on without them. A review reopened to be
+    revised closes with them."""
+    reviews = list(
+        models.Review.objects.select_for_update(of=("self",))
+        .filter(
+            contribution__proposal_step=instance,
+            state=models.Review.States.IN_REVIEW,
+        )
+        .order_by("pk")
+    )
+    contributions.withdraw_open_of_reviews(reviews)
+    for review in reviews:
+        review.state = models.Review.States.REJECTED
+        review.rejection_cause = ReviewRejectionCauses.STEP_COMPLETED
+        review.save(update_fields=["state", "rejection_cause", "modified"])
+        activity.log_review_event(review, EventType.REVIEW_CANCELED)
+    notification_rules.dispatch_reviews_closed(reviews, instance)
+
+
+def enforce_completion_gates(proposal, current_instance, outcome, overrides=False):
     """Raise ``ValueError`` when completing the active step ``current_instance``
     with ``outcome`` would be refused by its gates, the budgets aside. Writes
     nothing.
 
     ``complete_step`` checks these first, before it writes; a preview of a
     completion (``bulk_decisions``, dry run) checks the same, so it refuses
-    exactly what the completion would.
+    exactly what the completion would. ``overrides`` leaves out what the
+    call's managers may complete a step without (``overridable_shortfall``).
     """
     call_step = current_instance.call_step
     _enforce_no_open_change_request(current_instance)
     _enforce_run_request(current_instance)
     _enforce_derived_outcome(current_instance, outcome, call_step)
-    _enforce_step_gates(proposal, current_instance, outcome, call_step)
+    _enforce_step_gates(
+        proposal, current_instance, outcome, call_step, overrides=overrides
+    )
     _enforce_award_amounts(proposal, current_instance, outcome)
 
 
@@ -894,7 +991,9 @@ class ScoreBelowThreshold(ValueError):
         )
 
 
-def _enforce_step_gates(proposal, current_instance, outcome, call_step):
+def _enforce_step_gates(
+    proposal, current_instance, outcome, call_step, overrides=False
+):
     """Block completion of a gated step until its thresholds are met.
 
     ``CallWorkflowStep.min_contributions`` / ``min_score_threshold`` are the
@@ -957,6 +1056,16 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
             "assessments; pick the one that stands."
         )
 
+    # Approval gate: whoever is asked to approve the step's contribution has.
+    approvals = (
+        None if overrides else contribution_approvals.shortfall(current_instance)
+    )
+    if approvals:
+        raise ValueError(
+            f"Cannot complete {_step_label(current_instance)}: "
+            f"{contribution_approvals.shortfall_text(*approvals)}."
+        )
+
     # ``max_contributions`` is no gate: it is enforced where a contribution
     # is submitted (``contributions.submit``), so a step never ends up with
     # more than it can complete with. Reviews are submitted on the review
@@ -972,7 +1081,7 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
         else None
     )
     shortfall = contributions.work_shortfall(current_instance, call_step, work)
-    if shortfall:
+    if shortfall and not overrides:
         count, required, noun = shortfall
         raise ValueError(
             f"Cannot complete {_step_label(current_instance)}: "
@@ -1100,6 +1209,9 @@ def complete_from_contributions(proposal, instance, completed_by):
         ):
             _mark(instance, HELD_WHILE_ARCHIVED_KEY)
         return False, None
+    # Whatever brought the step here -- a contribution in, a role or a
+    # conflict changed -- may have changed whom its approval is asked of.
+    contribution_approvals.sync(instance)
     if (
         not completes_on_contributions(call_step)
         or call_step.round_scoped
@@ -1340,7 +1452,15 @@ def settle_evaluator_slots(proposal, user, acted_by=None):
             changed = (
                 contributions.withdraw_additional_of([user.pk], proposal) or changed
             )
-        if not changed or not instance_ids:
+        if not changed:
+            # Their slots stand as they were, but they may no longer approve
+            # the contribution of a step, or do now.
+            instance_ids = list(
+                active_instances(proposal)
+                .filter(call_step__approved_by_step__isnull=False)
+                .values_list("pk", flat=True)
+            )
+        if not instance_ids:
             return False, None
         completed, next_instance = False, None
         for instance_id in instance_ids:
@@ -1711,6 +1831,7 @@ def reject_at_step(proposal, current_instance, reason, completed_by, internal_no
     # Work still open when the step ends is no longer wanted, nor are the
     # changes asked for on it.
     contributions.withdraw_open(current_instance)
+    contribution_approvals.sync(current_instance)
     change_requests.close_open_of_step(
         current_instance, ChangeRequestResolutions.CANCELLED, completed_by
     )
@@ -1832,6 +1953,7 @@ def expire_step(current_instance):
     current_instance.completed_at = timezone.now()
     current_instance.save(update_fields=["status", "outcome", "completed_at"])
     contributions.expire_open(current_instance)
+    contribution_approvals.sync(current_instance)
     if _decision_is_withheld(proposal, current_instance):
         # A lapsed decision is an outcome like any other: whether it ends the
         # workflow or moves on to the award response, the move and the
@@ -1855,9 +1977,12 @@ def is_final_report(instance) -> bool:
 def waits_when_overdue(instance) -> bool:
     """Whether a step past its deadline stays where it is instead of lapsing:
     a final report, which is still owed, and a step set to hold
-    (``CallWorkflowStep.on_deadline``)."""
-    return is_final_report(instance) or (
-        instance.call_step.on_deadline == OnDeadline.HOLD
+    (``CallWorkflowStep.on_deadline``) or whose contribution others approve:
+    nobody approves by letting a date pass."""
+    return (
+        is_final_report(instance)
+        or instance.call_step.on_deadline == OnDeadline.HOLD
+        or instance.call_step.approved_by_step_id is not None
     )
 
 
@@ -2051,6 +2176,8 @@ def reopen_held_decision(proposal, user, reason, deadline=None):
     instance.status = WorkflowStepInstanceStatuses.ACTIVE
     instance.outcome = None
     instance.outcome_reason = ""
+    instance.gate_override_reason = ""
+    instance.gate_override_detail = ""
     instance.completed_at = None
     instance.completed_by = None
     if deadline is not None:
@@ -2066,6 +2193,8 @@ def reopen_held_decision(proposal, user, reason, deadline=None):
             "status",
             "outcome",
             "outcome_reason",
+            "gate_override_reason",
+            "gate_override_detail",
             "completed_at",
             "completed_by",
             "deadline",
@@ -2138,7 +2267,11 @@ def _announce_change(change_request, trigger):
     concerns, the step's notification rules for ``trigger``, and the
     proposal's activity."""
     notification_rules.dispatch_change_request(change_request, trigger)
-    activity.log_change_request(change_request, trigger)
+    activity.log_change_request(
+        change_request,
+        trigger,
+        by_approver=contribution_approvals.returned_by_approver(change_request),
+    )
 
 
 def request_changes(proposal, instance, user, message, parts, due_at=None):
@@ -2315,16 +2448,6 @@ def may_revise_step_work(proposal, instance) -> bool:
     )
 
 
-def _revision_due(proposal, instance):
-    """When a contribution to a completed step is due by default: the step's
-    duration counted from now. None on a step without one."""
-    round_step = round_reports.round_step_of(proposal.round, instance.call_step)
-    duration, _source = round_schedule.duration_of(instance.call_step, round_step)
-    if not duration:
-        return None
-    return round_schedule.calendar_of(instance).due_after(timezone.now(), duration)
-
-
 def _reactivate(proposal, instance, reopened=None):
     """Make a completed step of the stage the proposal stands in active
     again, its outcome cleared, as ``reopen_held_decision`` does for a held
@@ -2341,6 +2464,8 @@ def _reactivate(proposal, instance, reopened=None):
     instance.status = WorkflowStepInstanceStatuses.ACTIVE
     instance.outcome = None
     instance.outcome_reason = ""
+    instance.gate_override_reason = ""
+    instance.gate_override_detail = ""
     instance.feedback_withheld = False
     instance.completed_at = None
     instance.completed_by = None
@@ -2366,6 +2491,8 @@ def _reactivate(proposal, instance, reopened=None):
             "status",
             "outcome",
             "outcome_reason",
+            "gate_override_reason",
+            "gate_override_detail",
             "feedback_withheld",
             "completed_at",
             "completed_by",
@@ -2460,7 +2587,7 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
             )
         _reactivate(proposal, instance, contribution)
     if due_at is None and (revised or review is not None):
-        due_at = _revision_due(proposal, instance)
+        due_at = contributions.due_from_now(instance)
     contribution.proposal_step = instance
     change_request = models.ProposalChangeRequest.objects.create(
         proposal=proposal,
@@ -2470,7 +2597,8 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
         message=message,
         due_at=due_at,
     )
-    contribution_versions.save(contribution, change_request, step_score)
+    version = contribution_versions.save(contribution, change_request, step_score)
+    contribution_approvals.close_round(contribution, version)
     dated = []
     if revised or due_at is not None:
         # A date of its own, as one the call's managers extend.
@@ -2511,3 +2639,56 @@ def reopen_contribution(proposal, instance, contribution, user, message, due_at=
         review.save(update_fields=["state", "submitted_at", "modified"])
     _announce_change(change_request, NotificationRuleTriggers.CONTRIBUTION_REOPENED)
     return change_request
+
+
+def return_contribution(
+    proposal, instance, contribution, user, comment, question_comments=None
+):
+    """Return the submitted ``contribution`` to its author to be revised, as
+    one of those asked to approve it (``contribution_approvals``).
+
+    Its answers are kept, as on any reopening, and ``comment`` and the
+    comments on single questions are what the author reads. The others are
+    no longer asked about this version; submitting again asks everyone. The
+    author has the step's duration again, or until its deadline if that is
+    later. The caller holds the row locks of ``reopen_contribution``.
+    Raises ``ApprovalError`` or ``ChangeRequestError``. Returns the approval
+    recording the return.
+    """
+    row = contribution_approvals.record_return(
+        contribution, user, comment, question_comments
+    )
+    due_at = contributions.due_from_now(instance)
+    if due_at is not None and instance.deadline and due_at <= instance.deadline:
+        due_at = None
+    reopen_contribution(proposal, instance, contribution, user, comment, due_at=due_at)
+    row.refresh_from_db()
+    return row
+
+
+def settle_approvals(proposal_id):
+    """Ask whoever approves the contribution of the proposal's active steps
+    now, and complete a step no longer waiting for anyone: called once who
+    contributes to an input step may have changed -- an expert added, a
+    review declined. Returns ``(proposal, completed, next_instance)``."""
+    with transaction.atomic():
+        proposal = (
+            models.Proposal.objects.select_for_update(of=("self",))
+            .select_related("round__call")
+            .get(pk=proposal_id)
+        )
+        waiting = list(
+            active_instances(proposal)
+            .filter(call_step__approved_by_step__isnull=False)
+            .select_for_update(of=("self",))
+            .select_related("call_step")
+            .order_by("pk")
+        )
+        for instance in waiting:
+            instance.proposal = proposal
+            completed, next_instance = complete_from_contributions(
+                proposal, instance, _last_contributor(instance)
+            )
+            if completed:
+                return proposal, True, next_instance
+    return proposal, False, None

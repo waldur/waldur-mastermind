@@ -1265,6 +1265,7 @@ _DUPLICATE_WORKFLOW_STEP_OVERRIDE_FIELDS = frozenset(
         "created",
         "modified",
         "completer_proposal_role",
+        "approved_by_step",
         "completer_proposal_role_id",
     }
 )
@@ -1599,6 +1600,7 @@ def replace_workflow_steps(
     )
     result = []
     input_keys = {}
+    approving_keys = {}
     for key, values in steps:
         created = key not in existing
         step = existing.get(key) or proposal_models.CallWorkflowStep(call=call, key=key)
@@ -1607,6 +1609,8 @@ def replace_workflow_steps(
         assigns_roles = values.pop("assigns_roles", None)
         # Input steps are named by key, and set once every step exists.
         input_keys[key] = values.pop("input_steps", None)
+        if "approved_by_step" in values:
+            approving_keys[key] = values.pop("approved_by_step")
         for field, value in values.items():
             setattr(step, field, value)
         step.save()
@@ -1624,6 +1628,10 @@ def replace_workflow_steps(
                 step.pk, call.pk, step.order, inputs, step.phase
             )
             step.input_steps.set(inputs)
+        if step.key in approving_keys:
+            step.approved_by_step = by_key.get(approving_keys[step.key])
+            step.check_approval(step.input_steps.all())
+            step.save(update_fields=["approved_by_step"])
     proposal_models.CallWorkflowStep.check_responses_decided(call.pk)
     proposal_models.CallWorkflowStep.check_stages_and_conditions(call.pk)
     return result
@@ -1827,6 +1835,11 @@ def duplicate_call(
                         "input_steps": [
                             input_step.key for input_step in src_step.input_steps.all()
                         ],
+                        "approved_by_step": (
+                            src_step.approved_by_step.key
+                            if src_step.approved_by_step
+                            else None
+                        ),
                         "checklist_id": (
                             form_copies[src_step.checklist_id].pk
                             if src_step.checklist_id in form_copies

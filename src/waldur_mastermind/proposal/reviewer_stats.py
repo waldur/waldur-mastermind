@@ -94,6 +94,7 @@ def annotate(queryset, user_ref="user_id"):
                     Causes.EXPIRED,
                     Causes.WITHDRAWN,
                     Causes.PROPOSAL_DECIDED,
+                    Causes.STEP_COMPLETED,
                 ]
             ),
             _REVIEWER,

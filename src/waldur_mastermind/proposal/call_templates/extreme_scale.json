@@ -434,7 +434,7 @@
       "key": "scientific_review",
       "kind": "assessment",
       "name": "Scientific review",
-      "description": "Three scientific reviewers review the proposal independently, without seeing each other's reviews.",
+      "description": "Three scientific reviewers, or a fourth where one is needed, review the proposal independently, without seeing each other's reviews.",
       "status_labels": {
         "evaluators": {
           "active": "Under Scientific Evaluation"
@@ -469,7 +469,7 @@
       ],
       "checklist": null,
       "min_contributions": 3,
-      "max_contributions": 3,
+      "max_contributions": 4,
       "blind_review": true,
       "requires_coi_confirmation": true,
       "notification_rules": [

@@ -333,8 +333,11 @@ class EventType(StrEnum):
     PROPOSAL_CHANGES_REQUESTED = "proposal_changes_requested"
     PROPOSAL_CHANGES_SUBMITTED = "proposal_changes_submitted"
     PROPOSAL_ASSESSMENT_PICKED = "proposal_assessment_picked"
+    PROPOSAL_CONTRIBUTION_APPROVAL_EXTENDED = "proposal_contribution_approval_extended"
+    PROPOSAL_CONTRIBUTION_APPROVED = "proposal_contribution_approved"
     PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED = "proposal_contribution_deadline_extended"
     PROPOSAL_CONTRIBUTION_REOPENED = "proposal_contribution_reopened"
+    PROPOSAL_CONTRIBUTION_RETURNED = "proposal_contribution_returned"
     PROPOSAL_CONTRIBUTION_SUBMITTED = "proposal_contribution_submitted"
     PROPOSAL_DOCUMENT_ADDED = "proposal_document_added"
     PROPOSAL_CREATED = "proposal_created"
@@ -351,6 +354,7 @@ class EventType(StrEnum):
     PROPOSAL_RUN_CLOSED = "proposal_run_closed"
     PROPOSAL_RUN_OPENED = "proposal_run_opened"
     PROPOSAL_STEP_COMPLETED = "proposal_step_completed"
+    PROPOSAL_STEP_GATE_OVERRIDDEN = "proposal_step_gate_overridden"
     PROPOSAL_STEP_REVISED = "proposal_step_revised"
     PROPOSAL_STEP_SKIPPED = "proposal_step_skipped"
     PROPOSAL_STEP_STARTED = "proposal_step_started"
@@ -973,8 +977,11 @@ EVENT_GROUP_MAPPING = {
         EventType.PROPOSAL_CHANGES_REQUESTED,
         EventType.PROPOSAL_CHANGES_SUBMITTED,
         EventType.PROPOSAL_ASSESSMENT_PICKED,
+        EventType.PROPOSAL_CONTRIBUTION_APPROVAL_EXTENDED,
+        EventType.PROPOSAL_CONTRIBUTION_APPROVED,
         EventType.PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED,
         EventType.PROPOSAL_CONTRIBUTION_REOPENED,
+        EventType.PROPOSAL_CONTRIBUTION_RETURNED,
         EventType.PROPOSAL_CONTRIBUTION_SUBMITTED,
         EventType.PROPOSAL_CREATED,
         EventType.PROPOSAL_DOCUMENT_ADDED,
@@ -989,6 +996,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PROPOSAL_REJECTED_AT_ROUND_COMPLETION,
         EventType.PROPOSAL_REPORT_RELEASED,
         EventType.PROPOSAL_STEP_COMPLETED,
+        EventType.PROPOSAL_STEP_GATE_OVERRIDDEN,
         EventType.PROPOSAL_STEP_REVISED,
         EventType.PROPOSAL_STEP_SKIPPED,
         EventType.PROPOSAL_STEP_STARTED,

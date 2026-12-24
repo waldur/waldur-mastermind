@@ -30,6 +30,7 @@ from waldur_mastermind.proposal import (
     bulk_decisions,
     call_team,
     change_requests,
+    contribution_approvals,
     contribution_deadlines,
     contributions,
     expert_contracts,
@@ -58,10 +59,13 @@ from waldur_mastermind.proposal.enums import (
     CONTRIBUTOR_RECIPIENTS,
     OPEN_CONTRIBUTION_STATUSES,
     POST_AWARD_PHASES,
+    REVIEW_CLOSED,
     ROLE_NAMING_RECIPIENTS,
+    ApprovalEvents,
     AwardedItemResponses,
     CallStates,
     ChangeRequestParts,
+    ContributionApprovalStatuses,
     ManagerMessageRecipients,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
@@ -3061,6 +3065,7 @@ def send_workflow_step_deadline_reminders():
     now = timezone.now()
     calendars = {}
     sent = _send_contribution_deadline_reminders(now, calendars)
+    sent += _send_approval_reminders(now, calendars)
     # A round step's people are reminded once for the round, not per
     # proposal (send_round_report_reminders).
     instances = (
@@ -3592,6 +3597,183 @@ def change_request_mails(change_request, event):
                 )
             )
     return mails
+
+
+# -- approving a contribution ----------------------------------------------------
+
+
+def _mail_eligible(user_ids):
+    return (
+        User.objects.filter(id__in=list(user_ids), is_active=True)
+        .exclude(email="")
+        .exclude(notifications_enabled=False)
+        .order_by("id")
+    )
+
+
+def _evaluator_step_mail(instance, trigger, users, audience, **context):
+    """One mail about the step ``instance`` to the evaluators ``users``, a
+    private copy each; none when nobody can be mailed."""
+    recipients = core_utils.one_per_address(users)
+    if not recipients:
+        return []
+    return [
+        Mail(
+            "workflow_step_event",
+            {
+                **_step_event_context(instance, trigger, False, evaluators=True),
+                **context,
+            },
+            recipients,
+            audience=audience,
+            call=instance.proposal.round.call,
+            call_step=instance.call_step,
+            log={
+                "proposal": instance.proposal,
+                "template": "workflow_step_event",
+                "trigger": trigger,
+                "audience": audience,
+                "step_instance": instance,
+            },
+        )
+    ]
+
+
+def approval_mails(contribution, event, user_ids, days_before=None):
+    """The mails about approving ``contribution`` (``enums.ApprovalEvents``)
+    to the users ``user_ids``: each approver with their own due date, or its
+    author. They name neither to the other."""
+    instance = contribution.proposal_step
+    users = _mail_eligible(user_ids)
+    if event == ApprovalEvents.APPROVED:
+        return _evaluator_step_mail(instance, event, users, "contributor")
+    due = dict(
+        contribution.approvals.filter(
+            version__isnull=True, approver_id__in=user_ids
+        ).values_list("approver_id", "due_at")
+    )
+    # Approvers asked together share a date, and so a mail.
+    by_due = {}
+    for user in users:
+        by_due.setdefault(due.get(user.pk), []).append(user)
+    return [
+        mail
+        for due_at, group in by_due.items()
+        for mail in _evaluator_step_mail(
+            instance, event, group, "approver", due_at=due_at, days_before=days_before
+        )
+    ]
+
+
+@shared_task(name="waldur_mastermind.proposal.notify_contribution_approval")
+def notify_contribution_approval(contribution_uuid, event, user_ids):
+    contribution = (
+        proposal_models.StepContribution.objects.select_related(
+            "proposal_step__call_step",
+            "proposal_step__proposal__round__call__manager__customer",
+        )
+        .filter(uuid=contribution_uuid)
+        .first()
+    )
+    if contribution is not None:
+        deliver_all(approval_mails(contribution, event, user_ids))
+
+
+@shared_task(name="waldur_mastermind.proposal.settle_contribution_approvals")
+def settle_contribution_approvals(proposal_uuid):
+    """Bring the approvals of the proposal's active steps in line with who
+    evaluates it now (``workflow_service.settle_approvals``)."""
+    proposal = proposal_models.Proposal.objects.filter(uuid=proposal_uuid).first()
+    if proposal is None:
+        return
+    proposal, completed, next_instance = workflow_service.settle_approvals(proposal.pk)
+    notify_contribution_decision(proposal, completed, next_instance)
+
+
+def _send_approval_reminders(now, calendars):
+    """Remind those asked to approve a contribution of their own date, by the
+    step's ``deadline_approaching`` rules' lead times: an approval is part of
+    the step's work, and each approver's date is theirs. Recorded in the
+    approval's ledger, which a new date empties. Returns how many were
+    reminded."""
+    sent = 0
+    for approval in contribution_approvals.waited_for(now):
+        contribution = approval.contribution
+        instance = contribution.proposal_step
+        if archive.freezes_step(instance.proposal, instance):
+            continue
+        calendar = _call_calendar(instance.proposal.round.call, calendars)
+        days_left = (
+            calendar.local_date(approval.due_at) - calendar.local_date(now)
+        ).days
+        if not any(
+            rule.days_before == days_left
+            for rule in notification_rules.enabled_rules(
+                instance, NotificationRuleTriggers.DEADLINE_APPROACHING
+            )
+        ):
+            continue
+        key = notification_rules.ledger_key(
+            NotificationRuleTriggers.DEADLINE_APPROACHING, days_left
+        )
+        with transaction.atomic():
+            # Only while it stands as read: one given, or given another date,
+            # meanwhile is left alone.
+            locked = (
+                proposal_models.ContributionApproval.objects.select_for_update()
+                .filter(
+                    pk=approval.pk,
+                    status=ContributionApprovalStatuses.PENDING,
+                    version__isnull=True,
+                    due_at=approval.due_at,
+                )
+                .first()
+            )
+            if locked is None or key in locked.sent_notifications:
+                continue
+            locked.sent_notifications = [*locked.sent_notifications, key]
+            locked.save(update_fields=["sent_notifications"])
+        try:
+            deliver_all(
+                approval_mails(
+                    contribution,
+                    ApprovalEvents.REMINDER,
+                    [approval.approver_id],
+                    days_before=days_left,
+                )
+            )
+        except Exception:
+            logger.exception("Failed to remind of approval %s", approval.uuid)
+            continue
+        sent += 1
+    return sent
+
+
+def reviews_closed_mails(reviews, instance):
+    """The mail telling the reviewers of ``reviews`` that the step went on
+    without them: there is nothing left to submit."""
+    return _evaluator_step_mail(
+        instance,
+        REVIEW_CLOSED,
+        _mail_eligible(
+            {review.reviewer_id for review in reviews if review.reviewer_id}
+        ),
+        "reviewers",
+    )
+
+
+@shared_task(name="waldur_mastermind.proposal.notify_reviews_closed")
+def notify_reviews_closed(review_uuids, instance_uuid):
+    instance = (
+        proposal_models.ProposalWorkflowStepInstance.objects.select_related(
+            "call_step", "proposal__round__call__manager__customer"
+        )
+        .filter(uuid=instance_uuid)
+        .first()
+    )
+    if instance is not None:
+        reviews = list(proposal_models.Review.objects.filter(uuid__in=review_uuids))
+        deliver_all(reviews_closed_mails(reviews, instance))
 
 
 # -- the provider side of calls --------------------------------------------------

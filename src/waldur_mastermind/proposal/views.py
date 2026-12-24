@@ -111,6 +111,7 @@ from waldur_mastermind.proposal import (
     call_transfer,
     change_requests,
     coi_detection,
+    contribution_approvals,
     contribution_deadlines,
     contribution_versions,
     contributions,
@@ -4698,6 +4699,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             user=request.user,
             staff=has_staff_access(request),
             call_round=call_round,
+            gate_override_reason=data["gate_override_reason"].strip(),
         )
         results = bulk_decisions.complete_for_selection(
             decision, data["proposal_uuids"], due_at
@@ -8062,6 +8064,28 @@ class ProposalViewSet(
                 "team (user_oversees_contributions)."
             )
         ],
+        "approve_contribution": [
+            access.custom(
+                "Only whoever is asked to approve the contribution: a "
+                "contributor of the input step its step names, other than its "
+                "author, without a conflict of interest and not on the "
+                "applicant team, once their own work there is submitted "
+                "(contribution_approvals.refusal). Not even staff in their "
+                "place."
+            )
+        ],
+        "return_contribution": [
+            access.custom(
+                "Whoever may approve the contribution (contribution_approvals.refusal)."
+            )
+        ],
+        "extend_contribution_approval": [
+            access.custom(
+                "Users with the staff flag, and the call's managers and "
+                "organisers driving its workflow who are not on the applicant "
+                "team (user_oversees_contributions)."
+            )
+        ],
         "contributions": [
             access.custom(
                 "Whoever sees the proposal; it lists only the contributions they "
@@ -9680,6 +9704,7 @@ class ProposalViewSet(
                 "call_step__completer_proposal_role",
                 # Read by the discussion of a step that has one.
                 "call_step__call",
+                "call_step__approved_by_step",
                 "run",
             )
             .prefetch_related("input_steps")
@@ -11236,6 +11261,17 @@ class ProposalViewSet(
                     }
                 )
 
+            gate_override_reason = input_serializer.validated_data[
+                "gate_override_reason"
+            ].strip()
+            if gate_override_reason and not (
+                proposal_permissions.user_may_override_gates(request.user, proposal)
+            ):
+                raise exceptions.PermissionDenied(
+                    "Only the call's managers complete a step without all of "
+                    "its work or approvals."
+                )
+
             reads_score = proposal_permissions.user_can_view_step_scores(
                 request.user, proposal, staff=has_staff_access(request)
             )
@@ -11256,6 +11292,7 @@ class ProposalViewSet(
                         "budget_override_reason"
                     ],
                     declined_awarded_resources=declined_awarded_resources,
+                    gate_override_reason=gate_override_reason,
                 )
             except workflow_service.ScoreBelowThreshold as e:
                 # The score and threshold are the call team's: an evaluator
@@ -11704,9 +11741,11 @@ class ProposalViewSet(
         """Who asked for changes is not told to the applicant team: the
         step's actor may be one of its evaluators."""
         on_team = proposal_roles.is_on_applicant_team(self.request.user, proposal)
+        access = contributions.Access(self.request.user)
         return {
             "conceals_requester": lambda change_request: (
-                on_team and not self.request.user.is_staff
+                (on_team and not self.request.user.is_staff)
+                or contribution_approvals.conceals_returner(access, change_request)
             )
         }
 
@@ -11912,7 +11951,7 @@ class ProposalViewSet(
                 "step_instance__call_step",
                 "requested_by",
                 "contribution__requested_offering",
-                "contribution__proposal_step__call_step",
+                "contribution__proposal_step__call_step__approved_by_step",
             )
             if proposal_permissions.user_reads_change_request(
                 request.user, change_request, access
@@ -12059,6 +12098,201 @@ class ProposalViewSet(
 
     reopen_contribution_permissions = []
     reopen_contribution_serializer_class = serializers.ReopenContributionSerializer
+
+    @staticmethod
+    def _locked_for_approval(request, proposal, contribution_uuid):
+        """``(proposal, instance, contribution)`` locked in the order of
+        ``reopen_contribution``, for one of its approvers. Whoever does not
+        read the contribution is told it does not exist."""
+        proposal = models.Proposal.objects.select_for_update(of=("self",)).get(
+            pk=proposal.pk
+        )
+        named = (
+            models.StepContribution.objects.filter(
+                proposal_step__proposal=proposal, uuid=contribution_uuid
+            )
+            .values("pk", "proposal_step_id", "review_id")
+            .first()
+        )
+        if named is None:
+            raise exceptions.NotFound()
+        instance = (
+            models.ProposalWorkflowStepInstance.objects.select_for_update(of=("self",))
+            .select_related("call_step")
+            .get(pk=named["proposal_step_id"])
+        )
+        review = (
+            models.Review.objects.select_for_update().get(pk=named["review_id"])
+            if named["review_id"]
+            else None
+        )
+        contribution = models.StepContribution.objects.select_for_update().get(
+            pk=named["pk"]
+        )
+        instance.proposal = proposal
+        contribution.review = review
+        contribution.proposal_step = instance
+        # Someone added since it was submitted is asked now.
+        contribution_approvals.sync(instance)
+        if not contributions.Access(request.user).can_read(contribution):
+            raise exceptions.NotFound()
+        archive.refuse_step(proposal, instance)
+        return proposal, instance, contribution
+
+    @staticmethod
+    def _approval_response(request, detail, contribution, completed=False):
+        contribution.refresh_from_db()
+        reads = contributions.Access(request.user).can_read(contribution)
+        return response.Response(
+            serializers.ContributionApprovalResponseSerializer(
+                {
+                    "detail": detail,
+                    "contribution": contribution if reads else None,
+                    "step_completed": completed,
+                },
+                context={"request": request},
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        description=(
+            "Approve the submitted contribution of a step others approve -- "
+            "the consensus report, say. For whoever contributed to the input "
+            "step it names, other than the author, once their own work there "
+            "is submitted. The last approval completes a step that completes "
+            "on its contributions."
+        ),
+        request=serializers.ApproveContributionSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.ContributionApprovalResponseSerializer
+        },
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def approve_contribution(self, request, uuid=None):
+        proposal = self.get_object()
+        serializer = serializers.ApproveContributionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            proposal, instance, contribution = self._locked_for_approval(
+                request, proposal, serializer.validated_data["contribution_uuid"]
+            )
+            try:
+                contribution_approvals.approve(contribution, request.user)
+            except contribution_approvals.ApprovalError as e:
+                raise exceptions.ValidationError({"detail": str(e)})
+            completed, next_instance = workflow_service.complete_from_contributions(
+                proposal, instance, request.user
+            )
+        self._notify_contribution_decision(proposal, completed, next_instance)
+        return self._approval_response(
+            request,
+            "Approved. The step is completed." if completed else "Approved.",
+            contribution,
+            completed,
+        )
+
+    approve_contribution_permissions = []
+    approve_contribution_serializer_class = serializers.ApproveContributionSerializer
+
+    @extend_schema(
+        description=(
+            "Return the submitted contribution of a step others approve to "
+            "its author, saying what to change. Its answers are kept; once "
+            "it is submitted again everyone is asked to approve it anew. For "
+            "whoever may approve it."
+        ),
+        request=serializers.ReturnContributionSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.ContributionApprovalResponseSerializer
+        },
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def return_contribution(self, request, uuid=None):
+        proposal = self.get_object()
+        serializer = serializers.ReturnContributionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            proposal, instance, contribution = self._locked_for_approval(
+                request, proposal, data["contribution_uuid"]
+            )
+            try:
+                workflow_service.return_contribution(
+                    proposal,
+                    instance,
+                    contribution,
+                    request.user,
+                    data["comment"],
+                    {
+                        item["question_uuid"].hex: item["comment"]
+                        for item in data["question_comments"]
+                    },
+                )
+            except (
+                contribution_approvals.ApprovalError,
+                workflow_service.ChangeRequestError,
+            ) as e:
+                raise exceptions.ValidationError({"detail": str(e)})
+        return self._approval_response(
+            request, "Returned to its author to be revised.", contribution
+        )
+
+    return_contribution_permissions = []
+    return_contribution_serializer_class = serializers.ReturnContributionSerializer
+
+    @extend_schema(
+        description=(
+            "Give one of those asked to approve a contribution another due "
+            "date. Theirs alone moves, and their reminders are sent again for "
+            "it. For the call's managers and organizers, and staff."
+        ),
+        request=serializers.ExtendContributionApprovalSerializer,
+        responses={status.HTTP_200_OK: serializers.StepContributionSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def extend_contribution_approval(self, request, uuid=None):
+        proposal = self.get_object()
+        serializer = serializers.ExtendContributionApprovalSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if not proposal_permissions.user_oversees_contributions(request.user, proposal):
+            raise exceptions.PermissionDenied(
+                "Only the call's managers give an approver more time."
+            )
+        contribution_uuid = (
+            models.ContributionApproval.objects.filter(
+                uuid=data["approval_uuid"],
+                contribution__proposal_step__proposal=proposal,
+            )
+            .values_list("contribution__uuid", flat=True)
+            .first()
+        )
+        if contribution_uuid is None:
+            raise exceptions.NotFound()
+        with transaction.atomic():
+            _proposal, _instance, contribution = self._locked_for_approval(
+                request, proposal, contribution_uuid
+            )
+            approval = models.ContributionApproval.objects.select_for_update().get(
+                uuid=data["approval_uuid"]
+            )
+            approval.contribution = contribution
+            try:
+                contribution_approvals.extend(approval, request.user, data["due_at"])
+            except contribution_approvals.ApprovalError as e:
+                raise exceptions.ValidationError({"due_at": [str(e)]})
+        contribution.refresh_from_db()
+        return response.Response(
+            serializers.StepContributionSerializer(
+                contribution, context={"request": request}
+            ).data
+        )
+
+    extend_contribution_approval_permissions = []
+    extend_contribution_approval_serializer_class = (
+        serializers.ExtendContributionApprovalSerializer
+    )
 
     @extend_schema(
         description=(

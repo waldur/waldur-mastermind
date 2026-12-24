@@ -2390,7 +2390,7 @@ class Command(BaseCommand):
         rows = []
         for step in (
             CallWorkflowStep.objects.select_related(
-                "call", "checklist", "completer_proposal_role"
+                "call", "checklist", "completer_proposal_role", "approved_by_step"
             )
             .prefetch_related("assigns_roles", "input_steps", "criteria")
             .order_by("call__name", "order", "id")
@@ -2422,6 +2422,9 @@ class Command(BaseCommand):
             )
             row["assigns_roles"] = sorted(r.key for r in step.assigns_roles.all())
             row["input_steps"] = sorted(s.key for s in step.input_steps.all())
+            row["approved_by_step"] = (
+                step.approved_by_step.key if step.approved_by_step else None
+            )
             row["criteria"] = [
                 {"name": c.name, "order": c.order, "weight": c.weight}
                 for c in step.criteria.all()

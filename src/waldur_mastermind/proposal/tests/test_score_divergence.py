@@ -1,7 +1,6 @@
 """A step that runs only where an earlier step's scores diverge.
 
-The AI for Science consensus report: the experts' evaluation is followed by
-a consensus report only when the experts' scores lie more than a number of
+As an experts' evaluation that is followed by a consensus report only when the experts' scores lie more than a number of
 points apart; otherwise the proposal skips it and nobody is told about it.
 """
 
@@ -152,7 +151,7 @@ class ScoreDivergenceTest(CallStepsTestMixin, test.APITestCase):
 
 
 class ScoreDivergenceDryRunTest(DryRunMixin, test.APITestCase):
-    """The AI for Science template's consensus report in a dry run."""
+    """A consensus report run only where the scores diverge, in a dry run."""
 
     def run_with(self, scores):
         scenario = {
@@ -174,6 +173,9 @@ class ScoreDivergenceDryRunTest(DryRunMixin, test.APITestCase):
             "assertions": [],
         }
         call = self.scenario_call("ai_for_science", offerings=1)
+        call.workflow_steps.filter(key="consensus_report").update(
+            run_condition={"step": "expert_evaluation", "score_spread_above": 1}
+        )
         return workflow_scenarios.run_scenario(call, scenario)
 
     def test_diverging_scores_open_the_consensus_report(self):
@@ -187,9 +189,9 @@ class ScoreDivergenceDryRunTest(DryRunMixin, test.APITestCase):
         self.assertIn(["consensus_report", "skipped"], result["path"])
 
     def test_more_scores_than_the_step_takes_are_refused(self):
-        result = self.run_with([1, 2, 3])
+        result = self.run_with([1, 2, 3, 4])
         self.assertEqual(result["status"], "error")
-        self.assertIn("at most 2 reviews", result["error"])
+        self.assertIn("at most 3 reviews", result["error"])
 
     def test_scores_go_with_an_outcome(self):
         serializer = serializers.DryRunActionSerializer(

@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.utils.translation import gettext_lazy as _
 
 from .structures import DefaultCallStep, StepKindDefinition
 
@@ -458,6 +459,14 @@ PLAIN_CONTRIBUTOR_SOURCES = frozenset(
         ContributorSources.ASSIGNED_REVIEWERS,
     }
 )
+# Sources giving each person a contribution of their own.
+PERSONAL_CONTRIBUTOR_SOURCES = frozenset(
+    {
+        ContributorSources.ASSIGNED_REVIEWERS,
+        ContributorSources.PROPOSAL_ROLE,
+        ContributorSources.CALL_ROLE,
+    }
+)
 # Roles a call_role source may name.
 CONTRIBUTOR_SOURCE_CALL_ROLES = (
     ResponsibleRoles.CALL_MANAGER,
@@ -576,6 +585,30 @@ CLOSED_CONTRIBUTION_STATUSES = frozenset(
 )
 
 
+class ContributionApprovalStatuses(models.TextChoices):
+    """Where one approver stands on a submitted contribution."""
+
+    PENDING = "pending", _("Pending")
+    APPROVED = "approved", _("Approved")
+    RETURNED = "returned", _("Returned")
+    # Asked, but no longer: another approver returned the contribution, or
+    # they may not evaluate the proposal any more.
+    SUPERSEDED = "superseded", _("No longer needed")
+
+
+class ApprovalEvents(models.TextChoices):
+    """What the people of an approval are mailed about. A returned
+    contribution is announced as any reopened one."""
+
+    REQUESTED = "approval_requested", _("Approval requested")
+    APPROVED = "contribution_approved", _("Contribution approved")
+    REMINDER = "approval_due", _("Approval due")
+
+
+# Mailed to a reviewer whose review was closed as its step went on without it.
+REVIEW_CLOSED = "review_closed"
+
+
 class ContributionOutcomes(models.TextChoices):
     """What one contribution to a per-offering assessment concludes."""
 
@@ -652,6 +685,8 @@ class ReviewRejectionCauses(models.TextChoices):
     WITHDRAWN = "withdrawn", "Withdrawn when the reviewer joined the proposal team"
     # The proposal was accepted, rejected or cancelled before it was submitted.
     PROPOSAL_DECIDED = "proposal_decided", "Closed when the proposal was decided"
+    # The call's managers completed the step without waiting for it.
+    STEP_COMPLETED = "step_completed", "Closed when the step was completed without it"
 
 
 # =============================================================================
@@ -822,6 +857,7 @@ STEP_KINDS = [
             "min_contributions",
             "max_contributions",
             "completes_on_contributions",
+            "approved_by_step",
             "on_deadline",
             "min_score_threshold",
             "passing_score_total",

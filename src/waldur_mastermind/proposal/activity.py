@@ -535,6 +535,73 @@ def log_contribution_deadline_extended(contribution, user, previous_due_at):
     )
 
 
+def _actor(user) -> str:
+    return user.full_name or user.username
+
+
+def log_contribution_approved(contribution, user):
+    """Log one approver's approval of a submitted contribution. The call
+    team's to read, as every event of an evaluation's work."""
+    instance = contribution.proposal_step
+    _emit(
+        "{actor_name} approved the contribution to step {step_name} of "
+        "proposal {proposal_name}.",
+        EventType.PROPOSAL_CONTRIBUTION_APPROVED,
+        instance.proposal,
+        step_name=_step_name(instance),
+        contribution_uuid=contribution.uuid.hex,
+        actor_name=_actor(user),
+    )
+
+
+def log_contribution_returned(contribution, user):
+    """Log one approver returning a submitted contribution to its author.
+    What is to change stays with the approval."""
+    instance = contribution.proposal_step
+    _emit(
+        "{actor_name} returned the contribution to step {step_name} of "
+        "proposal {proposal_name} to be revised.",
+        EventType.PROPOSAL_CONTRIBUTION_RETURNED,
+        instance.proposal,
+        step_name=_step_name(instance),
+        contribution_uuid=contribution.uuid.hex,
+        actor_name=_actor(user),
+    )
+
+
+def log_approval_extended(approval, user, previous_due_at):
+    """Log the call's manager giving one approver a new due date."""
+    instance = approval.contribution.proposal_step
+    _emit(
+        "{actor_name} moved the due date of {approver_name} to approve the "
+        "contribution to step {step_name} of proposal {proposal_name} from "
+        "{previous_due_at} to {due_at}.",
+        EventType.PROPOSAL_CONTRIBUTION_APPROVAL_EXTENDED,
+        instance.proposal,
+        step_name=_step_name(instance),
+        approver_name=_actor(approval.approver),
+        affected_user_uuid=approval.approver.uuid.hex,
+        actor_name=_actor(user),
+        previous_due_at=previous_due_at.isoformat() if previous_due_at else "",
+        due_at=approval.due_at.isoformat(),
+    )
+
+
+def log_step_gate_overridden(instance, user):
+    """Log the call's manager completing a step without the work or the
+    approvals it asks for: who, what was missing and why."""
+    _emit(
+        "{actor_name} completed step {step_name} of proposal {proposal_name} "
+        "with {missing}. Reason: {reason}",
+        EventType.PROPOSAL_STEP_GATE_OVERRIDDEN,
+        instance.proposal,
+        step_name=_step_name(instance),
+        actor_name=_actor(user),
+        missing=instance.gate_override_detail,
+        reason=instance.gate_override_reason,
+    )
+
+
 def _assignment_context(assignment):
     user = assignment.user
     return {
@@ -592,15 +659,16 @@ def log_review_declined(assignment_item):
     )
 
 
-def log_change_request(change_request, trigger):
+def log_change_request(change_request, trigger, by_approver=False):
     """Log a request for changes being made or closed (submitted ones are
     logged together, ``log_changes_submitted``).
 
     A request to the applicant is logged where the applicant team reads it,
     with the parts it unlocks; the message itself is in the request. The
     reopening of a contribution is the call team's: the applicant team does
-    not read it, nor its message. ``trigger`` None is a request called off
-    or lapsed.
+    not read it, nor its message. One returned ``by_approver`` stays off the
+    review's own feed, where its author would read who returned it.
+    ``trigger`` None is a request called off or lapsed.
     """
     instance = change_request.step_instance
     proposal = change_request.proposal
@@ -610,7 +678,7 @@ def log_change_request(change_request, trigger):
     }
     if trigger == NotificationRuleTriggers.CONTRIBUTION_REOPENED:
         review = change_request.contribution.review
-        if review is not None:
+        if review is not None and not by_approver:
             # On the review's feed as well, as every event of a review.
             context.update(scopes=[review, proposal], review=review)
         _emit(

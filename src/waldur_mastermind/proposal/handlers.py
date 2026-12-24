@@ -494,6 +494,7 @@ def end_evaluation_on_joining_team(sender, instance, current_user=None, **kwargs
                     proposal, completed, next_instance
                 )
             )
+        _settle_approvals_later(proposal)
 
 
 DECIDED_REASON = "The proposal was decided."
@@ -957,6 +958,28 @@ def attach_review_contribution(sender, instance, created=False, **kwargs):
     manager's direct assignment, an import -- so the step's gates count it.
     """
     contributions.attach_review(instance)
+    if created or instance.tracker.has_changed("state"):
+        _settle_approvals_later(instance.proposal)
+
+
+def _settle_approvals_later(proposal):
+    """Whoever reviews ``proposal`` may approve a report on it: one added is
+    asked, one who left is not waited for. In a task of its own, as whoever
+    changes a review holds that review's locks, not the proposal's."""
+    waiting = models.ProposalWorkflowStepInstance.objects.filter(
+        proposal=proposal,
+        status=enums.WorkflowStepInstanceStatuses.ACTIVE,
+        call_step__approved_by_step__isnull=False,
+    )
+    if not waiting.exists():
+        return
+    if dry_run_context.current() is not None:
+        workflow_service.settle_approvals(proposal.pk)
+        return
+    proposal_uuid = str(proposal.uuid)
+    transaction.on_commit(
+        lambda: tasks.settle_contribution_approvals.delay(proposal_uuid)
+    )
 
 
 def attach_assignment_contribution(sender, instance, created=False, **kwargs):

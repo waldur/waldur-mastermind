@@ -319,10 +319,10 @@ class OpenForSelectionTest(SelectionTestBase):
         gated = self.proposals[1]
         real = workflow_service._enforce_step_gates
 
-        def gate(proposal, *args):
+        def gate(proposal, *args, **kwargs):
             if proposal.pk == gated.pk:
                 raise ValueError("Cannot complete: 3 reviews are required.")
-            return real(proposal, *args)
+            return real(proposal, *args, **kwargs)
 
         with mock.patch.object(workflow_service, "_enforce_step_gates", gate):
             response = self.open_response(self.proposals[:3])

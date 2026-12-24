@@ -96,6 +96,7 @@ from waldur_mastermind.proposal import (
     call_team,
     call_transfer,
     change_requests,
+    contribution_approvals,
     contributions,
     dry_run_context,
     models,
@@ -119,6 +120,7 @@ from waldur_mastermind.proposal.enums import (
     PANEL_BASED_ELIGIBILITY,
     ROLE_NAMING_RECIPIENTS,
     SCORE_SPREAD_ABOVE,
+    ContributionApprovalStatuses,
     ContributionOutcomes,
     ContributorSources,
     DeadlineRules,
@@ -1170,8 +1172,28 @@ class _Run:
             for number in range(held, needed):
                 self.assign(role, instance, is_lead=role.allows_lead and number == 0)
 
+    def role_holder(self, role):
+        """Who takes ``role``: a reviewer who submitted a review of the
+        proposal where the role is theirs only, else somebody new."""
+        if role.eligible_from == ProposalRoleEligibility.PROPOSAL_REVIEWERS:
+            holding = proposal_roles.active_assignments(self.proposal, role)
+            review = (
+                models.Review.objects.filter(
+                    proposal=self.proposal,
+                    state=models.Review.States.SUBMITTED,
+                    reviewer__isnull=False,
+                )
+                .exclude(reviewer__in=holding.values("user"))
+                .select_related("reviewer")
+                .order_by("id")
+                .first()
+            )
+            if review is not None:
+                return review.reviewer
+        return self.person(role.name.lower())
+
     def assign(self, role, instance, is_lead=False):
-        user = self.person(role.name.lower())
+        user = self.role_holder(role)
         assignment = models.ProposalRoleAssignment.objects.create(
             proposal=self.proposal,
             role=role,
@@ -1195,10 +1217,11 @@ class _Run:
         )
         return assignment
 
-    def ensure_reviews(self, instance, outcome, scores=None):
+    def ensure_reviews(self, instance, outcome, scores=None, short=False):
         """The step's reviews, written and submitted: with ``scores``, one
         review per score, in order; else enough for the step's minimum, each
-        scoring the proposal high enough to pass its threshold."""
+        scoring the proposal high enough to pass its threshold. ``short``
+        leaves the last one the minimum asks for unwritten."""
         call_step = instance.call_step
         if call_step.contributor_source_kind != ContributorSources.ASSIGNED_REVIEWERS:
             if scores:
@@ -1236,11 +1259,14 @@ class _Run:
             self.collector.mails(
                 tasks.review_assigned_mails(review), "review_assigned", instance
             )
-        for position, review in enumerate(
+        open_reviews = list(
             models.Review.objects.filter(
                 proposal=self.proposal, state=models.Review.States.IN_REVIEW
             ).order_by("id")
-        ):
+        )
+        if short and len(open_reviews) > 1:
+            open_reviews.pop()
+        for position, review in enumerate(open_reviews):
             review.state = models.Review.States.SUBMITTED
             review.submitted_at = timezone.now()
             review.summary_score = scores[position] if position < len(scores) else score
@@ -1466,7 +1492,29 @@ class _Run:
                 self.contribution_outcome(call_step, outcome, position),
             )
 
-    def prepare_completion(self, instance, outcome, completer, scores=None):
+    def approve_all(self, instance):
+        """Whoever is asked to approve the step's contribution does."""
+        report = contribution_approvals.current_report(instance)
+        if report is None:
+            return
+        report.proposal_step = instance
+        contribution_approvals.sync(instance)
+        for approval in list(
+            report.approvals.filter(
+                version__isnull=True, status=ContributionApprovalStatuses.PENDING
+            ).select_related("approver")
+        ):
+            contribution_approvals.approve(report, approval.approver)
+            self.log_entry(
+                "contribution_approved",
+                instance,
+                text=f"{approval.approver.full_name} approves the work of "
+                f"{self.slot_label(report)}.",
+            )
+
+    def prepare_completion(
+        self, instance, outcome, completer, scores=None, short=False
+    ):
         """What the step's people would have done before its completer
         decides: holders assigned, reviews and contributions in, its form
         answered."""
@@ -1476,7 +1524,7 @@ class _Run:
         if call_step.kind == StepKinds.ASSIGNMENT:
             self.ensure_holders(instance)
         self.ensure_role_contributors(instance)
-        self.ensure_reviews(instance, outcome, scores)
+        self.ensure_reviews(instance, outcome, scores, short=short)
         self.ensure_person_slots(instance)
         self.fill_open(instance, outcome)
         if call_step.checklist_id and not call_step.collects_contributions:
@@ -1782,6 +1830,7 @@ ACTION_KINDS = (
     "release",
     "delegate",
     "reopen",
+    "return_contribution",
 )
 
 
@@ -1822,7 +1871,12 @@ def _complete(run, action, index):
     completer = run.completer(instance)
     if action.get("contributions"):
         run.submit_named(instance, action["contributions"], index)
-    run.prepare_completion(instance, outcome, completer, action.get("scores"))
+    override = action.get("override_gates") or ""
+    run.prepare_completion(
+        instance, outcome, completer, action.get("scores"), short=bool(override)
+    )
+    if call_step.approved_by_step_id and not override:
+        run.approve_all(instance)
     instance.refresh_from_db()
     if call_step.derives_outcome:
         completed, _ = workflow_service.complete_from_contributions(
@@ -1845,7 +1899,17 @@ def _complete(run, action, index):
         outcome_reason=action.get("reason") or "",
         completed_by=completer,
         budget_override_reason=action.get("override_budget") or "",
+        gate_override_reason=override,
     )
+    if override:
+        instance.refresh_from_db()
+        if instance.gate_override_detail:
+            run.log_entry(
+                "gate_overridden",
+                instance,
+                text=f"{run.label(instance)} is completed with "
+                f"{instance.gate_override_detail}: {override}",
+            )
 
 
 def _round_step(run, action, index):
@@ -2147,6 +2211,47 @@ def _delegate(run, action, index):
     )
 
 
+def _return_contribution(run, action, index):
+    """The step's contribution is submitted, and the first of those asked to
+    approve it returns it to its author."""
+    instance = run.locked(run.active(action.get("step"), index))
+    run.prepare_completion(instance, "", run.completer(instance))
+    report = contribution_approvals.current_report(instance)
+    if report is not None:
+        contribution_approvals.sync(instance)
+    approval = (
+        report.approvals.filter(
+            version__isnull=True, status=ContributionApprovalStatuses.PENDING
+        )
+        .select_related("approver")
+        .order_by("id")
+        .first()
+        if report is not None
+        else None
+    )
+    if approval is None:
+        raise DryRunError(
+            f"Nobody is asked to approve the work of {run.label(instance)}.",
+            index,
+            instance.step,
+        )
+    report = models.StepContribution.objects.select_for_update().get(pk=report.pk)
+    report.proposal_step = instance
+    workflow_service.return_contribution(
+        run.proposal,
+        instance,
+        report,
+        approval.approver,
+        action["return_contribution"],
+    )
+    run.log_entry(
+        "contribution_returned",
+        instance,
+        text=f"{approval.approver.full_name} returns the work of "
+        f"{run.slot_label(report)}: {action['return_contribution']}",
+    )
+
+
 def _reopen(run, action, index):
     instance = run.instance(action.get("step"), index)
     instance = run.locked(instance)
@@ -2181,6 +2286,7 @@ ACTION_HANDLERS = {
     "release": _release,
     "delegate": _delegate,
     "reopen": _reopen,
+    "return_contribution": _return_contribution,
     "round_step": _round_step,
     "extend": _extend,
     "final_report": _final_report,
