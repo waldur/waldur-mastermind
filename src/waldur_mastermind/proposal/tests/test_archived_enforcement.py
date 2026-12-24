@@ -343,6 +343,7 @@ PROPOSAL_WRITE_ACTIONS = (
     "detach_documents",
     "update_project_details",
     "set_panel",
+    "set_evaluation_track",
     "resources",
     "submit",
     "withdraw",

@@ -424,7 +424,8 @@ def eligible_users(role, proposal=None):
     when given.
 
     The reviewers of a proposal are the reviewers of its round who
-    submitted a review of it; without a proposal, the call's reviewers. A
+    submitted a review of it -- any of them when the proposal skipped its
+    reviews; without a proposal, the call's reviewers. A
     call role is held for the proposal's round (``call_team``); without a
     proposal, on the call or any of its rounds. A role held through the
     proposal's panel is for its chair or its members; without a proposal, or
@@ -437,7 +438,7 @@ def eligible_users(role, proposal=None):
         users = call_team.role_holders(
             role.call, RoleEnum.CALL_REVIEWER, call_round
         ).filter(is_active=True)
-        if proposal is None:
+        if proposal is None or _reviews_skipped(proposal):
             return users
         return users.filter(
             id__in=models.Review.objects.filter(
@@ -452,6 +453,24 @@ def eligible_users(role, proposal=None):
     if role.eligible_from == ProposalRoleEligibility.ANY_USER:
         return User.objects.filter(is_active=True)
     return User.objects.none()
+
+
+def _reviews_skipped(proposal) -> bool:
+    """Whether the proposal skipped every step its reviewers would have
+    reviewed it on, by their run condition: a role for one of them is then
+    for any reviewer of its round."""
+    steps = list(
+        models.ProposalWorkflowStepInstance.objects.filter(
+            proposal=proposal,
+            run__isnull=True,
+            call_step__contributor_source=ContributorSources.ASSIGNED_REVIEWERS,
+        ).values_list("status", "completed_at")
+    )
+    return (
+        all(status == WorkflowStepInstanceStatuses.SKIPPED for status, _ in steps)
+        # A step skipped as disabled never ended.
+        and any(ended for _, ended in steps)
+    )
 
 
 def is_eligible(user, role, proposal=None) -> bool:

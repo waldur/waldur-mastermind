@@ -173,6 +173,22 @@ class AdditionalAssessmentTest(PerOfferingAssessmentBase):
         self.assertEqual(self.instance.outcome, WorkflowStepOutcomes.FEASIBLE)
         self.assertEqual(extra.status, StepContributionStatuses.SUBMITTED)
 
+    def test_it_comes_back_with_a_dropped_step_for_an_author_who_may_write_it(self):
+        extra = self._add(status=StepContributionStatuses.PENDING, outcome="")
+        own = self._slot(self.requested_a)
+        for on_the_team, expected in (
+            (True, StepContributionStatuses.PENDING),
+            (False, StepContributionStatuses.EXPIRED),
+        ):
+            if not on_the_team:
+                self.offering_a.remove_user(self.colleague)
+            contributions.lapse_dropped(self.instance)
+            contributions.reopen_dropped(self.instance)
+            extra.refresh_from_db()
+            own.refresh_from_db()
+            self.assertEqual(extra.status, expected)
+            self.assertEqual(own.status, StepContributionStatuses.PENDING)
+
     def test_the_pdf_tells_it_from_the_offerings_own(self):
         own = {"offering_name": "HPC", "step_name": "TA", "outcome": "accepted"}
         extra = {**own, "is_additional": True, "contributor_full_name": "Bo Further"}

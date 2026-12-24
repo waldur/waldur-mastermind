@@ -451,6 +451,7 @@ def _step_changes(old, new):
                 a.get("step") != b.get("step")
                 or sorted(a.get("outcomes") or []) != sorted(b.get("outcomes") or [])
                 or a.get("score_spread_above") != b.get("score_spread_above")
+                or sorted(a.get("tracks") or []) != sorted(b.get("tracks") or [])
             ):
                 changes.append(_value_change(field, a or None, b or None))
         elif isinstance(a, (dict, list)) or isinstance(b, (dict, list)):

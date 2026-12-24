@@ -25,6 +25,7 @@ from waldur_mastermind.proposal import (
     contribution_versions,
     contributions,
     dry_run_context,
+    evaluation_tracks,
     models,
     notification_rules,
     panels,
@@ -42,6 +43,8 @@ from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
     NEGATIVE_STEP_OUTCOMES,
     OPEN_CONTRIBUTION_STATUSES,
+    TRACKS,
+    AssignmentItemStatuses,
     AwardedItemResponses,
     CallStates,
     ChangeRequestResolutions,
@@ -172,7 +175,15 @@ def _skip_unmet(instance):
     """Skip a step whose run condition does not hold on the proposal.
 
     It never starts: no notification goes out and no contribution is opened.
+    Reviews already taken on for it are closed, their reviewers told, and
+    offers of one lapse.
     """
+    _close_open_reviews(instance)
+    models.AssignmentItem.objects.filter(
+        proposal_id=instance.proposal_id,
+        batch__call_step_id=instance.call_step_id,
+        status=AssignmentItemStatuses.PENDING,
+    ).update(status=AssignmentItemStatuses.EXPIRED)
     instance.status = WorkflowStepInstanceStatuses.SKIPPED
     instance.completed_at = timezone.now()
     instance.save(update_fields=["status", "completed_at"])
@@ -198,6 +209,8 @@ def _next_stage(proposal, after=None, run=None):
     """
     if after is not None:
         run = after.run_id
+    if run is None:
+        _settle_default_track(proposal)
     candidates = _ordered_instances(proposal, run).filter(
         status=WorkflowStepInstanceStatuses.PENDING
     )
@@ -468,6 +481,7 @@ def _instantiate_steps(proposal, phase, run=None):
                 order=call_step.order,
                 stage=stages[call_step.pk],
                 run_condition=dict(call_step.run_condition or {}),
+                evaluation_tracks=list(call_step.evaluation_tracks or []),
                 is_allocation_decision=call_step.is_allocation_decision,
                 status=(
                     WorkflowStepInstanceStatuses.PENDING
@@ -602,6 +616,7 @@ def complete_step(
     declined_awarded_resources=(),
     next_deadline=None,
     gate_override_reason="",
+    evaluation_track="",
 ):
     """Complete an active step. Advance only if transition_mode is automatic.
 
@@ -644,9 +659,18 @@ def complete_step(
     still being written are closed and their reviewers told. Whether the
     user may is the caller's to check
     (``permissions.user_may_override_gates``).
+
+    ``evaluation_track`` is the track a step that assigns them gives the
+    proposal, its default when empty. A proposal the step's outcome ends
+    takes none.
     """
     archive.refuse_step(proposal, current_instance)
     call_step = current_instance.call_step
+    track = evaluation_tracks.choose(
+        current_instance.evaluation_tracks,
+        evaluation_track,
+        current=proposal.evaluation_track,
+    )
     missing = (
         _enforce_override(current_instance, outcome) if gate_override_reason else ""
     )
@@ -665,6 +689,20 @@ def complete_step(
         and outcome not in NEGATIVE_STEP_OUTCOMES
     ):
         budgets.enforce(proposal, completed_by, budget_override_reason)
+
+    # A negative outcome that ends the workflow is a rejection for
+    # notification purposes even though it arrives through complete_step.
+    ends_workflow = (
+        outcome in NEGATIVE_STEP_OUTCOMES and not call_step.continues_on_negative
+    )
+    if track:
+        # Before the proposal goes on: the next steps may run on it.
+        if not ends_workflow:
+            _assign_track(proposal, current_instance, track, completed_by)
+        elif proposal.evaluation_track:
+            # Completed again after being reopened, and the proposal ends.
+            proposal.evaluation_track = ""
+            proposal.save(update_fields=["evaluation_track"])
 
     contributions.withdraw_earlier_reports(current_instance)
     current_instance.status = WorkflowStepInstanceStatuses.COMPLETED
@@ -707,11 +745,6 @@ def complete_step(
         _hold_decision(proposal)
         return None
 
-    # A negative outcome that ends the workflow is a rejection for
-    # notification purposes even though it arrives through complete_step.
-    ends_workflow = (
-        outcome in NEGATIVE_STEP_OUTCOMES and not call_step.continues_on_negative
-    )
     _announce(
         current_instance,
         NotificationRuleTriggers.STEP_REJECTED
@@ -768,6 +801,237 @@ def complete_step(
         acting_user=completed_by,
         deadline=next_deadline,
     )
+
+
+def _assign_track(proposal, source, track, user, reason=""):
+    """Put the proposal on ``track``, one its step ``source`` gives, and log
+    it. ``user`` is None when nobody picked it."""
+    names = evaluation_tracks.names(source.evaluation_tracks)
+    previous = proposal.evaluation_track
+    if previous == track:
+        return
+    proposal.evaluation_track = track
+    proposal.save(update_fields=["evaluation_track"])
+    activity.log_evaluation_track(
+        proposal,
+        track_name=names.get(track, track),
+        previous_name=names.get(previous, previous),
+        user=user,
+        reason=reason,
+    )
+
+
+def _settle_default_track(proposal):
+    """Put the proposal on the default track once the step assigning it was
+    skipped or lapsed, so nobody picked one."""
+    if proposal.evaluation_track:
+        return
+    for source in _ordered_instances(proposal).filter(
+        status__in=(
+            WorkflowStepInstanceStatuses.SKIPPED,
+            WorkflowStepInstanceStatuses.EXPIRED,
+        )
+    ):
+        if source.evaluation_tracks:
+            default = evaluation_tracks.default_key(source.evaluation_tracks)
+            _assign_track(proposal, source, default, None)
+            return
+
+
+class TrackChangeError(ValueError):
+    """The proposal's evaluation track cannot change, for the reason given."""
+
+
+def track_step_instance(proposal):
+    """The step of the proposal's evaluation that assigned its track, or
+    lapsed and left it the default; None while it has not ended, or where
+    the call assigns none."""
+    return next(
+        (
+            instance
+            for instance in _ordered_instances(proposal).filter(
+                status__in=evaluation_tracks.ENDED_STATUSES,
+                is_allocation_decision=False,
+                call_step__kind=StepKinds.DECISION,
+            )
+            if instance.evaluation_tracks
+        ),
+        None,
+    )
+
+
+def _runs_on_tracks(instance) -> bool:
+    return TRACKS in (instance.run_condition or {})
+
+
+def _skipped_by_condition(instance) -> bool:
+    """Skipped on the way, not disabled when the proposal was submitted."""
+    return (
+        instance.status == WorkflowStepInstanceStatuses.SKIPPED
+        and instance.completed_at is not None
+    )
+
+
+def track_change_refusal(proposal, source) -> str | None:
+    """Why the proposal cannot take another evaluation track now, or None.
+
+    It can from when ``source`` (``track_step_instance``) completed until
+    the stage after it is over: later, evaluation done for one track would
+    have to be undone for the other.
+    """
+    if source is None:
+        return "The proposal has no evaluation track yet."
+    if archive.is_archived(proposal.round.call):
+        return "The call is archived."
+    if proposal.state != ProposalStates.IN_REVIEW or proposal.decision_held:
+        return "The proposal is no longer evaluated."
+    active = active_instances(proposal).first()
+    standing = active or proposal.current_step
+    if standing is not None and standing.stage_key == source.stage_key:
+        # A step beside it still runs, or the stage waits to be moved on:
+        # nothing after it has run.
+        return None
+    over = "The first evaluation stage is over: the track can no longer change."
+    if active is None:
+        return over
+    for instance in _ordered_instances(proposal):
+        if (instance.order, instance.pk) <= (source.order, source.pk):
+            continue
+        if instance.stage_key == active.stage_key:
+            return None
+        if instance.stage_key != source.stage_key and not (
+            instance.status == WorkflowStepInstanceStatuses.SKIPPED
+        ):
+            return over
+    return over
+
+
+@transaction.atomic
+def change_track(proposal, track, reason, user):
+    """Move the proposal to evaluation track ``track`` while the stage after
+    the step that assigned its track runs.
+
+    Steps of that stage that run on the new track only start, and those that
+    do not run on it are skipped: their open work is closed, and their
+    reviewers told. Refused, raising ``TrackChangeError``, once an evaluation
+    that would be dropped is submitted. When nothing of the stage is left to
+    do, the proposal goes on to the next. Whether the user may is the
+    caller's to check. Returns the proposal as locked and changed.
+    """
+    proposal = models.Proposal.objects.select_for_update(of=("self",)).get(
+        pk=proposal.pk
+    )
+    source = track_step_instance(proposal)
+    refusal = track_change_refusal(proposal, source)
+    if refusal or source is None:
+        raise TrackChangeError(refusal)
+    try:
+        track = evaluation_tracks.choose(source.evaluation_tracks, track)
+    except ValueError as error:
+        raise TrackChangeError(str(error))
+    if track == proposal.evaluation_track:
+        raise TrackChangeError("The proposal is already on this evaluation track.")
+    _assign_track(proposal, source, track, user, reason)
+    active = active_instances(proposal).first()
+    if active is None:
+        return proposal
+    later = list(
+        models.ProposalWorkflowStepInstance.objects.select_for_update(of=("self",))
+        .filter(
+            proposal=proposal,
+            run__isnull=True,
+            order__gte=source.order,
+        )
+        .exclude(pk=source.pk)
+        .select_related("call_step")
+        .order_by("pk")
+    )
+    dropped, joining = [], []
+    for instance in later:
+        if not _runs_on_tracks(instance):
+            continue
+        holds = contributions.run_condition_holds(instance)
+        if instance.stage_key != active.stage_key:
+            if holds and _skipped_by_condition(instance):
+                raise TrackChangeError(
+                    f"{_step_label(instance)} runs on this track, and the "
+                    "proposal has already passed it."
+                )
+        elif holds and _skipped_by_condition(instance):
+            joining.append(instance)
+        elif not holds and instance.status == WorkflowStepInstanceStatuses.ACTIVE:
+            dropped.append(instance)
+        elif not holds and instance.status in (
+            WorkflowStepInstanceStatuses.COMPLETED,
+            WorkflowStepInstanceStatuses.EXPIRED,
+        ):
+            raise TrackChangeError(
+                f"{_step_label(instance)} has ended, and does not run on this track."
+            )
+    for instance in dropped:
+        _drop_step(instance)
+    for instance in joining:
+        instance.status = WorkflowStepInstanceStatuses.PENDING
+        instance.completed_at = None
+        # It starts anew, with a deadline of its own: all of it is told again.
+        instance.sent_notifications = []
+        instance.save(update_fields=["status", "completed_at", "sent_notifications"])
+        contributions.reopen_dropped(instance)
+        _activate_next_step(proposal, instance)
+    _settle_stage(proposal, active)
+    return proposal
+
+
+def _drop_step(instance):
+    """Skip a running step the proposal's evaluation track leaves out.
+
+    Refused once work on it was submitted, reopened since or not: a track
+    does not do away with an evaluation that was given."""
+    round_scoped = instance.call_step.round_scoped
+    if (
+        instance.contributions.filter(
+            Q(status=StepContributionStatuses.SUBMITTED) | Q(versions__isnull=False)
+        ).exists()
+        or round_scoped
+        and models.RoundMeetingNote.objects.filter(
+            round_id=instance.proposal.round_id,
+            call_step_id=instance.call_step_id,
+            proposals=instance.proposal_id,
+            submitted_at__isnull=False,
+        ).exists()
+    ):
+        raise TrackChangeError(
+            f"Work on {_step_label(instance)} has been submitted, and it does "
+            "not run on this track."
+        )
+    # Its reviews first: a review's contribution closes with it.
+    _skip_unmet(instance)
+    contributions.lapse_dropped(instance)
+    change_requests.close_open_of_step(instance, ChangeRequestResolutions.CANCELLED)
+    contribution_approvals.sync(instance)
+    if round_scoped:
+        round_step = (
+            models.RoundStep.objects.select_for_update()
+            .filter(
+                round_id=instance.proposal.round_id, call_step_id=instance.call_step_id
+            )
+            .first()
+        )
+        if round_step is not None:
+            # The drafts of its reports no longer cover the proposal.
+            round_reports.sync_reports(round_step)
+
+
+def _settle_stage(proposal, member):
+    """Bring the proposal's current step in line with what still runs in
+    ``member``'s stage, moving it on when nothing does."""
+    current = active_instances(proposal).first() or _parking_member(proposal, member)
+    if current is None:
+        last = _stage_members(proposal, member).last()
+        _advance_to_next(proposal, last)
+    elif proposal.current_step_id != current.pk:
+        proposal.current_step = current
+        proposal.save(update_fields=["current_step"])
 
 
 def answers_award_items(instance) -> bool:
@@ -1131,12 +1395,14 @@ def score_gate(instance):
         return None
     score, source = contributions.gate_score(instance)
     highest = None if score is None else contributions.gate_max_score(instance, source)
+    waived = score is None and contributions.unscored_by_track(instance)
     return {
         "score": None if score is None else round(float(score), 2),
         "max_score": None if highest is None else float(highest),
         "threshold": threshold,
         "source_step_name": _step_label(source) if source is not None else None,
-        "passes": score is not None and score >= threshold,
+        "passes": waived or (score is not None and score >= threshold),
+        "waived": waived,
     }
 
 

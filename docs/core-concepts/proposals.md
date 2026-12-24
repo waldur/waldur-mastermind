@@ -893,6 +893,40 @@ and the applicants, as when a governing board adopts the allocation list:
   the date and who recorded it, never the note. Correcting the record later
   does neither.
 
+### Evaluation tracks
+
+A decision step may give each proposal an evaluation track
+(`CallWorkflowStep.evaluation_tracks`, a list of `{key, name, is_default}`), and
+later steps may run on some tracks only:
+
+```json
+{"step": "administrative_check", "tracks": ["standard", "resubmission"]}
+```
+
+- One enabled step of a call assigns tracks. It is not the allocation decision,
+  not run once per round, and not after the award.
+- `complete_workflow_step` and `decide_workflow_steps` take `evaluation_track`,
+  the key of the track; the default applies when it is left out, or when the step
+  lapses or is skipped. The key is stored on `Proposal.evaluation_track`. An
+  outcome that ends the evaluation gives no track.
+- The tracks are fixed with the proposal's path when it is submitted, as the run
+  conditions are: a track added to the step later is for later proposals only. A
+  track that a proposal takes, or can still be given, cannot be removed.
+- `POST /api/proposal-proposals/{uuid}/set_evaluation_track/` moves a proposal to
+  another track, with a reason, for staff and the call's managers. It works while
+  the stage after the assigning step runs, or while the proposal waits to be moved
+  on to it. Steps the new track leaves out are skipped, their open reviews
+  closed and unanswered review assignments lapsed; it is refused once work on one
+  of them was submitted, even if it was reopened since.
+- A minimum score on the allocation decision is waived when the track skipped
+  every evaluation of the whole proposal (`score_gate.waived`).
+- When the reviews were skipped, an evaluator role whose holders come from the
+  proposal's reviewers is open to any reviewer of the round.
+- The applicant sees neither the track nor the conditions, and filtering
+  proposals by `evaluation_track` finds only those whose track the user may read.
+  A step the track leaves out reads as skipped, as one the call does not run: turn
+  off `applicant_visible` on a step whose absence would tell the track.
+
 ### Steps run once per round
 
 A step with `round_scoped` -- a panel meeting, a committee's ranking, the

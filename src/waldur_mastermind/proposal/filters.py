@@ -228,6 +228,19 @@ def proposals_with_known_panel(queryset, user):
     return queryset.filter(pk__in=known)
 
 
+def proposals_with_known_track(queryset, user):
+    """The proposals whose evaluation track ``user`` may know, as the
+    proposal payload shows it: never those they apply with, nor those they
+    read a provider's part of."""
+    if not user or not user.is_authenticated:
+        return queryset.none()
+    if user.is_staff or user.is_support:
+        return queryset
+    return queryset.filter(
+        pk__in=proposal_permissions.proposals_read_whole(user)
+    ).exclude(pk__in=proposal_roles.applicant_team_proposal_ids(user))
+
+
 def searches_its_own(request) -> bool:
     """Whether the request is for one object, whose actions may read ``query``
     as a search of their own (a proposal's role or reviewer candidates):
@@ -325,6 +338,10 @@ class ProposalFilter(django_filters.FilterSet):
         widget=BooleanWidget,
         label="Only proposals the current user takes part in, leaving out "
         "those read only through staff or support access",
+    )
+    evaluation_track = django_filters.CharFilter(
+        method="filter_evaluation_track",
+        label="Key of the evaluation track the proposal takes",
     )
     panel_uuid = core_filters.RelatedUUIDFilter(
         view_name="proposal-protected-call-panels",
@@ -546,6 +563,13 @@ class ProposalFilter(django_filters.FilterSet):
         team a panel it may not view)."""
         return proposals_with_known_panel(
             queryset.filter(panel__uuid=value), self.request.user
+        )
+
+    def filter_evaluation_track(self, queryset, name, value):
+        """Proposals on the track, among those whose track the reader is
+        shown (``proposals_with_known_track``)."""
+        return proposals_with_known_track(
+            queryset.filter(evaluation_track=value), self.request.user
         )
 
     def filter_science_domain_uuid(self, queryset, name, value):

@@ -36,6 +36,7 @@ from waldur_core.logging.enums import EventType
 from waldur_mastermind.proposal import (
     archive,
     contribution_deadlines,
+    contributions,
     models,
     rankings,
     round_lifecycle,
@@ -116,9 +117,17 @@ def standing(call_round, call_step):
             proposal__round=call_round, call_step=call_step
         )
     }
+    # Their track leaves the step out: they will never come to it.
+    passing_by = contributions.ruled_out_by_track(
+        [
+            instance
+            for instance in instances.values()
+            if instance.status == WorkflowStepInstanceStatuses.PENDING
+        ]
+    )
     for proposal in proposals:
         instance = instances.get(proposal.pk)
-        if instance is None or proposal.decision_held:
+        if instance is None or proposal.decision_held or instance.pk in passing_by:
             continue
         if instance.status == WorkflowStepInstanceStatuses.ACTIVE:
             if proposal.state == ProposalStates.IN_REVIEW:

@@ -91,6 +91,7 @@ from waldur_mastermind.proposal import (
     contribution_approvals,
     contribution_deadlines,
     contribution_versions,
+    evaluation_tracks,
     my_tasks,
     notification_overrides,
     offering_demand,
@@ -113,6 +114,7 @@ from waldur_mastermind.proposal.enums import (
     PROJECT_NAME_PLACEHOLDERS,
     PROJECT_NAME_TEMPLATE_HELP,
     PROPOSAL_CONFIGURABLE_FIELDS,
+    PROPOSAL_STATES_UNDER_EVALUATION,
     ROLE_NAMING_RECIPIENTS,
     SYSTEM_RESERVED_OUTCOMES,
     AllocationTimes,
@@ -6970,6 +6972,17 @@ class ProposalSetPanelSerializer(serializers.Serializer):
     )
 
 
+class ProposalSetEvaluationTrackSerializer(serializers.Serializer):
+    track = serializers.CharField(
+        max_length=evaluation_tracks.MAX_KEY_LENGTH,
+        help_text="Key of the evaluation track the proposal takes from now on.",
+    )
+    reason = serializers.CharField(
+        max_length=2000,
+        help_text="Why the track changes; recorded on the proposal's log.",
+    )
+
+
 class ProposalComplianceStatusSerializer(serializers.Serializer):
     error = serializers.CharField(required=False)
     has_checklist = serializers.BooleanField()
@@ -7337,6 +7350,16 @@ class ProposalSerializer(
         allow_null=True,
         help_text="The name of the call panel, as panel_uuid is shown.",
     )
+    evaluation_track = serializers.SerializerMethodField(
+        help_text=(
+            "Key of the evaluation track the proposal takes; null before it "
+            "has one, and for whoever may not know it, the applicant team "
+            "always."
+        )
+    )
+    evaluation_track_name = serializers.SerializerMethodField(
+        help_text="The name of the evaluation track, as evaluation_track is shown."
+    )
     created_by_name = serializers.ReadOnlyField(source="created_by.full_name")
     created_by_uuid = serializers.UUIDField(source="created_by.uuid", read_only=True)
     project_name = serializers.ReadOnlyField(source="project.name")
@@ -7561,6 +7584,8 @@ class ProposalSerializer(
             "science_fields",
             "panel_uuid",
             "panel_name",
+            "evaluation_track",
+            "evaluation_track_name",
             "allocation_comment",
             "created",
             "submitted_at",
@@ -7795,6 +7820,47 @@ class ProposalSerializer(
             for pk in ids:
                 cache.setdefault(pk, pk in whole)
         return cache[proposal.pk]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_evaluation_track(self, obj):
+        return obj.evaluation_track if self._sees_track(obj) else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_evaluation_track_name(self, obj):
+        if not self._sees_track(obj):
+            return None
+        names = field_contributions.RenderContext(self.context).memo(
+            "proposal.evaluation_track_names", dict
+        )
+        call_id = obj.round.call_id
+        if call_id not in names:
+            batch = getattr(getattr(self, "parent", None), "instance", None)
+            call_ids = {call_id}
+            if isinstance(batch, list | tuple):
+                call_ids |= {p.round.call_id for p in batch if p.evaluation_track}
+            names.update({pk: {} for pk in call_ids})
+            for step_call_id, tracks in (
+                models.CallWorkflowStep.objects.filter(call_id__in=call_ids)
+                .exclude(evaluation_tracks=[])
+                .values_list("call_id", "evaluation_tracks")
+            ):
+                names[step_call_id].update(evaluation_tracks.names(tracks))
+        return names[call_id].get(obj.evaluation_track, obj.evaluation_track)
+
+    def _sees_track(self, proposal) -> bool:
+        """Whether the reader sees the proposal's evaluation track: whoever
+        reads the whole of it from the call's side."""
+        request = self.context.get("request")
+        user = request.user if request else None
+        if not proposal.evaluation_track or user is None or user.is_anonymous:
+            return False
+        if user.is_staff or user.is_support:
+            return True
+        team_ids = field_contributions.RenderContext(self.context).memo(
+            "proposal.team_proposal_ids",
+            lambda: set(proposal_roles.applicant_team_proposal_ids(user)),
+        )
+        return proposal.pk not in team_ids and self._reads_whole(user, proposal)
 
     def _sees_panel(self, user, proposal) -> bool:
         """Whether ``user`` sees which panel evaluates ``proposal``."""
@@ -14293,6 +14359,40 @@ class StepRunConditionSerializer(serializers.Serializer):
             "by more than this many points."
         ),
     )
+    tracks = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "In place of outcomes: keys of the evaluation tracks that step "
+            "assigns on which this step runs."
+        ),
+    )
+
+
+class EvaluationTrackSerializer(serializers.Serializer):
+    """A path of the evaluation, given a proposal by the step assigning it."""
+
+    key = serializers.CharField(
+        required=False,
+        help_text="Identifier of the track; derived from its name when left out.",
+    )
+    name = serializers.CharField()
+    is_default = serializers.BooleanField(
+        required=False,
+        help_text="The track of a proposal nobody picks one for.",
+    )
+
+
+@extend_schema_field(EvaluationTrackSerializer(many=True))
+class EvaluationTracksField(serializers.JSONField):
+    """The evaluation tracks a step assigns; empty (or null) for none."""
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        return [] if value is None else value
+
+    def to_representation(self, value):
+        return super().to_representation(value or [])
 
 
 @extend_schema_field(StepRunConditionSerializer)
@@ -14435,6 +14535,16 @@ class CallWorkflowStepSerializer(
             "What each audience's dashboard calls the step, as entered: "
             "per audience, while active, once completed, per outcome and while "
             "changes are requested. Left out, the computed label stays."
+        ),
+    )
+    evaluation_tracks = EvaluationTracksField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "The evaluation tracks this decision step gives proposals: whoever "
+            "completes it picks one, else the default applies. Later steps run "
+            "on some of them through their run condition. One step of a call "
+            "assigns tracks. A track a proposal takes cannot be removed."
         ),
     )
     allowed_outcomes = serializers.ListField(
@@ -14666,6 +14776,7 @@ class CallWorkflowStepSerializer(
             "phase",
             "project_end_offset_days",
             "status_labels",
+            "evaluation_tracks",
             "include_award_response",
             "decides_automatically",
             "automatic_decision_guard",
@@ -15090,6 +15201,7 @@ class CallWorkflowStepSerializer(
                 }
             )
         candidate.status_labels = self._current(attrs, "status_labels", {}) or {}
+        candidate.evaluation_tracks = self._current(attrs, "evaluation_tracks", [])
         candidate.applicant_visible = self._current(attrs, "applicant_visible", False)
         candidate.applicant_visibility_timing = self._current(
             attrs,
@@ -15150,6 +15262,9 @@ class CallWorkflowStepSerializer(
             )
         if "status_labels" in attrs:
             attrs["status_labels"] = candidate.status_labels
+        if "evaluation_tracks" in attrs:
+            attrs["evaluation_tracks"] = candidate.evaluation_tracks
+            self._refuse_track_removal(candidate.evaluation_tracks)
 
         guard_changed = "automatic_decision_guard" in attrs and (
             self.instance is None
@@ -15188,6 +15303,64 @@ class CallWorkflowStepSerializer(
             raise serializers.ValidationError({"order": AWARD_BEFORE_DECISION})
 
         return attrs
+
+    def _refuse_track_removal(self, tracks):
+        """Keep the tracks the call's proposals take: without one, its
+        proposals would be on a track nobody can name."""
+        if self.instance is None:
+            return
+        removed = evaluation_tracks.names(self.instance.evaluation_tracks)
+        for key in evaluation_tracks.names(tracks):
+            removed.pop(key, None)
+        # A proposal still waiting at the step may yet be given one of them.
+        for frozen in (
+            models.ProposalWorkflowStepInstance.objects.filter(
+                call_step=self.instance,
+                proposal__state__in=PROPOSAL_STATES_UNDER_EVALUATION,
+                status__in=(
+                    WorkflowStepInstanceStatuses.PENDING,
+                    WorkflowStepInstanceStatuses.ACTIVE,
+                ),
+            )
+            .exclude(evaluation_tracks=[])
+            .order_by()
+            .values_list("evaluation_tracks", flat=True)
+            if removed
+            else ()
+        ):
+            offered = next(
+                (key for key in evaluation_tracks.names(frozen) if key in removed), None
+            )
+            if offered:
+                raise serializers.ValidationError(
+                    {
+                        "evaluation_tracks": _(
+                            "Proposals under evaluation can still take the track "
+                            "'%(track)s': it can be renamed, not removed."
+                        )
+                        % {"track": removed[offered]}
+                    }
+                )
+        taken = (
+            models.Proposal.objects.filter(
+                round__call_id=self.instance.call_id, evaluation_track__in=removed
+            )
+            .order_by()
+            .values_list("evaluation_track", flat=True)
+            .first()
+            if removed
+            else None
+        )
+        if taken:
+            raise serializers.ValidationError(
+                {
+                    "evaluation_tracks": _(
+                        "Proposals take the track '%(track)s': it can be renamed, "
+                        "not removed."
+                    )
+                    % {"track": removed[taken]}
+                }
+            )
 
     # What makes a step internal to the call team (``is_internal_step``).
     INTERNAL_STEP_FIELDS = (
@@ -15637,6 +15810,12 @@ class StepScoreGateSerializer(serializers.Serializer):
     passes = serializers.BooleanField(
         help_text="Whether the step may be completed with an outcome other than declined."
     )
+    waived = serializers.BooleanField(
+        help_text=(
+            "Whether the minimum does not apply: the proposal's evaluation "
+            "track skipped every step that would have scored it."
+        )
+    )
 
 
 class PassingLineFailureSerializer(serializers.Serializer):
@@ -15895,6 +16074,19 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "submitted; empty when it runs on every proposal."
         ),
     )
+    evaluation_tracks = serializers.SerializerMethodField(
+        help_text=(
+            "The evaluation tracks the step gives proposals, for whoever may "
+            "complete it or oversees the call; empty for everyone else, and "
+            "on a step that assigns none."
+        )
+    )
+    evaluation_track_changeable = serializers.SerializerMethodField(
+        help_text=(
+            "On the completed step that assigned the proposal's evaluation "
+            "track: whether the caller may still change it."
+        )
+    )
     status_label = serializers.SerializerMethodField(
         help_text=(
             "What the call configured the caller's dashboard to call the step "
@@ -16024,6 +16216,27 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
     def get_is_overdue(self, obj) -> bool:
         return workflow_service.is_overdue(obj)
 
+    @extend_schema_field(EvaluationTrackSerializer(many=True))
+    def get_evaluation_tracks(self, obj):
+        tracks = obj.evaluation_tracks
+        if not tracks or not self._context_flag("can_view_internal_notes", obj):
+            return []
+        return tracks
+
+    def get_evaluation_track_changeable(self, obj) -> bool:
+        request = self.context.get("request")
+        if (
+            request is None
+            or not obj.evaluation_tracks
+            or obj.status not in evaluation_tracks.ENDED_STATUSES
+            or not obj.proposal.evaluation_track
+            or not proposal_permissions.user_may_override_gates(
+                request.user, obj.proposal
+            )
+        ):
+            return False
+        return workflow_service.track_change_refusal(obj.proposal, obj) is None
+
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_status_label(self, obj):
         # Picked in to_representation, from what the reader is shown.
@@ -16055,6 +16268,8 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "is_overdue",
             "run_condition",
             "skipped_reason",
+            "evaluation_tracks",
+            "evaluation_track_changeable",
             "status_label",
             "outcome_set",
             "allowed_outcomes",
@@ -16202,6 +16417,15 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             # call's internal steps and what they may conclude.
             data["run_condition"] = {}
             data["skipped_reason"] = None
+        # Nor, on any step, which evaluation tracks the call has: one left
+        # out by the track reads as one the call does not run.
+        if enums.TRACKS in (
+            instance.run_condition or {}
+        ) and not self._reads_as_evaluation(instance):
+            data["run_condition"] = {}
+            data["skipped_reason"] = None
+            if instance.status == WorkflowStepInstanceStatuses.SKIPPED:
+                data["completed_at"] = None
         # Hide the reviewer/panel verdict and free-text commentary on the peer
         # review steps from submitters when the call keeps reviews private. This
         # must strip *every* field that surfaces the reviewer's words:
@@ -16322,6 +16546,23 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         if reader == "outside" and access.holds_step_work(instance):
             return False
         return access.awaits_results(instance)
+
+    def _reads_as_evaluation(self, instance) -> bool:
+        """Whether the reader is of the call team or evaluates the proposal."""
+        request = self.context.get("request")
+        if request is None:
+            return False
+        return (
+            self.reader_side(
+                request.user,
+                instance.proposal,
+                contributions.access_for(request),
+                field_contributions.RenderContext(self.context).memo(
+                    "proposal.reads_from_outside", dict
+                ),
+            )
+            is None
+        )
 
     def _hides_internal_step(self, instance) -> bool:
         request = self.context.get("request")
@@ -16904,6 +17145,15 @@ class CompleteWorkflowStepSerializer(serializers.Serializer):
         allow_blank=True,
         default="",
         help_text="Why the budget is overridden; recorded on the proposal's log.",
+    )
+    evaluation_track = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text=(
+            "On a step that assigns evaluation tracks: key of the one the "
+            "proposal takes. The default track when left out."
+        ),
     )
     gate_override_reason = serializers.CharField(
         required=False,
@@ -18932,6 +19182,10 @@ class WorkflowDescriptionRunConditionSerializer(serializers.Serializer):
             "than this many points apart; null on an outcome condition."
         ),
     )
+    tracks = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The evaluation tracks it runs on; empty on another condition.",
+    )
 
 
 class WorkflowDescriptionCoiDeclarationSerializer(serializers.Serializer):
@@ -19051,6 +19305,9 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
     transition_mode = serializers.CharField(allow_null=True)
     duration_in_days = serializers.IntegerField(allow_null=True)
     run_condition = WorkflowDescriptionRunConditionSerializer(allow_null=True)
+    evaluation_tracks = EvaluationTrackSerializer(
+        many=True, help_text="The evaluation tracks the step gives proposals."
+    )
     input_steps = serializers.ListField(child=serializers.CharField())
     approved_by_step = serializers.CharField(
         allow_null=True,
@@ -19822,6 +20079,15 @@ class DryRunActionSerializer(serializers.Serializer):
             "longer fits."
         ),
     )
+    track = serializers.CharField(
+        max_length=evaluation_tracks.MAX_KEY_LENGTH,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "With an outcome of a step that assigns evaluation tracks: key of "
+            "the one the proposal takes, the default when left out."
+        ),
+    )
     override_budget = serializers.CharField(
         max_length=DRY_RUN_MAX_TEXT,
         required=False,
@@ -19872,6 +20138,10 @@ class DryRunActionSerializer(serializers.Serializer):
         if attrs.get("scores") and not attrs.get("outcome"):
             raise serializers.ValidationError(
                 {"scores": "Scores go with an outcome of the step."}
+            )
+        if attrs.get("track") and not attrs.get("outcome"):
+            raise serializers.ValidationError(
+                {"track": "A track goes with an outcome of the step."}
             )
         if attrs.get("override_gates") and not attrs.get("outcome"):
             raise serializers.ValidationError(
@@ -20049,6 +20319,12 @@ class DryRunNextStepSerializer(serializers.Serializer):
     can_cancel_changes = serializers.BooleanField()
     can_delegate = serializers.BooleanField()
     can_reopen = serializers.ListField(child=serializers.IntegerField())
+    continues_on_negative = serializers.BooleanField(
+        help_text="Whether the proposal goes on after a negative outcome."
+    )
+    evaluation_tracks = EvaluationTrackSerializer(
+        many=True, help_text="The evaluation tracks the step gives proposals."
+    )
     can_release = serializers.BooleanField()
     round_step = serializers.BooleanField(
         help_text="Run once per round: taken with a round_step action."
@@ -21266,6 +21542,15 @@ class DecideWorkflowStepsSerializer(serializers.Serializer):
         default="",
         help_text="Explanation for the outcome, recorded on each proposal.",
     )
+    evaluation_track = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text=(
+            "On a step that assigns evaluation tracks: key of the one every "
+            "proposal takes. The default track when left out."
+        ),
+    )
     proposal_uuids = serializers.ListField(
         child=serializers.UUIDField(),
         min_length=1,
@@ -21303,6 +21588,14 @@ class DecideWorkflowStepsSerializer(serializers.Serializer):
                     % {"outcome": outcome, "step": call_step.name or call_step.key}
                 }
             )
+        try:
+            # Left empty, each proposal keeps its track or takes the default.
+            if attrs["evaluation_track"]:
+                evaluation_tracks.choose(
+                    call_step.evaluation_tracks, attrs["evaluation_track"]
+                )
+        except ValueError as error:
+            raise serializers.ValidationError({"evaluation_track": str(error)})
         attrs["call_step"] = call_step
         return attrs
 
@@ -21365,6 +21658,10 @@ class BulkStepDecisionSummarySerializer(serializers.Serializer):
     step_name = serializers.CharField()
     outcome = serializers.CharField()
     outcome_reason = serializers.CharField(allow_blank=True)
+    evaluation_track = serializers.CharField(
+        allow_blank=True,
+        help_text="The evaluation track the proposals take; empty for the default.",
+    )
     created_by_uuid = serializers.UUIDField(
         source="created_by.uuid", format="hex", allow_null=True
     )
@@ -21404,9 +21701,12 @@ class BulkStepDecisionSummarySerializer(serializers.Serializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        _, held = self._hidden(instance)
+        hidden, held = self._hidden(instance)
         if held:
             data["outcome_reason"] = ""
+        if hidden:
+            # Theirs is among the proposals decided: it takes the track too.
+            data["evaluation_track"] = ""
         return data
 
 
@@ -21447,6 +21747,12 @@ class DecidableWorkflowStepSerializer(serializers.Serializer):
     call_step_uuid = serializers.UUIDField(format="hex")
     step_name = serializers.CharField()
     allowed_outcomes = serializers.ListField(child=serializers.CharField())
+    continues_on_negative = serializers.BooleanField(
+        help_text="Whether the proposal goes on after a negative outcome."
+    )
+    evaluation_tracks = EvaluationTrackSerializer(
+        many=True, help_text="The evaluation tracks the step gives proposals."
+    )
     proposal_uuids = serializers.ListField(
         child=serializers.UUIDField(format="hex"),
         help_text="The selected proposals standing on the step.",

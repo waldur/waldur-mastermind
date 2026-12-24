@@ -46,6 +46,7 @@ from waldur_mastermind.proposal import (
     call_team,
     call_transfer,
     earlier_answers,
+    evaluation_tracks,
     models,
     permissions,
     provider_calls,
@@ -1189,6 +1190,27 @@ def condition_bad_reference(context):
                     )
                 )
             continue
+        if condition.get("tracks"):
+            tracks = evaluation_tracks.names(source["evaluation_tracks"])
+            unknown = [t for t in condition["tracks"] if t not in tracks]
+            if unknown:
+                findings.append(
+                    context.finding(
+                        key,
+                        "run_condition",
+                        _(
+                            "Step '%(step)s' runs on the evaluation tracks "
+                            "%(tracks)s, which step '%(source)s' does not assign."
+                        )
+                        % {
+                            "step": step["name"],
+                            "tracks": ", ".join(unknown),
+                            "source": source["name"],
+                        },
+                        [*because, _ref("step", "evaluation_tracks", source["key"])],
+                    )
+                )
+            continue
         known = context.condition_outcomes(source)
         unknown = [o for o in condition["outcomes"] if o not in known]
         if unknown:
@@ -1255,6 +1277,39 @@ def condition_scores_cannot_diverge(context):
     return findings
 
 
+@rule(
+    "evaluation_track_unused",
+    WARNING,
+    gettext_lazy("Evaluation tracks change nothing"),
+)
+def evaluation_track_unused(context):
+    """Tracks no step runs on send every proposal down the same path."""
+    findings = []
+    for step in context.enabled:
+        if not step["evaluation_tracks"]:
+            continue
+        if any(
+            (later["run_condition"] or {}).get("step") == step["key"]
+            and later["run_condition"].get("tracks")
+            for later in context.enabled
+        ):
+            continue
+        findings.append(
+            context.finding(
+                step["key"],
+                "evaluation_tracks",
+                _(
+                    "Step '%(step)s' assigns evaluation tracks, and no later "
+                    "step runs on some of them only: every proposal takes the "
+                    "same path."
+                )
+                % {"step": step["name"]},
+                [_ref("step", "evaluation_tracks", step["key"])],
+            )
+        )
+    return findings
+
+
 @rule("condition_unreachable", ERROR, gettext_lazy("Conditional step never runs"))
 def condition_unreachable(context):
     findings = []
@@ -1264,6 +1319,25 @@ def condition_unreachable(context):
         if not condition or source is None or source["stage"] >= step["stage"]:
             continue
         key = step["key"]
+        tracks = condition.get("tracks")
+        if tracks and not source["enabled"]:
+            # Nobody picks a track then: every proposal is on the default.
+            default = evaluation_tracks.default_key(source["evaluation_tracks"])
+            if default and default not in tracks:
+                findings.append(
+                    context.finding(
+                        key,
+                        "run_condition",
+                        _(
+                            "Step '%(step)s' does not run on the default "
+                            "evaluation track, and step '%(source)s', which "
+                            "assigns the others, is disabled: it never runs."
+                        )
+                        % {"step": step["name"], "source": source["name"]},
+                        [_ref("step", "run_condition", key)],
+                    )
+                )
+            continue
         outcomes = set(condition["outcomes"])
         if not outcomes:
             continue

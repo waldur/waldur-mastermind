@@ -656,7 +656,15 @@ class CallTemplateImportTest(test.APITestCase):
             (evaluation.min_contributions, evaluation.max_contributions), (2, 3)
         )
         self.assertEqual(consensus.approved_by_step, evaluation)
-        self.assertFalse(consensus.run_condition)
+        tracks = steps["administrative_check"].evaluation_tracks
+        self.assertEqual(
+            [track["key"] for track in tracks],
+            ["standard", "resubmission", "eu_funding_priority"],
+        )
+        self.assertEqual(evaluation.run_condition["tracks"], ["standard"])
+        self.assertEqual(
+            consensus.run_condition["tracks"], ["standard", "resubmission"]
+        )
         self.assertTrue(consensus.completes_on_contributions)
         self.assertEqual(consensus.on_deadline, OnDeadline.HOLD)
         role = call.proposal_roles.get()

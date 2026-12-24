@@ -699,6 +699,9 @@ class ReviewRejectionCauses(models.TextChoices):
 # the highest and the lowest differ by more than this many points.
 SCORE_SPREAD_ABOVE = "score_spread_above"
 MAX_SCORE_SPREAD = 1000
+# A run condition on the evaluation track an earlier step gave the proposal
+# (``evaluation_tracks``): the step runs on the tracks named.
+TRACKS = "tracks"
 
 
 COMMON_STEP_FIELDS = (
@@ -880,6 +883,7 @@ STEP_KINDS = [
         outcome_sets=(OutcomeSets.APPROVAL, OutcomeSets.ELIGIBILITY),
         default_completer=ResponsibleRoles.CALL_MANAGER,
         config_fields=(
+            "evaluation_tracks",
             "min_reviewers",
             "min_score_threshold",
             "is_allocation_decision",

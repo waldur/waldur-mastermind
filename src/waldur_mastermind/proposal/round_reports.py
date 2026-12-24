@@ -18,9 +18,15 @@ from django.db import transaction
 from django.db.models import Count, F, Q
 
 from waldur_core.core.models import User
-from waldur_mastermind.proposal import call_team, models, proposal_roles
+from waldur_mastermind.proposal import (
+    call_team,
+    contributions,
+    models,
+    proposal_roles,
+)
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
+    TRACKS,
     ContributorSources,
     ProposalStates,
     ResponsibleRoles,
@@ -270,6 +276,19 @@ def round_steps_by_round(call, round_ids):
         .annotate(n=Count("id"))
         .order_by()
     }
+    # Proposals whose track leaves a step out never come to it.
+    passing_by = list(
+        instances.filter(
+            status=WorkflowStepInstanceStatuses.PENDING,
+            run_condition__has_key=TRACKS,
+        ).select_related("proposal")
+    )
+    ruled_out = contributions.ruled_out_by_track(passing_by)
+    for instance in passing_by:
+        if instance.pk in ruled_out:
+            counts[
+                (instance.proposal.round_id, instance.call_step_id, instance.status)
+            ] -= 1
     awaiting = {
         (row["proposal__round_id"], row["call_step_id"]): row["n"]
         for row in instances.filter(

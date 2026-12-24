@@ -119,6 +119,7 @@ from waldur_mastermind.proposal.enums import (
     PANEL_BASED_ELIGIBILITY,
     ROLE_NAMING_RECIPIENTS,
     SCORE_SPREAD_ABOVE,
+    TRACKS,
     ContributionApprovalStatuses,
     ContributionOutcomes,
     ContributorSources,
@@ -956,6 +957,12 @@ class _Run:
                 f"it runs only when the scores of {condition.get('step')} lie "
                 f"more than {_number(condition[SCORE_SPREAD_ABOVE], 0)} points "
                 f"apart; {found}."
+            )
+        if TRACKS in condition:
+            return (
+                "it runs only on the evaluation "
+                f"{'track' if len(condition[TRACKS]) == 1 else 'tracks'} "
+                f"{' or '.join(condition[TRACKS])}."
             )
         return (
             f"it runs only when {condition.get('step')} ended "
@@ -1899,6 +1906,7 @@ def _complete(run, action, index):
         completed_by=completer,
         budget_override_reason=action.get("override_budget") or "",
         gate_override_reason=override,
+        evaluation_track=action.get("track") or "",
     )
     if override:
         instance.refresh_from_db()
@@ -2436,6 +2444,8 @@ def _next_actions(run, states):
                     "step": instance.step,
                     "name": run.label(instance),
                     "outcomes": [] if waits else list(call_step.allowed_outcomes),
+                    "evaluation_tracks": instance.evaluation_tracks or [],
+                    "continues_on_negative": call_step.continues_on_negative,
                     "contribution_outcomes": list(call_step.contribution_outcomes),
                     "open_slots": [row["slot"] for row in open_slots],
                     "can_reject": not waits,
@@ -2466,6 +2476,8 @@ def _next_actions(run, states):
                     "step": instance.step,
                     "name": run.label(instance),
                     "outcomes": [],
+                    "evaluation_tracks": [],
+                    "continues_on_negative": False,
                     "contribution_outcomes": [],
                     "open_slots": [],
                     "can_reject": False,
