@@ -451,6 +451,7 @@ Check unused code:
         - docs/architecture/unused-code.json
         - .gitlab-ci.yml
   script:
+    # Uses ty's language server, so ty's version (pyproject.toml) matters here.
     - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_unused_code.py
     - uv run python scripts/check_unused_code.py --check
   variables:

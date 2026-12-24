@@ -13,6 +13,7 @@
     "src/waldur_core/onboarding/backends/dnb/client.py::reset_dnb_rts_client": "Clears the cached client between tests.",
     "src/waldur_core/permissions/enums.py::ROLE_DEFINING_PERMISSIONS": "Grants tests the permissions the roles need, see conftest.py.",
     "src/waldur_core/permissions/fixtures.py::GlobalRole": "Role lookup for tests, like the other classes of the module.",
+    "src/waldur_core/permissions/global_scope.py::sync": "For tests, as its docstring says: conftest.py calls it before each one.",
     "src/waldur_core/permissions/utils.py::grant_global_role": "Grants a site-wide role in tests; the API grants through its serializer.",
     "src/waldur_mastermind/chat/anonymous/persona.py::ANONYMOUS_PROMPT_PLACEHOLDERS": "Compared with the code by a test, so that the prompt keeps its placeholders.",
     "src/waldur_mastermind/chat/input_guards/service.py::_reset_for_testing": "Clears the cached service between tests.",
@@ -33,8 +34,23 @@
     "src/waldur_mastermind/proposal/workflow_description.py::RULE_DRIVEN_TASKS": "Compared with the code by a test, so that every mail is described.",
     "src/waldur_vmware/backend.py::VMwareBackend.release_sessions": "Ends the cached sessions at a known point in tests."
   },
-  "baseline": [],
+  "baseline": [
+    "src/waldur_auth_saml2/tasks.py::sync_providers",
+    "src/waldur_core/core/utils.py::flatten",
+    "src/waldur_mastermind/marketplace/api_keys/service.py::retry",
+    "src/waldur_mastermind/marketplace_openstack/utils.py::create_offering_components",
+    "src/waldur_mastermind/support/backend/smax_utils.py::Category",
+    "src/waldur_mastermind/support/tasks.py::create_confirmation_comment",
+    "src/waldur_mastermind/support/tasks.py::create_issue",
+    "src/waldur_openportal/tasks.py::add_allocated_project",
+    "src/waldur_sram/rules.py::reconcile",
+    "src/waldur_vmware/exceptions.py::BadRequest"
+  ],
   "tests_only": [
+    "src/waldur_core/structure/utils.py::get_components_usage_data_from_resources",
+    "src/waldur_core/users/scim/server/filters.py::parse",
+    "src/waldur_mastermind/matrix_chat/unsubscribe.py::load",
+    "src/waldur_mastermind/proposal/science_fields.py::total",
     "src/waldur_openportal/tasks.py::sync_board"
   ]
 }

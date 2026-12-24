@@ -98,7 +98,11 @@ When the job fails on your code, either remove the definition, along with the te
 "src/waldur_core/logging/log.py::TCPEventHandler": "Named in the logging configuration of a deployment, see docs/core-concepts/logging.md."
 ```
 
-`baseline` and `tests_only` in the same file list the code that was unused, or used only by tests, when each check was added; they should only shrink. A definition that shares its name with a used one is not found. Classes found through `__subclasses__()`, names built with `getattr` and the hooks Django calls are recognized; the module docstring lists the rules.
+`baseline` and `tests_only` in the same file list the code that was unused, or used only by tests, when each check was added; they should only shrink.
+
+The match is by name. For functions and classes whose name is defined more than once, the script also asks ty's language server which definition each use is of (`scripts/ty_references.py`), so an unused `retry` is found although another `retry` is used. A method that shares its name with a used one is not found. ty reads the modules of the checkout the script is in; an error that it "does not see this checkout's modules" means it did not.
+
+Classes found through `__subclasses__()`, names built with `getattr` and the hooks Django calls are recognized; the module docstring lists the rules.
 
 ### check_docs_api.py
 
