@@ -179,6 +179,9 @@
 - reduction_of_project_expected_consumption
 - roll_back_customer_credit
 - roll_back_project_credit
+- service_account_created
+- service_account_deleted
+- service_account_updated
 - set_to_zero_overdue_credit
 - update_of_affiliate_by_staff
 - update_of_credit_by_staff
@@ -409,6 +412,9 @@
 - project_update_request_created
 - project_update_request_rejected
 - project_update_succeeded
+- service_account_created
+- service_account_deleted
+- service_account_updated
 
 ## Proposal
 

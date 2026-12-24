@@ -327,6 +327,21 @@ outside that range. Creating, updating, closing a service account and rotating
 its key call the backend inside the API request, so a higher timeout lets a
 slow backend hold API workers for longer.
 
+### Audit Events
+
+Every service account writes these events to the log of its project or customer.
+They belong to the `projects` and `customers` event groups.
+
+| Event | When |
+|-------|------|
+| `service_account_created` | The account is created. |
+| `service_account_updated` | Its username, email, description, preferred identifier or state changes. |
+| `service_account_deleted` | It is closed, which is what deleting it through the API does, or its row is deleted while still open. |
+
+A save that changes none of these fields writes no event, and removing the row
+of a closed account does not repeat the deletion event. The API key never
+appears in an event.
+
 ### Account Limits
 
 Organizations can enforce service account limits:

@@ -773,23 +773,28 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_core.marketplace.handlers.log_resource_robot_account_created_or_updated",
         )
 
-        signals.post_save.connect(
-            accounts_handlers.log_service_account_created_or_updated,
-            sender=models.ScopedServiceAccount,
-            dispatch_uid="waldur_core.marketplace.handlers.log_service_account_created_or_updated",
-        )
-
         signals.post_delete.connect(
             accounts_handlers.log_resource_robot_account_deleted,
             sender=models.RobotAccount,
             dispatch_uid="waldur_core.marketplace.handlers.log_resource_robot_account_deleted",
         )
 
-        signals.post_delete.connect(
-            accounts_handlers.log_service_account_deleted,
-            sender=models.ScopedServiceAccount,
-            dispatch_uid="waldur_core.marketplace.handlers.log_service_account_deleted",
-        )
+        # Django sends the signals with the concrete class, never with the
+        # abstract ScopedServiceAccount.
+        for service_account_model in (
+            models.ProjectServiceAccount,
+            models.CustomerServiceAccount,
+        ):
+            signals.post_save.connect(
+                accounts_handlers.log_service_account_created_or_updated,
+                sender=service_account_model,
+                dispatch_uid=f"waldur_mastermind.marketplace.log_service_account_created_or_updated_{service_account_model.__name__}",
+            )
+            signals.post_delete.connect(
+                accounts_handlers.log_service_account_deleted,
+                sender=service_account_model,
+                dispatch_uid=f"waldur_mastermind.marketplace.log_service_account_deleted_{service_account_model.__name__}",
+            )
 
         signals.post_delete.connect(
             accounts_handlers.purge_offering_role_groups_on_scope_delete,

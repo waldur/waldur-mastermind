@@ -7,6 +7,8 @@ from rest_framework import status, test
 
 from waldur_core.core.pagination import RESULT_COUNT_HEADER
 from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
+from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -1103,3 +1105,223 @@ class ServiceAccountScopeOfferingSlugsPayloadTest(BaseServiceAccountTest):
             "test-identifier-2"
         )
         self.assertEqual(payload["scopeOfferingSlugs"], [offering.slug])
+
+
+@override_waldur_core_settings(
+    SERVICE_ACCOUNT_USE_API=True,
+    SERVICE_ACCOUNT_TOKEN_URL=TOKEN_URL,
+    SERVICE_ACCOUNT_URL=SERVICE_ACCOUNT_URL,
+    SERVICE_ACCOUNT_TOKEN_CLIENT_ID=TOKEN_CLIENT_ID,
+    SERVICE_ACCOUNT_TOKEN_SECRET=TOKEN_SECRET,
+)
+@ddt
+class ServiceAccountEventTest(BaseServiceAccountTest):
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.fixture.staff)
+
+    def _get_scope(self, kind):
+        return getattr(self.fixture, kind)
+
+    def _get_factory(self, kind):
+        return {
+            "project": factories.ProjectServiceAccountFactory,
+            "customer": factories.CustomerServiceAccountFactory,
+        }[kind]
+
+    def _create_account(self, kind, **kwargs):
+        """An account whose creation event is out of the way."""
+        account = self._get_factory(kind)(**{kind: self._get_scope(kind)}, **kwargs)
+        self._get_events().delete()
+        return account
+
+    def _get_events(self):
+        return Event.objects.filter(
+            event_type__in=[
+                EventType.SERVICE_ACCOUNT_CREATED,
+                EventType.SERVICE_ACCOUNT_UPDATED,
+                EventType.SERVICE_ACCOUNT_DELETED,
+            ]
+        )
+
+    def _assert_logged(self, event_type, message, *scopes):
+        event = self._get_events().get()
+        self.assertEqual(event.event_type, event_type)
+        self.assertEqual(event.message.strip(), message)
+        self.assertEqual(event.context["service_account_username"], "waldur")
+        self.assertCountEqual(
+            [
+                (feed.content_type.model_class(), feed.object_id)
+                for feed in Feed.objects.filter(event=event)
+            ],
+            [(type(scope), scope.pk) for scope in scopes],
+        )
+
+    @data("project", "customer")
+    def test_creation_is_logged(self, kind):
+        scope = self._get_scope(kind)
+
+        account = self._get_factory(kind)(**{kind: scope})
+
+        self._assert_logged(
+            EventType.SERVICE_ACCOUNT_CREATED,
+            "Service account waldur has been created.",
+            account,
+            scope,
+        )
+
+    @data("project", "customer")
+    def test_update_is_logged(self, kind):
+        account = self._create_account(kind, description="old")
+
+        account.description = "new {braces}"
+        account.save()
+
+        self._assert_logged(
+            EventType.SERVICE_ACCOUNT_UPDATED,
+            "Service account waldur has been updated. "
+            "description had changed from old to new {braces}.",
+            account,
+            self._get_scope(kind),
+        )
+
+    @data("project", "customer")
+    def test_state_change_is_logged(self, kind):
+        account = self._create_account(kind)
+
+        account.set_state_erred()
+        account.save(update_fields=["state"])
+
+        self._assert_logged(
+            EventType.SERVICE_ACCOUNT_UPDATED,
+            "Service account waldur has been updated. "
+            "Service account 'waldur' state changed from 'OK' to 'Erred'.",
+            account,
+            self._get_scope(kind),
+        )
+
+    @data("project", "customer")
+    def test_save_without_changes_is_not_logged(self, kind):
+        account = self._create_account(kind)
+
+        account.save()
+        account.error_message = "Backend is down."
+        account.save(update_fields=["state", "error_message"])
+
+        self.assertFalse(self._get_events().exists())
+
+    @data("project", "customer")
+    def test_failed_update_logs_only_the_stored_change(self, kind):
+        account = self._create_account(kind, description="old")
+        respx.put(f"{SERVICE_ACCOUNT_URL}/{account.username}").mock(
+            return_value=httpx.Response(500, json={"error": "Backend error"})
+        )
+
+        response = self.client.patch(
+            self._get_factory(kind).get_url(account), {"description": "new"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self._assert_logged(
+            EventType.SERVICE_ACCOUNT_UPDATED,
+            "Service account waldur has been updated. "
+            "Service account 'waldur' state changed from 'OK' to 'Erred'.",
+            account,
+            self._get_scope(kind),
+        )
+
+    @data("project", "customer")
+    def test_deletion_is_logged(self, kind):
+        account = self._create_account(kind)
+        # The signal gets a row whose scope is not loaded, as in a cascade.
+        stored = type(account).objects.get(pk=account.pk)
+
+        stored.delete()
+
+        self._assert_logged(
+            EventType.SERVICE_ACCOUNT_DELETED,
+            "Service account waldur has been deleted.",
+            account,
+            self._get_scope(kind),
+        )
+
+    @data("project", "customer")
+    def test_deletion_through_api_is_logged_once(self, kind):
+        """The API closes the account; removing its row later adds nothing."""
+        account = self._create_account(kind)
+
+        response = self.client.delete(self._get_factory(kind).get_url(account))
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        type(account).objects.get(pk=account.pk).delete()
+        self._assert_logged(
+            EventType.SERVICE_ACCOUNT_DELETED,
+            "Service account waldur has been closed.",
+            account,
+            self._get_scope(kind),
+        )
+
+    def test_account_can_be_deleted_together_with_its_customer(self):
+        customer = structure_factories.CustomerFactory()
+        factories.CustomerServiceAccountFactory(customer=customer)
+        self._get_events().delete()
+
+        customer.delete()
+
+        event = self._get_events().get()
+        self.assertEqual(event.event_type, EventType.SERVICE_ACCOUNT_DELETED)
+        self.assertEqual(event.message, "Service account waldur has been deleted.")
+
+    def test_account_can_be_deleted_together_with_its_project(self):
+        project = structure_factories.ProjectFactory()
+        factories.ProjectServiceAccountFactory(project=project)
+        self._get_events().delete()
+
+        project.delete(soft=False)
+
+        event = self._get_events().get()
+        self.assertEqual(event.event_type, EventType.SERVICE_ACCOUNT_DELETED)
+        self.assertEqual(event.message, "Service account waldur has been deleted.")
+
+    @data("project", "customer")
+    def test_api_key_is_not_logged(self, kind):
+        api_key = self.token
+        account_factory = self._get_factory(kind)
+        response = self.client.post(
+            account_factory.get_list_url(),
+            {
+                kind: self._get_scope(kind).uuid,
+                "description": "test",
+                "preferred_identifier": self.test_identifier,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["token"], api_key)
+        account = account_factory._meta.model.objects.get(uuid=response.data["uuid"])
+        # As the view leaves it on the instance it has just saved.
+        account._token = api_key
+        account.description = "changed"
+        account.save()
+        account.delete()
+
+        events = list(self._get_events())
+        self.assertCountEqual(
+            [event.event_type for event in events],
+            [
+                EventType.SERVICE_ACCOUNT_CREATED,
+                EventType.SERVICE_ACCOUNT_UPDATED,
+                EventType.SERVICE_ACCOUNT_DELETED,
+            ],
+        )
+        for event in events:
+            self.assertNotIn(api_key, event.message)
+            self.assertNotIn(api_key, json.dumps(event.context))
+
+    def test_events_are_listed_for_customers_and_projects(self):
+        for event_type in (
+            EventType.SERVICE_ACCOUNT_CREATED,
+            EventType.SERVICE_ACCOUNT_UPDATED,
+            EventType.SERVICE_ACCOUNT_DELETED,
+        ):
+            self.assertIn(event_type, EVENT_GROUP_MAPPING[EventGroup.CUSTOMERS])
+            self.assertIn(event_type, EVENT_GROUP_MAPPING[EventGroup.PROJECTS])

@@ -1,6 +1,7 @@
 import logging
 
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models import Q
 
@@ -20,9 +21,10 @@ from waldur_mastermind.marketplace.accounts import (
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts.models import (
+    CustomerServiceAccount,
     OfferingUser,
+    ProjectServiceAccount,
     RobotAccount,
-    ScopedServiceAccount,
 )
 from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.accounts.tasks import (
@@ -38,6 +40,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
     ResourceStates,
+    ServiceAccountState,
 )
 from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders.models import Order
@@ -282,10 +285,7 @@ def generate_changes_string(changed_dict, instance, account_type):
         changes_string += f"{account_type} {instance.username} has been updated. "
     for key in changed_dict:
         if key == "state":
-            if account_type == ROBOT_ACCOUNT_TYPE:
-                old_state = accounts_models.RobotAccount(
-                    state=changed_dict[key]
-                ).get_state_display()
+            old_state = type(instance)(state=changed_dict[key]).get_state_display()
             new_state = instance.get_state_display()
             change_string = f"{account_type} '{instance.username}' state changed from '{old_state}' to '{new_state}'."
         else:
@@ -295,35 +295,70 @@ def generate_changes_string(changed_dict, instance, account_type):
 
 
 def log_service_account_created_or_updated(
-    sender, instance: ScopedServiceAccount, created=False, **kwargs
+    sender,
+    instance: ProjectServiceAccount | CustomerServiceAccount,
+    created=False,
+    update_fields=None,
+    **kwargs,
 ):
-    """Log service account creation and updates."""
-    if not created:
-        changed_string = generate_changes_string(
-            instance.tracker.changed(), instance, SERVICE_ACCOUNT_TYPE
-        )
+    """Log service account creation, updates and closing."""
+    if created:
         event_logger.emit(
-            event_logger.literal(changed_string),
-            event_type=EventType.SERVICE_ACCOUNT_UPDATED,
+            "Service account {service_account_username} has been created.",
+            event_type=EventType.SERVICE_ACCOUNT_CREATED,
             event_context={"service_account": instance},
             scopes=[instance, instance.scope],
         )
         return
+
+    # A failed update saves only the ERRED state, while the instance still
+    # holds the new email and description, which were not stored.
+    changed = {
+        field: previous
+        for field, previous in instance.tracker.changed().items()
+        if update_fields is None or field in update_fields
+    }
+    if not changed:
+        return
+
+    if "state" in changed and instance.state == ServiceAccountState.CLOSED:
+        # What deleting an account through the API does: the row stays, but
+        # the API no longer shows it.
+        event_logger.emit(
+            "Service account {service_account_username} has been closed.",
+            event_type=EventType.SERVICE_ACCOUNT_DELETED,
+            event_context={"service_account": instance},
+            scopes=[instance, instance.scope],
+        )
+        return
+
+    changed_string = generate_changes_string(changed, instance, SERVICE_ACCOUNT_TYPE)
     event_logger.emit(
-        "Service account {service_account_username} has been created.",
-        event_type=EventType.SERVICE_ACCOUNT_CREATED,
+        event_logger.literal(changed_string),
+        event_type=EventType.SERVICE_ACCOUNT_UPDATED,
         event_context={"service_account": instance},
         scopes=[instance, instance.scope],
     )
 
 
-def log_service_account_deleted(sender, instance: ScopedServiceAccount, **kwargs):
-    """Log service account deletion."""
+def log_service_account_deleted(
+    sender, instance: ProjectServiceAccount | CustomerServiceAccount, **kwargs
+):
+    """Log deletion of a service account that was not closed before."""
+    if instance.state == ServiceAccountState.CLOSED:
+        # Logged when it was closed.
+        return
+    try:
+        scope = instance.scope
+    except ObjectDoesNotExist:
+        # Deleted together with its project or customer, whose row can go
+        # first: the foreign key is nullable, so Django does not order them.
+        scope = None
     event_logger.emit(
         "Service account {service_account_username} has been deleted.",
         event_type=EventType.SERVICE_ACCOUNT_DELETED,
         event_context={"service_account": instance},
-        scopes=[instance, instance.scope],
+        scopes=[instance, scope],
     )
 
 
