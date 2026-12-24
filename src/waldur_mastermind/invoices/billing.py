@@ -1042,7 +1042,7 @@ class MarketplaceBillingService:
         return invoice_models.InvoiceItem.objects.filter(
             resource=resource,
             invoice__customer=resource.project.customer,
-            invoice__state__in=invoice_models.Invoice.States.MUTABLE_STATES,
+            invoice__state__in=invoice_models.Invoice.MUTABLE_STATES,
             invoice__year=now.year,
             invoice__month=now.month,
             end=core_utils.month_end(now),

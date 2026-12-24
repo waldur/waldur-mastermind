@@ -107,10 +107,7 @@ def apply_aggregated_volume_discounts(invoice, estimate=False) -> None:
         locked = invoice_models.Invoice.objects.select_for_update(no_key=True).get(
             pk=invoice.pk
         )
-        if (
-            estimate
-            and locked.state not in invoice_models.Invoice.States.MUTABLE_STATES
-        ):
+        if estimate and locked.state not in invoice_models.Invoice.MUTABLE_STATES:
             # Closed while the refresh waited: month close wrote the final lines.
             return
         _reconcile(invoice, _wanted_lines(invoice, estimate))
@@ -144,9 +141,7 @@ def with_discounts(invoices):
 def refresh_open_invoices(invoices) -> None:
     """Rebuild the estimates of the open invoices among ``invoices`` that a
     pass can change."""
-    open_invoices = invoices.filter(
-        state__in=invoice_models.Invoice.States.MUTABLE_STATES
-    )
+    open_invoices = invoices.filter(state__in=invoice_models.Invoice.MUTABLE_STATES)
     for invoice in with_discounts(open_invoices):
         refresh_estimated_discounts(invoice)
 
@@ -259,7 +254,7 @@ def charge_percent(item, wanted_lines_cache=None) -> Decimal:
 
     ``wanted_lines_cache``, a dict, keeps an open invoice's lines between calls
     that look up several items of it."""
-    if item.invoice.state in invoice_models.Invoice.States.MUTABLE_STATES:
+    if item.invoice.state in invoice_models.Invoice.MUTABLE_STATES:
         if wanted_lines_cache is None:
             wanted_lines_cache = {}
         if item.invoice_id not in wanted_lines_cache:

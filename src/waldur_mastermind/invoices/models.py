@@ -75,23 +75,15 @@ class Invoice(
             ),
         ]
 
-    class States:
-        PENDING = "pending"
-        PENDING_FINALIZATION = "pending_finalization"
-        CREATED = "created"
-        PAID = "paid"
-        CANCELED = "canceled"
+    class States(models.TextChoices):
+        PENDING = "pending", _("Pending")
+        PENDING_FINALIZATION = "pending_finalization", _("Pending finalization")
+        CREATED = "created", _("Created")
+        PAID = "paid", _("Paid")
+        CANCELED = "canceled", _("Canceled")
 
-        CHOICES = (
-            (PENDING, _("Pending")),
-            (PENDING_FINALIZATION, _("Pending finalization")),
-            (CREATED, _("Created")),
-            (PAID, _("Paid")),
-            (CANCELED, _("Canceled")),
-        )
-
-        # Invoice states that still accept modifications (usage, items, etc.)
-        MUTABLE_STATES = (PENDING, PENDING_FINALIZATION)
+    # Invoice states that still accept modifications (usage, items, etc.)
+    MUTABLE_STATES = frozenset({States.PENDING, States.PENDING_FINALIZATION})
 
     month = models.PositiveSmallIntegerField(
         default=utils.get_current_month,
@@ -100,7 +92,7 @@ class Invoice(
     year = models.PositiveSmallIntegerField(default=utils.get_current_year)
     created = models.DateField(null=True, blank=True, default=get_created_date)
     state = models.CharField(
-        max_length=30, choices=States.CHOICES, default=States.PENDING
+        max_length=30, choices=States.choices, default=States.PENDING
     )
     customer = models.ForeignKey(
         structure_models.Customer,
@@ -258,7 +250,7 @@ class Invoice(
         """
         Change state from pending or pending_finalization to created or paid.
         """
-        if self.state not in self.States.MUTABLE_STATES:
+        if self.state not in self.MUTABLE_STATES:
             raise IncorrectStateException(
                 _("Invoice must be in pending or pending finalization state.")
             )
@@ -266,7 +258,7 @@ class Invoice(
         # The structure app may not import invoices, so Customer cannot declare
         # the relation.
         if self.customer.paymentprofile_set.filter(  # ty: ignore[missing-attribute]
-            is_active=True, payment_type=PaymentType.FIXED_PRICE
+            is_active=True, payment_type=enums.PaymentTypes.FIXED_PRICE
         ).count():
             self.state = self.States.PAID
         else:
@@ -575,19 +567,9 @@ class InvoiceItem(
 
 
 class PaymentType(models.CharField):
-    FIXED_PRICE = "fixed_price"
-    MONTHLY_INVOICES = "invoices"
-    PAYMENT_GW_MONTHLY = "payment_gw_monthly"
-
-    CHOICES = (
-        (FIXED_PRICE, "Fixed-price contract"),
-        (MONTHLY_INVOICES, "Monthly invoices"),
-        (PAYMENT_GW_MONTHLY, "Payment gateways (monthly)"),
-    )
-
     def __init__(self, *args, **kwargs):
         kwargs["max_length"] = 30
-        kwargs["choices"] = self.CHOICES
+        kwargs["choices"] = enums.PaymentTypes.choices
         super().__init__(*args, **kwargs)
 
 
@@ -751,14 +733,9 @@ def creditable_cost(invoice, credit, project=None) -> decimal.Decimal:
 
 
 class BaseCredit(core_models.UuidMixin, core_models.TimeStampedModel):
-    class MinimalConsumptionLogic:
-        FIXED = "fixed"
-        LINEAR = "linear"
-
-        CHOICES = (
-            (FIXED, "Fixed"),
-            (LINEAR, "Linear"),
-        )
+    class MinimalConsumptionLogic(models.TextChoices):
+        FIXED = "fixed", "Fixed"
+        LINEAR = "linear", "Linear"
 
     expected_consumption = models.DecimalField(
         default=0,
@@ -768,7 +745,7 @@ class BaseCredit(core_models.UuidMixin, core_models.TimeStampedModel):
     )
     minimal_consumption_logic = models.CharField(
         max_length=10,
-        choices=MinimalConsumptionLogic.CHOICES,
+        choices=MinimalConsumptionLogic.choices,
         default=MinimalConsumptionLogic.FIXED,
     )
     grace_coefficient = models.DecimalField(
@@ -984,7 +961,7 @@ class ProjectCredit(BaseCredit):
 
     earlier_invoices_compensate_in = models.CharField(
         max_length=20,
-        choices=CompensateIn.CHOICES,
+        choices=CompensateIn.choices,
         default=CompensateIn.CURRENT_MONTH,
         help_text=_(
             "Which invoice a payment of an earlier invoice is written on: the current month's, or the paid month's own, which changes an invoice already issued."
@@ -1195,42 +1172,28 @@ class CreditTransaction(core_models.UuidMixin, models.Model):
         _kind_changes: dict[str, decimal.Decimal]
         opened_lots: RelatedManager["CreditLot"]
 
-    class Types:
-        STAFF_GRANT = "staff_grant"
-        TOP_UP = "top_up"
-        RECLASSIFICATION = "reclassification"
-        COMPENSATION = "compensation"
-        MINIMAL_DRAW = "minimal_draw"
-        AFFILIATE_FEE = "affiliate_fee"
-        TRANSFER_IN = "transfer_in"
-        TRANSFER_OUT = "transfer_out"
-        PAYOUT = "payout"
-        EXPIRY = "expiry"
-        ROLLBACK = "rollback"
-        ADJUSTMENT = "adjustment"
-        WITHDRAWABLE_ADJUSTMENT = "withdrawable_adjustment"
+    class Types(models.TextChoices):
+        STAFF_GRANT = "staff_grant", "Staff grant"
+        TOP_UP = "top_up", "Top-up"
+        RECLASSIFICATION = "reclassification", "Reclassification"
+        COMPENSATION = "compensation", "Compensation"
         # A project credit paying an earlier, closed invoice (see
         # `settlement`). Not one of the month's own draws: a compensation run
         # never rolls it back, so a simulation of the month must not add it
         # back either.
-        HISTORICAL_COMPENSATION = "historical_compensation"
-
-        CHOICES = (
-            (STAFF_GRANT, "Staff grant"),
-            (TOP_UP, "Top-up"),
-            (RECLASSIFICATION, "Reclassification"),
-            (COMPENSATION, "Compensation"),
-            (HISTORICAL_COMPENSATION, "Compensation of earlier invoices"),
-            (MINIMAL_DRAW, "Minimal consumption draw"),
-            (AFFILIATE_FEE, "Affiliate fee"),
-            (TRANSFER_IN, "Transfer in"),
-            (TRANSFER_OUT, "Transfer out"),
-            (PAYOUT, "Payout"),
-            (EXPIRY, "Expiry"),
-            (ROLLBACK, "Rollback"),
-            (ADJUSTMENT, "Adjustment"),
-            (WITHDRAWABLE_ADJUSTMENT, "Withdrawable adjustment"),
+        HISTORICAL_COMPENSATION = (
+            "historical_compensation",
+            "Compensation of earlier invoices",
         )
+        MINIMAL_DRAW = "minimal_draw", "Minimal consumption draw"
+        AFFILIATE_FEE = "affiliate_fee", "Affiliate fee"
+        TRANSFER_IN = "transfer_in", "Transfer in"
+        TRANSFER_OUT = "transfer_out", "Transfer out"
+        PAYOUT = "payout", "Payout"
+        EXPIRY = "expiry", "Expiry"
+        ROLLBACK = "rollback", "Rollback"
+        ADJUSTMENT = "adjustment", "Adjustment"
+        WITHDRAWABLE_ADJUSTMENT = "withdrawable_adjustment", "Withdrawable adjustment"
 
     Channels = enums.CreditTransactionChannel
 
@@ -1265,7 +1228,7 @@ class CreditTransaction(core_models.UuidMixin, models.Model):
     created = models.DateTimeField(auto_now_add=True, db_index=True)
     # Signed delta applied to CustomerCredit.value.
     amount = models.DecimalField(max_digits=16, decimal_places=5)
-    transaction_type = models.CharField(max_length=30, choices=Types.CHOICES)
+    transaction_type = models.CharField(max_length=30, choices=Types.choices)
     # Free-text note; required for manual staff adjustments.
     comment = models.TextField(blank=True, default="")
     content_type = models.ForeignKey(
@@ -1275,7 +1238,7 @@ class CreditTransaction(core_models.UuidMixin, models.Model):
     reference = GenericForeignKey("content_type", "object_id")
     # Only top-ups set it; other movements keep the default.
     channel = models.CharField(
-        max_length=10, choices=Channels.CHOICES, default=Channels.MANUAL
+        max_length=10, choices=Channels.choices, default=Channels.MANUAL
     )
     # The sender's own identifier for a top-up; a repeat on the same credit is a
     # retry, not a second payment (see `topups`).
@@ -1338,25 +1301,19 @@ class CreditLot(core_models.UuidMixin, core_models.TimeStampedModel):
     so the credit's value is always the sum of what its lots have left.
     """
 
-    class Kinds:
-        GRANTED = "granted"
-        PAID = "paid"
-        EARNED = "earned"
+    class Kinds(models.TextChoices):
+        GRANTED = "granted", "Granted"
+        PAID = "paid", "Paid"
+        EARNED = "earned", "Earned"
 
-        CHOICES = (
-            (GRANTED, "Granted"),
-            (PAID, "Paid"),
-            (EARNED, "Earned"),
-        )
-
-        # Usage spends granted credit first, so that a prepayment lasts
-        # and earnings stay withdrawable for as long as possible.
-        DRAW_ORDER = (GRANTED, PAID, EARNED)
+    # Usage spends granted credit first, so that a prepayment lasts
+    # and earnings stay withdrawable for as long as possible.
+    DRAW_ORDER: tuple[str, ...] = (Kinds.GRANTED, Kinds.PAID, Kinds.EARNED)
 
     credit = models.ForeignKey(
         CustomerCredit, on_delete=models.CASCADE, related_name="lots"
     )
-    kind = models.CharField(max_length=20, choices=Kinds.CHOICES)
+    kind = models.CharField(max_length=20, choices=Kinds.choices)
     amount = models.DecimalField(max_digits=16, decimal_places=5)
     remaining = models.DecimalField(max_digits=16, decimal_places=5)
     # The ledger row that opened the lot; empty for lots split out of the

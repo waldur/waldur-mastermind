@@ -527,7 +527,7 @@ class InvoiceViewSet(
             )
 
             # Validate invoice state - only allow adding items to mutable invoices
-            if invoice.state not in models.Invoice.States.MUTABLE_STATES:
+            if invoice.state not in models.Invoice.MUTABLE_STATES:
                 errors.append(
                     {
                         "customer_name": customer.name,
@@ -1180,7 +1180,7 @@ class CustomerCreditViewSet(core_views.ActionsViewSet):
                     Value(Decimal("0")),
                     output_field=DecimalField(max_digits=16, decimal_places=5),
                 )
-                for kind, _label in models.CreditLot.Kinds.CHOICES
+                for kind in models.CreditLot.Kinds.values
             }
         )
         .select_related("customer")
@@ -1206,7 +1206,7 @@ class CustomerCreditViewSet(core_views.ActionsViewSet):
         super().perform_update(serializer)
         # The lot balances were annotated before the save moved the lots, so
         # drop them and let the response read the lots afresh.
-        for kind, _label in models.CreditLot.Kinds.CHOICES:
+        for kind in models.CreditLot.Kinds.values:
             vars(serializer.instance).pop(f"{kind}_balance_agg", None)
 
     @extend_schema(responses={status.HTTP_200_OK: None}, request=None)
@@ -1763,7 +1763,7 @@ class CustomerAffiliateViewSet(core_views.ActionsViewSet):
             customer=link.customer,
             year=year,
             month=month,
-            state__in=models.Invoice.States.MUTABLE_STATES,
+            state__in=models.Invoice.MUTABLE_STATES,
         ).first()
         if not invoice:
             return None

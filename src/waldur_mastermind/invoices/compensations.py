@@ -46,7 +46,7 @@ class MonthlyCompensation:
         else:
             self.invoice = (
                 models.Invoice.objects.filter(
-                    state__in=models.Invoice.States.MUTABLE_STATES, customer=customer
+                    state__in=models.Invoice.MUTABLE_STATES, customer=customer
                 )
                 .order_by("-year", "-month")
                 .first()
@@ -282,7 +282,7 @@ class MonthlyCompensation:
             rows = self._written_month_rows().filter(credit=self.credit)
             granted += max(decimal.Decimal(0), lots.granted_drawn(rows))
             paid += max(decimal.Decimal(0), lots.paid_drawn(rows))
-        draws = dict.fromkeys(models.CreditLot.Kinds.DRAW_ORDER, decimal.Decimal(0))
+        draws = dict.fromkeys(models.CreditLot.DRAW_ORDER, decimal.Decimal(0))
         draws[models.CreditLot.Kinds.GRANTED] = min(drawn, granted)
         draws[models.CreditLot.Kinds.PAID] = min(
             drawn - draws[models.CreditLot.Kinds.GRANTED], paid

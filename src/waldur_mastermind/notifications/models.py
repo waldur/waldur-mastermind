@@ -14,19 +14,13 @@ class MessageTemplate(UuidMixin, NameMixin):
 
 
 class BroadcastMessage(UuidMixin):
-    class States:
-        DRAFT = "DRAFT"
-        SCHEDULED = "SCHEDULED"
-        SENT = "SENT"
-
-        CHOICES = (
-            (DRAFT, _("Draft")),
-            (SCHEDULED, _("Scheduled")),
-            (SENT, _("Sent")),
-        )
+    class States(models.TextChoices):
+        DRAFT = "DRAFT", _("Draft")
+        SCHEDULED = "SCHEDULED", _("Scheduled")
+        SENT = "SENT", _("Sent")
 
     state = models.CharField(
-        max_length=30, choices=States.CHOICES, default=States.DRAFT
+        max_length=30, choices=States.choices, default=States.DRAFT
     )
     send_at = models.DateField(null=True)
     author = models.ForeignKey(to=User, on_delete=models.SET_NULL, null=True)
@@ -41,19 +35,13 @@ class BroadcastMessage(UuidMixin):
 
 
 class AdminAnnouncement(UuidMixin, DescribableMixin, TimeStampedModel):
-    class Type:
-        INFORMATION = "information"
-        WARNING = "warning"
-        DANGER = "danger"
-
-        CHOICES = (
-            (INFORMATION, _("Information")),
-            (WARNING, _("Warning")),
-            (DANGER, _("Danger")),
-        )
+    class Type(models.TextChoices):
+        INFORMATION = "information", _("Information")
+        WARNING = "warning", _("Warning")
+        DANGER = "danger", _("Danger")
 
     type = models.CharField(
-        max_length=30, choices=Type.CHOICES, default=Type.INFORMATION
+        max_length=30, choices=Type.choices, default=Type.INFORMATION
     )
     active_from = models.DateTimeField()
     active_to = models.DateTimeField()

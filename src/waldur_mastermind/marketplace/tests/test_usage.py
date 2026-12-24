@@ -3131,7 +3131,7 @@ class MonthEndGracePeriodTest(test.APITestCase):
         with freeze_time("2024-02-01T02:00:00Z"):
             invoice_tasks.finalize_previous_invoices()
         self.assertNotIn(
-            self._january_invoice().state, invoice_models.Invoice.States.MUTABLE_STATES
+            self._january_invoice().state, invoice_models.Invoice.MUTABLE_STATES
         )
 
         with freeze_time("2024-02-01T02:30:00Z"):

@@ -7,6 +7,7 @@ from django.utils.translation import gettext_lazy as _
 from reversion.admin import VersionAdmin
 
 from waldur_core.core import admin as core_admin
+from waldur_mastermind.invoices.enums import PaymentTypes
 
 from . import models, tasks
 
@@ -38,7 +39,7 @@ class PaymentTypeFilter(admin.SimpleListFilter):
     parameter_name = "payment_type"
 
     def lookups(self, request, model_admin):
-        return models.PaymentType.CHOICES
+        return PaymentTypes.choices
 
     def queryset(self, request, queryset):
         payment_type = self.value()

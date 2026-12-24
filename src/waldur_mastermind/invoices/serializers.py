@@ -1528,7 +1528,7 @@ class PayEarlierInvoicesRequestSerializer(serializers.Serializer):
         help_text="Return what would be written without writing anything.",
     )
     compensate_in = serializers.ChoiceField(
-        choices=models.ProjectCredit.CompensateIn.CHOICES,
+        choices=models.ProjectCredit.CompensateIn.choices,
         required=False,
         help_text="Which invoice the compensations go on. Defaults to the credit's earlier_invoices_compensate_in; a payment that is not a dry run also stores it there.",
     )
@@ -1565,7 +1565,7 @@ class EarlierInvoicePaymentSerializer(serializers.Serializer):
 class PayEarlierInvoicesSerializer(serializers.Serializer):
     dry_run = serializers.BooleanField()
     compensate_in = serializers.ChoiceField(
-        choices=models.ProjectCredit.CompensateIn.CHOICES
+        choices=models.ProjectCredit.CompensateIn.choices
     )
     payments = EarlierInvoicePaymentSerializer(many=True)
     total = serializers.DecimalField(max_digits=16, decimal_places=2)
@@ -1836,7 +1836,7 @@ class CreditTransactionSerializer(serializers.ModelSerializer):
             return None
         changes = getattr(row, "_kind_changes", None)
         if changes is None:
-            changes = dict.fromkeys(models.CreditLot.Kinds.DRAW_ORDER, Decimal(0))
+            changes = dict.fromkeys(models.CreditLot.DRAW_ORDER, Decimal(0))
             for lot in row.opened_lots.all():
                 changes[lot.kind] += lot.amount
             for draw in row.lot_draws.all():

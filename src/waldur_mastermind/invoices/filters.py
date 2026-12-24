@@ -8,6 +8,7 @@ from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.pat_filtering import combine_or, ids_q
+from waldur_mastermind.invoices.enums import PaymentTypes
 from waldur_mastermind.marketplace.managers import (
     get_connected_provider_customers_by_permission,
 )
@@ -23,7 +24,7 @@ class InvoiceFilter(django_filters.FilterSet):
         view_name="customer-detail", field_name="customer__uuid"
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=models.Invoice.States.CHOICES, distinct=False
+        choices=models.Invoice.States.choices, distinct=False
     )
     start_date = django_filters.DateFilter(field_name="created", lookup_expr="gt")
     end_date = django_filters.DateFilter(field_name="created", lookup_expr="lt")
@@ -83,7 +84,7 @@ class PaymentProfileFilter(django_filters.FilterSet):
         view_name="customer-detail", field_name="organization__uuid"
     )
     payment_type = django_filters.MultipleChoiceFilter(
-        choices=models.PaymentType.CHOICES, distinct=False
+        choices=PaymentTypes.choices, distinct=False
     )
     o = django_filters.OrderingFilter(fields=("name", "payment_type", "is_active"))
     is_active = django_filters.BooleanFilter(widget=BooleanWidget)
@@ -232,7 +233,7 @@ class CreditTransactionFilter(django_filters.FilterSet):
     project_uuid = django_filters.CharFilter(field_name="project_uuid")
     transaction_type = django_filters.CharFilter()
     channel = django_filters.MultipleChoiceFilter(
-        choices=models.CreditTransaction.Channels.CHOICES, distinct=False
+        choices=models.CreditTransaction.Channels.choices, distinct=False
     )
     external_reference = django_filters.CharFilter()
     billing_period = django_filters.DateFilter()

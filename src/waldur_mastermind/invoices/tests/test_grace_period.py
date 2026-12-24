@@ -77,25 +77,19 @@ class MutableStatesTest(TestCase):
     """Verify MUTABLE_STATES constant contains the right states."""
 
     def test_mutable_states_includes_pending(self):
-        self.assertIn(
-            models.Invoice.States.PENDING, models.Invoice.States.MUTABLE_STATES
-        )
+        self.assertIn(models.Invoice.States.PENDING, models.Invoice.MUTABLE_STATES)
 
     def test_mutable_states_includes_pending_finalization(self):
         self.assertIn(
             models.Invoice.States.PENDING_FINALIZATION,
-            models.Invoice.States.MUTABLE_STATES,
+            models.Invoice.MUTABLE_STATES,
         )
 
     def test_mutable_states_excludes_created(self):
-        self.assertNotIn(
-            models.Invoice.States.CREATED, models.Invoice.States.MUTABLE_STATES
-        )
+        self.assertNotIn(models.Invoice.States.CREATED, models.Invoice.MUTABLE_STATES)
 
     def test_mutable_states_excludes_paid(self):
-        self.assertNotIn(
-            models.Invoice.States.PAID, models.Invoice.States.MUTABLE_STATES
-        )
+        self.assertNotIn(models.Invoice.States.PAID, models.Invoice.MUTABLE_STATES)
 
 
 @override_settings(WALDUR_INVOICES=NO_GRACE_PERIOD_SETTINGS)

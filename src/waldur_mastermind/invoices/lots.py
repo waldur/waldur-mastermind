@@ -100,7 +100,7 @@ def _apply(row) -> decimal.Decimal:
         amount = -row.amount
         if row.transaction_type in OUTFLOW_KINDS:
             amount = _draw(row, amount, OUTFLOW_KINDS[row.transaction_type])
-        return _draw(row, amount, Kinds.DRAW_ORDER)
+        return _draw(row, amount, models.CreditLot.DRAW_ORDER)
 
 
 def _open(row, kind, amount):
@@ -154,7 +154,11 @@ def _restore(row, amount) -> decimal.Decimal:
         models.CreditLot.objects.select_for_update()
         .filter(pk__in=outstanding)
         .order_by("pk"),
-        key=lambda lot: (Kinds.DRAW_ORDER.index(lot.kind), lot.created, lot.id),
+        key=lambda lot: (
+            models.CreditLot.DRAW_ORDER.index(lot.kind),
+            lot.created,
+            lot.id,
+        ),
         reverse=True,
     )
     draws = []
@@ -207,7 +211,11 @@ def resplit(credit: models.CustomerCredit):
         excess = held - credit.value
         for lot in sorted(
             credit.lots.filter(remaining__gt=0),
-            key=lambda lot: (Kinds.DRAW_ORDER.index(lot.kind), lot.created, lot.id),
+            key=lambda lot: (
+                models.CreditLot.DRAW_ORDER.index(lot.kind),
+                lot.created,
+                lot.id,
+            ),
         ):
             if excess <= 0:
                 break
@@ -280,7 +288,7 @@ def _paid_draw(rows) -> decimal.Decimal:
 
 
 def _draws_by_kind(rows) -> dict:
-    draws = dict.fromkeys(Kinds.DRAW_ORDER, ZERO)
+    draws = dict.fromkeys(models.CreditLot.DRAW_ORDER, ZERO)
     draws.update(
         models.CreditLotDraw.objects.filter(transaction__in=rows)
         .values_list("lot__kind")

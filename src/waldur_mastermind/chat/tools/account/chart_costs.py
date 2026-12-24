@@ -39,7 +39,8 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.invoices.models import InvoiceItem, PaymentType
+from waldur_mastermind.invoices.enums import PaymentTypes
+from waldur_mastermind.invoices.models import InvoiceItem
 from waldur_mastermind.invoices.utils import monthly_costs
 
 _SCOPE = {
@@ -333,7 +334,7 @@ class ChartCostsTool(BaseTool):
             scope = {"customer_uuid": customer.uuid.hex, "customer_name": customer.name}
 
         if customer.paymentprofile_set.filter(
-            is_active=True, payment_type=PaymentType.FIXED_PRICE
+            is_active=True, payment_type=PaymentTypes.FIXED_PRICE
         ).exists():
             return {
                 "type": "success",

@@ -20,6 +20,7 @@ from waldur_core.media.validators import parse_email_list
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
+from waldur_mastermind.invoices.enums import PaymentTypes
 from waldur_mastermind.invoices.utils import get_previous_month
 from waldur_mastermind.marketplace.catalog.tasks import (
     copy_future_price_to_current_price,
@@ -434,7 +435,7 @@ def send_new_invoices_notification():
 
     # invoice notifications are not sent if customer has a fixed price payment profile
     fixed_price_profiles = models.PaymentProfile.objects.filter(
-        is_active=True, payment_type=models.PaymentType.FIXED_PRICE
+        is_active=True, payment_type=PaymentTypes.FIXED_PRICE
     ).values_list("organization_id", flat=True)
 
     invoices = (

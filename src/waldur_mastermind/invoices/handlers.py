@@ -154,7 +154,7 @@ def update_invoice_item_on_project_name_update(sender, instance: Project, **kwar
     if not project.tracker.has_changed("name"):
         return
 
-    query = Q(project=project, invoice__state__in=models.Invoice.States.MUTABLE_STATES)
+    query = Q(project=project, invoice__state__in=models.Invoice.MUTABLE_STATES)
     for item in models.InvoiceItem.objects.filter(query).only("pk"):
         item.project_name = project.name
         item.save(update_fields=["project_name"])
@@ -259,7 +259,7 @@ def projects_customer_has_been_changed(event: structure_events.ProjectMoved):
 
         invoice = models.Invoice.objects.get(
             customer=old_customer,
-            state__in=models.Invoice.States.MUTABLE_STATES,
+            state__in=models.Invoice.MUTABLE_STATES,
             month=date.month,
             year=date.year,
         )

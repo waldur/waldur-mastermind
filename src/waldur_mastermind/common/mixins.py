@@ -18,8 +18,7 @@ class UnitPriceMixin(models.Model):
     class Meta:
         abstract = True
 
-    class Units(enums.Units):
-        pass
+    Units = enums.Units
 
     unit_price = models.DecimalField(
         default=0,
@@ -27,7 +26,7 @@ class UnitPriceMixin(models.Model):
         decimal_places=PRICE_DECIMAL_PLACES,
         validators=[MinValueValidator(Decimal("0"))],
     )
-    unit = models.CharField(default=Units.PER_DAY, max_length=30, choices=Units.CHOICES)
+    unit = models.CharField(default=Units.PER_DAY, max_length=30, choices=Units.choices)
 
 
 class ProductCodeMixin(models.Model):

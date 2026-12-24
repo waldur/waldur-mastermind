@@ -22,46 +22,26 @@ class ProcessorCapabilities:
     RELEASE_CHANGES = "release_changes"
 
 
-class LogLevel:
-    DEBUG = "DEBUG"
-    INFO = "INFO"
-    WARNING = "WARNING"
-    ERROR = "ERROR"
-    CRITICAL = "CRITICAL"
-
-    CHOICES = (
-        (DEBUG, "Debug"),
-        (INFO, "Info"),
-        (WARNING, "Warning"),
-        (ERROR, "Error"),
-        (CRITICAL, "Critical"),
-    )
-
-    VALUES = [val for (val, _) in CHOICES]
+class LogLevel(models.TextChoices):
+    DEBUG = "DEBUG", "Debug"
+    INFO = "INFO", "Info"
+    WARNING = "WARNING", "Warning"
+    ERROR = "ERROR", "Error"
+    CRITICAL = "CRITICAL", "Critical"
 
 
-class AgentServiceState:
-    ACTIVE = 1
-    IDLE = 2
-    ERROR = 3
-
-    CHOICES = ((ACTIVE, "Active"), (IDLE, "Idle"), (ERROR, "Error"))
-
-    VALUES = [val for (_, val) in CHOICES]
+class AgentServiceState(models.IntegerChoices):
+    ACTIVE = 1, "Active"
+    IDLE = 2, "Idle"
+    ERROR = 3, "Error"
 
 
-class AgentHealthProblems:
+class AgentHealthProblems(models.TextChoices):
     """Why an agent cannot be relied on to recover what it missed."""
 
-    OUTDATED = "outdated"
-    SILENT = "silent"
-    UNKNOWN_VERSION = "unknown_version"
-
-    CHOICES = (
-        (OUTDATED, "Outdated"),
-        (SILENT, "Silent"),
-        (UNKNOWN_VERSION, "Unknown version"),
-    )
+    OUTDATED = "outdated", "Outdated"
+    SILENT = "silent", "Silent"
+    UNKNOWN_VERSION = "unknown_version", "Unknown version"
 
 
 class ResourceSyncStatuses(models.TextChoices):

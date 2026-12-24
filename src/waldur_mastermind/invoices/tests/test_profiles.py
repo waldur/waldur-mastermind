@@ -16,6 +16,7 @@ from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models, serializers, tasks, utils
+from waldur_mastermind.invoices.enums import PaymentTypes
 from waldur_mastermind.invoices.tests import factories
 from waldur_mastermind.invoices.tests.utils import override_invoices_settings
 
@@ -110,7 +111,7 @@ class ProfileVisibilityForInvoiceViewersTest(test.APITestCase):
         self.fixture = structure_fixtures.ProjectFixture()
         self.profile = factories.PaymentProfileFactory(
             organization=self.fixture.customer,
-            payment_type=models.PaymentType.FIXED_PRICE,
+            payment_type=PaymentTypes.FIXED_PRICE,
             is_active=True,
         )
         self.user = structure_factories.UserFactory()
@@ -232,7 +233,7 @@ class ProfileCreateTest(test.APITestCase):
             "organization": structure_factories.CustomerFactory.get_url(
                 customer=self.fixture.customer
             ),
-            "payment_type": models.PaymentType.MONTHLY_INVOICES,
+            "payment_type": PaymentTypes.MONTHLY_INVOICES,
             "name": "default",
         }
 
@@ -342,7 +343,7 @@ class ProfileModelTest(test.APITestCase):
 class ProfileProcessingTest(test.APITestCase):
     def setUp(self):
         self.profile = factories.PaymentProfileFactory(
-            payment_type=models.PaymentType.FIXED_PRICE
+            payment_type=PaymentTypes.FIXED_PRICE
         )
 
     def create_invoice(self):
@@ -396,17 +397,17 @@ class ProfileProcessingTest(test.APITestCase):
 class ProfileNotificationTest(test.APITestCase):
     def setUp(self):
         self.profile = factories.PaymentProfileFactory(
-            payment_type=models.PaymentType.FIXED_PRICE,
+            payment_type=PaymentTypes.FIXED_PRICE,
             attributes={"end_date": "2020-01-31"},
         )
 
         factories.PaymentProfileFactory(
-            payment_type=models.PaymentType.FIXED_PRICE,
+            payment_type=PaymentTypes.FIXED_PRICE,
             attributes={"end_date": "2020-02-15"},
         )
 
         factories.PaymentProfileFactory(
-            payment_type=models.PaymentType.FIXED_PRICE,
+            payment_type=PaymentTypes.FIXED_PRICE,
         )
 
     def test_notification_only_if_end_exists_and_contact_will_end_in_30_days(self):

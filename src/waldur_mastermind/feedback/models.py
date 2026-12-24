@@ -62,19 +62,12 @@ class FeedbackSurvey(core_models.UuidMixin, core_models.NameMixin, TimeStampedMo
 class FeedbackRequest(core_models.UuidMixin, TimeStampedModel):
     """One user's prompt for one survey. It is the scope of the answers."""
 
-    class States:
-        PENDING = "pending"
-        ANSWERED = "answered"
-        DISMISSED = "dismissed"
+    class States(models.TextChoices):
+        PENDING = "pending", _("Pending")
+        ANSWERED = "answered", _("Answered")
+        DISMISSED = "dismissed", _("Dismissed")
         # Not answered and can no longer be: the survey ended or the prompts ran out.
-        EXPIRED = "expired"
-
-        CHOICES = (
-            (PENDING, _("Pending")),
-            (ANSWERED, _("Answered")),
-            (DISMISSED, _("Dismissed")),
-            (EXPIRED, _("Expired")),
-        )
+        EXPIRED = "expired", _("Expired")
 
     survey = models.ForeignKey(
         FeedbackSurvey, on_delete=models.CASCADE, related_name="requests"
@@ -83,7 +76,7 @@ class FeedbackRequest(core_models.UuidMixin, TimeStampedModel):
         core_models.User, on_delete=models.CASCADE, related_name="feedback_requests"
     )
     state = models.CharField(
-        max_length=20, choices=States.CHOICES, default=States.PENDING
+        max_length=20, choices=States.choices, default=States.PENDING
     )
     prompt_count = models.PositiveSmallIntegerField(default=0)
     snoozed_until = models.DateTimeField(null=True, blank=True)
@@ -159,16 +152,10 @@ class FeedbackAudienceRule(core_models.UserDetailsMatchMixin, core_models.UuidMi
     in the audience when any of its rules matches.
     """
 
-    class UserKinds:
-        STAFF = "staff"
-        SUPPORT = "support"
-        REGULAR = "regular"
-
-        CHOICES = (
-            (STAFF, _("Staff")),
-            (SUPPORT, _("Support")),
-            (REGULAR, _("Regular user")),
-        )
+    class UserKinds(models.TextChoices):
+        STAFF = "staff", _("Staff")
+        SUPPORT = "support", _("Support")
+        REGULAR = "regular", _("Regular user")
 
     collector = models.ForeignKey(
         FeedbackCollector,
@@ -225,34 +212,20 @@ class FeedbackReport(core_models.UuidMixin, core_models.BackendMixin, TimeStampe
     backend_id holds the id of the ticket a vendor opened for the report.
     """
 
-    class Sentiments:
-        POSITIVE = "positive"
-        NEGATIVE = "negative"
-        IDEA = "idea"
+    class Sentiments(models.TextChoices):
+        POSITIVE = "positive", _("Positive")
+        NEGATIVE = "negative", _("Negative")
+        IDEA = "idea", _("Idea")
 
-        CHOICES = (
-            (POSITIVE, _("Positive")),
-            (NEGATIVE, _("Negative")),
-            (IDEA, _("Idea")),
-        )
+    class States(models.TextChoices):
+        NEW = "new", _("New")
+        TRIAGED = "triaged", _("Triaged")
+        PLANNED = "planned", _("Planned")
+        DONE = "done", _("Done")
+        WONT_FIX = "wont_fix", _("Won't fix")
+        DUPLICATE = "duplicate", _("Duplicate")
 
-    class States:
-        NEW = "new"
-        TRIAGED = "triaged"
-        PLANNED = "planned"
-        DONE = "done"
-        WONT_FIX = "wont_fix"
-        DUPLICATE = "duplicate"
-
-        CHOICES = (
-            (NEW, _("New")),
-            (TRIAGED, _("Triaged")),
-            (PLANNED, _("Planned")),
-            (DONE, _("Done")),
-            (WONT_FIX, _("Won't fix")),
-            (DUPLICATE, _("Duplicate")),
-        )
-        CLOSED = (DONE, WONT_FIX, DUPLICATE)
+    CLOSED_STATES = frozenset({States.DONE, States.WONT_FIX, States.DUPLICATE})
 
     user = models.ForeignKey(
         core_models.User, on_delete=models.CASCADE, related_name="feedback_reports"
@@ -267,7 +240,7 @@ class FeedbackReport(core_models.UuidMixin, core_models.BackendMixin, TimeStampe
     # Snapshot taken at creation, as FeedbackRequest does.
     organization_names = models.JSONField(default=list, blank=True)
     organization_uuids = models.JSONField(default=list, blank=True)
-    sentiment = models.CharField(max_length=20, choices=Sentiments.CHOICES)
+    sentiment = models.CharField(max_length=20, choices=Sentiments.choices)
     comment = models.TextField()
     context = models.JSONField(default=dict, blank=True)
     backend_version = models.CharField(max_length=100, blank=True)
@@ -279,7 +252,7 @@ class FeedbackReport(core_models.UuidMixin, core_models.BackendMixin, TimeStampe
             "leave the deployment."
         ),
     )
-    state = models.CharField(max_length=20, choices=States.CHOICES, default=States.NEW)
+    state = models.CharField(max_length=20, choices=States.choices, default=States.NEW)
     assignee = models.ForeignKey(
         core_models.User,
         on_delete=models.SET_NULL,
@@ -312,8 +285,8 @@ class FeedbackReport(core_models.UuidMixin, core_models.BackendMixin, TimeStampe
 
     @property
     def is_closed(self) -> bool:
-        return self.state in self.States.CLOSED
+        return self.state in self.CLOSED_STATES
 
 
 # For the schema's enum naming, which needs an importable name.
-REPORT_STATES = FeedbackReport.States.CHOICES
+REPORT_STATES = FeedbackReport.States.choices

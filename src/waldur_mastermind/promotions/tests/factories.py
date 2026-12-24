@@ -19,7 +19,7 @@ class CampaignFactory(
     start_date = datetime.date.today()
     end_date = datetime.date.today() + datetime.timedelta(days=30)
     discount = 50
-    discount_type = models.DiscountType.DISCOUNT
+    discount_type = models.DiscountTypes.DISCOUNT
     service_provider = factory.SubFactory(marketplace_factories.ServiceProviderFactory)
 
     @classmethod

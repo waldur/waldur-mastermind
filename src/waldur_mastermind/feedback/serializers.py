@@ -83,7 +83,7 @@ class FeedbackAudienceRuleSerializer(serializers.ModelSerializer):
     users = named_list(core_models.User.objects.all(), label_attr="full_name")
     user_kinds = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=models.FeedbackAudienceRule.UserKinds.CHOICES
+            choices=models.FeedbackAudienceRule.UserKinds.choices
         ),
         required=False,
     )
@@ -675,7 +675,7 @@ class FeedbackReportTriageSerializer(FeedbackReportStaffSerializer):
     def update(self, instance, validated_data):
         state = validated_data.get("state")
         if state is not None:
-            closing = state in models.FeedbackReport.States.CLOSED
+            closing = state in models.FeedbackReport.CLOSED_STATES
             if closing and not instance.is_closed:
                 validated_data["closed_at"] = timezone.now()
             elif not closing:

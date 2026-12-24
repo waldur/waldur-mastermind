@@ -112,7 +112,7 @@ class BackfillCreditLedgerTest(TransactionTestCase):
     def totals(self, credit=None):
         return {
             transaction_type: self.total(transaction_type, credit)
-            for transaction_type, _ in TYPES.CHOICES
+            for transaction_type in TYPES.values
             if self.total(transaction_type, credit)
         }
 
