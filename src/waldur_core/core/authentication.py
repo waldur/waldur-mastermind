@@ -37,6 +37,7 @@ from waldur_core.configuration import config
 from waldur_core.core import models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.service_accounts import note_service_account_sign_in
+from waldur_core.core.settings_groups import PatSettings
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
@@ -378,7 +379,7 @@ class PATAuthentication(BaseAuthentication):
             cache.set(key, 1, timeout=3600)
             used = 1
 
-        ceiling = config.PAT_MAX_AUDIT_EVENTS_PER_HOUR
+        ceiling = PatSettings.load().max_audit_events_per_hour
         if used == ceiling + 1:
             # Log exactly once per window: a silent cap reads as "nothing
             # happened" when the truth is "we stopped recording".

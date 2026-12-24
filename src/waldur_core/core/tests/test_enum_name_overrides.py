@@ -4,8 +4,6 @@ from django.conf import settings
 from django.test import SimpleTestCase
 from drf_spectacular.plumbing import deep_import_string, list_hash
 
-from waldur_core.server.constance_settings import CONSTANCE_CONFIG_CHOICES
-
 OVERRIDES = settings.SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"]
 
 
@@ -25,7 +23,7 @@ class EnumNameOverridesTest(SimpleTestCase):
         named = {list_hash(get_choices(source)) for source in OVERRIDES.values()}
         unnamed = [
             key
-            for key, choices in CONSTANCE_CONFIG_CHOICES.items()
+            for key, choices in settings.CONSTANCE_CONFIG_CHOICES.items()
             if list_hash(get_choices(choices)) not in named
         ]
         self.assertEqual(unnamed, [])

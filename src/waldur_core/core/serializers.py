@@ -51,6 +51,7 @@ from waldur_core.core.enums import (
     TableGrowthPeriods,
 )
 from waldur_core.core.models import PersonalAccessToken, User, UserDetailsMatchMixin
+from waldur_core.core.settings_groups import PatSettings
 from waldur_core.core.validators import (
     normalize_network_acl,
     validate_access_email_patterns,
@@ -2271,7 +2272,7 @@ class NetworkAclValidationMixin:
         except DjangoValidationError as e:
             raise serializers.ValidationError(e.messages)
 
-        max_entries = config.PAT_MAX_ACL_ENTRIES
+        max_entries = PatSettings.load().max_acl_entries
         if len(normalized) > max_entries:
             raise serializers.ValidationError(
                 f"A token can have at most {max_entries} network ACL entries."
@@ -2334,7 +2335,7 @@ class PersonalAccessTokenCreateSerializer(
     def validate_expires_at(self, value):
         if value <= timezone.now():
             raise serializers.ValidationError("Expiration must be in the future.")
-        max_days = config.PAT_MAX_LIFETIME_DAYS
+        max_days = PatSettings.load().max_lifetime_days
         max_expiry = timezone.now() + datetime.timedelta(days=max_days)
         if value > max_expiry:
             raise serializers.ValidationError(
@@ -2354,9 +2355,10 @@ class PersonalAccessTokenCreateSerializer(
         active_count = PersonalAccessToken.objects.filter(
             user=user, is_active=True
         ).count()
-        if active_count >= config.PAT_MAX_TOKENS_PER_USER:
+        max_tokens = PatSettings.load().max_tokens_per_user
+        if active_count >= max_tokens:
             raise serializers.ValidationError(
-                f"Maximum number of active tokens ({config.PAT_MAX_TOKENS_PER_USER}) reached."
+                f"Maximum number of active tokens ({max_tokens}) reached."
             )
 
         bindings_input = attrs.get("allowed_scopes") or []

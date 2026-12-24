@@ -3,7 +3,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from django.conf import settings
-from django.db import DatabaseError, connections, models
+from django.db import DatabaseError, connections, models, transaction
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.configuration import overrides, registry, secrets
@@ -194,11 +194,18 @@ class SettingManager(models.Manager):
             return self._unavailable(key)
         return self._decode(key, stored.get(key))
 
+    def get_values(self, *keys):
+        """The current value of each of ``keys``, in one query."""
+        return self._read(keys, self._stored(*keys))
+
     def values_with_defaults(self):
         """The current value of every setting, in one query."""
-        stored = self._stored()
+        return self._read(registry.definitions(), self._stored())
+
+    def _read(self, keys, stored):
+        """What each of ``keys`` reads as, given what ``_stored`` returned."""
         values = {}
-        for key in registry.definitions():
+        for key in keys:
             overridden = overrides.lookup(key)
             if overridden is not overrides.MISSING:
                 values[key] = overridden
@@ -308,6 +315,19 @@ class SettingManager(models.Manager):
             source_detail=source_detail,
             user=user,
         )
+
+    def set_many(self, values, *, source, source_detail="", user=None):
+        """Store ``values`` by key: all of them, or none if one is refused."""
+        writer = {"source": source, "source_detail": source_detail, "user": user}
+        if _in_memory():
+            # No transaction: this mode never opens a connection. Nothing is
+            # locked in it either.
+            for key, value in values.items():
+                self.set(key, value, **writer)
+            return
+        with transaction.atomic(using=self.db):
+            for key, value in values.items():
+                self.set(key, value, **writer)
 
 
 class Setting(models.Model):

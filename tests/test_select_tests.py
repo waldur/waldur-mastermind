@@ -1541,6 +1541,17 @@ def test_inert_constance_change_runs_its_enumerators(settings_scans):
     assert _apps(paths) == {"waldur_core.configuration", "waldur_core.logging"}
 
 
+def test_settings_group_change_runs_the_enumerators_too(settings_scans):
+    paths = select_paths(
+        ["src/waldur_mastermind/chat/settings_groups.py"], SETTINGS_GRAPH, None
+    )
+    assert _apps(paths) >= {
+        "waldur_core.configuration",
+        "waldur_core.logging",
+        "waldur_mastermind.chat",
+    }
+
+
 def test_other_constance_change_is_a_full_run(settings_scans):
     settings_scans["inert"] = False
     paths = select_paths(

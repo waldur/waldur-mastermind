@@ -181,11 +181,15 @@ COMMAND_FILE = re.compile(r"^src/.+/management/commands/([a-z_0-9]+)\.py$")
 # (CONSTANCE_ENUMERATION). Any other change, a new top-level name included,
 # is a full run.
 #
+# settings_groups.py of an app declares runtime settings too, so a change to it
+# also runs the configuration app and the apps that enumerate the settings.
+#
 # 34 of 86 full runs in 375 MR pipelines came from these two files (#1778).
 BASE_SETTINGS = "src/waldur_core/server/base_settings.py"
 OPENAPI_SETTINGS = "src/waldur_core/server/openapi_settings.py"
 CONSTANCE_SETTINGS = "src/waldur_core/server/constance_settings.py"
 CONSTANCE_REGISTRY_APP = "waldur_core.configuration"
+SETTINGS_GROUPS_FILE = "settings_groups.py"
 SCHEMA_TEST_PATTERN = re.compile(
     r"drf_spectacular|SPECTACULAR_SETTINGS|openapi_settings|SchemaGenerator"
 )
@@ -1172,13 +1176,18 @@ def select_paths(
     if OPENAPI_SETTINGS in relevant:
         log(f"{OPENAPI_SETTINGS} changed; running the schema tests.")
         extra_tests.extend(schema_tests())
-    if CONSTANCE_SETTINGS in relevant:
+    declarations = [
+        f
+        for f in relevant
+        if f == CONSTANCE_SETTINGS or Path(f).name == SETTINGS_GROUPS_FILE
+    ]
+    if declarations:
         readers = {map_file_to_app(f, all_apps) for f in constance_enumerators()} | {
             CONSTANCE_REGISTRY_APP
         }
         readers &= all_apps
         log(
-            f"{CONSTANCE_SETTINGS} only adds settings or rewords help texts; "
+            f"Declarations of settings changed ({', '.join(declarations)}); "
             f"running the apps that enumerate them: {', '.join(sorted(readers))}"
         )
         directly_changed_apps |= readers

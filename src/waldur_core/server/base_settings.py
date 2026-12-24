@@ -11,8 +11,10 @@ from datetime import timedelta
 
 from django.utils.csp import CSP
 
+from waldur_core.configuration.groups import assemble
 from waldur_core.core import WaldurExtension
 from waldur_core.core.metadata import WaldurConfiguration
+from waldur_core.core.settings_groups import PatSettings
 from waldur_core.server.admin.settings import *
 from waldur_core.server.celery_settings import *
 from waldur_core.server.constance_settings import *
@@ -351,14 +353,31 @@ FIELD_ENCRYPTION_KEY_FALLBACKS = [
     if key
 ]
 
+# Groups of runtime settings. waldur_core apps have no extension to return
+# theirs, so they are listed here.
+SETTINGS_GROUPS = [PatSettings]
+
 for ext in WaldurExtension.get_extensions():
     INSTALLED_APPS += (ext.django_app(),)
+    SETTINGS_GROUPS += ext.settings_groups()
 
     for key, val in ext.Settings.__dict__.items():
         if not key.startswith("_"):
             globals()[key] = val
 
     ext.update_settings(globals())
+
+# Here rather than in AppConfig.ready(): the image's settings file passes
+# CONSTANCE_CONFIG to the Sentry scrubber, which must know every secret setting.
+globals().update(
+    assemble(
+        SETTINGS_GROUPS,
+        config=CONSTANCE_CONFIG,  # noqa: F405
+        choices=CONSTANCE_CONFIG_CHOICES,  # noqa: F405
+        fieldsets=CONSTANCE_CONFIG_FIELDSETS,  # noqa: F405
+        public=PUBLIC_CONSTANCE_SETTINGS,  # noqa: F405
+    )
+)
 
 # Composition-layer app loaded after all extensions so DemoPresetsConfig.ready()
 # runs after marketplace, chat, invoices, proposal, and other business apps.

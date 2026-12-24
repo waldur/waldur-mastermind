@@ -1,5 +1,12 @@
+from __future__ import annotations
+
 import inspect
+from collections.abc import Sequence
 from importlib.metadata import entry_points
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from waldur_core.configuration.groups import SettingsGroup
 
 
 class WaldurExtension:
@@ -33,6 +40,13 @@ class WaldurExtension:
     def celery_tasks():
         """Returns a dictionary with celery tasks which will be added to CELERY_BEAT_SCHEDULE"""
         return dict()
+
+    @staticmethod
+    def settings_groups() -> Sequence[type[SettingsGroup]]:
+        """Returns the groups of runtime settings that the extension declares, see
+        waldur_core.configuration.groups. Called while Django settings load, so the
+        modules it imports must not import models."""
+        return ()
 
     @staticmethod
     def get_cleanup_executor():

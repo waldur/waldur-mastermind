@@ -1,0 +1,16 @@
+rules:
+  - id: no-models-in-settings-groups
+    languages: [python]
+    severity: ERROR
+    message: >-
+      settings_groups.py is imported while Django settings load, before any app
+      is ready, so it must not import models (#1868). Keep enums and constants
+      it needs in a module without models.
+    paths:
+      include:
+        - "**/settings_groups.py"
+    # django.db.models is allowed: it holds TextChoices.
+    pattern-either:
+      - pattern-regex: '(?m)^[ \t]*from[ \t]+(?!django\.db\b)[\w.]*\bmodels(\.[\w.]+)?[ \t]+import\b'
+      - pattern-regex: '(?m)^[ \t]*from[ \t]+(?!django\.db\b)[\w.]+[ \t]+import[ \t]+(\([^)]*|[^\n(]*)\bmodels\b'
+      - pattern-regex: '(?m)^[ \t]*import[ \t]+[\w.]+\.models\b'

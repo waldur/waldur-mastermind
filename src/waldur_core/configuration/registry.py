@@ -1,7 +1,9 @@
 """The settings Waldur can change at runtime, and their defaults.
 
-The definitions live in ``waldur_core.server.constance_settings`` under their
-``CONSTANCE_*`` names. They are read from ``django.conf.settings`` on
+``waldur_core.server.base_settings`` assembles them under their ``CONSTANCE_*``
+names from the typed groups of the apps (``waldur_core.configuration.groups``) and
+from ``waldur_core.server.constance_settings``, which holds the settings not
+converted to groups yet. They are read from ``django.conf.settings`` on
 every call: deployments and test settings modules adjust ``CONSTANCE_CONFIG``
 after it is imported.
 
@@ -12,6 +14,7 @@ Each ``CONSTANCE_CONFIG`` entry is ``(default, help_text[, field_type])``, where
 from django.conf import settings
 
 SECRET_FIELD_TYPE = "secret_field"
+CHOICE_FIELD_TYPE = "choice_field"
 
 # Settings Waldur changes itself while it runs. A deployment file may give them
 # a first value, but never re-applies or locks them: it would put back a value
