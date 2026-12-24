@@ -1920,12 +1920,9 @@ class QueryViewSet(generics.GenericAPIView):
     )
     def post(self, request, *args, **kwargs):
         data = []
-        query = request_object(request).get("query")
-        if not query:
-            return Response(
-                {"error": "Query parameter is required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        serializer = QuerySerializer(data=request_object(request))
+        serializer.is_valid(raise_exception=True)
+        query = serializer.validated_data["query"]
 
         if "readonly" not in settings.DATABASES:
             return Response(

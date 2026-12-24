@@ -379,7 +379,9 @@ class UserActionViewSet(viewsets.ReadOnlyModelViewSet):
     )
     def update_actions(self, request):
         """Trigger update of user actions"""
-        provider_action_type = request_object(request).get("provider_action_type")
+        serializer = serializers.UpdateActionsSerializer(data=request_object(request))
+        serializer.is_valid(raise_exception=True)
+        provider_action_type = serializer.validated_data.get("provider_action_type")
 
         # Trigger the celery task
         tasks.update_user_actions.delay(provider_action_type=provider_action_type)

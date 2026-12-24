@@ -1922,8 +1922,12 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
     )
     @action(detail=False, methods=["post"])
     def confirm_email(self, request):
-        code = core_utils.request_object(request).get("code")
-        if not code or not is_uuid_like(code):
+        serializer = serializers.ConfirmEmailRequestSerializer(
+            data=core_utils.request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
+        code = serializer.validated_data["code"]
+        if not is_uuid_like(code):
             raise ValidationError(_("The confirmation code is required."))
 
         change_request = get_object_or_404(core_models.ChangeEmailRequest, uuid=code)

@@ -36,7 +36,7 @@ class QueryEndpointStaffOnlyTest(APITestCase):
         staff = structure_factories.UserFactory(is_staff=True)
         self.client.force_authenticate(staff)
 
-        # Empty body — view returns 400 ("Query parameter is required")
+        # Empty body — view returns 400 (the query is required)
         # which proves the permission gate let us through.
         response = self.client.post("/api/query/", {}, format="json")
         self.assertEqual(

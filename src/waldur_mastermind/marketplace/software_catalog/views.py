@@ -745,8 +745,12 @@ class ProviderOfferingSoftwareCatalogMixin(_ViewSetHost):
     )
     def remove_software_catalog(self, request, uuid=None):
         offering = self.get_object()
+        serializer = serializers.RemoveSoftwareCatalogSerializer(
+            data=request_object(request)
+        )
+        serializer.is_valid(raise_exception=True)
         offering_catalog = self._get_offering_catalog(
-            offering, request_object(request).get("offering_catalog_uuid")
+            offering, serializer.validated_data["offering_catalog_uuid"]
         )
 
         try:
