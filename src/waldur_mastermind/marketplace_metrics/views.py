@@ -37,6 +37,17 @@ from waldur_mastermind.marketplace.usage import models as usage_models
 from . import enums, filters, ingest, models, otlp, query, serializers, tasks
 
 
+def _request_object(request: Request) -> dict:
+    """The body, for a check that reads it before the serializer validates it.
+
+    Valid JSON need not be an object, and only an object can name what the
+    permission is checked on.
+    """
+    if not isinstance(request.data, dict):
+        raise exceptions.ValidationError(_("Expected an object."))
+    return request.data
+
+
 class RetentionPolicyViewSet(core_views.ActionsViewSet):
     queryset = models.RetentionPolicy.objects.all()
     serializer_class = serializers.RetentionPolicySerializer
@@ -95,7 +106,7 @@ class MetricDefinitionViewSet(core_views.ActionsViewSet):
         )
     )
     def check_create_permissions(request: Request, view, obj=None):
-        owner_uuid = request.data.get("owner_customer")
+        owner_uuid = _request_object(request).get("owner_customer")
         owner = None
         if owner_uuid:
             owner = structure_models.Customer.objects.filter(uuid=owner_uuid).first()
@@ -183,7 +194,7 @@ class OfferingMetricViewSet(core_views.ActionsViewSet):
         if has_staff_access(request):
             return
         offering = catalog_models.Offering.objects.filter(
-            uuid=request.data.get("offering") or None
+            uuid=_request_object(request).get("offering") or None
         ).first()
         if offering is None or not _manages_offering(request, offering):
             raise exceptions.PermissionDenied()
@@ -473,18 +484,19 @@ class MetricGoalViewSet(core_views.ActionsViewSet):
         )
     )
     def check_create_permissions(request: Request, view, obj=None):
+        data = _request_object(request)
         # Resolve only what the permission needs: validating the rest first
         # would tell an outsider whether the project uses the offering.
         offering_metric = (
             query.visible_offering_metrics(request.user)
             .exclude(state=enums.OfferingMetricStates.ARCHIVED)
-            .filter(uuid=request.data.get("offering_metric") or None)
+            .filter(uuid=data.get("offering_metric") or None)
             .first()
         )
         project = None
-        if request.data.get("project"):
+        if data.get("project"):
             project = structure_models.Project.objects.filter(
-                uuid=request.data["project"]
+                uuid=data["project"]
             ).first()
             if project is None:
                 raise exceptions.PermissionDenied()
