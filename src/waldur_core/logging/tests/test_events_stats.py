@@ -2,7 +2,7 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_core.logging import availability, event_logger
-from waldur_core.logging.enums import EventGroup
+from waldur_core.logging.enums import EventGroup, EventType
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices.utils import get_current_month, get_current_year
 
@@ -318,6 +318,14 @@ class ExpandEventGroupsTest(test.APITestCase):
 
         # Should contain user events
         self.assertIn("user_creation_succeeded", result)
+
+    def test_every_auth_event_is_in_the_auth_and_users_groups(self):
+        """The API token page lists feature=auth, the audit log feature=users."""
+        auth_events = {e.value for e in EventType if e.value.startswith("auth_")}
+        for group in (EventGroup.AUTH, EventGroup.USERS):
+            with self.subTest(group=group):
+                missing = auth_events - set(event_logger.expand_event_groups([group]))
+                self.assertEqual(missing, set())
 
     def test_expand_event_groups_with_enum_input(self):
         """Test expand_event_groups function handles EventGroup enum objects"""
