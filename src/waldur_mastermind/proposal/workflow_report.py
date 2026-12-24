@@ -70,6 +70,7 @@ FIELD_LABELS = {
     "approved_by_step": "Approved by the contributors of",
     "applicant_visible": "Visible to the applicant",
     "applicant_visibility_timing": "Shown to the applicant",
+    "starts_from_resubmission": "Starts from the report on the earlier proposal",
     "release_to_applicant": "Report released to the applicant",
     "blind_review": "Blind review",
     "has_discussion": "Discussion",

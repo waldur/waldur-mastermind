@@ -345,6 +345,8 @@ PROPOSAL_WRITE_ACTIONS = (
     "update_project_details",
     "set_panel",
     "set_evaluation_track",
+    "review_resubmission",
+    "set_resubmission",
     "resources",
     "submit",
     "withdraw",

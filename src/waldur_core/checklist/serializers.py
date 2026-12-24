@@ -808,8 +808,8 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
     prefill = serializers.SerializerMethodField(
         help_text=(
             "The answer an earlier step gave, to start this question from. "
-            "Null unless the question is set to be pre-filled, has no answer "
-            "yet and the requesting user fills in the form."
+            "Null unless an earlier answer is set to start the question, it has "
+            "no answer yet and the requesting user fills in the form."
         )
     )
     question_options = serializers.SerializerMethodField()
@@ -1019,7 +1019,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
         it has no answer and was not saved blank. The view sets it for whoever
         fills in the form, and for nobody else."""
         prefill = self.context.get("prefill")
-        if obj.prefill_from_id is None or prefill is None:
+        if prefill is None:
             return None
         if self.context.get("completion") and (
             self._answers_by_question().get(obj.id) or obj.id in self._left_blank()

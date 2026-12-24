@@ -189,6 +189,7 @@ from . import (
     panels,
     proposal_roles,
     rankings,
+    resubmissions,
     review_scale,
     reviewer_suggestions,
     round_reports,
@@ -4811,6 +4812,9 @@ class CallReviewerEligibilitySerializer(serializers.ModelSerializer):
         ]
 
 
+UNKNOWN_PREDECESSOR = _("No such call, or you cannot configure it.")
+
+
 class ProtectedCallSerializer(PublicCallSerializer):
     reference_code = serializers.CharField(source="backend_id", required=False)
     image = serializers.ImageField(
@@ -5139,6 +5143,21 @@ class ProtectedCallSerializer(PublicCallSerializer):
     template_name = serializers.CharField(
         source="template.name", read_only=True, allow_null=True
     )
+    predecessor_calls = serializers.SlugRelatedField(
+        slug_field="uuid",
+        many=True,
+        required=False,
+        queryset=models.Call.objects.all(),
+        help_text=(
+            "Earlier calls whose proposals can be resubmitted to this one, "
+            "besides its own. Of the calls the caller may configure. Shown to "
+            "those managing the call; empty for everyone else."
+        ),
+        error_messages={"does_not_exist": UNKNOWN_PREDECESSOR},
+    )
+    predecessor_call_names = serializers.SerializerMethodField(
+        help_text="The names of predecessor_calls, in the same order."
+    )
     template_latest_version = serializers.IntegerField(
         source="template.version",
         read_only=True,
@@ -5162,6 +5181,47 @@ class ProtectedCallSerializer(PublicCallSerializer):
     @extend_schema_field(serializers.BooleanField())
     def get_has_scored_reviews(self, obj) -> bool:
         return obj.has_scored_reviews()
+
+    def get_predecessor_call_names(self, obj) -> list[str]:
+        names = [call.name for call in obj.predecessor_calls.all()]
+        return names if names and self._shows_predecessors(obj) else []
+
+    def _shows_predecessors(self, call) -> bool:
+        """Its evaluators may have no access to the earlier calls, and are
+        not told where an earlier report comes from."""
+        request = self.context.get("request")
+        user = request.user if request else None
+        if user is None or user.is_anonymous:
+            return False
+        return (
+            user.is_staff
+            or user.is_support
+            or get_applicant_visibility(self.context, user).manages_call(call)
+        )
+
+    def validate_predecessor_calls(self, value):
+        """Only calls the caller configures: whoever reads this call's
+        evaluation comes to read earlier reports of the calls named."""
+        call = self.instance if isinstance(self.instance, models.Call) else None
+        if call is not None and call in value:
+            raise serializers.ValidationError(
+                _("A call's own earlier proposals can always be resubmitted.")
+            )
+        kept = set(call.predecessor_calls.all()) if call is not None else set()
+        user = self.context["request"].user
+        for predecessor in value:
+            if predecessor in kept or permissions_utils.has_permission_on_any_source(
+                user,
+                permissions_enums.PermissionEnum.UPDATE_CALL,
+                predecessor,
+                proposal_permissions.CALL_PERMISSION_SOURCES,
+            ):
+                continue
+            # Said alike of a call that does not exist.
+            raise serializers.ValidationError(
+                UNKNOWN_PREDECESSOR, code="does_not_exist"
+            )
+        return value
 
     def get_team_scope_locked(self, obj) -> bool:
         return call_team.team_scope_locked(obj)
@@ -5211,6 +5271,8 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "budget_enforcement",
             "applicant_cc_roles",
             "contact_email",
+            "predecessor_calls",
+            "predecessor_call_names",
             "target_decision_days",
             "extra_non_working_days",
             "review_score_min",
@@ -5739,6 +5801,8 @@ class ProtectedCallSerializer(PublicCallSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if data.get("predecessor_calls") and not self._shows_predecessors(instance):
+            data["predecessor_calls"] = []
         if getattr(self.context.get("view"), "swagger_fake_view", False):
             return data
         if data.get("applicant_visibility_config") is None:
@@ -6972,6 +7036,40 @@ class ProposalSetPanelSerializer(serializers.Serializer):
     )
 
 
+class ResubmittedProposalSerializer(serializers.Serializer):
+    """An earlier proposal, for whoever may know it is the one resubmitted."""
+
+    uuid = serializers.UUIDField(format="hex")
+    name = serializers.CharField()
+    slug = serializers.CharField()
+    call_name = serializers.CharField(source="round.call.name")
+    round_name = serializers.CharField(source="round.name")
+    submitted_at = serializers.DateTimeField(allow_null=True)
+
+
+class ProposalSetResubmissionSerializer(serializers.Serializer):
+    resubmission_of = serializers.UUIDField(
+        allow_null=True,
+        help_text=(
+            "The earlier proposal, one of resubmission_candidates; null when "
+            "the proposal resubmits none."
+        ),
+    )
+
+
+class ProposalReviewResubmissionSerializer(serializers.Serializer):
+    confirmed = serializers.BooleanField(
+        help_text="True to confirm the link, false to clear it."
+    )
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=2000,
+        help_text="Recorded on the proposal's log.",
+    )
+
+
 class ProposalSetEvaluationTrackSerializer(serializers.Serializer):
     track = serializers.CharField(
         max_length=evaluation_tracks.MAX_KEY_LENGTH,
@@ -7360,6 +7458,25 @@ class ProposalSerializer(
     evaluation_track_name = serializers.SerializerMethodField(
         help_text="The name of the evaluation track, as evaluation_track is shown."
     )
+    resubmission_of = serializers.SerializerMethodField(
+        help_text=(
+            "The earlier proposal the applicant says this one resubmits. For "
+            "the applicant team and those managing the call; null for its "
+            "evaluators."
+        )
+    )
+    resubmission_confirmed_at = serializers.SerializerMethodField(
+        help_text=(
+            "When the call's managers confirmed the resubmission; null before, "
+            "and for whoever does not read resubmission_of."
+        )
+    )
+    resubmission_reviewable = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the caller may confirm or clear the resubmission now. "
+            "False in a list."
+        )
+    )
     created_by_name = serializers.ReadOnlyField(source="created_by.full_name")
     created_by_uuid = serializers.UUIDField(source="created_by.uuid", read_only=True)
     project_name = serializers.ReadOnlyField(source="project.name")
@@ -7586,6 +7703,9 @@ class ProposalSerializer(
             "panel_name",
             "evaluation_track",
             "evaluation_track_name",
+            "resubmission_of",
+            "resubmission_confirmed_at",
+            "resubmission_reviewable",
             "allocation_comment",
             "created",
             "submitted_at",
@@ -7846,6 +7966,43 @@ class ProposalSerializer(
             ):
                 names[step_call_id].update(evaluation_tracks.names(tracks))
         return names[call_id].get(obj.evaluation_track, obj.evaluation_track)
+
+    @extend_schema_field(ResubmittedProposalSerializer(allow_null=True))
+    def get_resubmission_of(self, obj):
+        if not self._sees_resubmission(obj):
+            return None
+        return ResubmittedProposalSerializer(obj.resubmission_of).data
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_resubmission_confirmed_at(self, obj):
+        return obj.resubmission_confirmed_at if self._sees_resubmission(obj) else None
+
+    def get_resubmission_reviewable(self, obj) -> bool:
+        request = self.context.get("request")
+        return (
+            obj.resubmission_of_id is not None
+            and request is not None
+            and self.parent is None
+            and proposal_permissions.may_review_resubmission(request, obj)
+            and resubmissions.review_refusal(obj) is None
+        )
+
+    def _sees_resubmission(self, proposal) -> bool:
+        """Whether the reader learns which proposal this one resubmits: the
+        applicant team and those managing the call, never its evaluators."""
+        request = self.context.get("request")
+        user = request.user if request else None
+        if proposal.resubmission_of_id is None or user is None or user.is_anonymous:
+            return False
+        if user.is_staff or user.is_support:
+            return True
+        team_ids = field_contributions.RenderContext(self.context).memo(
+            "proposal.team_proposal_ids",
+            lambda: set(proposal_roles.applicant_team_proposal_ids(user)),
+        )
+        return proposal.pk in team_ids or get_applicant_visibility(
+            self.context, user
+        ).manages_call(proposal.round.call)
 
     def _sees_track(self, proposal) -> bool:
         """Whether the reader sees the proposal's evaluation track: whoever
@@ -9496,6 +9653,55 @@ class StepContributionWithAnswersSerializer(StepContributionSerializer):
         return TechnicalAssessmentAnswerSerializer(
             answers, many=True, context={"hidden_cells": hidden_cells}
         ).data
+
+
+class EarlierReportSerializer(serializers.Serializer):
+    """What a step reads of the evaluation of the proposal resubmitted. It
+    names neither that proposal nor who evaluated it."""
+
+    step_name = serializers.CharField(source="instance.call_step.name")
+    completed_on = serializers.SerializerMethodField(
+        help_text="The day the earlier step was completed."
+    )
+    answers = serializers.SerializerMethodField(
+        help_text=(
+            "The earlier report's answers, files left out; empty when it had none."
+        )
+    )
+    decision_outcome = serializers.CharField(
+        source="decision.outcome",
+        default=None,
+        allow_null=True,
+        help_text="How the earlier proposal was decided.",
+    )
+    decision_feedback = serializers.SerializerMethodField(
+        help_text="The feedback given with the earlier decision."
+    )
+
+    @extend_schema_field(TechnicalAssessmentAnswerSerializer(many=True))
+    def get_answers(self, obj):
+        # A file's name may tell who wrote the report, and the file itself is
+        # not theirs to open.
+        return [
+            answer
+            for answer in StepContributionWithAnswersSerializer(
+                context=self.context
+            ).get_answers(obj.contribution)
+            if answer["question_type"] not in checklist_serializers.FILE_QUESTION_TYPES
+        ]
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_completed_on(self, obj):
+        completed_at = obj.instance.completed_at
+        return completed_at and timezone.localdate(completed_at).isoformat()
+
+    def get_decision_feedback(self, obj) -> str:
+        decision = obj.decision
+        if decision is None or (
+            decision.feedback_withheld and decision.released_at is None
+        ):
+            return ""
+        return decision.outcome_reason
 
 
 class SubmitStepContributionSerializer(serializers.Serializer):
@@ -14400,6 +14606,13 @@ class EvaluationTrackSerializer(serializers.Serializer):
         required=False,
         help_text="The track of a proposal nobody picks one for.",
     )
+    for_resubmissions = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "The track of a proposal nobody picks one for, once it is "
+            "confirmed to resubmit an earlier one."
+        ),
+    )
 
 
 @extend_schema_field(EvaluationTrackSerializer(many=True))
@@ -14779,6 +14992,7 @@ class CallWorkflowStepSerializer(
             "approved_by_step_name",
             "contributors_warning",
             "release_to_applicant",
+            "starts_from_resubmission",
             "collects_reviewer_suggestions",
             "allows_change_requests",
             "allows_conditional_acceptance",
@@ -15156,6 +15370,9 @@ class CallWorkflowStepSerializer(
             assigns_roles = []
         candidate.release_to_applicant = self._current(
             attrs, "release_to_applicant", False
+        )
+        candidate.starts_from_resubmission = self._current(
+            attrs, "starts_from_resubmission", False
         )
         candidate.collects_reviewer_suggestions = self._current(
             attrs, "collects_reviewer_suggestions", False
@@ -16018,6 +16235,14 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="When the step's report was released to the applicant.",
     )
+    starts_from_resubmission = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the step's report starts from the one on the earlier "
+            "proposal (earlier_reports): the call sets it so, and the proposal "
+            "is confirmed to resubmit one. False for whoever does not read the "
+            "step's inputs."
+        )
+    )
     collects_reviewer_suggestions = serializers.BooleanField(
         source="call_step.collects_reviewer_suggestions",
         read_only=True,
@@ -16100,6 +16325,15 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "on a step that assigns none."
         )
     )
+    suggested_evaluation_track = serializers.SerializerMethodField(
+        help_text=(
+            "The one of evaluation_tracks the proposal takes when nobody picks "
+            "one: the track it has, the one for resubmissions when it is "
+            "confirmed to resubmit a proposal with a report to start from, "
+            "else the default. Null once the step has ended, and where "
+            "evaluation_tracks is empty."
+        )
+    )
     evaluation_track_changeable = serializers.SerializerMethodField(
         help_text=(
             "On the completed step that assigned the proposal's evaluation "
@@ -16143,6 +16377,15 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
     gate_override_detail = serializers.SerializerMethodField(
         help_text="What was missing when they did; null on the same terms."
     )
+
+    def get_starts_from_resubmission(self, obj) -> bool:
+        request = self.context.get("request")
+        return (
+            obj.call_step.starts_from_resubmission
+            and obj.proposal.is_confirmed_resubmission
+            and request is not None
+            and step_inputs.can_read_inputs(request.user, obj)
+        )
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_override_needed(self, obj):
@@ -16242,6 +16485,15 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             return []
         return tracks
 
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_suggested_evaluation_track(self, obj):
+        if (
+            obj.status != WorkflowStepInstanceStatuses.ACTIVE
+            or not self.get_evaluation_tracks(obj)
+        ):
+            return None
+        return workflow_service.suggested_track(obj, obj.proposal)
+
     def get_evaluation_track_changeable(self, obj) -> bool:
         request = self.context.get("request")
         if (
@@ -16288,6 +16540,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "run_condition",
             "skipped_reason",
             "evaluation_tracks",
+            "suggested_evaluation_track",
             "evaluation_track_changeable",
             "status_label",
             "outcome_set",
@@ -16328,6 +16581,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "release_to_applicant",
             "released_at",
             "can_release",
+            "starts_from_resubmission",
             "collects_reviewer_suggestions",
             "allows_change_requests",
             "can_suggest_reviewers",
@@ -19377,6 +19631,12 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
         ),
     )
     release_to_applicant = serializers.BooleanField()
+    starts_from_resubmission = serializers.BooleanField(
+        help_text=(
+            "Whether the step's report on a resubmission starts from the one "
+            "on the earlier proposal."
+        )
+    )
     collects_reviewer_suggestions = serializers.BooleanField()
     min_score_threshold = serializers.CharField(allow_null=True)
     passing_score_total = serializers.CharField(allow_null=True)
@@ -21608,7 +21868,7 @@ class DecideWorkflowStepsSerializer(serializers.Serializer):
                 }
             )
         try:
-            # Left empty, each proposal keeps its track or takes the default.
+            # Left empty, each proposal takes the track suggested for it.
             if attrs["evaluation_track"]:
                 evaluation_tracks.choose(
                     call_step.evaluation_tracks, attrs["evaluation_track"]

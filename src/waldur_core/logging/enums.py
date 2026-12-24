@@ -353,6 +353,7 @@ class EventType(StrEnum):
     PROPOSAL_PANEL_CHANGED = "proposal_panel_changed"
     PROPOSAL_REJECTED_AT_ROUND_COMPLETION = "proposal_rejected_at_round_completion"
     PROPOSAL_REPORT_RELEASED = "proposal_report_released"
+    PROPOSAL_RESUBMISSION_REVIEWED = "proposal_resubmission_reviewed"
     PROPOSAL_RUN_CLOSED = "proposal_run_closed"
     PROPOSAL_RUN_OPENED = "proposal_run_opened"
     PROPOSAL_STEP_COMPLETED = "proposal_step_completed"
@@ -1001,6 +1002,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PROPOSAL_PANEL_CHANGED,
         EventType.PROPOSAL_REJECTED_AT_ROUND_COMPLETION,
         EventType.PROPOSAL_REPORT_RELEASED,
+        EventType.PROPOSAL_RESUBMISSION_REVIEWED,
         EventType.PROPOSAL_STEP_COMPLETED,
         EventType.PROPOSAL_STEP_GATE_OVERRIDDEN,
         EventType.PROPOSAL_STEP_REVISED,

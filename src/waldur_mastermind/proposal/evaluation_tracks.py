@@ -8,8 +8,9 @@ step and the tracks: ``{"step": <step key>, "tracks": [<track key>, ...]}``.
 The tracks are the step's own setting, so they are copied, exported and
 compared with it. A proposal keeps the key of its track
 (``Proposal.evaluation_track``), set when the step is completed; without a
-pick it is the step's default track. The applicant is not told which track
-their proposal takes.
+pick it is the step's default track -- or, once the call's managers confirmed
+that it resubmits an earlier proposal, the track marked for resubmissions. The
+applicant is not told which track their proposal takes.
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -27,7 +28,7 @@ ENDED_STATUSES = (
     WorkflowStepInstanceStatuses.EXPIRED,
 )
 
-_FIELDS = {"key", "name", "is_default"}
+_FIELDS = {"key", "name", "is_default", "for_resubmissions"}
 
 
 def _invalid(message):
@@ -36,7 +37,9 @@ def _invalid(message):
 
 def _clean_track(track, position):
     if not isinstance(track, dict) or not set(track) <= _FIELDS:
-        raise _invalid('An evaluation track is {"key", "name", "is_default"}.')
+        raise _invalid(
+            'An evaluation track is {"key", "name", "is_default", "for_resubmissions"}.'
+        )
     name = track.get("name")
     if not isinstance(name, str) or not name.strip():
         raise _invalid(f"Track {position} needs a name.")
@@ -56,10 +59,12 @@ def _clean_track(track, position):
             f"The key of track '{name}' is made of lowercase letters, digits, "
             f"hyphens and underscores, at most {MAX_KEY_LENGTH} of them."
         )
-    is_default = track.get("is_default", False)
-    if not isinstance(is_default, bool):
-        raise _invalid("is_default is true or false.")
-    return {"key": key, "name": name, "is_default": is_default}
+    marks = {}
+    for mark in ("is_default", "for_resubmissions"):
+        marks[mark] = track.get(mark, False)
+        if not isinstance(marks[mark], bool):
+            raise _invalid(f"{mark} is true or false.")
+    return {"key": key, "name": name, **marks}
 
 
 def clean(value) -> list:
@@ -80,6 +85,8 @@ def clean(value) -> list:
     defaults = sum(track["is_default"] for track in tracks)
     if defaults > 1:
         raise _invalid("Only one evaluation track is the default.")
+    if sum(track["for_resubmissions"] for track in tracks) > 1:
+        raise _invalid("Only one evaluation track is for resubmissions.")
     if not defaults:
         tracks[0]["is_default"] = True
     return tracks
@@ -111,14 +118,27 @@ def track_of(proposal, tracks) -> str:
     return proposal.evaluation_track or default_key(tracks)
 
 
-def choose(tracks, track="", current="") -> str:
-    """The one of ``tracks``, a step's, that completing it gives a proposal:
-    ``track``, else the ``current`` one it already has, else the default;
-    empty on a step that assigns none. ``ValueError`` for a track the step
-    does not have."""
+def suggested_key(tracks, current="", resubmits=False) -> str:
+    """The track of a proposal nobody picked one for: ``current``, the one it
+    has, else the one for resubmissions when it ``resubmits`` a proposal with
+    a report to start from (``resubmissions.has_earlier_report``), else the
+    default."""
+    if current and current in names(tracks):
+        return current
+    if resubmits:
+        for track in tracks or []:
+            if track.get("for_resubmissions"):
+                return track["key"]
+    return default_key(tracks)
+
+
+def choose(tracks, track="") -> str:
+    """The one of ``tracks``, a step's, that picking ``track`` gives: the
+    default when empty; empty on a step that assigns none. ``ValueError`` for
+    a track the step does not have."""
     known = names(tracks)
     if not track:
-        return current if current in known else default_key(tracks)
+        return default_key(tracks)
     if not known:
         raise ValueError("The step assigns no evaluation track.")
     if track not in known:

@@ -637,6 +637,30 @@ def log_evaluation_track(proposal, track_name, previous_name, user, reason=""):
     )
 
 
+def log_resubmission_reviewed(proposal, earlier, confirmed, user, reason=""):
+    """Log that the call's managers confirmed which proposal this one
+    resubmits, or cleared the link and why. For the call team, as the
+    evaluation track is."""
+    message = (
+        "{actor_name} confirmed that proposal {proposal_name} resubmits "
+        "{earlier_name} ({earlier_slug})."
+        if confirmed
+        else "{actor_name} decided that proposal {proposal_name} does not "
+        "resubmit {earlier_name} ({earlier_slug})."
+    )
+    if reason:
+        message += " Reason: {reason}"
+    _emit(
+        message,
+        EventType.PROPOSAL_RESUBMISSION_REVIEWED,
+        proposal,
+        actor_name=_actor(user),
+        earlier_name=earlier.name,
+        earlier_slug=earlier.slug,
+        reason=reason,
+    )
+
+
 def _assignment_context(assignment):
     user = assignment.user
     return {
