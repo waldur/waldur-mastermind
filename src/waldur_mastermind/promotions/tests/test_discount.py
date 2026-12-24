@@ -82,6 +82,30 @@ class DiscountTest(test.APITestCase):
             self.campaign.get_discount_price(invoice_item.details.get("unit_price")),
         )
 
+    def test_campaign_activation_skips_invoice_items_without_resource(self):
+        self.activate_resource()
+        invoice_item = invoices_models.InvoiceItem.objects.get(resource=self.resource)
+        full_price = invoice_item.unit_price
+        item_without_resource = invoices_models.InvoiceItem.objects.create(
+            invoice=invoice_item.invoice,
+            name="Imported item",
+            unit_price=10,
+        )
+
+        self.campaign.state = models.Campaign.States.ACTIVE
+        self.campaign.save()
+
+        invoice_item.refresh_from_db()
+        self.assertEqual(
+            invoice_item.unit_price, self.campaign.get_discount_price(full_price)
+        )
+        self.assertEqual(
+            invoice_item.details.get("campaign_uuid"), self.campaign.uuid.hex
+        )
+        item_without_resource.refresh_from_db()
+        self.assertEqual(item_without_resource.unit_price, 10)
+        self.assertNotIn("campaign_uuid", item_without_resource.details)
+
     @unittest.skip("Unclear why is failing, but not relevant for SLURM.")
     def test_not_discount_price_if_campaign_is_activating_with_delayed_start(self):
         self.activate_resource()

@@ -49,6 +49,8 @@ def apply_campaign_to_pending_invoices(
         invoice__state__in=invoices_models.Invoice.States.MUTABLE_STATES,
         invoice__year=campaign.start_date.year,
         invoice__month=campaign.start_date.month,
+        # Imported items have no resource, and items outlive a deleted one.
+        resource__isnull=False,
     ):
         resource = invoice_item.resource
 
