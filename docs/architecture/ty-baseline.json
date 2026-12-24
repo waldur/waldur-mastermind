@@ -5207,14 +5207,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_digitalocean/backend.py": [
-      {
-        "rule": "invalid-raise",
-        "startColumn": 18,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_digitalocean/tests/test_import.py": [
       {
         "rule": "missing-attribute",
@@ -9440,14 +9432,6 @@
         "rule": "missing-attribute",
         "startColumn": 29,
         "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/marketplace/accounts/handlers.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 28,
         "lineCount": 1
       }
     ],

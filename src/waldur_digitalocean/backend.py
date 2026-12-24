@@ -34,6 +34,7 @@ class UnauthorizedError(DigitalOceanBackendError):
 def digitalocean_error_handler(func):
     """
     Convert DigitalOcean exception to specific classes based on text message.
+    An unknown message is raised as DigitalOceanBackendError.
     It should be applied to functions which directly call `manager`.
     """
 
@@ -48,7 +49,9 @@ def digitalocean_error_handler(func):
         try:
             return func(*args, **kwargs)
         except digitalocean.DataReadError as e:
-            raise error_messages.get(str(e))
+            message = str(e)
+            error_class = error_messages.get(message, DigitalOceanBackendError)
+            raise error_class(message) from e
 
     return wrapped
 
