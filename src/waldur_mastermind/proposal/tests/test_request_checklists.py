@@ -26,6 +26,7 @@ from waldur_core.checklist.enums import (
     QuestionTypes,
 )
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import present, streamed_content
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -620,11 +621,14 @@ class CopyingTest(test.APITestCase):
         copied = copy.requestedoffering_set.get(request_checklist__isnull=False)
         self.assertNotEqual(copied.request_checklist, self.checklist)
         self.assertEqual(
-            copied.request_checklist.checklist_type, ChecklistTypes.RESOURCE_REQUEST
+            present(copied.request_checklist).checklist_type,
+            ChecklistTypes.RESOURCE_REQUEST,
         )
         self.assertEqual(
             list(
-                copied.request_checklist.questions.values_list("description", flat=True)
+                present(copied.request_checklist).questions.values_list(
+                    "description", flat=True
+                )
             ),
             ["Expected node hours", "Job profile"],
         )
@@ -652,7 +656,7 @@ class ExportTest(RequestChecklistBase):
             {"file_format": "xlsx"},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        return openpyxl.load_workbook(io.BytesIO(b"".join(response.streaming_content)))
+        return openpyxl.load_workbook(io.BytesIO(streamed_content(response)))
 
     def test_the_workbook_has_a_sheet_of_requests_with_their_answers(self):
         workbook = self._workbook()

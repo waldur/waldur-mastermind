@@ -6,6 +6,7 @@ from rest_framework.test import APIRequestFactory
 
 from waldur_core.checklist import copying, enums, models, serializers, utils
 from waldur_core.checklist.tests import factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.structure.tests import factories as structure_factories
 
 TEXT = enums.QuestionTypes.TEXT_INPUT
@@ -14,7 +15,7 @@ SECTION = enums.QuestionTypes.SECTION
 NUMBER = enums.QuestionTypes.NUMBER
 
 
-class AdminMixin:
+class AdminMixin(ApiTestCaseHost):
     def setUp(self):
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.checklist = factories.ChecklistFactory(

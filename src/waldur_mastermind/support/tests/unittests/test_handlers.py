@@ -70,7 +70,7 @@ class IssueUpdatedHandlerTest(TestCase):
             summary="new_summary",
         )
 
-    @unittest.skip
+    @unittest.skip("")
     def test_old_and_new_summary_is_rendered_in_email(self):
         issue = factories.IssueFactory(summary="old summary")
 
@@ -100,7 +100,7 @@ class IssueUpdatedHandlerTest(TestCase):
 
         mock_send.delay.assert_not_called()
 
-    @unittest.skip
+    @unittest.skip("")
     def test_email_notification_is_not_sent_if_feature_is_suppressed(self):
         self.notification1.enabled = False
         self.notification2.enabled = False
@@ -288,7 +288,7 @@ class CommentCreatedHandlerTest(TestCase):
             )
         self.assertEqual(len(mail.outbox), 0)
 
-    @unittest.skip
+    @unittest.skip("")
     def test_email_is_not_sent_if_feature_is_suppressed(self):
         self.notification1.enabled = False
         self.notification2.enabled = False

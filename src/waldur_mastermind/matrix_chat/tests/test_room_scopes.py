@@ -1,6 +1,7 @@
 """Rooms of scopes other than projects, whose app says who belongs in them."""
 
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -10,6 +11,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
@@ -23,7 +25,7 @@ from waldur_mastermind.matrix_chat import (
 )
 
 
-class RegisteredScopeMixin:
+class RegisteredScopeMixin(ApiTestCaseHost):
     """Registers Customer, for the test only, as a kind of room scope whose
     members are whoever the test puts in ``self.member_ids``; the registry's
     fallback (a role on the customer) does not apply to it then."""
@@ -665,7 +667,9 @@ class EnsureRoomTest(RegisteredScopeMixin, TestCase):
     def test_name_is_cut_to_the_room_name_column(self, mock_tasks):
         room, _ = room_provisioning.ensure_room(self.customer, name="x" * 300)
 
-        max_length = models.MatrixRoom._meta.get_field("room_name").max_length
+        max_length = cast(
+            Any, models.MatrixRoom._meta.get_field("room_name")
+        ).max_length
         self.assertEqual(room.room_name, "x" * max_length)
 
     def test_refuses_projects_and_unregistered_scopes(self, mock_tasks):

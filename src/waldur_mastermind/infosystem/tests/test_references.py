@@ -6,6 +6,7 @@ from freezegun import freeze_time
 from rest_framework import status
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -358,7 +359,7 @@ class ReferenceAnalysisTest(ReferenceTestBase):
                 {
                     "offering": "Load balancers",
                     "offering_uuid": self.offering.uuid.hex,
-                    "customer_uuid": self.offering.customer.uuid.hex,
+                    "customer_uuid": present(self.offering.customer).uuid.hex,
                     "components": ["shared lb"],
                 }
             ],

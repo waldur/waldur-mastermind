@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from ddt import data, ddt
 from django.conf import settings
 from rest_framework import status, test
@@ -80,7 +82,7 @@ class ImpersonationTest(test.APITestCase):
 
         event_logger.emit(
             "Test",
-            event_type="test_event",
+            event_type=cast(Any, "test_event"),
             event_context={
                 "user": user,
             },

@@ -2,6 +2,7 @@
 callers that skip checks still get."""
 
 import datetime
+from typing import Any, cast
 from unittest import mock
 
 from django.utils import timezone
@@ -319,7 +320,7 @@ class OneSequenceOfStagesTest(ServiceTestMixin, rf_test.APITestCase):
         resource = orders_services.place_order(**self.arguments()).resource
         resource.state = ResourceStates.OK
         resource.save()
-        on_resource = {
+        on_resource: dict[str, Any] = {
             "resource": resource,
             "actor": OrderActor.system(self.robot),
             "type": OrderTypes.TERMINATE,
@@ -400,7 +401,9 @@ class RecordedOrderTest(ServiceTestMixin, rf_test.APITestCase):
         order = self.record()
 
         self.assertEqual(order.state, OrderStates.DONE)
-        self.assertEqual(order.cost, models.Order._meta.get_field("cost").get_default())
+        self.assertEqual(
+            order.cost, cast(Any, models.Order._meta.get_field("cost")).get_default()
+        )
 
     def test_a_record_is_saved_even_where_placing_would_be_refused(self):
         # Blocked organization and a value another order already holds.

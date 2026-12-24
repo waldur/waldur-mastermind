@@ -5,6 +5,7 @@ markers mean what they say when the bot's real crypto decrypts the events.
 """
 
 import tempfile
+from typing import Any, cast
 from unittest import mock
 
 from django.test import SimpleTestCase
@@ -28,7 +29,9 @@ class SenderTest(SimpleTestCase):
         directory = tempfile.mkdtemp()
         self.alice = Olm(*ALICE, DefaultStore(*ALICE, directory))
         self.bot = Olm(*BOT, DefaultStore(*BOT, directory))
-        self.alice_device = OlmDevice(*ALICE, self.alice.account.identity_keys)
+        self.alice_device = OlmDevice(
+            *ALICE, cast(Any, self.alice.account.identity_keys)
+        )
         self.bot.device_store.add(self.alice_device)
         self.bot.verify_device(self.alice_device)
         self.alice.create_outbound_group_session(ROOM_ID)
@@ -91,7 +94,7 @@ class SenderTest(SimpleTestCase):
         self.assertEqual(self._identity_of(self._sent("$1", "hello")), "escrowed")
 
     def test_a_forwarded_key_vouches_for_no_device(self):
-        session = self.bot.inbound_group_store.get(
+        session: Any = self.bot.inbound_group_store.get(
             ROOM_ID, self.alice.account.identity_keys["curve25519"], self.session.id
         )
         session.forwarding_chain = ["curve-key-of-whoever-forwarded-it"]
@@ -104,7 +107,7 @@ class SenderTest(SimpleTestCase):
         self.assertIs(self._export(self._sent("$1", "hello"))["verified"], False)
 
     def test_a_message_under_a_forwarded_key_is_not_verified(self):
-        session = self.bot.inbound_group_store.get(
+        session: Any = self.bot.inbound_group_store.get(
             ROOM_ID, self.alice.account.identity_keys["curve25519"], self.session.id
         )
         session.forwarding_chain = ["curve-key-of-whoever-forwarded-it"]
@@ -122,7 +125,7 @@ class SenderTest(SimpleTestCase):
             DefaultStore("@alice:test", "OTHERDEVICE", tempfile.mkdtemp()),
         )
         other_device = OlmDevice(
-            "@alice:test", "OTHERDEVICE", other.account.identity_keys
+            "@alice:test", "OTHERDEVICE", cast(Any, other.account.identity_keys)
         )
         self.bot.device_store.add(other_device)
         self.bot.verify_device(other_device)

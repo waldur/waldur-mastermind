@@ -11,6 +11,7 @@ genuinely over its limit is not silently passed over.
 
 import datetime
 from decimal import Decimal
+from typing import Any, cast
 
 from rest_framework import status, test
 
@@ -31,7 +32,7 @@ class ProjectEtaDaysTest(test.APISimpleTestCase):
     """The projection itself, with the date and every rate as an input."""
 
     def project(self, **kwargs):
-        params = dict(
+        params: dict[str, Any] = dict(
             limit_cost=20000,
             current_cost=7500,
             gross_this_month=7500,
@@ -203,12 +204,12 @@ class CreditRunwayTest(test.APISimpleTestCase):
         # 18000 a month can take 600 of usage plus the 3000 granted, so the
         # month draws 3600, not 18000.
         credit = self.Credit(18000, minimal=18000, last_month=600)
-        credit.granted_balance = Decimal(3000)
+        cast(Any, credit).granted_balance = Decimal(3000)
         self.assertEqual(policy_eta.credit_days_remaining(credit, 0), 150)
 
     def test_an_organization_floor_with_no_granted_credit_draws_only_usage(self):
         credit = self.Credit(18000, minimal=18000, last_month=600)
-        credit.granted_balance = Decimal(0)
+        cast(Any, credit).granted_balance = Decimal(0)
         self.assertEqual(policy_eta.credit_days_remaining(credit, 0), 900)
 
 

@@ -1,11 +1,13 @@
 """Order inputs that refer to existing resources of the provider's offerings."""
 
 import copy
+from typing import Any, cast
 
 from ddt import data, ddt
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -435,7 +437,8 @@ class ResourceReferenceApprovalTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         order.refresh_from_db()
         self.assertEqual(
-            order.attributes["platform"][0]["name"], self.platform_resource.name
+            cast(Any, order.attributes)["platform"][0]["name"],
+            self.platform_resource.name,
         )
 
     def test_order_whose_resource_was_terminated_is_not_approved(self):
@@ -483,7 +486,8 @@ class ResourceReferenceResourceOptionTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
         self.assertEqual(
-            self.resource.options["platform"][0]["name"], platform_resource.name
+            present(self.resource.options)["platform"][0]["name"],
+            platform_resource.name,
         )
 
     def test_resource_of_another_project_is_refused(self):
@@ -501,7 +505,7 @@ class ResourceReferenceResourceOptionTest(test.APITestCase):
         )
         self.update([platform_resource.uuid.hex])
         self.resource.refresh_from_db()
-        stored = self.resource.options["platform"]
+        stored = present(self.resource.options)["platform"]
         platform_resource.state = ResourceStates.ERRED
         platform_resource.save(update_fields=["state"])
 
@@ -509,7 +513,7 @@ class ResourceReferenceResourceOptionTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["platform"], stored)
+        self.assertEqual(present(self.resource.options)["platform"], stored)
 
     def test_forged_order_attribute_does_not_seed_the_resource_option(self):
         seeded = resource_options_from_attributes(

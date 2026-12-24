@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -7,6 +8,7 @@ from rest_framework import test
 from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests import helpers as core_helpers
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories
 from waldur_mastermind.mcp.tests.test_oauth import (
@@ -471,7 +473,7 @@ class ConsentDecisionTest(ConsentTestMixin, test.APITestCase):
         # Homeport passes on what the consent page's URL carried.
         params = {
             key: values if key == "resource" else values[0]
-            for key, values in query_of(authorize.url).items()
+            for key, values in query_of(core_helpers.redirect_url(authorize)).items()
         }
         details = self.client.get(f"{CONSENT_URL}?{urlencode(params, doseq=True)}")
         self.assertEqual(details.status_code, 200, details.content)
@@ -758,7 +760,7 @@ class DelegatedAccessTest(ConsentTestMixin, test.APITestCase):
         self.assert_forbidden()
 
     def test_oidc_access_token_cannot_decide(self):
-        self.client.force_authenticate(self.user, token={"sub": "someone"})
+        self.client.force_authenticate(self.user, token=cast(Any, {"sub": "someone"}))
 
         self.assert_forbidden()
 

@@ -22,7 +22,7 @@ DESTINATION = "awarding.receiving.cluster"
 class AwardFixture:
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
-        self.settings = structure_factories.ServiceSettingsFactory(
+        self.service_settings = structure_factories.ServiceSettingsFactory(
             customer=self.fixture.customer
         )
         self.number = 0
@@ -34,7 +34,7 @@ class AwardFixture:
             allocation = models.RemoteAllocation.objects.create(
                 name=f"award {self.number}",
                 project=self.fixture.project,
-                service_settings=self.settings,
+                service_settings=self.service_settings,
                 backend_id=f"award_{self.number}.awarding",
                 remote_project_identifier=identifier,
             )

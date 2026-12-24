@@ -1,5 +1,6 @@
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -79,7 +80,9 @@ class ProviderSeesOtherOrganizationsTest(test.APITestCase):
         self.offering = marketplace_factories.OfferingFactory(shared=True)
         self.plan = marketplace_factories.PlanFactory(offering=self.offering)
         self.provider_owner = structure_factories.UserFactory()
-        self.offering.customer.add_user(self.provider_owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            self.provider_owner, CustomerRole.OWNER
+        )
 
         for index, name in enumerate(
             ("Undisclosed tax fraud register", "Another register")

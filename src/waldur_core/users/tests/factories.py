@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import factory
 from rest_framework.reverse import reverse
 
@@ -19,7 +21,7 @@ class InvitationBaseFactory(factory.django.DjangoModelFactory):
     @classmethod
     def get_url(cls, invitation=None, action=None):
         if invitation is None:
-            invitation = cls()
+            invitation = cast(Any, cls())
         url = "http://testserver" + reverse(
             "user-invitation-detail", kwargs={"uuid": invitation.uuid.hex}
         )
@@ -57,7 +59,7 @@ class GroupInvitationBaseFactory(factory.django.DjangoModelFactory):
     @classmethod
     def get_url(cls, invitation=None, action=None):
         if invitation is None:
-            invitation = cls()
+            invitation = cast(Any, cls())
         url = "http://testserver" + reverse(
             "user-group-invitation-detail", kwargs={"uuid": invitation.uuid.hex}
         )
@@ -105,7 +107,7 @@ class PermissionRequestFactory(
     @classmethod
     def get_url(cls, request=None, action=None):
         if request is None:
-            request = cls()
+            request = cast(Any, cls())
         url = "http://testserver" + reverse(
             "user-permission-request-detail", kwargs={"uuid": request.uuid.hex}
         )

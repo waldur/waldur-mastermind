@@ -14,6 +14,7 @@ from novaclient import exceptions as nova_exceptions
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace_openstack.tests.mocks import MockTenant
 from waldur_openstack import events, models, tasks
@@ -241,6 +242,7 @@ class PullSecurityGroupsTest(BaseBackendTestCase):
 
         self.assertEqual(models.SecurityGroup.objects.count(), 1)
         new_group = models.SecurityGroup.objects.last()
+        assert new_group is not None
         self.assertEqual(new_group.tenant, self.fixture.tenant)
         self.assertEqual(new_group.backend_id, security_group.backend_id)
         self.assertEqual(new_group.name, security_group.name)
@@ -897,7 +899,7 @@ class PullPortsTest(BaseBackendTestCase):
                     "id": port.backend_id,
                     "name": port.name,
                     "tenant_id": port.tenant.backend_id,
-                    "network_id": port.network.backend_id,
+                    "network_id": present(port.network).backend_id,
                     "fixed_ips": port.fixed_ips,
                     "description": port.description,
                     "admin_state_up": True,

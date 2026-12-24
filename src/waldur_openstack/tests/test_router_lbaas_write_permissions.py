@@ -58,6 +58,11 @@ class WritePermissionTest(test.APITestCase):
 
 @ddt
 class RouterWritePermissionTest(WritePermissionTest):
+    # Patched by name in setUp.
+    add_router_interface: mock.Mock
+    create_port: mock.Mock
+    get_free_ip: mock.Mock
+
     def setUp(self):
         super().setUp()
         self.router = factories.RouterFactory(**self.scoped(tenant=self.fixture.tenant))

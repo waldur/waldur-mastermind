@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase
 from rest_framework import serializers
 
+from waldur_core.core.tests.helpers import error_detail
 from waldur_mastermind.marketplace.catalog import offering_checks
 
 
@@ -26,7 +27,7 @@ class PrepaidDurationTest(SimpleTestCase):
             offering_checks.check_prepaid_duration(
                 months, component(**terms_set), "duration"
             )
-        return str(caught.exception.detail["duration"])
+        return str(error_detail(caught.exception)["duration"])
 
     def test_any_duration_without_terms(self):
         offering_checks.check_prepaid_duration(7, component(), "duration")
@@ -79,7 +80,7 @@ class RenewalDurationTest(SimpleTestCase):
             offering_checks.check_renewal_duration(
                 months, component(**terms_set), "extension_months"
             )
-        return str(caught.exception.detail["extension_months"])
+        return str(error_detail(caught.exception)["extension_months"])
 
     def test_below_minimum(self):
         self.assertIn(

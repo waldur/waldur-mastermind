@@ -10,6 +10,7 @@ real.
 """
 
 import uuid
+from typing import Any, cast
 from unittest import mock
 
 import openportal
@@ -100,7 +101,7 @@ class RemoteClientDeleteUserTest(TestCase):
     def test_delete_user_sends_remove_user(self, _):
         client = RemoteOpenPortalClient("remote.brics", "default")
         with mock.patch.object(client, "run") as run:
-            client.delete_user("alice.proj.portal")
+            client.delete_user(cast(Any, "alice.proj.portal"))
 
         run.assert_called_once_with("remote.brics remove_user alice.proj.portal")
 

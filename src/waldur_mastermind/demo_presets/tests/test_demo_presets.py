@@ -7,6 +7,7 @@ import pathlib
 import re
 import uuid
 from io import StringIO
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -25,6 +26,7 @@ from rest_framework import status, test
 
 from waldur_core.checklist.models import Answer
 from waldur_core.core.models import Feature, User
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import OFFERING_EVALUATOR
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -83,27 +85,30 @@ from waldur_openstack.models import Tenant
 
 def _billing_preset(*, opt_in=True):
     """One invoice month so the shift's effect on each field is visible."""
-    preset = {
-        "_metadata": {"title": "probe"},
-        "invoices": [
-            {
-                "uuid": "11" * 16,
-                "customer_uuid": "a3" + "0" * 30,
-                "year": 2025,
-                "month": 12,
-                "created": "2025-12-01",
-                "invoice_date": "2025-12-15",
-            }
-        ],
-        "invoice_items": [
-            {
-                "uuid": "22" * 16,
-                "invoice_uuid": "11" * 16,
-                "start": "2025-12-01T00:00:00",
-                "end": "2025-12-31T23:59:59",
-            }
-        ],
-    }
+    preset = cast(
+        Any,
+        {
+            "_metadata": {"title": "probe"},
+            "invoices": [
+                {
+                    "uuid": "11" * 16,
+                    "customer_uuid": "a3" + "0" * 30,
+                    "year": 2025,
+                    "month": 12,
+                    "created": "2025-12-01",
+                    "invoice_date": "2025-12-15",
+                }
+            ],
+            "invoice_items": [
+                {
+                    "uuid": "22" * 16,
+                    "invoice_uuid": "11" * 16,
+                    "start": "2025-12-01T00:00:00",
+                    "end": "2025-12-31T23:59:59",
+                }
+            ],
+        },
+    )
     if opt_in:
         preset["_metadata"]["rebase_billing_history"] = True
     return preset
@@ -143,7 +148,7 @@ class DemoPresetManagerTest(TestCase):
         """Test that get_preset_info returns correct metadata."""
         preset = DemoPresetManager.get_preset_info("minimal_quickstart")
 
-        self.assertIsNotNone(preset)
+        assert preset is not None
         self.assertEqual(preset.name, "minimal_quickstart")
         self.assertIsInstance(preset.title, str)
         self.assertIsInstance(preset.description, str)
@@ -159,7 +164,7 @@ class DemoPresetManagerTest(TestCase):
         """Test that get_preset_path returns path for existing preset."""
         path = DemoPresetManager.get_preset_path("minimal_quickstart")
 
-        self.assertIsNotNone(path)
+        assert path is not None
         self.assertTrue(path.exists())
         self.assertTrue(path.name.endswith(".json"))
 
@@ -172,7 +177,7 @@ class DemoPresetManagerTest(TestCase):
         """Test that minimal_quickstart preset has expected entity counts."""
         preset = DemoPresetManager.get_preset_info("minimal_quickstart")
 
-        self.assertIsNotNone(preset)
+        assert preset is not None
         self.assertGreater(preset.entity_counts.get("users", 0), 0)
         self.assertGreater(preset.entity_counts.get("customers", 0), 0)
         self.assertGreater(preset.entity_counts.get("projects", 0), 0)
@@ -181,7 +186,7 @@ class DemoPresetManagerTest(TestCase):
         """Test that hpc_ai_platform preset has expected entity counts."""
         preset = DemoPresetManager.get_preset_info("hpc_ai_platform")
 
-        self.assertIsNotNone(preset)
+        assert preset is not None
         self.assertGreater(preset.entity_counts.get("users", 0), 0)
         self.assertGreater(preset.entity_counts.get("offerings", 0), 0)
 
@@ -189,7 +194,7 @@ class DemoPresetManagerTest(TestCase):
         """Test that government_cloud preset has expected entity counts."""
         preset = DemoPresetManager.get_preset_info("government_cloud")
 
-        self.assertIsNotNone(preset)
+        assert preset is not None
         self.assertGreater(preset.entity_counts.get("customers", 0), 0)
         self.assertGreater(preset.entity_counts.get("categories", 0), 0)
 
@@ -197,7 +202,7 @@ class DemoPresetManagerTest(TestCase):
         """Test that research_institution preset has expected entity counts."""
         preset = DemoPresetManager.get_preset_info("research_institution")
 
-        self.assertIsNotNone(preset)
+        assert preset is not None
         self.assertGreater(preset.entity_counts.get("projects", 0), 0)
         self.assertGreater(preset.entity_counts.get("service_providers", 0), 0)
 
@@ -209,6 +214,7 @@ class DemoPresetManagerTest(TestCase):
         checked = 0
         for metadata in DemoPresetManager.list_presets():
             path = DemoPresetManager.get_preset_path(metadata.name)
+            assert path is not None
             data = json.loads(pathlib.Path(path).read_text())
             questions = data.get("questions", [])
             selects = {
@@ -250,6 +256,7 @@ class DemoPresetManagerTest(TestCase):
         sends a No to review says "not Yes" instead."""
         for metadata in DemoPresetManager.list_presets():
             path = DemoPresetManager.get_preset_path(metadata.name)
+            assert path is not None
             data = json.loads(pathlib.Path(path).read_text())
             for question in data.get("questions", []):
                 value = question.get("review_answer_value")
@@ -264,6 +271,7 @@ class DemoPresetManagerTest(TestCase):
         produce a history that cannot happen in production.
         """
         path = DemoPresetManager.get_preset_path("call_management")
+        assert path is not None
         data = json.loads(pathlib.Path(path).read_text())
 
         customer_credits = {
@@ -298,6 +306,7 @@ class DemoPresetManagerTest(TestCase):
         offenders = []
         for metadata in DemoPresetManager.list_presets():
             path = DemoPresetManager.get_preset_path(metadata.name)
+            assert path is not None
             payload = json.loads(pathlib.Path(path).read_text())
 
             def visit(node, trail):
@@ -331,6 +340,7 @@ class DemoPresetManagerTest(TestCase):
         offenders = []
         for metadata in DemoPresetManager.list_presets():
             path = DemoPresetManager.get_preset_path(metadata.name)
+            assert path is not None
             payload = json.loads(pathlib.Path(path).read_text())
             for component in payload.get("offering_components", []):
                 if (
@@ -351,6 +361,7 @@ class DemoPresetManagerTest(TestCase):
         so a future renumbering cannot orphan them.
         """
         path = DemoPresetManager.get_preset_path("hpc_ai_platform")
+        assert path is not None
         payload = json.loads(pathlib.Path(path).read_text())
 
         usage_uuids = {row["uuid"] for row in payload["component_usages"]}
@@ -810,7 +821,7 @@ class DemoPresetLoadTest(test.APITestCase):
     def test_call_management_preset_loads_call_configurations(self):
         preset = json.loads(
             pathlib.Path(
-                DemoPresetManager.get_preset_path("call_management")
+                present(DemoPresetManager.get_preset_path("call_management"))
             ).read_text()
         )
         result = DemoPresetManager.load_preset(
@@ -874,7 +885,7 @@ class DemoPresetLoadTest(test.APITestCase):
     def test_call_management_preset_scores_reviews_per_criterion(self):
         preset = json.loads(
             pathlib.Path(
-                DemoPresetManager.get_preset_path("call_management")
+                present(DemoPresetManager.get_preset_path("call_management"))
             ).read_text()
         )
         result = DemoPresetManager.load_preset(
@@ -908,7 +919,7 @@ class DemoPresetLoadTest(test.APITestCase):
     def test_call_management_preset_loads_a_call_from_a_call_template(self):
         preset = json.loads(
             pathlib.Path(
-                DemoPresetManager.get_preset_path("call_management")
+                present(DemoPresetManager.get_preset_path("call_management"))
             ).read_text()
         )
         result = DemoPresetManager.load_preset(
@@ -1166,6 +1177,7 @@ class DemoPresetLoadTest(test.APITestCase):
         pool_member = proposal_models.CallReviewerPool.objects.filter(
             invitation_status="accepted", reviewer__user__isnull=False
         ).first()
+        assert pool_member is not None
         with self.subTest(pool_member=pool_member.reviewer.user.username):
             self.assertIn(
                 "reviewer_pool", positions(pool_member.reviewer.user.username)
@@ -1203,8 +1215,8 @@ class DemoPresetLoadTest(test.APITestCase):
                 self.assertEqual(awarded.resource is not None, provisioned)
                 if not provisioned:
                     continue
-                self.assertEqual(awarded.resource.project, proposal.project)
-                self.assertEqual(awarded.resource.limits, awarded.limits)
+                self.assertEqual(present(awarded.resource).project, proposal.project)
+                self.assertEqual(present(awarded.resource).limits, awarded.limits)
                 order = order_of(awarded.resource)
                 self.assertEqual(order.limits, awarded.limits)
                 if awarded.requested_resource is not None:
@@ -1214,7 +1226,7 @@ class DemoPresetLoadTest(test.APITestCase):
 
         fulfilled = Proposal.objects.get(uuid="ca600000000000000000000000000006")
         (requested,) = fulfilled.requestedresource_set.all()
-        self.assertEqual(requested.resource.name, "ML Training GPU Allocation")
+        self.assertEqual(present(requested.resource).name, "ML Training GPU Allocation")
         self.assertEqual(order_of(requested.resource).state, OrderStates.DONE)
 
         # One item awarded less than asked, one not awarded at all, and one
@@ -1368,8 +1380,8 @@ class DemoPresetLoadTest(test.APITestCase):
                 # Accepting an item is what creates the review, and the item
                 # keeps hold of it.
                 self.assertIsNotNone(item.review, label)
-                self.assertEqual(item.review.reviewer, profile.user, label)
-                self.assertEqual(item.review.proposal, item.proposal, label)
+                self.assertEqual(present(item.review).reviewer, profile.user, label)
+                self.assertEqual(present(item.review).proposal, item.proposal, label)
             elif item.status == AssignmentItemStatuses.PENDING:
                 # A pending item still grants the reviewer read access; one
                 # whose review already exists would outlive that review.
@@ -1671,12 +1683,13 @@ class OpenStackCloudPresetTest(test.APITestCase):
         environment = infosystem_models.InfosystemEnvironment.objects.filter(
             kind="production"
         ).first()
+        assert environment is not None
         self.client.force_authenticate(User.objects.get(username="owner"))
         response = self.client.post(
             reverse("infosystem-template-quote", kwargs={"uuid": template.uuid.hex}),
             {
                 "customer": environment.customer.uuid.hex,
-                "project": environment.project.uuid.hex,
+                "project": present(environment.project).uuid.hex,
             },
             format="json",
         )
@@ -1720,7 +1733,7 @@ class SrcpPresetTest(test.APITestCase):
     @classmethod
     def setUpTestData(cls):
         cls.preset = json.loads(
-            pathlib.Path(DemoPresetManager.get_preset_path("srcp")).read_text()
+            pathlib.Path(present(DemoPresetManager.get_preset_path("srcp"))).read_text()
         )
         result = DemoPresetManager.load_preset(
             "srcp",
@@ -1898,6 +1911,7 @@ class PresetRelativeEndDateTest(TestCase):
 
     def setUp(self):
         path = DemoPresetManager.get_preset_path("resource_renewal")
+        assert path is not None
         self.preset = json.loads(path.read_text())
 
     def test_end_dates_count_from_the_load_date(self):
@@ -1981,6 +1995,7 @@ class PresetMonthRebaseTest(TestCase):
 
     def setUp(self):
         path = DemoPresetManager.get_preset_path("credit_realistic")
+        assert path is not None
         self.preset = json.loads(path.read_text())
 
     @staticmethod
@@ -2087,7 +2102,11 @@ class PresetMonthRebaseTest(TestCase):
                 )
 
         committed = self._months(
-            json.loads(DemoPresetManager.get_preset_path("hpc_ai_platform").read_text())
+            json.loads(
+                present(
+                    DemoPresetManager.get_preset_path("hpc_ai_platform")
+                ).read_text()
+            )
         )
         with mock.patch(
             "waldur_mastermind.demo_presets.manifest.call_command",

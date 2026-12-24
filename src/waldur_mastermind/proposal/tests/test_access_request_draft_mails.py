@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import html_body
 from waldur_mastermind.proposal import tasks
 from waldur_mastermind.proposal.tests import factories, fixtures
 
@@ -44,7 +45,7 @@ class DraftMailVocabularyTest(TestCase):
             send()
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
-        return [message.subject, message.body, message.alternatives[0][0]]
+        return [message.subject, message.body, html_body(message)]
 
     def _cancelled(self):
         tasks.notify_proposal_creator_about_cancelled_proposal(

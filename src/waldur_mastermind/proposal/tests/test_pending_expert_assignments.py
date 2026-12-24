@@ -18,6 +18,8 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import RoleEnum
@@ -57,8 +59,11 @@ def round_url(call_round, action=None):
     return factories.RoundFactory.get_own_url(call_round, action)
 
 
-class ContractActions:
+class ContractActions(ApiTestCaseHost):
     """Recording contracts and signatures as the call's manager."""
+
+    call: models.Call
+    manager: User
 
     def record(self, user, call_round=None, **data):
         self.client.force_authenticate(self.manager)
@@ -389,6 +394,7 @@ class PendingEvaluatorRoleTest(
         self.external.save()
         self.assign_pending()
         reason = proposal_roles.missing_holders(self.proposal, self.step)
+        assert reason is not None
         self.assertIn("wait", reason)
         contract = self.record(self.holder, self.proposal.round)
         self.sign(

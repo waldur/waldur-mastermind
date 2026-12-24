@@ -1,6 +1,7 @@
 import datetime
 from datetime import UTC, timedelta
 from decimal import Decimal
+from typing import Any, cast
 
 from ddt import data, ddt
 from django.utils import timezone
@@ -8,6 +9,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
 from waldur_mastermind.invoices import billing_discount
@@ -473,6 +475,7 @@ class TotalLimitTest(test.APITestCase):
         )
 
         first_update = items.first()
+        assert first_update is not None
         self.assertEqual(
             first_update.quantity, 10, "First UPDATE should bill full amount (0→10=10)"
         )
@@ -501,6 +504,7 @@ class TotalLimitTest(test.APITestCase):
         )
 
         second_update = items.last()
+        assert second_update is not None
         self.assertEqual(
             second_update.quantity, 5, "Second UPDATE should bill difference (15-10=5)"
         )
@@ -525,6 +529,7 @@ class TotalLimitTest(test.APITestCase):
         self.assertEqual(items.count(), 3, "Should have 3 UPDATE items total")
 
         third_update = items.last()
+        assert third_update is not None
         self.assertEqual(
             third_update.quantity, 7, "Third UPDATE should compensate (15-8=7)"
         )
@@ -846,6 +851,7 @@ class QuarterlyBillingTest(test.APITestCase):
         self.assertEqual(items.count(), 1)
 
         item = items.first()
+        assert item is not None
         # Check that the period spans the entire quarter (April 1 - June 30, 2020)
         self.assertEqual(item.start.month, 4)  # Q2 start
         self.assertEqual(item.start.day, 1)
@@ -870,6 +876,7 @@ class QuarterlyBillingTest(test.APITestCase):
 
         # Verify the resource limit periods track the change
         item = items.first()
+        assert item is not None
         self.assertIn("resource_limit_periods", item.details)
         limit_periods = item.details["resource_limit_periods"]
         # Should have multiple periods due to the limit change
@@ -989,6 +996,7 @@ class QuarterlyVsMonthlyBillingTest(test.APITestCase):
 
         # Verify the billing period is for the entire quarter
         item = quarterly_items.first()
+        assert item is not None
         self.assertEqual(item.start.month, 4)  # Q2 start
         self.assertEqual(item.end.month, 6)  # Q2 end
 
@@ -1140,6 +1148,7 @@ class QuarterlyBillingIntegrationTest(test.APITestCase):
 
         # Verify the Q2 billing period
         item = april_items.first()
+        assert item is not None
         self.assertEqual(item.start.month, 4)  # Q2 start
         self.assertEqual(item.end.month, 6)  # Q2 end
         self.assertEqual(item.end.day, 30)  # June 30th
@@ -1215,6 +1224,7 @@ class QuarterlyLimitChangeInNonQuarterlyMonthTest(test.APITestCase):
         self.assertEqual(january_items.count(), 1)
 
         item = january_items.first()
+        assert item is not None
         limit_periods = item.details.get("resource_limit_periods", [])
         self.assertGreaterEqual(
             len(limit_periods),
@@ -1261,6 +1271,7 @@ class QuarterlyLimitChangeInNonQuarterlyMonthTest(test.APITestCase):
         self.assertEqual(january_items.count(), 1)
 
         item = january_items.first()
+        assert item is not None
         limit_periods = item.details.get("resource_limit_periods", [])
         self.assertGreaterEqual(
             len(limit_periods),
@@ -1543,6 +1554,7 @@ class AnnualBillingIntegrationTest(test.APITestCase):
 
         # Verify the billing period spans 12 months from creation
         item = march_items.first()
+        assert item is not None
         self.assertEqual(item.start.month, 3)
         self.assertEqual(item.start.day, 1)
         self.assertEqual(item.start.year, 2020)
@@ -1778,9 +1790,9 @@ class LimitBillingDuplicateInvoiceTest(test.APITestCase):
                 details__offering_component_type="gb_k_hours"
             ).first()
 
-            self.assertIsNotNone(cpu_item, "Should have CPU incremental invoice item")
-            self.assertIsNotNone(
-                storage_item, "Should have storage incremental invoice item"
+            assert cpu_item is not None, "Should have CPU incremental invoice item"
+            assert storage_item is not None, (
+                "Should have storage incremental invoice item"
             )
 
             # Verify the incremental quantities are correct
@@ -1881,7 +1893,7 @@ class LimitBillingDuplicateInvoiceTest(test.APITestCase):
                     )
 
                 # Store current limits for next iteration
-                self.resource._prev_limits = new_limits.copy()
+                cast(Any, self.resource)._prev_limits = new_limits.copy()
 
         # Now run monthly invoice creation for September 2025 (when the bug occurred)
         with freeze_time("2025-09-01"):
@@ -1908,6 +1920,7 @@ class LimitBillingDuplicateInvoiceTest(test.APITestCase):
         # If items were incorrectly created, show the bug details
         if cpu_items.exists():
             cpu_item = cpu_items.first()
+            assert cpu_item is not None
             # This is the bug - billing the full current limit (3000) instead of incremental
             self.fail(
                 f"Bug reproduced: Monthly task created CPU invoice item with quantity {cpu_item.quantity}, "
@@ -1917,6 +1930,7 @@ class LimitBillingDuplicateInvoiceTest(test.APITestCase):
 
         if storage_items.exists():
             storage_item = storage_items.first()
+            assert storage_item is not None
             self.fail(
                 f"Bug reproduced: Monthly task created storage invoice item with quantity {storage_item.quantity}, "
                 f"unit_price {storage_item.unit_price}, total {storage_item.price}. "
@@ -1987,7 +2001,9 @@ class LimitBillingDuplicateInvoiceTest(test.APITestCase):
             )
 
             cpu_item = cpu_items.first()
+            assert cpu_item is not None
             storage_item = storage_items.first()
+            assert storage_item is not None
 
             # Verify billing amounts are correct (full amounts, not incremental)
             self.assertEqual(
@@ -2664,7 +2680,7 @@ class OneTimeQuantityTest(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.MarketplaceFixture()
         self.resource = self.fixture.resource
-        self.plan = self.resource.plan
+        self.plan = present(self.resource.plan)
 
     def _one_time_component(self, amount, price, billing_type=BillingTypes.ONE_TIME):
         component = marketplace_factories.OfferingComponentFactory(

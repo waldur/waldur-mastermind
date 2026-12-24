@@ -23,6 +23,7 @@ subnet created seconds ago to a router, which used to answer
 import os
 import unittest
 import uuid
+from typing import Any, cast
 
 from django.test import TransactionTestCase
 from neutronclient.common import exceptions as neutron_exceptions
@@ -60,7 +61,7 @@ class LiveSubnetAllocationPoolsTest(TransactionTestCase):
         cfg = live_config()
         self.project_id = cfg["WALDUR_LIVE_OS_PROJECT_ID"]
         self.suffix = uuid.uuid4().hex[:8]
-        self.settings = factories.SettingsFactory(
+        self.service_settings = factories.SettingsFactory(
             backend_url=cfg["WALDUR_LIVE_OS_AUTH_URL"],
             username=cfg["WALDUR_LIVE_OS_USERNAME"],
             password=cfg["WALDUR_LIVE_OS_PASSWORD"],
@@ -68,11 +69,11 @@ class LiveSubnetAllocationPoolsTest(TransactionTestCase):
             shared=True,
             state=CoreStates.OK,
         )
-        self.backend = OpenStackBackend(self.settings)
+        self.backend = OpenStackBackend(self.service_settings)
         self.neutron = neutron_client.Client(session=self.backend.admin_session)
 
         self.tenant = factories.TenantFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             backend_id=self.project_id,
             state=CoreStates.OK,
             user_username=cfg["WALDUR_LIVE_OS_USERNAME"],
@@ -88,7 +89,7 @@ class LiveSubnetAllocationPoolsTest(TransactionTestCase):
         )["network"]
         self.addCleanup(self.drop_network, backend_network["id"])
         self.network = factories.NetworkFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.tenant.project,
             tenant=self.tenant,
             state=CoreStates.OK,
@@ -99,7 +100,7 @@ class LiveSubnetAllocationPoolsTest(TransactionTestCase):
         self.subnet = factories.SubNetFactory(
             network=self.network,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.tenant.project,
             state=CoreStates.OK,
             backend_id="",
@@ -163,7 +164,7 @@ class LiveSubnetAllocationPoolsTest(TransactionTestCase):
         self.addCleanup(self.drop_router, backend_router["id"])
         return factories.RouterFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.tenant.project,
             state=CoreStates.OK,
             backend_id=backend_router["id"],
@@ -210,7 +211,7 @@ class LiveSubnetAllocationPoolsTest(TransactionTestCase):
         """Existing subnets hold `{}` and are not pulled again for up to two
         hours; the fallback reads the pool where it actually lives."""
         self.create_subnet()
-        self.subnet.allocation_pools = {}
+        self.subnet.allocation_pools = cast(Any, {})
         self.subnet.save(update_fields=["allocation_pools"])
 
         free_ip = self.backend.get_free_ip(self.subnet)

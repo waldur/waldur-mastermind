@@ -769,6 +769,7 @@ class InputStepConfigTest(StepInputsTestMixin, test.APITestCase):
 
         other = factories.CallFactory()
         foreign = models.CallWorkflowStep.objects.filter(call=other).first()
+        assert foreign is not None
         response = self.patch(self.questions_step, {"input_steps": [foreign.uuid.hex]})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 

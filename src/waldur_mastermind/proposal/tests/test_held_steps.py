@@ -253,6 +253,7 @@ class HeldStepValidationTest(HeldStepMixin, test.APITestCase):
             .exclude(kind=StepKinds.ASSESSMENT)
             .first()
         )
+        assert step is not None
         step.on_deadline = OnDeadline.HOLD
         with self.assertRaises(DjangoValidationError) as caught:
             step.clean()

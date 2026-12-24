@@ -20,6 +20,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import present, streamed_content
 from waldur_mastermind.chat.anonymous import models as anonymous_models
 from waldur_mastermind.chat.anonymous.helpers import compute_feedback_token
 from waldur_mastermind.chat.anonymous.views import _extract_offering_uuids
@@ -136,7 +137,7 @@ class StreamHappyPathTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response["Content-Type"], "application/x-ndjson")
 
-        body = b"".join(response.streaming_content).decode("utf-8")
+        body = streamed_content(response).decode("utf-8")
         lines = [line for line in body.splitlines() if line.strip()]
         # First line should be the m frame with interaction_uuid + token
         import json as _json
@@ -166,7 +167,7 @@ class StreamHappyPathTest(test.APITestCase):
                 "session_id": "session-abc",
             },
         )
-        b"".join(response.streaming_content)
+        streamed_content(response)
 
         # The budget counters collapse these to a single total, so the row is
         # the only place the input/output split survives.
@@ -196,7 +197,7 @@ class StreamHappyPathTest(test.APITestCase):
                 "session_id": "session-abc",
             },
         )
-        body = b"".join(response.streaming_content).decode("utf-8")
+        body = streamed_content(response).decode("utf-8")
 
         self.assertIn("Hello!", body)
         self.assertNotIn("secret", body)
@@ -223,7 +224,7 @@ class StreamHappyPathTest(test.APITestCase):
                 "session_id": "session-abc",
             },
         )
-        b"".join(response.streaming_content)
+        streamed_content(response)
 
         interaction = anonymous_models.AnonymousChatInteraction.objects.get()
         self.assertEqual(interaction.cache_read_tokens, 8)
@@ -243,7 +244,7 @@ class StreamHappyPathTest(test.APITestCase):
                 "session_id": "session-abc",
             },
         )
-        b"".join(response.streaming_content)
+        streamed_content(response)
 
         # AI_ASSISTANT_MODEL is a mutable global, so without this snapshot the
         # token counts above become uninterpretable after a model switch.
@@ -474,7 +475,7 @@ class FeedbackTest(test.APITestCase):
             interaction=self.interaction
         )
         self.assertEqual(rows.count(), 1)
-        self.assertEqual(rows.first().score, 1)
+        self.assertEqual(present(rows.first()).score, 1)
 
     @override_constance_config(**_ANONYMOUS_LIVE)
     def test_400_when_score_minus_one_without_category(self):
@@ -729,7 +730,7 @@ class SearchOutcomePersistenceTest(test.APITestCase):
             self.url,
             data={"input": "find me a simulator", "session_id": "session-abc"},
         )
-        b"".join(response.streaming_content)
+        streamed_content(response)
         return anonymous_models.AnonymousChatInteraction.objects.get()
 
     def _search_round(self, keyword):

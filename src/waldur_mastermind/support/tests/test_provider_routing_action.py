@@ -44,7 +44,7 @@ class RouteToProviderActionTest(ProviderHelpdeskBaseTest):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         child_issue = models.Issue.objects.filter(parent_issue=self.issue).first()
-        self.assertIsNotNone(child_issue)
+        assert child_issue is not None
         self.assertEqual(child_issue.provider_helpdesk, self.helpdesk)
         self.assertEqual(child_issue.parent_issue, self.issue)
         mock_backend.create_issue.assert_called_once_with(child_issue)

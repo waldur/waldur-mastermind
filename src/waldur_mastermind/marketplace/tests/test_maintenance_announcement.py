@@ -1034,7 +1034,7 @@ class MaintenanceAnnouncementInternalNotesTest(test.APITestCase):
             (a for a in announcements if a["uuid"] == str(self.announcement.uuid)), None
         )
 
-        self.assertIsNotNone(test_announcement)
+        assert test_announcement is not None
         self.assertIn("internal_notes", test_announcement)
         self.assertEqual(
             test_announcement["internal_notes"], "Secret internal notes for staff only"
@@ -1078,7 +1078,7 @@ class MaintenanceAnnouncementInternalNotesTest(test.APITestCase):
             (a for a in announcements if a["uuid"] == str(self.announcement.uuid)), None
         )
 
-        self.assertIsNotNone(test_announcement)
+        assert test_announcement is not None
         self.assertNotIn("internal_notes", test_announcement)
 
 

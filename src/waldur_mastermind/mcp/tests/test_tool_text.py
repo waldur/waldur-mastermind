@@ -11,6 +11,7 @@ import re
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.tools.enums import ToolName
@@ -70,10 +71,10 @@ class PortalOnlyTextTest(TestCase):
         # Guards the pattern: the portal's own text must trip it.
         for name in (ToolName.COMPARE_OFFERINGS, ToolName.GET_OFFERING):
             with self.subTest(tool=name.value):
-                definition = tool_registry.get(name).definition
+                definition = present(tool_registry.get(name)).definition
                 self.assertRegex(definition.description, RENDERING_DIRECTIVE)
                 self.assertRegex(definition.usage_instructions, RENDERING_DIRECTIVE)
-        definition = tool_registry.get(ToolName.CHART_COSTS).definition
+        definition = present(tool_registry.get(ToolName.CHART_COSTS)).definition
         self.assertRegex(definition.usage_instructions, RENDERING_DIRECTIVE)
 
     def test_names_of_tools_not_served_are_known(self):
@@ -99,7 +100,7 @@ class PortalOnlyTextTest(TestCase):
         }
         for name, text in cases.items():
             with self.subTest(tool=name.value):
-                definition = tool_registry.get(name).definition
+                definition = present(tool_registry.get(name)).definition
                 portal_text = definition.description + definition.usage_instructions
                 self.assertIn(text, portal_text)
                 self.assertNotIn(text, tools.tool_description(definition))
@@ -116,7 +117,7 @@ class ToolsListTest(MCPToolsTestCase):
         self.assertGreater(len(result.tools), 0)
         for tool in result.tools:
             with self.subTest(tool=tool.name):
-                definition = tool_registry.get(tool.name).definition
+                definition = present(tool_registry.get(tool.name)).definition
                 instructions = definition.mcp_usage_instructions
                 if instructions is None:
                     instructions = definition.usage_instructions
@@ -124,9 +125,9 @@ class ToolsListTest(MCPToolsTestCase):
                 self.assertTrue(tool.description.endswith(f"Usage:\n{instructions}"))
 
     def test_tool_without_usage_instructions_keeps_its_description(self):
-        definition = tool_registry.get(ToolName.LIST_PROJECTS).definition.model_copy(
-            update={"mcp_usage_instructions": ""}
-        )
+        definition = present(
+            tool_registry.get(ToolName.LIST_PROJECTS)
+        ).definition.model_copy(update={"mcp_usage_instructions": ""})
 
         self.assertEqual(tools.tool_description(definition), definition.mcp_description)
 

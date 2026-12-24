@@ -6,6 +6,8 @@ hide from every other reader; the initiator fields must not name them either,
 in the context or in the message.
 """
 
+from typing import Any, cast
+
 from rest_framework import test
 
 from waldur_core.core import models as core_models
@@ -36,7 +38,7 @@ class ImpersonatingInitiatorTest(test.APITestCase):
 
     def impersonate(self):
         impersonated = core_models.ImpersonatedUser.all_objects.get(pk=self.owner.pk)
-        impersonated.impersonator = self.staff
+        cast(Any, impersonated).impersonator = self.staff
         set_event_context(impersonated._get_log_context("user"))
 
     def emit_in_evaluation(self, template="The policy paused a resource."):

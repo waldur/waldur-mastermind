@@ -4,6 +4,7 @@ from django.test import override_settings
 from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.web_shell import tickets
 
@@ -35,7 +36,7 @@ class WebShellTicketTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         base, _, ticket = response.data["url"].partition("#t=")
         self.assertEqual(base, WEB_SHELL_URL)
-        self.assertEqual(tickets.load(ticket)[0], staff.uuid.hex)
+        self.assertEqual(present(tickets.load(ticket))[0], staff.uuid.hex)
 
     def test_link_is_bound_to_the_api_token_it_was_requested_with(self):
         staff = structure_factories.UserFactory(is_staff=True)
@@ -46,7 +47,7 @@ class WebShellTicketTest(test.APITestCase):
 
         ticket = response.data["url"].partition("#t=")[2]
         self.assertEqual(
-            tickets.load(ticket).token_digest, tickets.token_digest(token.key)
+            present(tickets.load(ticket)).token_digest, tickets.token_digest(token.key)
         )
 
     def test_non_staff_is_forbidden(self):

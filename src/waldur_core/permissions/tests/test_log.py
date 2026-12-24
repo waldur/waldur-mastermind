@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework import status, test
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventType
 from waldur_core.permissions import models, tasks, utils
@@ -727,7 +728,7 @@ class RoleDefinitionEventTest(test.APITestCase):
         # the concealment behind. Such a row has no organization to name in the
         # message, and neither end of its lifecycle may blow up on that.
         role = self.create_role()
-        orphan_id = (Customer.objects.order_by("-id").first().id) + 1000
+        orphan_id = (present(Customer.objects.order_by("-id").first()).id) + 1000
 
         concealment = models.CustomerRoleConcealment.objects.create(
             role=role,

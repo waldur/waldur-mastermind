@@ -1,6 +1,7 @@
 import importlib
 from contextlib import contextmanager
 from datetime import timedelta
+from typing import Any
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
@@ -11,9 +12,10 @@ from rest_framework.test import APITestCase
 from reversion.models import Revision, Version
 
 from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import present, versions_of
 from waldur_core.structure.tests import factories
 
-migration = importlib.import_module(
+migration: Any = importlib.import_module(
     "waldur_core.core.migrations.0066_backfill_email_changed_at"
 )
 
@@ -34,7 +36,7 @@ class BackfillMixin:
     def make_user(self, **kwargs):
         # Created 30 days ago, with the snapshot taken at creation.
         user = factories.UserFactory(**kwargs)
-        for version in Version.objects.get_for_object(user):
+        for version in versions_of(user):
             version.revision.date_created = ago(30)
             version.revision.save()
         return user
@@ -42,7 +44,8 @@ class BackfillMixin:
     def change_email(self, user, email, days_ago):
         user.email = email
         user.save()
-        version = Version.objects.get_for_object(user).first()
+        version = versions_of(user).first()
+        assert version is not None
         version.revision.date_created = ago(days_ago)
         version.revision.save()
         return version.revision.date_created
@@ -122,7 +125,7 @@ class BackfillEmailChangedAtTest(BackfillMixin, APITestCase):
         # baseline: the baseline is the earliest that can be vouched for.
         user = factories.UserFactory(email="role@lab.org")
         User.all_objects.filter(pk=user.pk).update(date_joined=ago(900))
-        Version.objects.get_for_object(user).delete()
+        versions_of(user).delete()
         baseline = self.add_baseline(user, days_ago=120)
         user.first_name = "Renamed"
         user.save()
@@ -133,7 +136,7 @@ class BackfillEmailChangedAtTest(BackfillMixin, APITestCase):
 
     def test_an_account_without_history_is_dated_now(self):
         user = factories.UserFactory(email="a@example.com")
-        Version.objects.get_for_object(user).delete()
+        versions_of(user).delete()
         before = timezone.now()
 
         self.run_migration()
@@ -161,10 +164,10 @@ class BackfillEmailChangedAtTest(BackfillMixin, APITestCase):
         user = self.make_user(email="a@example.com")
         user.first_name = "Renamed"
         user.save()
-        later = Version.objects.get_for_object(user).first().revision.date_created
-        Version.objects.get_for_object(user).filter(
-            revision__date_created__lt=later
-        ).update(serialized_data="not json")
+        later = present(versions_of(user).first()).revision.date_created
+        versions_of(user).filter(revision__date_created__lt=later).update(
+            serialized_data="not json"
+        )
 
         self.run_migration()
 
@@ -175,7 +178,7 @@ class BackfillEmailChangedAtTest(BackfillMixin, APITestCase):
     def test_users_are_read_in_batches(self):
         users = [self.make_user(email=f"u{i}@example.com") for i in range(3)]
         for user in users:
-            Version.objects.get_for_object(user).delete()
+            versions_of(user).delete()
         with self.small_batches():
             self.run_migration()
 
@@ -227,7 +230,10 @@ class BackfillAddressOfAnotherAccountTest(BackfillMixin, APITestCase):
         other.delete()
         # A deleted account's versions outlive it.
         self.assertTrue(
-            Version.objects.get_for_model(User).filter(object_id=object_id).exists()
+            Version.objects.all()
+            .get_for_model(User)
+            .filter(object_id=object_id)
+            .exists()
         )
         before = timezone.now()
 
@@ -273,7 +279,7 @@ class BackfillCentralRecordingTest(BackfillMixin, APITestCase):
     def make_user_at(self, email, days_ago):
         user = factories.UserFactory(email=email)
         User.all_objects.filter(pk=user.pk).update(date_joined=ago(days_ago))
-        for version in Version.objects.get_for_object(user):
+        for version in versions_of(user):
             version.revision.date_created = ago(days_ago)
             version.revision.save()
         user.refresh_from_db()
@@ -284,7 +290,7 @@ class BackfillCentralRecordingTest(BackfillMixin, APITestCase):
         # baseline: no version shows it.
         user = self.make_user_at("role@lab.org", days_ago=240)
         other = self.make_user_at("placeholder@lab.org", days_ago=400)
-        Version.objects.get_for_object(other).delete()
+        versions_of(other).delete()
         User.all_objects.filter(pk=other.pk).update(email="now@lab.org")
         other.refresh_from_db()
         baseline = self.add_baseline(other, days_ago=130)

@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Any
 
 from ddt import data, ddt
 from django.test import SimpleTestCase, TestCase
@@ -155,7 +156,7 @@ class AccessForTest(SimpleTestCase):
         self.assertEqual(route.entries, [PROJECT_ADMIN])
 
     def test_route_wired_by_hand_with_a_lookup_has_an_object(self):
-        view = ExampleViewSet()
+        view: Any = ExampleViewSet()
         view.action = "update"
         view.detail = None
         route = access.access_for(view, "PUT", url_kwargs=["uuid"])

@@ -1,4 +1,5 @@
 import uuid
+from typing import Any, cast
 from unittest import mock
 
 from ddt import data, ddt
@@ -80,27 +81,34 @@ class PlanComponentsTest(test.APITestCase):
         url = marketplace_factories.OfferingFactory.get_list_url()
         self.client.force_authenticate(fixture.owner)
         marketplace_factories.ServiceProviderFactory(customer=fixture.customer)
-        payload = {
-            "name": "offering",
-            "category": marketplace_factories.CategoryFactory.get_url(self.category),
-            "customer": structure_factories.CustomerFactory.get_url(fixture.customer),
-            "type": OPENSTACK_TENANT_OFFERING,
-            "service_attributes": {
-                "backend_url": "http://example.com/",
-                "username": "root",
-                "password": "secret",
-                "tenant_name": "admin",
-                "external_network_id": uuid.uuid4(),
+        payload = cast(
+            Any,
+            {
+                "name": "offering",
+                "category": marketplace_factories.CategoryFactory.get_url(
+                    self.category
+                ),
+                "customer": structure_factories.CustomerFactory.get_url(
+                    fixture.customer
+                ),
+                "type": OPENSTACK_TENANT_OFFERING,
+                "service_attributes": {
+                    "backend_url": "http://example.com/",
+                    "username": "root",
+                    "password": "secret",
+                    "tenant_name": "admin",
+                    "external_network_id": uuid.uuid4(),
+                },
+                "plans": [
+                    {
+                        "name": "small",
+                        "description": "CPU 1",
+                        "unit": UnitPriceMixin.Units.PER_DAY,
+                        "unit_price": 1010100,
+                    }
+                ],
             },
-            "plans": [
-                {
-                    "name": "small",
-                    "description": "CPU 1",
-                    "unit": UnitPriceMixin.Units.PER_DAY,
-                    "unit_price": 1010100,
-                }
-            ],
-        }
+        )
         if components:
             payload["plans"][0]["prices"] = self.prices
         with mock.patch("waldur_core.structure.models.ServiceSettings.get_backend"):
@@ -221,7 +229,7 @@ class PerTenantOfferingServiceAttributesTest(BaseOpenStackTest):
         OfferingRole.MANAGER.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
 
         self.provider = structure_factories.CustomerFactory()
-        self.settings = structure_factories.ServiceSettingsFactory(
+        self.service_settings = structure_factories.ServiceSettingsFactory(
             type=OpenStackConfig.service_name,
             customer=self.provider,
             shared=True,
@@ -233,7 +241,7 @@ class PerTenantOfferingServiceAttributesTest(BaseOpenStackTest):
         self.consumer = structure_factories.CustomerFactory()
         self.project = structure_factories.ProjectFactory(customer=self.consumer)
         self.tenant = openstack_models.Tenant.objects.create(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.project,
             state=CoreStates.CREATING,
             user_username="tenant-user",
@@ -305,7 +313,7 @@ class PerTenantOfferingServiceAttributesTest(BaseOpenStackTest):
 
         offering_response = self.get_details(staff, self.per_tenant_offering())
         settings_response = self.client.get(
-            structure_factories.ServiceSettingsFactory.get_url(self.settings)
+            structure_factories.ServiceSettingsFactory.get_url(self.service_settings)
         )
 
         self.assertEqual(offering_response.status_code, status.HTTP_200_OK)
@@ -320,7 +328,7 @@ class PerTenantOfferingServiceAttributesTest(BaseOpenStackTest):
         self.provider.add_user(owner, CustomerRole.OWNER)
         offering = marketplace_factories.OfferingFactory(
             type=OPENSTACK_TENANT_OFFERING,
-            scope=self.settings,
+            scope=self.service_settings,
             customer=self.provider,
         )
 

@@ -16,6 +16,7 @@ must not mark work as done that was not done.
 
 import datetime
 import json
+from typing import Any
 from unittest import mock
 
 import openportal
@@ -48,6 +49,11 @@ class RemoteBackendFixture(TestCase):
     between them — the local record is only written after the remote call has
     actually succeeded.
     """
+
+    # The mocked portal client, not Django's.
+    client: Any
+    # Its methods are replaced by mocks.
+    backend: Any
 
     def setUp(self):
         self.backend = RemoteOpenPortalBackend(mock.Mock())

@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from rest_framework import status
@@ -27,7 +28,9 @@ class IssueCreateTest(smax_base.BaseTest):
         self.url = factories.IssueFactory.get_list_url()
         self.fixture = fixtures.SupportFixture()
         self.caller = self.fixture.support_user.user
-        self.smax_issue = Issue(1, "test", "description", "RequestStatusReady")
+        self.smax_issue = Issue(
+            cast(Any, 1), "test", "description", "RequestStatusReady"
+        )
         self.mock_smax().add_issue.return_value = self.smax_issue
         # Create a RequestType for issue type validation
         self.request_type = factories.RequestTypeFactory()

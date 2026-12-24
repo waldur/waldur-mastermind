@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
@@ -126,7 +127,7 @@ class VariableCheckTest(test.APITestCase):
         )
 
 
-class StepWordingApiMixin:
+class StepWordingApiMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
         self.call = self.fixture.call
@@ -486,7 +487,7 @@ class SendToMeTest(DryRunMixin, test.APITestCase):
         self.call = self.import_template("regular_access")
         self.manager = structure_factories.UserFactory(email="manager@example.com")
         self.call.add_user(self.manager, CallRole.MANAGER)
-        self.step = self.call.workflow_steps.order_by("order").first()
+        self.first_step = present(self.call.workflow_steps.order_by("order").first())
 
     def send(self, user=None, **data):
         self.client.force_authenticate(user or self.manager)
@@ -501,7 +502,7 @@ class SendToMeTest(DryRunMixin, test.APITestCase):
 
     def test_the_preview_is_mailed_to_the_requester_only(self):
         response = self.send(
-            step=self.step.key,
+            step=self.first_step.key,
             trigger=NotificationRuleTriggers.STEP_STARTED,
             recipient=NotificationRuleRecipients.CALL_MANAGERS,
         )
@@ -513,7 +514,7 @@ class SendToMeTest(DryRunMixin, test.APITestCase):
         self.assertEqual(message.cc, [])
         self.assertEqual(message.bcc, [])
         self.assertTrue(message.subject.startswith("[Preview] "))
-        self.assertIn(self.step.name, message.subject)
+        self.assertIn(self.first_step.name, message.subject)
 
     def test_a_draft_is_mailed_as_drafted(self):
         response = self.send(

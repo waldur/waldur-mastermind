@@ -2,6 +2,7 @@ from unittest import mock
 
 from django.test import TestCase, override_settings
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories
 
@@ -109,7 +110,7 @@ class LogUserSaveTest(TestCase):
         customer = factories.CustomerFactory()
         customer.add_user(self.user, CustomerRole.OWNER)
         mock_event_logger.reset_mock()
-        token_lifetime = 100 + self.user.token_lifetime
+        token_lifetime = 100 + present(self.user.token_lifetime)
         self.user.token_lifetime = token_lifetime
         self.user.save()
 

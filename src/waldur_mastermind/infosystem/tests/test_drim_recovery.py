@@ -224,6 +224,7 @@ class RecoveryPlanDerivationTest(SimpleTestCase):
         self.assertFalse(tight["within_rto"])
         self.assertEqual(tight["rto_seconds"], 3600)
         row = recovery.rto_row(tight)
+        assert row is not None
         self.assertEqual(row["support"], "unsupported")
         self.assertIn("cannot meet its own RTO", row["why"])
         self.assertIn("transfer descriptor", row["evidence"])

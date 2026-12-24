@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any
 
 from ddt import data, ddt
 from rest_framework import status, test
@@ -184,6 +185,7 @@ class BillingOptimizationCorrectnessTest(test.APITestCase):
         )
 
         # Verify both return identical zero values
+        assert optimized_result is not None
         self.assertEqual(standard_result["total"], optimized_result["total"])
         self.assertEqual(standard_result["current"], optimized_result["current"])
         self.assertEqual(standard_result["tax"], optimized_result["tax"])
@@ -216,7 +218,7 @@ class BillingOptimizationCorrectnessTest(test.APITestCase):
         standard_result = response_standard.data["billing_price_estimate"]
 
         # Get result with optimization (same parameters but with field specification)
-        params_optimized = params.copy()
+        params_optimized: Any = params.copy()
         params_optimized["field"] = "billing_price_estimate"
         response_optimized = self.client.get(
             get_financial_report_url(self.fixture.customer), params_optimized

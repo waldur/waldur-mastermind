@@ -8,6 +8,7 @@ new secret, returned only to whoever has just proved again who they are.
 
 import importlib
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from django.apps import apps
@@ -29,7 +30,11 @@ from waldur_core.core.models import (
     ReauthenticationGrant,
     User,
 )
-from waldur_core.core.tests.helpers import create_pat, override_waldur_core_settings
+from waldur_core.core.tests.helpers import (
+    create_pat,
+    error_detail,
+    override_waldur_core_settings,
+)
 from waldur_core.logging.models import Event, Feed
 from waldur_core.passkeys import services as passkey_services
 from waldur_core.passkeys.models import PasskeyCeremony, PasskeyCredential
@@ -797,7 +802,7 @@ class DelegatedCredentialTest(TokenHolderTest):
 
     def use_oidc_access_token(self):
         self.client.credentials()
-        self.client.force_authenticate(self.user, token={"sub": "someone"})
+        self.client.force_authenticate(self.user, token=cast(Any, {"sub": "someone"}))
 
     def assert_refused(self, response):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -1482,7 +1487,7 @@ class ThrottledTest(TokenHolderTest):
         with self.assertRaises(reauthentication.ReauthenticationThrottled) as caught:
             reauthentication.ThrottledGrantEndpointMixin().throttled(None, None)
 
-        self.assertEqual(caught.exception.detail["retry_after"], 60)
+        self.assertEqual(error_detail(caught.exception)["retry_after"], 60)
         self.assertEqual(caught.exception.wait, 60)
 
 

@@ -6,6 +6,7 @@ its data (``waldur_core.core.contributions``) and loaded once per page.
 """
 
 from decimal import Decimal
+from typing import Any, cast
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -101,7 +102,7 @@ class ProjectContributionsTest(test.APITestCase):
         self.assertEqual(sum(row["marketplace_resource_count"].values()), 1)
         self.assertEqual(
             row["awarded_proposal"]["proposal_uuid"],
-            self.projects[0].proposal_set.get().uuid.hex,
+            cast(Any, self.projects[0]).proposal_set.get().uuid.hex,
         )
         self.assertFalse(row["has_metrics"])
         self.assertEqual(Decimal(row["project_credit"]), Decimal(10))

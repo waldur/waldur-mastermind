@@ -26,6 +26,7 @@ from waldur_core.core.authentication import (
     refresh_token,
 )
 from waldur_core.core.models import User
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.models import Event
 
 from . import helpers
@@ -101,7 +102,7 @@ class TokenAuthenticationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         session = client.session
         self.assertNotEqual(session.session_key, old_key)
-        self.assertFalse(session.exists(old_key))
+        self.assertFalse(session.exists(present(old_key)))
         self.assertNotIn(AUTH_USER_SESSION_KEY, session)
         self.assertEqual(session[AUTHENTICATION_METHOD_KEY], AuthenticationMethod.LOCAL)
 
@@ -120,7 +121,7 @@ class TokenAuthenticationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         session = client.session
         self.assertNotEqual(session.session_key, old_key)
-        self.assertFalse(session.exists(old_key))
+        self.assertFalse(session.exists(present(old_key)))
         # Same user: the admin login and its verified flag carry over.
         self.assertEqual(session[AUTH_USER_SESSION_KEY], str(self.user.pk))
         self.assertEqual(session["passkey_admin_verified_at"], "2026-09-27T00:00:00Z")
@@ -246,7 +247,7 @@ class TokenAuthenticationTest(test.APITestCase):
 
         events = Event.objects.filter(event_type="user_blocked")
         self.assertEqual(events.count(), 1)
-        self.assertIn(self.username, events.first().message)
+        self.assertIn(self.username, present(events.first()).message)
 
     def test_expired_token_is_recreated_on_successful_authentication(self):
         user = User.objects.get(username=self.username)
@@ -451,7 +452,7 @@ class AxesLockoutEventTest(test.APITestCase):
 
         events = Event.objects.filter(event_type="user_blocked")
         self.assertEqual(events.count(), 1)
-        message = events.first().message
+        message = present(events.first()).message
         self.assertIn("attacker", message)
         self.assertIn("203.0.113.7", message)
 

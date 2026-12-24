@@ -4,6 +4,7 @@ from django.contrib.contenttypes.models import ContentType
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import add_user
@@ -50,7 +51,7 @@ class GetProjectToolTest(APITestCase):
 
     def test_registered_in_account_category_and_role_sets(self):
         self.assertEqual(
-            tool_registry.get(ToolName.GET_PROJECT).definition.category,
+            present(tool_registry.get(ToolName.GET_PROJECT)).definition.category,
             ToolCategory.ACCOUNT,
         )
         for tool_set in (END_USER_TOOLS, SUPPORT_TOOLS, STAFF_TOOLS):

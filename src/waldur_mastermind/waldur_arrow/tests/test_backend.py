@@ -38,7 +38,7 @@ class ArrowClientPingTest(TestCase):
             api_url="https://api.arrow.test/",
             api_key="test-key",
         )
-        self.client = ArrowClient(self.credentials)
+        self.arrow = ArrowClient(self.credentials)
 
     @mock.patch("requests.Session.get")
     def test_ping_success(self, mock_get):
@@ -51,7 +51,7 @@ class ArrowClientPingTest(TestCase):
             },
         }
 
-        result = self.client.ping()
+        result = self.arrow.ping()
 
         self.assertTrue(result["valid"])
         self.assertEqual(result["data"]["reference"], "XSP12345")
@@ -65,7 +65,7 @@ class ArrowClientPingTest(TestCase):
             "message": "Unauthorized",
         }
 
-        result = self.client.ping()
+        result = self.arrow.ping()
 
         self.assertFalse(result["valid"])
 
@@ -73,7 +73,7 @@ class ArrowClientPingTest(TestCase):
     def test_ping_handles_request_exception(self, mock_get):
         mock_get.side_effect = requests.exceptions.ConnectionError("Connection error")
 
-        result = self.client.ping()
+        result = self.arrow.ping()
 
         self.assertFalse(result["valid"])
         self.assertIn("error", result)
@@ -87,7 +87,7 @@ class ArrowClientCustomersTest(TestCase):
             api_url="https://api.arrow.test/",
             api_key="test-key",
         )
-        self.client = ArrowClient(self.credentials)
+        self.arrow = ArrowClient(self.credentials)
 
     @mock.patch("requests.Session.get")
     def test_list_customers(self, mock_get):
@@ -102,7 +102,7 @@ class ArrowClientCustomersTest(TestCase):
             "pagination": {"totalPages": 1},
         }
 
-        result = self.client.list_customers()
+        result = self.arrow.list_customers()
 
         self.assertEqual(len(result["data"]["customers"]), 2)
         mock_get.assert_called_once()
@@ -119,7 +119,7 @@ class ArrowClientCustomersTest(TestCase):
             }
         }
 
-        result = self.client.get_customer("XSP001")
+        result = self.arrow.get_customer("XSP001")
 
         self.assertEqual(result["data"]["customer"]["reference"], "XSP001")
 
@@ -132,7 +132,7 @@ class ArrowClientBillingTest(TestCase):
             api_url="https://api.arrow.test/",
             api_key="test-key",
         )
-        self.client = ArrowClient(self.credentials)
+        self.arrow = ArrowClient(self.credentials)
 
     @mock.patch("requests.Session.get")
     def test_list_export_types(self, mock_get):
@@ -146,7 +146,7 @@ class ArrowClientBillingTest(TestCase):
             }
         }
 
-        result = self.client.list_export_types()
+        result = self.arrow.list_export_types()
 
         self.assertEqual(len(result["data"]["exportTypes"]), 2)
 
@@ -164,7 +164,7 @@ class ArrowClientBillingTest(TestCase):
             "pagination": {"perPage": 1000, "currentPage": 1},
         }
 
-        result = self.client.export_billing_sync(
+        result = self.arrow.export_billing_sync(
             export_type_reference="TYPE1",
             period_from="2024-01",
             period_to="2024-01",
@@ -182,7 +182,7 @@ class ArrowClientBillingTest(TestCase):
             ],
         }
 
-        result = self.client.parse_billing_export_to_dicts(export_data)
+        result = self.arrow.parse_billing_export_to_dicts(export_data)
 
         self.assertEqual(len(result), 2)
         self.assertEqual(result[0]["Line Reference"], "LINE-001")
@@ -201,7 +201,7 @@ class ArrowClientPaginationTest(TestCase):
     """Pagination as Arrow's SDKs describe it."""
 
     def setUp(self):
-        self.client = ArrowClient(
+        self.arrow = ArrowClient(
             ArrowCredentials(api_url="https://api.arrow.test/", api_key="key")
         )
 
@@ -222,7 +222,7 @@ class ArrowClientPaginationTest(TestCase):
             ),
         ]
 
-        customers = self.client.list_all_customers()
+        customers = self.arrow.list_all_customers()
 
         self.assertEqual([c["Reference"] for c in customers], ["XSP1", "XSP2"])
 
@@ -247,7 +247,7 @@ class ArrowClientPaginationTest(TestCase):
             ),
         ]
 
-        result = self.client.export_billing_all_pages("TYPE", "2024-01", "2024-01")
+        result = self.arrow.export_billing_all_pages("TYPE", "2024-01", "2024-01")
 
         self.assertEqual(len(result["values"]), 2000)
         self.assertEqual(mock_post.call_count, 2)
@@ -270,13 +270,13 @@ class ArrowClientPaginationTest(TestCase):
         )
 
         with self.assertRaises(ArrowBackendError):
-            self.client.export_billing_all_pages("TYPE", "2024-01", "2024-01")
+            self.arrow.export_billing_all_pages("TYPE", "2024-01", "2024-01")
         self.assertEqual(mock_post.call_count, 2)
 
 
 class ArrowClientTimeoutTest(TestCase):
     def setUp(self):
-        self.client = ArrowClient(
+        self.arrow = ArrowClient(
             ArrowCredentials(api_url="https://api.arrow.test/", api_key="key")
         )
 
@@ -284,7 +284,7 @@ class ArrowClientTimeoutTest(TestCase):
     def test_get_has_timeout(self, mock_get):
         mock_get.return_value = _response({"status": 200, "data": {}})
 
-        self.client.ping()
+        self.arrow.ping()
 
         self.assertEqual(
             mock_get.call_args.kwargs["timeout"], ArrowClient.REQUEST_TIMEOUT
@@ -294,7 +294,7 @@ class ArrowClientTimeoutTest(TestCase):
     def test_post_has_timeout(self, mock_post):
         mock_post.return_value = _response({"data": {"headers": [], "values": []}})
 
-        self.client.export_billing_sync("TYPE", "2024-01", "2024-01")
+        self.arrow.export_billing_sync("TYPE", "2024-01", "2024-01")
 
         self.assertEqual(
             mock_post.call_args.kwargs["timeout"], ArrowClient.REQUEST_TIMEOUT
@@ -303,14 +303,14 @@ class ArrowClientTimeoutTest(TestCase):
     @mock.patch("requests.Session.get", side_effect=requests.exceptions.ReadTimeout())
     def test_timeout_becomes_backend_error(self, mock_get):
         with self.assertRaises(ArrowBackendError):
-            self.client.get_customer("XSP1")
+            self.arrow.get_customer("XSP1")
 
 
 class ArrowClientLicensesTest(TestCase):
     """licenses/v2 with its search_after cursor (v1 returns 410 since 2026-09-30)."""
 
     def setUp(self):
-        self.client = ArrowClient(
+        self.arrow = ArrowClient(
             ArrowCredentials(api_url="https://api.arrow.test/", api_key="key")
         )
 
@@ -331,7 +331,7 @@ class ArrowClientLicensesTest(TestCase):
             ),
         ]
 
-        licenses = self.client.list_all_licenses()
+        licenses = self.arrow.list_all_licenses()
 
         self.assertEqual([lic["license_id"] for lic in licenses], ["XSP1", "XSP2"])
         first, second = mock_get.call_args_list

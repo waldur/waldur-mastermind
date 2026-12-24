@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any, cast
 
 from django.db.models import Sum
 from rest_framework import test
@@ -48,7 +49,7 @@ class SignedLimitQuantityTest(test.APITestCase):
                 .annotate(signed=signed_limit_quantity_expression())
                 .get()
             )
-            self.assertEqual(annotated.signed, expected)
+            self.assertEqual(cast(Any, annotated).signed, expected)
 
         total = invoices_models.InvoiceItem.objects.filter(invoice=invoice).aggregate(
             total=Sum(signed_limit_quantity_expression())

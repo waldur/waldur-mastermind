@@ -3,10 +3,11 @@ Tests for ResourceSerializer renewal_date field functionality.
 """
 
 import datetime
+from typing import Any
 from unittest.mock import patch
 
 from django.test import TestCase
-from rest_framework.test import APIClient
+from rest_framework.test import APITestCase
 
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
@@ -155,7 +156,7 @@ class ResourceRenewalDateTest(TestCase):
             offering = None
             offering_id = None
 
-        resource = MockResource()
+        resource: Any = MockResource()
         renewal_date = self.serializer.get_renewal_date(resource)
         self.assertIsNone(renewal_date)
 
@@ -278,13 +279,12 @@ class ResourceRenewalDateTest(TestCase):
         self.assertEqual(renewal_dates, {})
 
 
-class ResourceSerializerRenewalDateIntegrationTest(TestCase):
+class ResourceSerializerRenewalDateIntegrationTest(APITestCase):
     """Integration tests for renewal_date field in API responses."""
 
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
         self.marketplace_fixture = fixtures.MarketplaceFixture()
-        self.client = APIClient()
 
     def test_renewal_date_in_api_response(self):
         """Test that renewal_date field appears in resource API responses."""

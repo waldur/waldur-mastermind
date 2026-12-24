@@ -277,7 +277,7 @@ class ExtensionRunTest(TwoProviderProposalBase):
             offering=self.offering_b
         )
         a, b = self.provisioned_a.uuid.hex, self.provisioned_b.uuid.hex
-        self.run = models.ProposalRun.objects.create(
+        self.proposal_run = models.ProposalRun.objects.create(
             proposal=self.proposal,
             phase=WorkflowPhases.EXTENSION,
             state=ProposalRunStates.APPROVED,

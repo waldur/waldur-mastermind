@@ -10,6 +10,7 @@ from keystoneauth1 import exceptions as keystone_exceptions
 from novaclient import exceptions as nova_exceptions
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_mastermind.marketplace.enums import (
@@ -447,7 +448,7 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
         )
         definition = metrics_models.MetricDefinition.objects.get(key=metrics.NETWORK_IO)
         self.assertEqual(definition.unit, "By")
-        self.assertEqual(definition.retention_policy.raw_days, 14)
+        self.assertEqual(present(definition.retention_policy).raw_days, 14)
 
     def test_a_metric_the_provider_drops_is_archived_and_comes_back(self):
         archived = metrics_enums.OfferingMetricStates.ARCHIVED

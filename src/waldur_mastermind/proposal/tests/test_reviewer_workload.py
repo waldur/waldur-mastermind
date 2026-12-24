@@ -1,10 +1,12 @@
 from datetime import timedelta
+from typing import Any, cast
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -58,7 +60,7 @@ class WorkloadBaseTest(test.APITestCase):
         if review_state:
             review = factories.ReviewFactory(
                 proposal=proposal,
-                reviewer=pool_entry.reviewer.user,
+                reviewer=present(pool_entry.reviewer).user,
                 state=review_state,
             )
         return factories.AssignmentItemFactory(
@@ -515,8 +517,8 @@ class GenerateAssignmentsMatchingTest(WorkloadBaseTest):
         self.assertEqual(self.offered(), {good.pk, self.pool_entry.pk})
 
     def test_without_configuration_the_default_minimum_applies(self):
-        default = models.MatchingConfiguration._meta.get_field(
-            "min_affinity_threshold"
+        default = cast(
+            Any, models.MatchingConfiguration._meta.get_field("min_affinity_threshold")
         ).default
         self.entry(affinity=default / 2)
 
@@ -545,8 +547,9 @@ class GenerateAssignmentsMatchingTest(WorkloadBaseTest):
     def test_without_configuration_the_model_default_is_used(self):
         for _ in range(3):
             self.entry()
-        default = models.MatchingConfiguration._meta.get_field(
-            "min_reviewers_per_proposal"
+        default = cast(
+            Any,
+            models.MatchingConfiguration._meta.get_field("min_reviewers_per_proposal"),
         ).default
 
         response = self.generate(proposal_uuids=[self.proposal.uuid.hex])

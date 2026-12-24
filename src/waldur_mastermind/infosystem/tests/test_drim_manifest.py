@@ -20,7 +20,7 @@ class DrimSystemBase(test.APITestCase):
         self.customer = self.fixture.customer
         self.project = self.fixture.project
         self.tenant = openstack_factories.TenantFactory(project=self.project)
-        self.settings = self.tenant.service_settings
+        self.service_settings = self.tenant.service_settings
         self.network = openstack_factories.NetworkFactory(
             tenant=self.tenant, name="backend net"
         )
@@ -54,7 +54,7 @@ class DrimSystemBase(test.APITestCase):
         db = self.vm(self.db, "db-1", self.db_group, "10.70.0.20")
         openstack_factories.VolumeFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             instance=db,
             bootable=False,
             device="/dev/vdb",
@@ -75,7 +75,7 @@ class DrimSystemBase(test.APITestCase):
 
     def group(self, name):
         group = openstack_factories.SecurityGroupFactory(
-            name=name, tenant=self.tenant, service_settings=self.settings
+            name=name, tenant=self.tenant, service_settings=self.service_settings
         )
         group.rules.all().delete()
         return group
@@ -103,7 +103,7 @@ class DrimSystemBase(test.APITestCase):
         instance = openstack_factories.InstanceFactory(
             name=name,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.project,
             cores=1,
             ram=2048,
@@ -114,7 +114,7 @@ class DrimSystemBase(test.APITestCase):
         instance.volumes.all().delete()
         openstack_factories.VolumeFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             instance=instance,
             bootable=True,
             device="/dev/vda",
@@ -123,7 +123,7 @@ class DrimSystemBase(test.APITestCase):
         )
         port = openstack_factories.PortFactory(
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             network=self.network,
             subnet=self.subnet,
             instance=instance,

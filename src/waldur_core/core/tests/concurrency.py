@@ -247,11 +247,11 @@ def assert_lock_order(
         events = [
             e
             for e in captured
-            if (not select_only or e.is_select_lock)  # type: ignore[union-attr]
+            if isinstance(e, RowLockEvent) and (not select_only or e.is_select_lock)
         ]
-        actual = [e.table for e in events]  # type: ignore[union-attr]
+        actual = [e.table for e in events]
     else:
-        actual = list(captured)  # type: ignore[arg-type]
+        actual = [str(item) for item in captured]
 
     if unique:
         actual = _unique_preserve_order(actual)

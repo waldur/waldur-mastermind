@@ -15,6 +15,7 @@ from django.test import override_settings
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import OfferingRole, ProposalRole
 from waldur_core.permissions.models import Role
 from waldur_core.structure.tests import factories as structure_factories
@@ -49,7 +50,9 @@ Statuses = StepContributionStatuses
 MY_TASKS_URL = "http://testserver/api/proposal-my-tasks/"
 
 
-class DelegationActionsMixin:
+class DelegationActionsMixin(ApiTestCaseHost):
+    proposal: models.Proposal
+
     def delegate(self, by, contribution, user):
         self.client.force_authenticate(by)
         return self.client.post(

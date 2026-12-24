@@ -17,6 +17,7 @@ class DeleteStaleEventSubscriptionsTest(APITestCase):
         user1.token_lifetime = 1
         user1.save()
         token1 = user1.auth_token
+        assert token1 is not None
         token1.created = token1.created - timedelta(days=1)
         token1.save()
 
@@ -24,6 +25,7 @@ class DeleteStaleEventSubscriptionsTest(APITestCase):
         user2.token_lifetime = 60 * 60 * 24 * 100  # 100 days
         user2.save()
         token2 = user2.auth_token
+        assert token2 is not None
         token2.created = token2.created - timedelta(days=1)
         token2.save()
 

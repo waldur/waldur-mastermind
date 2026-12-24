@@ -665,13 +665,13 @@ class ReaderTest(BulkStepDecisionTestBase):
     def setUp(self):
         super().setUp()
         self.response = self.decide()
-        self.run = models.BulkStepDecision.objects.get()
+        self.bulk_run = models.BulkStepDecision.objects.get()
         self.other_manager = structure_factories.UserFactory()
         self.call.add_user(self.other_manager, CallRole.MANAGER)
 
     def read(self, user):
         self.client.force_authenticate(user)
-        return self.client.get(self.runs_url(self.run.uuid.hex))
+        return self.client.get(self.runs_url(self.bulk_run.uuid.hex))
 
     def test_a_reader_does_not_see_the_proposal_they_apply_with(self):
         self.proposals[1].add_user(self.other_manager, ProposalRole.MEMBER)

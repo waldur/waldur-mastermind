@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import types
 from decimal import Decimal
+from typing import Any, cast
 from unittest import mock
 
 from django.test import SimpleTestCase, TestCase
@@ -33,10 +34,10 @@ class UsageServicesPureChecksTest(SimpleTestCase):
             usage_services.record_usage(usages=[])
 
     def test_record_usage_requires_resource_plan(self):
-        resource = types.SimpleNamespace(plan=None)
+        resource: Any = types.SimpleNamespace(plan=None)
         with self.assertRaises(rf_exceptions.ValidationError) as ctx:
             usage_services.record_usage(
-                resource=resource,  # type: ignore[arg-type]
+                resource=resource,
                 usages=[],
             )
         self.assertIn("resource", ctx.exception.detail)
@@ -45,22 +46,28 @@ class UsageServicesPureChecksTest(SimpleTestCase):
         today = datetime.date(2026, 12, 15)
         self.assertFalse(
             usage_services.is_plan_period_closed(
-                types.SimpleNamespace(end=None),  # type: ignore[arg-type]
+                cast(Any, types.SimpleNamespace(end=None)),
                 today=today,
             )
         )
         self.assertFalse(
             usage_services.is_plan_period_closed(
-                types.SimpleNamespace(  # type: ignore[arg-type]
-                    end=datetime.datetime(2026, 12, 10, tzinfo=datetime.UTC)
+                cast(
+                    Any,
+                    types.SimpleNamespace(
+                        end=datetime.datetime(2026, 12, 10, tzinfo=datetime.UTC)
+                    ),
                 ),
                 today=today,
             )
         )
         self.assertTrue(
             usage_services.is_plan_period_closed(
-                types.SimpleNamespace(  # type: ignore[arg-type]
-                    end=datetime.datetime(2026, 11, 30, tzinfo=datetime.UTC)
+                cast(
+                    Any,
+                    types.SimpleNamespace(
+                        end=datetime.datetime(2026, 11, 30, tzinfo=datetime.UTC)
+                    ),
                 ),
                 today=today,
             )
@@ -71,54 +78,54 @@ class UsageServicesPureChecksTest(SimpleTestCase):
         # After a plan switch on the 10th, the usage of the 1st to the 10th is
         # still reported against the old plan's period. The resource has no
         # plan, so getting past the closed-period check raises on that instead.
-        resource = types.SimpleNamespace(pk=1, plan=None)
-        ended_this_month = types.SimpleNamespace(
+        resource: Any = types.SimpleNamespace(pk=1, plan=None)
+        ended_this_month: Any = types.SimpleNamespace(
             resource=resource,
             end=datetime.datetime(2026, 12, 10, tzinfo=datetime.UTC),
         )
         with self.assertRaises(rf_exceptions.ValidationError) as ctx:
             usage_services.record_usage(
-                plan_period=ended_this_month,  # type: ignore[arg-type]
+                plan_period=ended_this_month,
                 usages=[],
             )
         self.assertIn("resource", ctx.exception.detail)
 
     def test_record_usage_rejects_closed_or_mismatched_plan_period(self):
         resource_a = types.SimpleNamespace(pk=1, plan=types.SimpleNamespace())
-        resource_b = types.SimpleNamespace(pk=2, plan=types.SimpleNamespace())
-        closed_period = types.SimpleNamespace(
+        resource_b: Any = types.SimpleNamespace(pk=2, plan=types.SimpleNamespace())
+        closed_period: Any = types.SimpleNamespace(
             resource=resource_a,
             end=datetime.datetime(2026, 9, 30, tzinfo=datetime.UTC),
         )
         with self.assertRaises(rf_exceptions.ValidationError):
             usage_services.record_usage(
-                plan_period=closed_period,  # type: ignore[arg-type]
+                plan_period=closed_period,
                 usages=[],
             )
 
-        open_period = types.SimpleNamespace(resource=resource_a, end=None)
+        open_period: Any = types.SimpleNamespace(resource=resource_a, end=None)
         with self.assertRaises(rf_exceptions.ValidationError):
             usage_services.record_usage(
-                resource=resource_b,  # type: ignore[arg-type]
-                plan_period=open_period,  # type: ignore[arg-type]
+                resource=resource_b,
+                plan_period=open_period,
                 usages=[],
             )
 
     def test_check_usage_report_invariants_rejects_terminated_resource_and_future_date(
         self,
     ):
-        terminated = types.SimpleNamespace(
+        terminated: Any = types.SimpleNamespace(
             plan=types.SimpleNamespace(),
             state=ResourceStates.TERMINATED,
         )
         with self.assertRaises(rf_exceptions.ValidationError) as ctx:
             usage_services.check_usage_report_invariants(
-                resource=terminated,  # type: ignore[arg-type]
+                resource=terminated,
                 usages=[],
             )
         self.assertIn("resource", ctx.exception.detail)
 
-        ok_resource = types.SimpleNamespace(
+        ok_resource: Any = types.SimpleNamespace(
             plan=types.SimpleNamespace(offering=object()),
             offering=object(),
             state=ResourceStates.OK,
@@ -132,7 +139,7 @@ class UsageServicesPureChecksTest(SimpleTestCase):
             self.assertRaises(rf_exceptions.ValidationError) as ctx,
         ):
             usage_services.check_usage_report_invariants(
-                resource=ok_resource,  # type: ignore[arg-type]
+                resource=ok_resource,
                 usages=[{"type": "unknown", "amount": Decimal("1")}],
             )
         self.assertIn("unknown", str(ctx.exception.detail))
@@ -147,7 +154,7 @@ class UsageServicesPureChecksTest(SimpleTestCase):
             self.assertRaises(rf_exceptions.ValidationError) as ctx,
         ):
             usage_services.check_usage_report_invariants(
-                resource=ok_resource,  # type: ignore[arg-type]
+                resource=ok_resource,
                 usages=[],
                 date=future,
             )

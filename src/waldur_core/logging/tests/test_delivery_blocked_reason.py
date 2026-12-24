@@ -7,6 +7,7 @@ turns each of them into something an operator can read.
 
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import event_dispatch
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions import models as permission_models
@@ -45,14 +46,16 @@ class DeliveryBlockedReasonTest(test.APITestCase):
         manager.is_active = False
         manager.save(update_fields=["is_active"])
 
-        self.assertIn("deactivated", event_dispatch.delivery_blocked_reason(consumer))
+        self.assertIn(
+            "deactivated", present(event_dispatch.delivery_blocked_reason(consumer))
+        )
 
     def test_unprovisioned_queue_is_reported(self):
         consumer = self._bound_consumer(self.fixture.manager)
         consumer.queue_created = False
 
         self.assertIn(
-            "not provisioned", event_dispatch.delivery_blocked_reason(consumer)
+            "not provisioned", present(event_dispatch.delivery_blocked_reason(consumer))
         )
 
     def test_missing_rmq_credential_is_reported(self):
@@ -60,7 +63,8 @@ class DeliveryBlockedReasonTest(test.APITestCase):
         consumer.rmq_username = ""
 
         self.assertIn(
-            "RabbitMQ credential", event_dispatch.delivery_blocked_reason(consumer)
+            "RabbitMQ credential",
+            present(event_dispatch.delivery_blocked_reason(consumer)),
         )
 
     def test_demoted_global_owner_is_reported(self):
@@ -75,7 +79,7 @@ class DeliveryBlockedReasonTest(test.APITestCase):
 
         self.assertIn(
             "no longer staff/support",
-            event_dispatch.delivery_blocked_reason(consumer),
+            present(event_dispatch.delivery_blocked_reason(consumer)),
         )
 
     def test_owner_losing_their_role_is_reported(self):
@@ -84,7 +88,9 @@ class DeliveryBlockedReasonTest(test.APITestCase):
 
         permission_models.UserRole.objects.filter(user=manager).update(is_active=False)
 
-        self.assertIn("holds no role", event_dispatch.delivery_blocked_reason(consumer))
+        self.assertIn(
+            "holds no role", present(event_dispatch.delivery_blocked_reason(consumer))
+        )
 
     def test_owner_who_never_held_a_role_is_reported(self):
         """register_queue also admits an identity manager, who holds no role on
@@ -93,7 +99,9 @@ class DeliveryBlockedReasonTest(test.APITestCase):
         outsider = structure_factories.UserFactory()
         consumer = self._bound_consumer(outsider)
 
-        self.assertIn("holds no role", event_dispatch.delivery_blocked_reason(consumer))
+        self.assertIn(
+            "holds no role", present(event_dispatch.delivery_blocked_reason(consumer))
+        )
 
     def test_dangling_bindings_are_reported_distinctly(self):
         """A binding whose target row is gone resolves to None; re-registering is
@@ -110,7 +118,7 @@ class DeliveryBlockedReasonTest(test.APITestCase):
         binding.save(update_fields=["object_id"])
 
         self.assertIn(
-            "no longer exist", event_dispatch.delivery_blocked_reason(consumer)
+            "no longer exist", present(event_dispatch.delivery_blocked_reason(consumer))
         )
 
     def test_binding_to_another_user_is_not_reported_as_dangling(self):
@@ -123,7 +131,9 @@ class DeliveryBlockedReasonTest(test.APITestCase):
             other, user=owner, queue_created=True, rmq_username=RMQ
         )
 
-        self.assertIn("holds no role", event_dispatch.delivery_blocked_reason(consumer))
+        self.assertIn(
+            "holds no role", present(event_dispatch.delivery_blocked_reason(consumer))
+        )
 
     def test_dead_object_type_filter_is_reported(self):
         """An allow-list of types that no longer exist matches nothing, and does
@@ -131,7 +141,9 @@ class DeliveryBlockedReasonTest(test.APITestCase):
         staff = structure_factories.UserFactory(is_staff=True)
         consumer = self._bound_consumer(staff, object_types=["renamed_away"])
 
-        self.assertIn("still exists", event_dispatch.delivery_blocked_reason(consumer))
+        self.assertIn(
+            "still exists", present(event_dispatch.delivery_blocked_reason(consumer))
+        )
 
     def test_partially_live_object_type_filter_is_not_reported(self):
         """One live type is enough — whether an event of that type ever reaches

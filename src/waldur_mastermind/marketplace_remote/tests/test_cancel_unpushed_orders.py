@@ -6,6 +6,7 @@ import respx
 from django.test import testcases
 from django.utils import timezone
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace.enums import (
     REMOTE_OFFERING,
     OrderStates,
@@ -64,7 +65,7 @@ class CancelUnpushedRemoteOrdersTest(testcases.TestCase):
         self.order.refresh_from_db()
         self.resource.refresh_from_db()
         self.assertEqual(self.order.state, OrderStates.CANCELED)
-        self.assertIn("never submitted", self.order.termination_comment)
+        self.assertIn("never submitted", present(self.order.termination_comment))
         self.assertEqual(self.resource.state, ResourceStates.TERMINATED)
 
     def test_leaves_the_order_when_the_remote_project_exists(self):

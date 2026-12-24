@@ -1,3 +1,5 @@
+from typing import Any
+
 from rest_framework import status
 from rest_framework.reverse import reverse
 
@@ -245,10 +247,12 @@ class DependencyVisibilityTest(DependencyTestBase):
 
 
 class SecurityGroupTestBase(DependencyTestBase):
+    groups: dict[str, Any]
+
     def setUp(self):
         super().setUp()
         self.tenant = openstack_factories.TenantFactory(project=self.project)
-        self.settings = self.tenant.service_settings
+        self.service_settings = self.tenant.service_settings
         self.offering = marketplace_factories.OfferingFactory(
             customer=self.customer, type="OpenStack.Instance"
         )
@@ -565,7 +569,7 @@ class NetworkReachabilityTest(SecurityGroupTestBase):
         other = openstack_factories.SubNetFactory(
             network=self.network,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.project,
             cidr="10.0.1.0/24",
         )
@@ -610,7 +614,7 @@ class NetworkReachabilityTest(SecurityGroupTestBase):
         for subnet, ip in ((self.subnet, "10.0.0.1"), (other, "10.0.1.1")):
             interface = openstack_factories.PortFactory(
                 tenant=self.tenant,
-                service_settings=self.settings,
+                service_settings=self.service_settings,
                 project=self.project,
                 network=subnet.network,
                 subnet=subnet,

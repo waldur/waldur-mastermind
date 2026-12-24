@@ -8,6 +8,7 @@ legacy ``initial_*`` plugin options.
 from django.apps import apps as global_apps
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.migrations._posix_pool_backfill import (
@@ -42,10 +43,10 @@ class PosixPoolBackfillTest(test.APITestCase):
 
         pool = models.PosixIdPool.objects.get(offering=self.offering)
         self.assertEqual(pool.min_uid, 5000)
-        self.assertGreaterEqual(pool.max_uid, 5005)
+        self.assertGreaterEqual(present(pool.max_uid), 5005)
         self.assertEqual(pool.next_uid, 5006)
         # The unified GID range must span up to the historical role-group band.
-        self.assertGreaterEqual(pool.max_gid, 60000)
+        self.assertGreaterEqual(present(pool.max_gid), 60000)
 
         identity = models.PosixIdentity.objects.get(
             object_id=user.pk,

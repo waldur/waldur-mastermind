@@ -3,12 +3,14 @@
 import base64
 import hashlib
 from datetime import UTC, datetime
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import requests
 import responses
 from django.test import SimpleTestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace.s3_browser.client import (
     S3Client,
     S3ClientError,
@@ -73,7 +75,7 @@ class SignerTest(SimpleTestCase):
 
 class ClientTest(SimpleTestCase):
     def setUp(self):
-        self.client = S3Client(
+        self.s3 = S3Client(
             endpoint_url=ENDPOINT,
             region_name="default",
             aws_access_key_id="AKIAEXAMPLE000000001",
@@ -94,13 +96,13 @@ class ClientTest(SimpleTestCase):
             </ListBucketResult>""",
         )
 
-        result = self.client.list_objects_v2(
+        result = self.s3.list_objects_v2(
             Bucket="data", Prefix="logs/", Delimiter="/", MaxKeys=200
         )
 
         sent = responses.calls[0].request
         self.assertEqual(
-            parse_qs(urlsplit(sent.url).query),
+            parse_qs(urlsplit(cast(str, sent.url)).query),
             {
                 "delimiter": ["/"],
                 "encoding-type": ["url"],
@@ -109,7 +111,9 @@ class ClientTest(SimpleTestCase):
                 "prefix": ["logs/"],
             },
         )
-        self.assertTrue(sent.headers["Authorization"].startswith("AWS4-HMAC-SHA256 "))
+        self.assertTrue(
+            cast(str, sent.headers["Authorization"]).startswith("AWS4-HMAC-SHA256 ")
+        )
         self.assertEqual(result["Contents"][0]["Key"], "logs/a b.txt")
         self.assertEqual(result["Contents"][0]["Size"], 3)
         self.assertEqual(result["Contents"][0]["LastModified"].year, 2026)
@@ -121,7 +125,7 @@ class ClientTest(SimpleTestCase):
     def test_a_key_is_percent_encoded_in_the_path(self):
         responses.head(f"{ENDPOINT}/data/dir/a%20b%2Bc.txt", headers={"ETag": '"x"'})
 
-        self.client.head_object(Bucket="data", Key="dir/a b+c.txt")
+        self.s3.head_object(Bucket="data", Key="dir/a b+c.txt")
 
         self.assertEqual(len(responses.calls), 1)
 
@@ -134,7 +138,7 @@ class ClientTest(SimpleTestCase):
         )
 
         with self.assertRaises(S3ClientError) as caught:
-            self.client.get_bucket_policy(Bucket="data")
+            self.s3.get_bucket_policy(Bucket="data")
 
         self.assertEqual(caught.exception.code, "NoSuchBucketPolicy")
         self.assertEqual(caught.exception.status, 404)
@@ -144,7 +148,7 @@ class ClientTest(SimpleTestCase):
         responses.head(f"{ENDPOINT}/data/gone", status=404)
 
         with self.assertRaises(S3ClientError) as caught:
-            self.client.head_object(Bucket="data", Key="gone")
+            self.s3.head_object(Bucket="data", Key="gone")
 
         self.assertEqual(caught.exception.code, "NoSuchKey")
 
@@ -155,9 +159,9 @@ class ClientTest(SimpleTestCase):
             headers={"X-RGW-Object-Count": "2", "X-RGW-Bytes-Used": "10"},
         )
 
-        result = self.client.head_bucket(Bucket="data", ReadStats=True)
+        result = self.s3.head_bucket(Bucket="data", ReadStats=True)
 
-        self.assertIn("read-stats=true", responses.calls[0].request.url)
+        self.assertIn("read-stats=true", present(responses.calls[0].request.url))
         headers = result["ResponseMetadata"]["HTTPHeaders"]
         self.assertEqual(headers["x-rgw-object-count"], "2")
 
@@ -175,7 +179,7 @@ class ClientTest(SimpleTestCase):
             },
         )
 
-        result = self.client.head_object(Bucket="data", Key="a")
+        result = self.s3.head_object(Bucket="data", Key="a")
 
         self.assertEqual(result["ContentLength"], 42)
         self.assertEqual(result["ContentType"], "text/csv")
@@ -196,9 +200,9 @@ class ClientTest(SimpleTestCase):
               </AccessControlList></AccessControlPolicy>""",
         )
 
-        result = self.client.get_bucket_acl(Bucket="data")
+        result = self.s3.get_bucket_acl(Bucket="data")
 
-        self.assertIn("acl=", responses.calls[0].request.url)
+        self.assertIn("acl=", present(responses.calls[0].request.url))
         self.assertEqual(result["Owner"]["DisplayName"], "owner")
         grantee = result["Grants"][0]["Grantee"]
         self.assertEqual(grantee["Type"], "Group")
@@ -214,27 +218,27 @@ class ClientTest(SimpleTestCase):
             </DeleteResult>""",
         )
 
-        result = self.client.delete_objects(
+        result = self.s3.delete_objects(
             Bucket="data", Delete={"Objects": [{"Key": "held.txt"}], "Quiet": True}
         )
 
         sent = responses.calls[0].request
-        self.assertIn("delete=", sent.url)
+        self.assertIn("delete=", present(sent.url))
         self.assertEqual(
             sent.headers["Content-MD5"],
-            base64.b64encode(hashlib.md5(sent.body).digest()).decode(),
+            base64.b64encode(hashlib.md5(cast(bytes, sent.body)).digest()).decode(),
         )
-        self.assertIn(b"<Key>held.txt</Key>", sent.body)
+        self.assertIn(b"<Key>held.txt</Key>", cast(bytes, sent.body))
         self.assertEqual(result["Errors"][0]["Code"], "AccessDenied")
 
     @responses.activate
     def test_an_upload_streams_without_checksum_headers(self):
         responses.put(f"{ENDPOINT}/data/a.txt", headers={"ETag": '"e"'})
 
-        self.client.put_object(
+        self.s3.put_object(
             Bucket="data",
             Key="a.txt",
-            Body=b"abc",
+            Body=cast(Any, b"abc"),
             ContentLength=3,
             ContentType="text/plain",
         )
@@ -250,7 +254,7 @@ class ClientTest(SimpleTestCase):
         responses.get(f"{ENDPOINT}/", status=503)
         responses.get(f"{ENDPOINT}/", body=f"<ListAllMyBucketsResult {NS}/>")
 
-        self.assertEqual(self.client.list_buckets(), {"Buckets": []})
+        self.assertEqual(self.s3.list_buckets(), {"Buckets": []})
         self.assertEqual(len(responses.calls), 2)
 
     @responses.activate
@@ -258,9 +262,7 @@ class ClientTest(SimpleTestCase):
         responses.post(f"{ENDPOINT}/data", status=503)
 
         with self.assertRaises(S3ClientError):
-            self.client.delete_objects(
-                Bucket="data", Delete={"Objects": [{"Key": "a"}]}
-            )
+            self.s3.delete_objects(Bucket="data", Delete={"Objects": [{"Key": "a"}]})
 
         self.assertEqual(len(responses.calls), 1)
 
@@ -268,17 +270,17 @@ class ClientTest(SimpleTestCase):
     def test_timeouts_and_refusals_are_told_apart(self):
         responses.get(f"{ENDPOINT}/", body=requests.ReadTimeout("slow"))
         with self.assertRaises(S3TimeoutError):
-            self.client.list_buckets()
+            self.s3.list_buckets()
 
         responses.replace(
             responses.GET, f"{ENDPOINT}/", body=requests.ConnectionError("refused")
         )
         with self.assertRaises(S3ConnectionError):
-            self.client.list_buckets()
+            self.s3.list_buckets()
 
     def test_a_presigned_link_names_the_download_and_is_signed(self):
         url = urlsplit(
-            self.client.presign_get_object(
+            self.s3.presign_get_object(
                 Bucket="data",
                 Key="dir/a b.txt",
                 ExpiresIn=300,
@@ -297,7 +299,7 @@ class ClientTest(SimpleTestCase):
 
 class ClientRobustnessTest(SimpleTestCase):
     def setUp(self):
-        self.client = S3Client(
+        self.s3 = S3Client(
             endpoint_url=ENDPOINT,
             region_name="default",
             aws_access_key_id="AKIAEXAMPLE000000001",
@@ -314,9 +316,9 @@ class ClientRobustnessTest(SimpleTestCase):
             </ListBucketResult>""",
         )
 
-        result = self.client.list_objects_v2(Bucket="data", Delimiter="/")
+        result = self.s3.list_objects_v2(Bucket="data", Delimiter="/")
 
-        self.assertIn("encoding-type=url", responses.calls[0].request.url)
+        self.assertIn("encoding-type=url", present(responses.calls[0].request.url))
         self.assertEqual(result["Contents"][0]["Key"], "sp ace+plus\x01ctl/\u00e9.txt")
         self.assertEqual(result["CommonPrefixes"], [{"Prefix": "dir a/"}])
 
@@ -325,7 +327,7 @@ class ClientRobustnessTest(SimpleTestCase):
         responses.get(f"{ENDPOINT}/", body="<html>proxy login</html")
 
         with self.assertRaises(S3ClientError) as caught:
-            self.client.list_buckets()
+            self.s3.list_buckets()
 
         self.assertEqual(caught.exception.code, "MalformedResponse")
         self.assertEqual(caught.exception.status, 502)
@@ -338,7 +340,7 @@ class ClientRobustnessTest(SimpleTestCase):
         )
 
         with self.assertRaises(S3ClientError) as caught:
-            self.client.list_buckets()
+            self.s3.list_buckets()
 
         self.assertEqual(caught.exception.code, "MalformedResponse")
 
@@ -351,7 +353,7 @@ class ClientRobustnessTest(SimpleTestCase):
             body="<Error><Code>NoSuchBucket</Code></Error>",
         )
 
-        self.client.delete_bucket(Bucket="data")
+        self.s3.delete_bucket(Bucket="data")
 
         self.assertEqual(len(responses.calls), 2)
 
@@ -364,14 +366,14 @@ class ClientRobustnessTest(SimpleTestCase):
         )
 
         with self.assertRaises(S3ClientError):
-            self.client.delete_bucket(Bucket="data")
+            self.s3.delete_bucket(Bucket="data")
 
     @responses.activate
     def test_other_transport_failures_are_connection_errors(self):
         responses.get(f"{ENDPOINT}/", body=requests.exceptions.InvalidHeader("bad"))
 
         with self.assertRaises(S3ConnectionError):
-            self.client.list_buckets()
+            self.s3.list_buckets()
 
     def test_clients_share_one_connection_pool(self):
         other = S3Client(
@@ -380,14 +382,18 @@ class ClientRobustnessTest(SimpleTestCase):
             aws_access_key_id="x",
             aws_secret_access_key="y",
         )
-        self.assertIs(self.client.session, other.session)
+        self.assertIs(self.s3.session, other.session)
 
     @responses.activate
     def test_a_conditional_upload_sends_if_none_match(self):
         responses.put(f"{ENDPOINT}/data/a.txt")
 
-        self.client.put_object(
-            Bucket="data", Key="a.txt", Body=b"abc", ContentLength=3, IfNoneMatch="*"
+        self.s3.put_object(
+            Bucket="data",
+            Key="a.txt",
+            Body=cast(Any, b"abc"),
+            ContentLength=3,
+            IfNoneMatch="*",
         )
 
         self.assertEqual(responses.calls[0].request.headers["If-None-Match"], "*")

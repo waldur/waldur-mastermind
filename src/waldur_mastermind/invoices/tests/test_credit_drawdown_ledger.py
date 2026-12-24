@@ -14,6 +14,7 @@ from unittest import mock
 from django.test import TransactionTestCase
 from freezegun import freeze_time
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import compensations, ledger, models
 from waldur_mastermind.invoices.tests import factories, fixtures
@@ -127,8 +128,8 @@ class ProjectCreditDrawdownTest(TransactionTestCase):
 
         rows = models.CreditTransaction.objects.filter(project_uuid=project_uuid)
         self.assertTrue(rows.exists())
-        self.assertEqual(rows.first().project_name, self.fixture.project.name)
-        self.assertIsNone(rows.first().project_credit_id)
+        self.assertEqual(present(rows.first()).project_name, self.fixture.project.name)
+        self.assertIsNone(present(rows.first()).project_credit_id)
 
     def test_organization_balance_records_its_own_floor_draw(self):
         # The customer tail reduces the organization pool; the project tail does
@@ -235,6 +236,7 @@ class ProjectCreditDrawdownTest(TransactionTestCase):
         # Ordered by id, not by `created`: the test clock is frozen, so the
         # grant and this write share a timestamp.
         row = credit.transactions.order_by("id").last()
+        assert row is not None
         self.assertEqual(row.amount, Decimal("50"))
         self.assertEqual(
             row.transaction_type, models.CreditTransaction.Types.STAFF_GRANT

@@ -1,5 +1,6 @@
 import base64
 import time
+from typing import cast
 from unittest import mock
 from urllib.parse import parse_qs
 
@@ -15,6 +16,7 @@ from waldur_auth_social.models import IdentityProvider, OAuthToken
 from waldur_auth_social.tests.oidc_helpers import POST_AND_BASIC
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import encryption
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
@@ -162,7 +164,7 @@ class RefreshTest(TokenTestBase):
 
         request = responses.calls[0].request
         self.assertNotIn("Authorization", request.headers)
-        body = parse_qs(request.body)
+        body = parse_qs(cast(str, request.body))
         self.assertEqual(body["client_id"], ["waldur"])
         self.assertEqual(body["client_secret"], ["client-secret"])
 
@@ -181,7 +183,7 @@ class RefreshTest(TokenTestBase):
         request = responses.calls[0].request
         expected = base64.b64encode(b"waldur:client-secret").decode()
         self.assertEqual(request.headers["Authorization"], f"Basic {expected}")
-        body = parse_qs(request.body)
+        body = parse_qs(cast(str, request.body))
         self.assertNotIn("client_id", body)
         self.assertNotIn("client_secret", body)
         self.assertEqual(body["refresh_token"], ["refresh-1"])
@@ -261,7 +263,7 @@ class TokenExchangeTest(TokenTestBase):
         token = oauth_tokens.get_access_token(self.user, audience="firecrest")
 
         self.assertEqual(token, exchanged)
-        body = responses.calls[0].request.body
+        body = cast(str, responses.calls[0].request.body)
         self.assertIn(
             "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange",
             body,
@@ -285,7 +287,10 @@ class TokenExchangeTest(TokenTestBase):
         oauth_tokens.get_access_token(
             self.user, audience="firecrest", scope="firecrest-audience"
         )
-        self.assertIn("scope=firecrest-audience", responses.calls[0].request.body)
+        self.assertIn(
+            "scope=firecrest-audience",
+            cast(str, present(responses.calls[0].request.body)),
+        )
 
     @responses.activate
     def test_refused_exchange_explains_without_dropping_the_token(self):
@@ -327,7 +332,10 @@ class TokenExchangeTest(TokenTestBase):
         token = oauth_tokens.get_access_token(self.user, audience="firecrest")
 
         self.assertEqual(token, exchanged)
-        self.assertIn(f"subject_token={fresh}", responses.calls[2].request.body)
+        self.assertIn(
+            f"subject_token={fresh}",
+            cast(str, present(responses.calls[2].request.body)),
+        )
 
     @responses.activate
     def test_ended_session_asks_to_sign_in_again(self):

@@ -8,6 +8,7 @@ reject -- the decision waits for the call managers, as any other would.
 """
 
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from django.utils import timezone
@@ -866,7 +867,7 @@ class ProviderFulfilmentAwardTest(ProviderFulfilmentBase):
         self.assertIsNotNone(project)
         states = {
             order.offering.type: order.state
-            for order in project.order_set.select_related("offering")
+            for order in cast(Any, project).order_set.select_related("offering")
         }
         self.assertEqual(states[BASIC_OFFERING], OrderStates.PENDING_PROVIDER)
         # The helpdesk ticket opened on processing decides the order.

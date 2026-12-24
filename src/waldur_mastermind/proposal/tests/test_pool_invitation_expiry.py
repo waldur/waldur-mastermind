@@ -8,6 +8,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -22,7 +23,7 @@ from . import factories
 NOW = "2026-03-10T12:00:00Z"
 
 
-class ManagerSetupMixin:
+class ManagerSetupMixin(ApiTestCaseHost):
     def setUp(self):
         CallRole.MANAGER.add_permission(PermissionEnum.MANAGE_PROPOSAL_REVIEW)
         self.call = factories.CallFactory()
@@ -131,7 +132,7 @@ class MarkExpiredInvitationsTaskTest(test.APITestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.inviter.email])
         self.assertIn(self.entry.call.name, mail.outbox[0].subject)
-        self.assertIn(self.entry.reviewer.user.full_name, mail.outbox[0].body)
+        self.assertIn(present(self.entry.reviewer).user.full_name, mail.outbox[0].body)
 
     def test_future_undated_and_answered_invitations_untouched(self):
         future = factories.CallReviewerPoolFactory(
@@ -280,7 +281,7 @@ class ResendInvitationTest(ManagerSetupMixin, test.APITestCase):
         )
         self.assertEqual(response.data["invitation_status"], "pending")
         self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(mail.outbox[0].to, [self.entry.reviewer.user.email])
+        self.assertEqual(mail.outbox[0].to, [present(self.entry.reviewer).user.email])
 
     def test_resending_replaces_the_token_link(self):
         old_token = self.entry.invitation_token
@@ -305,9 +306,9 @@ class ResendInvitationTest(ManagerSetupMixin, test.APITestCase):
 
     def test_resent_invitation_can_be_accepted(self):
         self.resend()
-        self.client.force_authenticate(self.entry.reviewer.user)
-        self.entry.reviewer.is_published = True
-        self.entry.reviewer.save()
+        self.client.force_authenticate(present(self.entry.reviewer).user)
+        present(self.entry.reviewer).is_published = True
+        present(self.entry.reviewer).save()
 
         response = self.client.post(
             factories.CallReviewerPoolFactory.get_url(self.entry, action="accept"),
@@ -343,7 +344,7 @@ class ResendInvitationTest(ManagerSetupMixin, test.APITestCase):
         self.assertEqual(len(mail.outbox), 0)
 
     def test_reviewer_cannot_resend_own_invitation(self):
-        self.client.force_authenticate(self.entry.reviewer.user)
+        self.client.force_authenticate(present(self.entry.reviewer).user)
 
         response = self.resend()
 

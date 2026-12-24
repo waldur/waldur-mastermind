@@ -1,5 +1,8 @@
+from typing import Any, cast
+
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_openstack.executors import (
     InstanceFloatingIPsUpdateExecutor,
 )
@@ -16,11 +19,11 @@ class InstanceFloatingIPsUpdateExecutorTest(TestCase):
         floating_ip = FloatingIPFactory()
         floating_ip.port = PortFactory()
         floating_ip.save()
-        self.instance.ports.add(floating_ip.port)
+        self.instance.ports.add(present(floating_ip.port))
         self.instance.save()
 
-        self.instance._new_floating_ips = [floating_ip]
-        self.instance._old_floating_ips = [floating_ip]
+        cast(Any, self.instance)._new_floating_ips = [floating_ip]
+        cast(Any, self.instance)._old_floating_ips = [floating_ip]
         result = self.executor.get_action_details(self.instance)
 
         self.assertFalse(result["attached"])

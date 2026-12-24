@@ -1,6 +1,7 @@
 import copy
 import os
 import tempfile
+from typing import Any, cast
 from unittest import mock
 from uuid import UUID
 
@@ -973,7 +974,7 @@ class ArchivedOfferingTest(CatalogueTestCase):
         super().setUp()
         self.load([make_entry()])
         catalog_services.change_offering_state(
-            offering=self.offering(), action="archive", actor=None
+            offering=self.offering(), action="archive", actor=cast(Any, None)
         )
 
     def test_a_listed_archived_offering_is_left_alone_with_a_warning(self):
@@ -993,7 +994,7 @@ class ArchivedOfferingTest(CatalogueTestCase):
 
     def test_one_moved_to_draft_is_loaded_again(self):
         catalog_services.change_offering_state(
-            offering=self.offering(), action="draft", actor=None
+            offering=self.offering(), action="draft", actor=cast(Any, None)
         )
 
         self.load([make_entry()], "--force")

@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -9,6 +10,7 @@ from keystoneclient import exceptions as keystone_exceptions
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
@@ -252,7 +254,10 @@ class FederatedAccessHandlerTest(TestCase):
         self.assertEqual(sync_calls(mocked_delay), [])
 
 
-class FederatedAccessBackendTestMixin:
+class FederatedAccessBackendTestMixin(ApiTestCaseHost):
+    fixture: Any
+    mocked_keystone: Any
+
     def setUp(self):
         super().setUp()
         self.fixture.settings.options = FEDERATED_OPTIONS

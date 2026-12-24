@@ -8,6 +8,7 @@ from django.test import TransactionTestCase
 from freezegun.api import freeze_time
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import models
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
@@ -51,6 +52,7 @@ class ResourceCreationInvoiceTest(BaseSupportInvoiceTest):
         self.resource.save()
         self.assertEqual(models.Invoice.objects.count(), 1)
         invoice = models.Invoice.objects.first()
+        assert invoice is not None
         self.assertTrue(invoice.items.filter(resource=self.resource).exists())
 
     def test_invoice_is_not_created_for_pending_resource(self):
@@ -65,6 +67,7 @@ class ResourceCreationInvoiceTest(BaseSupportInvoiceTest):
 
         self.assertEqual(models.Invoice.objects.count(), 1)
         invoice = models.Invoice.objects.first()
+        assert invoice is not None
         self.assertTrue(invoice.items.filter(resource=self.resource).exists())
         self.assertFalse(invoice.items.filter(resource=pending_resource).exists())
 
@@ -107,6 +110,7 @@ class ResourceDeletionInvoiceTest(BaseSupportInvoiceTest):
             self.resource.save()
 
         expected_price = self.plan_component.price * factor
+        assert invoice is not None
         self.assertEqual(invoice.price, Decimal(expected_price))
 
     def test_invoice_is_created_in_new_month_when_single_item_is_terminated(self):
@@ -154,7 +158,7 @@ class ResourceStateChangeInvoiceTest(BaseSupportInvoiceTest):
             self.resource.set_state_ok()
             self.resource.save()
             self.assertEqual(models.Invoice.objects.count(), 1)
-            self.invoice = models.Invoice.objects.first()
+            self.invoice = present(models.Invoice.objects.first())
 
         termination_date = self.start_date + datetime.timedelta(days=2)
         usage_days = (termination_date - self.start_date).days + 1
@@ -166,7 +170,7 @@ class ResourceStateChangeInvoiceTest(BaseSupportInvoiceTest):
             self.resource.save()
             self.resource.set_state_terminated()
             self.resource.save()
-            self.assertEqual(self.invoice.items.first().end, termination_date)
+            self.assertEqual(present(self.invoice.items.first()).end, termination_date)
 
-        self.assertEqual(self.invoice.items.first().end, termination_date)
+        self.assertEqual(present(self.invoice.items.first()).end, termination_date)
         self.assertEqual(self.invoice.price, Decimal(expected_price))

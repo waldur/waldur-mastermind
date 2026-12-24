@@ -6,6 +6,7 @@ from sentry_sdk._types import AnnotatedValue
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.transport import Transport
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import sentry
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.event_logger import emit, event_logger
@@ -100,11 +101,12 @@ class EmitSentryIsolationTest(TestCase):
         self.assertEqual(attributes["token"], "backend-token")
 
         logged = self.capture.attributes_at_log_time
+        assert logged is not None
         self.assertEqual(logged["flavor"], "large")
         self.assertEqual(logged["token"], "***")
         self.assertEqual(logged["session"], "session-value")
 
-        scrubbed = self.capture.event_context["resource_attributes"]
+        scrubbed = present(self.capture.event_context)["resource_attributes"]
         self.assertIsInstance(scrubbed["session"], AnnotatedValue)
         self.assertIsInstance(scrubbed["token"], AnnotatedValue)
         self.assertEqual(stored["session"], "session-value")

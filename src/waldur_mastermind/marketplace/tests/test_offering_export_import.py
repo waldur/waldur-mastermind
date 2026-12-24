@@ -2,6 +2,7 @@ import base64
 import copy
 import textwrap
 from decimal import Decimal
+from typing import Any
 from unittest import mock
 
 import yaml
@@ -143,7 +144,7 @@ class OfferingExportImportTestCase(test.APITestCase):
         cpu_component = next(
             (c for c in export_data["components"] if c["type"] == component.type), None
         )
-        self.assertIsNotNone(cpu_component)
+        assert cpu_component is not None
         self.assertEqual(cpu_component["name"], component.name)
 
         # Verify plans (fixture may create additional plans)
@@ -152,7 +153,7 @@ class OfferingExportImportTestCase(test.APITestCase):
         test_plan = next(
             (p for p in export_data["plans"] if p["name"] == plan.name), None
         )
-        self.assertIsNotNone(test_plan)
+        assert test_plan is not None
         self.assertGreaterEqual(len(test_plan["components"]), 1)
 
         # Verify other components are present
@@ -1885,7 +1886,7 @@ class OfferingExportingTest(test.APITestCase):
 
 # What the import asks for besides CREATE_OFFERING and UPDATE_OFFERING, by the
 # part it changes on an existing offering.
-CHANGED_PARTS = {
+CHANGED_PARTS: dict[str, tuple[Any, dict[str, Any]]] = {
     "a component": (
         PermissionEnum.UPDATE_OFFERING_COMPONENTS,
         {"components": [{"type": "cpu", "name": "Renamed"}]},
@@ -2299,7 +2300,7 @@ class ExistingOfferingPartsTest(test.APITestCase):
                     self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_a_new_offering_needs_only_the_permission_to_create_it(self):
-        document = {"offering": {"name": "New"}}
+        document: dict[str, Any] = {"offering": {"name": "New"}}
         for _permission, part in CHANGED_PARTS.values():
             for key, value in part.items():
                 if key == "offering":

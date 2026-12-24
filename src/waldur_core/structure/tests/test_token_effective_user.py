@@ -6,6 +6,8 @@ follow the token, so the list and detail visibility decided from those flags
 follows it too. The account's own flags must never change.
 """
 
+from typing import Any
+
 from django.contrib.contenttypes.models import ContentType
 from django.db.models.signals import post_save
 from rest_framework import status, test
@@ -313,7 +315,7 @@ class HelperAnswersTest(test.APITestCase):
 
     def request_for(self, user, scopes):
         user, pat = authenticate(user, scopes)
-        request = APIRequestFactory().get("/")
+        request: Any = APIRequestFactory().get("/")
         request.user = user
         request.auth = pat
         return request

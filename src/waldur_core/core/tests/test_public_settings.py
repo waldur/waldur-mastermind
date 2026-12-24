@@ -1,4 +1,5 @@
 import io
+from typing import Any
 from unittest import mock
 
 from django.core.cache import cache
@@ -38,7 +39,7 @@ class TestPublicSettings(TestCase):
             def get_dynamic_settings():
                 return {"DYN": "dynamic"}
 
-        extensions = {
+        extensions: dict[str, Any] = {
             "WALDUR_CORE": {},
             "WALDUR_AUTH_SOCIAL": {},
             "WALDUR_FREEIPA": {},

@@ -6,6 +6,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.test import TestCase, override_settings
 from reversion.models import Revision, Version
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 migration = importlib.import_module(
@@ -74,8 +75,8 @@ class DeleteModelsMigrationTest(TestCase):
         self.assertEqual(len(logs.output), 3)
         self.assertIn("Microscope", logs.output[0])
         self.assertIn(public.uuid.hex, logs.output[0])
-        self.assertIn(public.customer.name, logs.output[0])
-        self.assertIn(public.customer.uuid.hex, logs.output[0])
+        self.assertIn(present(public.customer).name, logs.output[0])
+        self.assertIn(present(public.customer).uuid.hex, logs.output[0])
         self.assertIn("backend_id=public@group, public=True", logs.output[0])
         self.assertIn("Telescope", logs.output[1])
         self.assertIn("backend_id=private@group, public=False", logs.output[1])

@@ -2,6 +2,7 @@ import base64
 import collections
 import unittest
 from io import BytesIO
+from typing import Any, cast
 from unittest import mock
 
 import requests
@@ -14,7 +15,7 @@ from rest_framework.test import APITestCase
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
-from waldur_core.core.tests.helpers import load_json_resource
+from waldur_core.core.tests.helpers import load_json_resource, present
 from waldur_mastermind.support import models
 from waldur_mastermind.support.backend import SupportBackendType
 from waldur_mastermind.support.backend.atlassian import (
@@ -38,6 +39,12 @@ JIRA_WEBHOOK_TEST_SECRET = "jira-test-secret"  # noqa: S105
 )
 @override_settings(task_always_eager=True)
 class TestJiraWebHooks(APITestCase):
+    # Set in setUp, one for each request file.
+    request_data_issue_updated: dict[str, Any]
+    request_data_comment_create: dict[str, Any]
+    request_data_comment_update: dict[str, Any]
+    request_data_comment_delete: dict[str, Any]
+
     def setUp(self):
         self.url = reverse("web-hook-receiver")
         backend_id = "SNT-101"
@@ -154,7 +161,7 @@ class TestUpdateIssueFromJira(APITestCase):
         self.request_feedback = "customfield_10216"
 
         # Also create dictionary representation for Service Desk API format
-        self.backend_issue_dict = {
+        self.backend_issue_dict: dict[str, Any] = {
             "issueKey": "TST-16",
             "issueId": raw_data.get("id", "12345"),
             "requestFieldValues": [
@@ -203,7 +210,9 @@ class TestUpdateIssueFromJira(APITestCase):
         # Mock the get method for resolution lookup
         self.backend.manager.get.return_value = {"fields": {"resolution": None}}
 
-        self.backend.get_backend_issue = mock.Mock(return_value=self.backend_issue)
+        cast(Any, self.backend).get_backend_issue = mock.Mock(
+            return_value=self.backend_issue
+        )
         self.backend.get_field_id_by_name = mock.Mock(side_effect=side_effect)
 
     def update_issue_from_jira(self):
@@ -218,21 +227,21 @@ class TestUpdateIssueFromJira(APITestCase):
         self.update_issue_from_jira()
         self.assertEqual(self.issue.impact, impact_field_value)
 
-    @unittest.skip
+    @unittest.skip("")
     def test_update_issue_assignee(self):
         assignee = factories.SupportUserFactory(backend_id="support_user_backend_id")
         backend_assignee_user = MockSupportUser(key=assignee.backend_id)
         self.backend_issue.fields.assignee = backend_assignee_user
         self.update_issue_from_jira()
-        self.assertEqual(self.issue.assignee.id, assignee.id)
+        self.assertEqual(present(self.issue.assignee).id, assignee.id)
 
-    @unittest.skip
+    @unittest.skip("")
     def test_update_issue_reporter(self):
         reporter = factories.SupportUserFactory(backend_id="support_user_backend_id")
         backend_reporter_user = MockSupportUser(key=reporter.backend_id)
         self.backend_issue.fields.reporter = backend_reporter_user
         self.update_issue_from_jira()
-        self.assertEqual(self.issue.reporter.id, reporter.id)
+        self.assertEqual(present(self.issue.reporter).id, reporter.id)
 
     def test_update_issue_summary(self):
         expected_summary = "Happy New Year"
@@ -279,7 +288,7 @@ class TestUpdateIssueFromJira(APITestCase):
         self.update_issue_from_jira()
         self.assertEqual(len(mail.outbox), 0)
 
-    @unittest.skip
+    @unittest.skip("")
     def test_web_hook_does_trigger_issue_update_email_if_the_issue_was_updated(self):
         self.update_issue_from_jira()
         self.backend_issue.fields.summary = "New summary"

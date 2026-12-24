@@ -6,7 +6,12 @@ from django.urls import reverse
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification
-from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
+from waldur_core.core.tests.helpers import (
+    html_body,
+    present,
+    recorded_recipients,
+    recorded_scopes,
+)
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import ProposalRole
@@ -52,7 +57,12 @@ class NotifyProposalsTest(test.APITestCase):
         self.assertEqual(response.data["proposals_notified"], 2)
         self.assertEqual(
             sorted(email.to[0] for email in mail.outbox),
-            sorted([self.proposal1.created_by.email, self.proposal2.created_by.email]),
+            sorted(
+                [
+                    present(self.proposal1.created_by).email,
+                    present(self.proposal2.created_by).email,
+                ]
+            ),
         )
         self.assertEqual(mail.outbox[0].subject, "Missing {budget} annex")
         self.assertIn("Please upload the annex.", mail.outbox[0].body)
@@ -69,6 +79,7 @@ class NotifyProposalsTest(test.APITestCase):
 
         key = "proposal.proposal_manager_message"
         author = self.proposal1.created_by
+        assert author is not None
         self.assertEqual(recorded_recipients(key), {(author, author.email)})
         self.assertEqual(recorded_scopes(key), {self.proposal1})
 
@@ -97,7 +108,7 @@ class NotifyProposalsTest(test.APITestCase):
             {event.context["proposal_uuid"] for event in events},
             {self.proposal1.uuid.hex, self.proposal2.uuid.hex},
         )
-        self.assertIn("Missing {budget} annex", events.first().message)
+        self.assertIn("Missing {budget} annex", present(events.first()).message)
 
     def test_proposal_of_another_call_is_skipped(self):
         other = factories.ProposalFactory()
@@ -110,7 +121,8 @@ class NotifyProposalsTest(test.APITestCase):
         self.assertEqual(response.data["proposals_notified"], 1)
         self.assertEqual(len(response.data["skipped_proposals"]), 1)
         self.assertEqual(
-            [email.to[0] for email in mail.outbox], [self.proposal1.created_by.email]
+            [email.to[0] for email in mail.outbox],
+            [present(self.proposal1.created_by).email],
         )
 
     def test_multi_line_subject_is_rejected(self):
@@ -162,7 +174,7 @@ class NotifyProposalsTest(test.APITestCase):
         self.post(self.call_manager, proposal_uuids=[self.proposal1.uuid.hex])
 
         (message,) = mail.outbox
-        self.assertEqual(message.to, [self.proposal1.created_by.email])
+        self.assertEqual(message.to, [present(self.proposal1.created_by).email])
         self.assertEqual(message.cc, [admin.email])
 
     def test_the_applicant_reads_it_in_the_proposal_activity(self):
@@ -193,6 +205,7 @@ class NotifyProposalsTest(test.APITestCase):
 
     def test_a_proposal_nobody_on_it_receives_mail_for_is_skipped(self):
         creator = self.proposal2.created_by
+        assert creator is not None
         creator.notifications_enabled = False
         creator.save()
 
@@ -202,7 +215,8 @@ class NotifyProposalsTest(test.APITestCase):
         (skipped,) = response.data["skipped_proposals"]
         self.assertEqual(skipped["proposal_uuid"], self.proposal2.uuid.hex)
         self.assertEqual(
-            [email.to[0] for email in mail.outbox], [self.proposal1.created_by.email]
+            [email.to[0] for email in mail.outbox],
+            [present(self.proposal1.created_by).email],
         )
         # Its activity does not say it was written to.
         self.assertEqual(
@@ -323,7 +337,7 @@ class NotifyProposalReviewersTest(test.APITestCase):
         # Their own review, not the applicant's proposal page.
         for message in mail.outbox:
             self.assertNotIn("/proposals/", message.body)
-            self.assertNotIn("/proposals/", message.alternatives[0][0])
+            self.assertNotIn("/proposals/", html_body(message))
 
     def test_no_message_names_another_reviewer_or_the_applicant_team(self):
         self.post(self.call_manager)
@@ -339,7 +353,7 @@ class NotifyProposalReviewersTest(test.APITestCase):
                 for user in (self.reviewer_1, self.reviewer_2)
                 if user.email != message.to[0]
             ] + applicants
-            text = message.body + message.alternatives[0][0]
+            text = message.body + html_body(message)
             for user in others:
                 self.assertNotIn(user.email, message.to + message.cc + message.bcc)
                 self.assertNotIn(user.email, text)
@@ -451,6 +465,7 @@ class NotifyProposalReviewersTest(test.APITestCase):
                     self.feed_types(user, self.proposal1),
                 )
         for user in (self.proposal1.created_by, self.member):
+            assert user is not None
             with self.subTest(user=user.username):
                 self.assertNotIn(
                     "proposal_reviewers_notified",

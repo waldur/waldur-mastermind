@@ -1,3 +1,4 @@
+from typing import cast
 from unittest import mock
 
 from ddt import data, ddt
@@ -287,7 +288,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         self.assertEqual(tenant.get_quota_limit("gigabytes_llvm"), 10)
 
     def test_volume_type_limits_are_initialized_with_zero_by_default(self):
@@ -303,7 +304,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         self.assertEqual(tenant.get_quota_limit("gigabytes_llvm"), 10)
         self.assertEqual(tenant.get_quota_limit("gigabytes_ssd"), 0)
         self.assertEqual(tenant.get_quota_limit("gigabytes_rbd"), 0)
@@ -332,7 +333,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         self.assertEqual(tenant.get_quota_limit("gigabytes_ssd"), 1)
         self.assertEqual(tenant.get_quota_limit("gigabytes_rbd"), 0)
 
@@ -351,7 +352,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         created = tenant.quota_limits
         updated = map_limits_to_quotas(limits, self.offering, is_create=False)
 
@@ -376,7 +377,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         self.assertEqual(tenant.get_quota_limit("gigabytes_ssd"), -1)
 
     def test_zero_limits_are_accepted_and_pushed_as_zero(self):
@@ -389,7 +390,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         self.assertEqual(tenant.quota_limits["vcpu"], 0)
         self.assertEqual(tenant.quota_limits["ram"], 0)
         self.assertEqual(tenant.quota_limits["storage"], 0)
@@ -404,7 +405,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         self.assertEqual(tenant.quota_limits["vcpu"], 4)
         self.assertEqual(tenant.quota_limits["ram"], 0)
         self.assertEqual(tenant.quota_limits["storage"], 0)
@@ -436,7 +437,7 @@ class TenantCreateTest(BaseOpenStackTest):
         order.refresh_from_db()
         orders_utils.process_order(order, self.fixture.staff)
 
-        tenant: openstack_models.Tenant = order.resource.scope
+        tenant = cast(openstack_models.Tenant, order.resource.scope)
         self.assertEqual(tenant.quota_limits["vcpu"], 4)
         self.assertEqual(tenant.quota_limits["ram"], 0)
         self.assertEqual(tenant.quota_limits["storage"], 0)

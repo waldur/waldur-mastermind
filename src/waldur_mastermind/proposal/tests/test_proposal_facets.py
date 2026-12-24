@@ -51,6 +51,7 @@ class ProposalFacetsTest(test.APITestCase):
 
     def test_reviews(self):
         proposal = models.Proposal.objects.filter(round=self.round).first()
+        assert proposal is not None
         factories.ReviewFactory(proposal=proposal)
 
         response = self.get("proposal-review-facets")

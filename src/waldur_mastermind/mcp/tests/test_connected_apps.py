@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from django.core import serializers
@@ -482,7 +483,7 @@ class AuthenticationTest(ConnectedAppTestCase):
     def test_oidc_access_token_is_refused(self):
         # E.g. one the identity provider issued to another of its clients.
         self.connect()
-        self.client.force_authenticate(self.user, token={"sub": "someone"})
+        self.client.force_authenticate(self.user, token=cast(Any, {"sub": "someone"}))
 
         self.assert_refused(self.connected_app())
 

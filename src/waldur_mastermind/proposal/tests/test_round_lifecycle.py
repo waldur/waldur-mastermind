@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import tasks as logging_tasks
 from waldur_core.logging.models import Event, Feed
 from waldur_core.logging.tests import factories as logging_factories
@@ -2088,7 +2089,7 @@ class RoundCompletionTest(LifecycleTestBase):
         payload = {
             "name": self.round.name,
             "start_time": self.round.start_time.isoformat(),
-            "cutoff_time": self.round.cutoff_time.isoformat(),
+            "cutoff_time": present(self.round.cutoff_time).isoformat(),
         }
         response = self.client.put(
             url,

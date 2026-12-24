@@ -29,6 +29,7 @@ from unittest import mock
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -56,7 +57,7 @@ from waldur_mastermind.marketplace.tests.utils import get_renewal_cost
 TIER = "30 if usage >= 100 else 0"
 
 
-class PrepaidScenarioMixin:
+class PrepaidScenarioMixin(ApiTestCaseHost):
     def _make_resource(
         self,
         limit,
@@ -92,7 +93,9 @@ class PrepaidScenarioMixin:
             discount_formula=discount_formula,
             discount_aggregation=aggregation,
         )
-        self.project = self.offering.customer.projects.create(name="test-project")
+        self.project = present(self.offering.customer).projects.create(
+            name="test-project"
+        )
         self.resource = factories.ResourceFactory(
             offering=self.offering,
             plan=self.plan,
@@ -190,7 +193,7 @@ class PrepaidScenarioMixin:
                 "action": "renew",
                 "extension_months": months,
                 "old_limits": self.resource.limits,
-                "old_end_date": self.resource.end_date.isoformat(),
+                "old_end_date": present(self.resource.end_date).isoformat(),
                 "new_end_date": quote["new_end_date"].isoformat(),
                 "cost_lines": resources_utils.serialize_renewal_lines(quote["lines"]),
             },
@@ -654,7 +657,7 @@ class PrepaidLimitChangeScenarioTest(PrepaidScenarioMixin, test.APITestCase):
                     "action": "renew",
                     "extension_months": 12,
                     "old_limits": self.resource.limits,
-                    "old_end_date": self.resource.end_date.isoformat(),
+                    "old_end_date": present(self.resource.end_date).isoformat(),
                     "new_end_date": quote["new_end_date"].isoformat(),
                     "cost_lines": resources_utils.serialize_renewal_lines(
                         quote["lines"]
@@ -809,7 +812,7 @@ class PrepaidLimitChangeScenarioTest(PrepaidScenarioMixin, test.APITestCase):
                 "action": "renew",
                 "extension_months": months,
                 "old_limits": old_limits,
-                "old_end_date": old_end_date.isoformat(),
+                "old_end_date": present(old_end_date).isoformat(),
                 "new_end_date": quote["new_end_date"].isoformat(),
                 "cost_lines": resources_utils.serialize_renewal_lines(quote["lines"]),
             },

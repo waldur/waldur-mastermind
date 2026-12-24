@@ -1,4 +1,5 @@
 import json
+from typing import Any, cast
 
 import httpx
 import respx
@@ -6,7 +7,7 @@ from ddt import data, ddt, unpack
 from rest_framework import status, test
 
 from waldur_core.core.pagination import RESULT_COUNT_HEADER
-from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.core.tests.helpers import override_waldur_core_settings, present
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import PermissionEnum
@@ -552,7 +553,7 @@ class ServiceAccountPermissionTest(BaseServiceAccountTest):
         accounts = models.ProjectServiceAccount.objects.filter(
             project=self.fixture.project
         ).order_by("id")
-        accounts.filter(pk=accounts.last().pk).update(username="waldur-2")
+        accounts.filter(pk=present(accounts.last()).pk).update(username="waldur-2")
 
         # Delete one service account
         account = accounts.first()
@@ -604,7 +605,7 @@ class ServiceAccountPermissionTest(BaseServiceAccountTest):
         accounts = models.CustomerServiceAccount.objects.filter(
             customer=self.fixture.offering_customer
         ).order_by("id")
-        accounts.filter(pk=accounts.last().pk).update(username="waldur-2")
+        accounts.filter(pk=present(accounts.last()).pk).update(username="waldur-2")
 
         # Delete one service account
         account = accounts.first()
@@ -923,6 +924,7 @@ class ScopedServiceAccountAPITest(BaseServiceAccountTest):
         )
         if accounts.exists():
             account = accounts.first()
+            assert account is not None
             self.assertEqual(account.state, ServiceAccountState.ERRED)
 
     def test_service_account_update_failure_sets_error_state(self):
@@ -1013,7 +1015,9 @@ class GetScopeOfferingIdentifiersTest(test.APITestCase):
 
     def _identifiers(self):
         return accounts_service_accounts.get_scope_offering_identifiers(
-            self.project.resource_set.exclude(state=ResourceStates.TERMINATED)
+            cast(Any, self.project).resource_set.exclude(
+                state=ResourceStates.TERMINATED
+            )
         )
 
     def test_uses_backend_id_when_set(self):

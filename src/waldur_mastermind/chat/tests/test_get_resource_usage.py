@@ -4,6 +4,7 @@ from datetime import date
 from django.contrib.contenttypes.models import ContentType
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import add_user
 from waldur_core.structure.tests import factories as structure_factories
@@ -52,7 +53,7 @@ class GetResourceUsageToolTest(APITestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.GET_RESOURCE_USAGE, tool_registry)
         self.assertEqual(
-            tool_registry.get(ToolName.GET_RESOURCE_USAGE).definition.category,
+            present(tool_registry.get(ToolName.GET_RESOURCE_USAGE)).definition.category,
             ToolCategory.ACCOUNT,
         )
 

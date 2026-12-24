@@ -12,6 +12,7 @@ from waldur_core.configuration.models import Setting, SettingLocked, Source
 from waldur_core.configuration.signals import setting_updated
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import encryption
+from waldur_core.core.tests.helpers import error_detail
 from waldur_core.structure.tests.factories import UserFactory
 
 
@@ -165,7 +166,9 @@ class LockTest(TestCase):
         for source in (Source.API, Source.ADMIN):
             with self.assertRaises(SettingLocked) as cm:
                 Setting.objects.set("SITE_NAME", "Other", source=source)
-            self.assertIn("whitelabeling.yaml", str(cm.exception.detail["SITE_NAME"]))
+            self.assertIn(
+                "whitelabeling.yaml", str(error_detail(cm.exception)["SITE_NAME"])
+            )
         row = Setting.objects.get(key="SITE_NAME")
         self.assertEqual((row.value, row.source), ("Portal", Source.DEPLOYMENT))
 

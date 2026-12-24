@@ -7,9 +7,9 @@ from unittest.mock import patch
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.utils import timezone
-from reversion.models import Version
 
 from waldur_core.core.tests.concurrency import inject_before_lock
+from waldur_core.core.tests.helpers import present, versions_of
 from waldur_core.core.utils import get_system_robot
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging import models as logging_models
@@ -110,18 +110,22 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
         )
 
         # Ensure plan has proper components with allocations
-        if not self.resource_low_usage.plan.components.filter(
-            component=self.component
-        ).exists():
+        if (
+            not present(self.resource_low_usage.plan)
+            .components.filter(component=self.component)
+            .exists()
+        ):
             marketplace_models.PlanComponent.objects.create(
                 plan=self.resource_low_usage.plan,
                 component=self.component,
                 amount=1000,  # Base allocation
                 price=1,
             )
-        if not self.resource_high_usage.plan.components.filter(
-            component=self.component
-        ).exists():
+        if (
+            not present(self.resource_high_usage.plan)
+            .components.filter(component=self.component)
+            .exists()
+        ):
             marketplace_models.PlanComponent.objects.create(
                 plan=self.resource_high_usage.plan,
                 component=self.component,
@@ -251,7 +255,7 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
     def test_restriction_is_attributed_to_the_policy_and_the_system_robot(self):
         resource = self.resource_high_usage
         self._create_component_usage(resource, self.component, 1500)
-        before = Version.objects.get_for_object(resource).count()
+        before = versions_of(resource).count()
 
         self._evaluate_as_person(resource)
 
@@ -271,9 +275,9 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
             self.assertEqual(attribution[field_name]["action"], action)
 
         # Both flags in one save, so one revision.
-        versions = Version.objects.get_for_object(resource)
+        versions = versions_of(resource)
         self.assertEqual(versions.count(), before + 1)
-        revision = versions.first().revision
+        revision = present(versions.first()).revision
         self.assertEqual(revision.user, get_system_robot())
         self.assertIn("paused changed from False to True", revision.comment)
         self.assertIn("downscaled changed from False to True", revision.comment)
@@ -323,18 +327,18 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
         self.assertEqual(attribution["downscaled"]["policy_uuid"], self.policy.uuid.hex)
         self.assertEqual(attribution["paused"]["action"], "reset_pausing")
         self.assertEqual(attribution["downscaled"]["action"], "reset_downscaling")
-        revision = Version.objects.get_for_object(resource).first().revision
+        revision = present(versions_of(resource).first()).revision
         self.assertEqual(revision.user, get_system_robot())
         self.assertIn("paused changed from True to False", revision.comment)
 
     def test_no_change_writes_no_revision(self):
         resource = self.resource_low_usage
         self._create_component_usage(resource, self.component, 500)
-        before = Version.objects.get_for_object(resource).count()
+        before = versions_of(resource).count()
 
         self._evaluate_as_person(resource)
 
-        self.assertEqual(Version.objects.get_for_object(resource).count(), before)
+        self.assertEqual(versions_of(resource).count(), before)
         self.assertNotIn("_policy_attribution", resource.attributes or {})
 
     def test_resource_independence(self):
@@ -883,7 +887,11 @@ class TestSlurmPolicyPerformance(TestCase):
 
         # Create plan components for all resources
         for resource in self.resources:
-            if not resource.plan.components.filter(component=self.component).exists():
+            if (
+                not present(resource.plan)
+                .components.filter(component=self.component)
+                .exists()
+            ):
                 marketplace_models.PlanComponent.objects.create(
                     plan=resource.plan,
                     component=self.component,
@@ -1620,7 +1628,11 @@ class TestGracePeriodPolicyInteraction(TestCase):
             limit=1000,
         )
 
-        if not self.resource.plan.components.filter(component=self.component).exists():
+        if (
+            not present(self.resource.plan)
+            .components.filter(component=self.component)
+            .exists()
+        ):
             marketplace_models.PlanComponent.objects.create(
                 plan=self.resource.plan,
                 component=self.component,

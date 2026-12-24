@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timedelta
+from typing import Any
 from unittest import mock
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ from waldur_core.configuration.testing import (
 from waldur_core.core.tests.helpers import (
     enable_notifications,
     mailed_addresses,
+    present,
     recorded_recipients,
     recorded_scopes,
 )
@@ -675,7 +677,7 @@ class TermsOfServiceConsentTest(APITestCase):
             user=self.user,
             offering=self.offering,
         ).first()
-        self.assertIsNotNone(offering_user)
+        assert offering_user is not None
         self.assertEqual(offering_user.username, self.user.username)
 
     def test_offering_user_creation_without_consent(self):
@@ -853,7 +855,9 @@ class TermsOfServiceConsentTest(APITestCase):
 
         # Service provider should NOT see the user (no consent)
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -865,7 +869,9 @@ class TermsOfServiceConsentTest(APITestCase):
         """Test that granting consent makes user visible to service provider views."""
         # Start without consent
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         # User should not be visible initially
@@ -898,7 +904,9 @@ class TermsOfServiceConsentTest(APITestCase):
 
         # Service provider should see the user (with consent)
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -971,7 +979,9 @@ class TermsOfServiceConsentTest(APITestCase):
 
         # Service provider should only see users with consent
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -997,7 +1007,9 @@ class TermsOfServiceConsentTest(APITestCase):
 
         # Service provider should NOT see the user (revoked consent)
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -1214,7 +1226,9 @@ class TermsOfServiceConsentTest(APITestCase):
         )
 
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -1237,7 +1251,9 @@ class TermsOfServiceConsentTest(APITestCase):
 
         # Service provider should see all users when enforcement is disabled
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         with override_constance_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=False):
@@ -1260,7 +1276,9 @@ class TermsOfServiceConsentTest(APITestCase):
         )
 
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -1290,7 +1308,9 @@ class TermsOfServiceConsentTest(APITestCase):
         )
 
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -1379,7 +1399,9 @@ class TermsOfServiceConsentTest(APITestCase):
         add_user_to_project(user_no_consent, project2, role=ProjectRole.MANAGER)
 
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
 
         response = self.client.get("/api/marketplace-offering-users/")
@@ -1455,7 +1477,9 @@ class TermsOfServiceConsentTest(APITestCase):
 
         # Service provider should see all users for offerings without ToS
         service_provider_user = UserFactory()
-        self.offering.customer.add_user(service_provider_user, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            service_provider_user, CustomerRole.OWNER
+        )
         self.client.force_authenticate(user=service_provider_user)
         response = self.client.get("/api/marketplace-offering-users/")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -2607,7 +2631,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertFalse(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_false_for_staff_users(self):
@@ -2631,7 +2655,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertFalse(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_false_for_support_users(self):
@@ -2655,7 +2679,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertFalse(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_true_when_no_consent_exists(self):
@@ -2677,7 +2701,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertTrue(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_false_when_tos_not_requires_reconsent(self):
@@ -2704,7 +2728,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertFalse(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_false_when_consent_version_matches(self):
@@ -2732,7 +2756,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertFalse(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_true_when_consent_version_outdated(self):
@@ -2761,7 +2785,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertTrue(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_false_when_no_active_tos(self):
@@ -2789,7 +2813,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertFalse(resource_data["user_requires_reconsent"])
 
     def test_requires_reconsent_workflow_after_updating_consent(self):
@@ -2817,7 +2841,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertTrue(resource_data["user_requires_reconsent"])
 
         consent.version = "2.0"
@@ -2830,7 +2854,7 @@ class ResourceConsentUIFieldsTest(APITestCase):
             (item for item in response.data if item["uuid"] == str(self.resource.uuid)),
             None,
         )
-        self.assertIsNotNone(resource_data)
+        assert resource_data is not None
         self.assertFalse(resource_data["user_requires_reconsent"])
 
     def test_update_limits_does_not_require_tos_consent(self):
@@ -2975,7 +2999,7 @@ class OfferingUsersViewSetPerformanceTest(APITestCase):
         """Test that OfferingUsersViewSet.get_queryset uses optimized queries."""
 
         factory = RequestFactory()
-        request = factory.get("/api/marketplace-offering-users/")
+        request: Any = factory.get("/api/marketplace-offering-users/")
         request.user = self.service_provider_user
 
         self.viewset.request = request
@@ -2999,7 +3023,7 @@ class OfferingUsersViewSetPerformanceTest(APITestCase):
         """Test query optimization when ToS enforcement is disabled."""
 
         factory = RequestFactory()
-        request = factory.get("/api/marketplace-offering-users/")
+        request: Any = factory.get("/api/marketplace-offering-users/")
         request.user = self.service_provider_user
 
         self.viewset.request = request
@@ -3022,7 +3046,7 @@ class OfferingUsersViewSetPerformanceTest(APITestCase):
         staff_user = UserFactory(is_staff=True)
 
         factory = RequestFactory()
-        request = factory.get("/api/marketplace-offering-users/")
+        request: Any = factory.get("/api/marketplace-offering-users/")
         request.user = staff_user
 
         self.viewset.request = request
@@ -3044,7 +3068,7 @@ class OfferingUsersViewSetPerformanceTest(APITestCase):
         """Test query optimization for regular users (sees only own records)."""
 
         factory = RequestFactory()
-        request = factory.get("/api/marketplace-offering-users/")
+        request: Any = factory.get("/api/marketplace-offering-users/")
         request.user = self.user
 
         self.viewset.request = request
@@ -3995,6 +4019,7 @@ class TermsOfServiceConsentEventLoggingTest(APITestCase):
         event = Event.objects.filter(
             event_type="terms_of_service_consent_revoked"
         ).first()
+        assert event is not None
         self.assertIsNotNone(event.context["revocation_date"])
         self.assertIsNotNone(consent.revocation_date)
 
@@ -5223,6 +5248,7 @@ class GracePeriodRevokeConsentsTest(APITestCase):
         self.assertEqual(events.count(), 1)
 
         event = events.first()
+        assert event is not None
         self.assertIn("user_name", event.context)
         self.assertIn("offering_name", event.context)
         self.assertIn("old_version", event.context)

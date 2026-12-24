@@ -6,6 +6,7 @@ import yaml
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -30,8 +31,7 @@ from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
 SOFTWARE_CATALOG_TOKEN = "backend_settings.software_catalog.waldur_api_token"
 
 
-@ddt
-class SiteAgentConfigGenerationTest(test.APITestCase):
+class SiteAgentConfigTestBase(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.MarketplaceFixture()
         self.service_provider = self.fixture.service_provider
@@ -81,6 +81,29 @@ class SiteAgentConfigGenerationTest(test.APITestCase):
             self.service_provider, "generate_site_agent_config"
         )
 
+    def _use_dwdi_reporting(self, backend_settings=None):
+        self.slurm_offering.agent_configuration = {
+            "order_processing_backend": "slurm",
+            "membership_sync_backend": "slurm",
+            "reporting_backend": "cscs-dwdi-compute",
+            "backend_settings": backend_settings
+            or {
+                "default_account": "root",
+                "customer_prefix": "c_",
+                "project_prefix": "p_",
+                "allocation_prefix": "a_",
+                "cluster_name": "alpha",
+                "cscs_dwdi_api_url": "https://dwdi.example.com",
+                "cscs_dwdi_client_id": "waldur",
+                "cscs_dwdi_oidc_token_url": "https://auth.example.com/token",
+            },
+            "backend_components": {"cpu": {"unit_factor_reporting": 1}},
+        }
+        self.slurm_offering.save()
+
+
+@ddt
+class SiteAgentConfigGenerationTest(SiteAgentConfigTestBase):
     def test_generate_config_returns_yaml(self):
         """Test that endpoint returns valid YAML."""
         self.client.force_authenticate(self.fixture.offering_owner)
@@ -659,11 +682,8 @@ class SiteAgentConfigWithPolicyTest(test.APITestCase):
         self.assertNotIn("periodic_limits", self._backend_settings())
 
 
-class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
+class SiteAgentConfigFromAgentConfigurationTest(SiteAgentConfigTestBase):
     """The generated configuration follows the offering's agent configuration."""
-
-    setUp = SiteAgentConfigGenerationTest.setUp
-    _get_url = SiteAgentConfigGenerationTest._get_url
 
     def _generate(self, **extra):
         self.client.force_authenticate(self.fixture.offering_owner)
@@ -675,26 +695,6 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         content = response.content.decode("utf-8")
         return content, yaml.safe_load(content)["offerings"][0]
-
-    def _use_dwdi_reporting(self, backend_settings=None):
-        self.slurm_offering.agent_configuration = {
-            "order_processing_backend": "slurm",
-            "membership_sync_backend": "slurm",
-            "reporting_backend": "cscs-dwdi-compute",
-            "backend_settings": backend_settings
-            or {
-                "default_account": "root",
-                "customer_prefix": "c_",
-                "project_prefix": "p_",
-                "allocation_prefix": "a_",
-                "cluster_name": "alpha",
-                "cscs_dwdi_api_url": "https://dwdi.example.com",
-                "cscs_dwdi_client_id": "waldur",
-                "cscs_dwdi_oidc_token_url": "https://auth.example.com/token",
-            },
-            "backend_components": {"cpu": {"unit_factor_reporting": 1}},
-        }
-        self.slurm_offering.save()
 
     def test_roles_come_from_agent_configuration(self):
         self._use_dwdi_reporting()
@@ -1201,14 +1201,9 @@ class SiteAgentConfigFromAgentConfigurationTest(test.APITestCase):
         )
 
 
-class SiteAgentOfferingConfigTest(test.APITestCase):
-    """The configuration a site agent loads for its offering (#1287)."""
-
-    setUp_generator = SiteAgentConfigGenerationTest.setUp
-    _use_dwdi_reporting = SiteAgentConfigFromAgentConfigurationTest._use_dwdi_reporting
-
+class SiteAgentOfferingConfigTestBase(SiteAgentConfigTestBase):
     def setUp(self):
-        self.setUp_generator()
+        super().setUp()
         # Test roles do not load permissions.yaml, which grants it to these.
         for role in (CustomerRole.OWNER, OfferingRole.MANAGER):
             role.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
@@ -1251,24 +1246,6 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return block, response.data
 
-    def _generated_without_placeholders(self):
-        """The generator's offering block minus bootstrap fields and placeholders."""
-        block, secrets = self._generated()
-        for field in config_builder.BOOTSTRAP_FIELDS:
-            del block[field]
-        for secret in secrets:
-            if not secret["in_file"] or secret["field"] == "waldur_api_token":
-                continue
-            *parents, leaf = secret["field"].split(".")
-            node = block
-            for part in parents:
-                node = node[part]
-            del node[leaf]
-        settings = block["backend_settings"]
-        if settings.get("hostname") == config_builder.LEGACY_HOSTNAME_PLACEHOLDER:
-            del settings["hostname"]
-        return block
-
     def _configure_everything(self):
         """Roles, a required secret's block, event and agent settings, a policy."""
         self._use_dwdi_reporting()
@@ -1294,6 +1271,28 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
             tres_billing_weights={"CPU": 0.015625},
             grace_ratio=0.2,
         )
+
+
+class SiteAgentOfferingConfigTest(SiteAgentOfferingConfigTestBase):
+    """The configuration a site agent loads for its offering (#1287)."""
+
+    def _generated_without_placeholders(self):
+        """The generator's offering block minus bootstrap fields and placeholders."""
+        block, secrets = self._generated()
+        for field in config_builder.BOOTSTRAP_FIELDS:
+            del block[field]
+        for secret in secrets:
+            if not secret["in_file"] or secret["field"] == "waldur_api_token":
+                continue
+            *parents, leaf = secret["field"].split(".")
+            node = block
+            for part in parents:
+                node = node[part]
+            del node[leaf]
+        settings = block["backend_settings"]
+        if settings.get("hostname") == config_builder.LEGACY_HOSTNAME_PLACEHOLDER:
+            del settings["hostname"]
+        return block
 
     def test_offering_manager_reads_the_configuration(self):
         config = self._config()
@@ -1322,7 +1321,7 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
             PermissionEnum.UPDATE_OFFERING_INTEGRATION
         )
         support = structure_factories.UserFactory()
-        self.slurm_offering.customer.add_user(support, CustomerRole.SUPPORT)
+        present(self.slurm_offering.customer).add_user(support, CustomerRole.SUPPORT)
         for label, user, allowed in (
             ("offering manager", self.offering_manager, True),
             ("owner", self.fixture.offering_owner, True),
@@ -1716,16 +1715,8 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
         self.assertNotIn("cluster_name", settings)
 
 
-class SiteAgentBootstrapConfigGenerationTest(test.APITestCase):
+class SiteAgentBootstrapConfigGenerationTest(SiteAgentOfferingConfigTestBase):
     """A file for offerings that take their configuration from Waldur."""
-
-    setUp = SiteAgentOfferingConfigTest.setUp
-    setUp_generator = SiteAgentOfferingConfigTest.setUp_generator
-    _use_dwdi_reporting = SiteAgentOfferingConfigTest._use_dwdi_reporting
-    _get = SiteAgentOfferingConfigTest._get
-    _config = SiteAgentOfferingConfigTest._config
-    _generated = SiteAgentOfferingConfigTest._generated
-    _configure_everything = SiteAgentOfferingConfigTest._configure_everything
 
     # What the agent accepts in such an offering's block, besides its secrets.
     BOOTSTRAP_KEYS = {

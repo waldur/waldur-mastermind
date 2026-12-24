@@ -1,4 +1,5 @@
 import uuid
+from typing import Any, cast
 from unittest.mock import patch
 
 from django.contrib.contenttypes.models import ContentType
@@ -177,12 +178,13 @@ class ActionProviderTests(TestCase):
     def test_register_provider(self):
         """Test registering an action provider"""
         provider = providers.get_provider("test_action")
-        self.assertIsNotNone(provider)
+        assert provider is not None
         self.assertEqual(provider.action_type, "test_action")
 
     def test_get_actions_for_user(self):
         """Test getting actions for a user"""
         provider = providers.get_provider("test_action")
+        assert provider is not None
         actions = provider.get_actions_for_user(self.user)
 
         self.assertEqual(len(actions), 1)
@@ -191,6 +193,7 @@ class ActionProviderTests(TestCase):
     def test_get_corrective_actions(self):
         """Test getting corrective actions"""
         provider = providers.get_provider("test_action")
+        assert provider is not None
         actions = provider.get_corrective_actions(self.user, self.user)
 
         self.assertEqual(len(actions), 2)
@@ -391,6 +394,7 @@ class TaskTests(TestCase):
         self.assertEqual(models.UserAction.objects.count(), 1)
 
         action = models.UserAction.objects.first()
+        assert action is not None
         self.assertEqual(action.user, self.user)
         self.assertEqual(action.action_type, "test_action")
         self.assertEqual(action.related_object, self.user)
@@ -629,8 +633,8 @@ class TaskFailureTests(TestCase):
                     tasks.update_actions_for_provider("failing_action")
 
         record = models.UserActionProvider.objects.get(action_type="failing_action")
-        max_length = models.UserActionProvider._meta.get_field(
-            "last_execution_status"
+        max_length = cast(
+            Any, models.UserActionProvider._meta.get_field("last_execution_status")
         ).max_length
         self.assertEqual(len(record.last_execution_status), max_length)
         self.assertTrue(record.last_execution_status.startswith("ERROR: x"))
@@ -874,7 +878,7 @@ class SignalHandlerTests(TestCase):
 
         # The sender is a real model: the handler looks up its content type.
         class MockInstance:
-            pk = 123
+            pk: int | None = 123
 
         # Call the handler
         schedule_cleanup_for_deleted_object(User, MockInstance())
@@ -891,7 +895,7 @@ class SignalHandlerTests(TestCase):
         mock_task.side_effect = Exception("Celery error")
 
         class MockInstance:
-            pk = 123
+            pk: int | None = 123
 
         with self.assertLogs("waldur_core.user_actions.handlers", "ERROR") as logs:
             schedule_cleanup_for_deleted_object(User, MockInstance())
@@ -905,7 +909,7 @@ class SignalHandlerTests(TestCase):
         """A rolled-back delete must not queue the cleanup of its actions."""
 
         class MockInstance:
-            pk = 123
+            pk: int | None = 123
 
         instance = MockInstance()
         with patch(
@@ -1016,6 +1020,7 @@ class IntegrationTests(TestCase):
 
         # Only action1 should remain (about existing user, for existing user)
         remaining_action = models.UserAction.objects.first()
+        assert remaining_action is not None
         self.assertEqual(remaining_action.id, action1.id)
         self.assertEqual(remaining_action.object_id, self.user.id)
 

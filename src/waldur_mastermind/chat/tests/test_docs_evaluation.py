@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any
 from unittest import mock
 
 from django.core.management import call_command
@@ -16,7 +17,7 @@ BASE = "https://docs.example.org"
 
 
 def question(**kwargs):
-    defaults = {
+    defaults: dict[str, Any] = {
         "id": "q",
         "question": "How do I create a project?",
         "category": "howto",

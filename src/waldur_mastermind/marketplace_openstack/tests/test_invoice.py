@@ -186,6 +186,7 @@ class TenantInvoiceTest(BaseTenantInvoiceTest):
         invoice_item = invoices_models.InvoiceItem.objects.filter(
             resource=resource
         ).last()
+        assert invoice_item is not None
         self.assertEqual(invoice_item.end.day, 18)
 
     def test_resource_limit_period_is_updated_when_resource_is_terminated(self):
@@ -198,6 +199,7 @@ class TenantInvoiceTest(BaseTenantInvoiceTest):
             invoice_item = invoices_models.InvoiceItem.objects.filter(
                 resource=resource
             ).last()
+            assert invoice_item is not None
             self.assertEqual(
                 parse_datetime(
                     invoice_item.details["resource_limit_periods"][-1]["end"]
@@ -280,6 +282,7 @@ class StorageModeInvoiceTest(BaseTenantInvoiceTest):
         invoice_item = invoices_models.InvoiceItem.objects.filter(
             resource=self.resource
         ).last()
+        assert invoice_item is not None
         last_period = invoice_item.details["resource_limit_periods"][-1]
         self.assertEqual(last_period["quantity"], 30)
 

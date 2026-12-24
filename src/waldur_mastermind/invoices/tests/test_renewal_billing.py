@@ -7,6 +7,7 @@ from decimal import Decimal
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -59,7 +60,9 @@ class PrepaidRenewalMixin:
         factories.PlanComponentFactory(
             plan=self.plan, component=self.component, price=Decimal("4.5")
         )
-        self.project = self.offering.customer.projects.create(name="test-project")
+        self.project = present(self.offering.customer).projects.create(
+            name="test-project"
+        )
         self.resource = factories.ResourceFactory(
             offering=self.offering,
             plan=self.plan,
@@ -98,7 +101,7 @@ class PrepaidRenewalMixin:
                 "extension_months": months,
                 "old_limits": self.resource.limits,
                 # As the renew action records it: the end date being extended.
-                "old_end_date": self.resource.end_date.isoformat(),
+                "old_end_date": present(self.resource.end_date).isoformat(),
                 "new_end_date": new_end_date.isoformat(),
                 "unit_prices": {"storage": "4.5"},
                 **lines,
@@ -419,7 +422,7 @@ class RenewalQuoteTest(test.APITestCase):
         factories.PlanComponentFactory(
             plan=self.plan, component=component, price=Decimal("2.56")
         )
-        project = self.offering.customer.projects.create(name="test-project")
+        project = present(self.offering.customer).projects.create(name="test-project")
         self.resource = factories.ResourceFactory(
             offering=self.offering,
             plan=self.plan,
@@ -707,7 +710,9 @@ class RenewalOrderTermsTest(test.APITestCase):
         self.project_admin = consumer.admin
         self.consumer_owner = consumer.owner
         self.provider_owner = structure_factories.UserFactory()
-        self.offering.customer.add_user(self.provider_owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(
+            self.provider_owner, CustomerRole.OWNER
+        )
         factories.ServiceProviderFactory(customer=self.offering.customer)
         self.resource = factories.ResourceFactory(
             offering=self.offering,
@@ -1020,7 +1025,7 @@ class RenewalDerivedLimitsTest(test.APITestCase):
             factories.PlanComponentFactory(
                 plan=self.plan, component=component, price=Decimal(price)
             )
-        project = self.offering.customer.projects.create(name="test-project")
+        project = present(self.offering.customer).projects.create(name="test-project")
         self.resource = factories.ResourceFactory(
             offering=self.offering,
             plan=self.plan,

@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import event_dispatch
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.fixtures import (
@@ -81,7 +82,7 @@ class ProposalEventPublishingTest(test.APITestCase):
 
         # The applicant's project is not in the proposal's scope chain.
         applicant_manager = structure_factories.UserFactory()
-        self.proposal.project.add_user(applicant_manager, ProjectRole.MANAGER)
+        present(self.proposal.project).add_user(applicant_manager, ProjectRole.MANAGER)
         self.applicant_consumer = self._consumer(
             applicant_manager, self.proposal.project
         )
@@ -341,7 +342,9 @@ class ProposalBindingRegistrationTest(test.APITestCase):
         self.call.manager.add_user(self.call_organizer, _call_organizer_role())
 
         self.applicant_manager = structure_factories.UserFactory()
-        self.proposal.project.add_user(self.applicant_manager, ProjectRole.MANAGER)
+        present(self.proposal.project).add_user(
+            self.applicant_manager, ProjectRole.MANAGER
+        )
 
     def _register(self, user, scope_type, uuid_value):
         self.client.force_authenticate(user)
@@ -455,7 +458,7 @@ class DeliveryBlockedReasonTest(test.APITestCase):
     def test_applicant_project_manager_bound_to_a_proposal_is_blocked(self):
         """A binding stored before the guard existed receives nothing."""
         user = structure_factories.UserFactory()
-        self.proposal.project.add_user(user, ProjectRole.MANAGER)
+        present(self.proposal.project).add_user(user, ProjectRole.MANAGER)
 
         consumer = self._consumer(user, self.proposal)
 

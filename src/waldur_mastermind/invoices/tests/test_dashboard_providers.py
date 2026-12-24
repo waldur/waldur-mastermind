@@ -3,6 +3,7 @@ import datetime
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -74,7 +75,7 @@ class DashboardOverdueInvoiceProviderTest(test.APITestCase):
                 year=invoice_date.year,
                 month=invoice_date.month,
             )
-            if oldest is None or invoice_date < oldest.invoice_date:
+            if oldest is None or invoice_date < present(oldest.invoice_date):
                 oldest = invoice
 
         self.client.force_authenticate(self.owner)

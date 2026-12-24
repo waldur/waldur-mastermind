@@ -5,6 +5,7 @@ from rest_framework import status, test
 
 from waldur_core.checklist import copying, enums, models
 from waldur_core.checklist.tests import factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 
@@ -12,7 +13,7 @@ Types = enums.QuestionTypes
 SCORES = ("0", "0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "4.5", "5")
 
 
-class SumMixin:
+class SumMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
         self.checklist = factories.ChecklistFactory(

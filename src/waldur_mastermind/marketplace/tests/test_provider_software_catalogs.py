@@ -1,6 +1,7 @@
 import json
 import uuid
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -11,6 +12,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import PersonalAccessToken
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -130,7 +132,7 @@ def run_load_task_inline():
     )
 
 
-class SoftwareCatalogPushTestMixin:
+class SoftwareCatalogPushTestMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.ProjectFixture()
         self.offering = factories.OfferingFactory(customer=self.fixture.customer)
@@ -2321,7 +2323,7 @@ class InstallationStateOfAHiddenOfferingTest(
         )
 
     def requested_offering_uuid(self, user):
-        request = test.APIRequestFactory().get(
+        request: Any = test.APIRequestFactory().get(
             "/", {"offering_uuid": self.offering.uuid.hex}
         )
         request.user = user
@@ -2555,7 +2557,7 @@ class PushedCatalogOwnershipTest(SoftwareCatalogPushTestMixin, test.APITestCase)
         # An unowned catalog of the same name stays, and does not collide.
         self.push_catalog(make_payload())
 
-        self.other_offering.customer.delete()
+        present(self.other_offering.customer).delete()
 
         self.assertFalse(models.SoftwareCatalog.objects.filter(pk=catalog.pk).exists())
         self.assertTrue(
@@ -2782,7 +2784,7 @@ class LinkingPushedCatalogTest(test.APITestCase):
                 errors(catalog.uuid.hex, **bogus_partition),
                 errors(unknown_uuid, **bogus_partition),
             )
-        self.assertFalse(self.offering.software_catalogs.exists())
+        self.assertFalse(cast(Any, self.offering).software_catalogs.exists())
 
     def test_a_visible_pushed_catalog_of_another_organization_is_refused(self):
         # Linked to a public offering, so the organization's owner sees it.
@@ -2799,7 +2801,7 @@ class LinkingPushedCatalogTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("another organization", str(response.data["catalog"]))
-        self.assertFalse(self.offering.software_catalogs.exists())
+        self.assertFalse(cast(Any, self.offering).software_catalogs.exists())
 
     def test_staff_links_any_pushed_catalog(self):
         for catalog in (self.foreign, self.unowned):

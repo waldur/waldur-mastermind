@@ -7,6 +7,7 @@ from django.test import TestCase
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import html_body
 from waldur_core.structure.tests import factories as structure_factories
 
 KEY = "matrix_chat.chat_digest"
@@ -72,7 +73,7 @@ class ChatDigestMailTest(TestCase):
         )
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
-        html = message.alternatives[0][0]
+        html = html_body(message)
         return message.subject, message.body, html
 
     def test_digest_is_registered(self):

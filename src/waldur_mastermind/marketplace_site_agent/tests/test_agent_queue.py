@@ -1,4 +1,5 @@
 import json
+from typing import Any
 from unittest import mock
 
 from ddt import data, ddt, unpack
@@ -1774,7 +1775,7 @@ class AgentRmqPasswordResolutionTest(test.APITestCase):
             expires_at=_tz.now() + _td(days=30),
             is_active=True,
         )
-        request = test.APIRequestFactory().post(
+        request: Any = test.APIRequestFactory().post(
             "/", HTTP_AUTHORIZATION=f"Bearer {full_token}"
         )
         request.auth = pat
@@ -1790,7 +1791,7 @@ class AgentRmqPasswordResolutionTest(test.APITestCase):
         )
 
         user = self.fixture.staff
-        request = test.APIRequestFactory().post("/")
+        request: Any = test.APIRequestFactory().post("/")
         request.auth = None
         request.user = user
 

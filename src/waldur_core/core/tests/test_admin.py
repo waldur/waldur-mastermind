@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.contrib.admin.sites import AdminSite
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase, override_settings
@@ -22,7 +24,7 @@ class MockSuperUser:
         return True
 
 
-request = MockRequest()
+request: Any = MockRequest()
 request.user = MockSuperUser()
 
 

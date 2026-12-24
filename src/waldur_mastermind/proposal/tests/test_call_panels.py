@@ -371,6 +371,7 @@ class ChairAssignmentTest(PanelsTestMixin, test.APITestCase):
         self.reach_chair_step()
         self.assertIsNone(self.chair_assignment())
         reason = contributions.why_step_waits(self.proposal.current_step)
+        assert reason is not None
         self.assertIn("cannot take this proposal", reason)
 
     def test_a_chair_on_the_applicant_team_is_not_assigned(self):
@@ -383,6 +384,7 @@ class ChairAssignmentTest(PanelsTestMixin, test.APITestCase):
         self.reach_chair_step()
         self.assertIsNone(self.chair_assignment())
         reason = contributions.why_step_waits(self.proposal.current_step)
+        assert reason is not None
         self.assertIn("set its panel", reason)
 
         response = self.set_panel(self.chemistry_panel)

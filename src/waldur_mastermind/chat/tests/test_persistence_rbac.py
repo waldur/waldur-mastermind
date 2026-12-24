@@ -343,8 +343,10 @@ class LLMStreamerPersistenceTest(test.APITestCase):
                         persist_metadata = meta
 
         self.assertIsNotNone(initial_metadata)
+        assert initial_metadata is not None
         self.assertIn("thread_uuid", initial_metadata)
         self.assertIsNotNone(persist_metadata)
+        assert persist_metadata is not None
         self.assertIn("user_message_uuid", persist_metadata)
         self.assertIn("assistant_message_uuid", persist_metadata)
 
@@ -456,6 +458,7 @@ class LLMStreamerPersistenceTest(test.APITestCase):
                     persist_meta = obj["m"]
 
         self.assertIsNotNone(persist_meta)
+        assert persist_meta is not None
         self.assertEqual(persist_meta["user_message_uuid"], str(user_msg.uuid))
 
     @freeze_time("2025-01-01 12:00:00", as_kwarg="frozen_time")
@@ -521,7 +524,7 @@ class ChatSessionRBACTest(test.APITestCase):
         target = next(
             (r for r in response.data if r["uuid"] == str(self.user_session.uuid)), None
         )
-        self.assertIsNotNone(target)
+        assert target is not None
         self.assertEqual(target["user_username"], self.user.username)
         self.assertEqual(target["user_full_name"], self.user.full_name)
 

@@ -11,6 +11,7 @@ Verifies that:
 
 import datetime
 from decimal import Decimal
+from typing import Any, cast
 
 from django.db.models.signals import post_save
 from freezegun import freeze_time
@@ -197,6 +198,7 @@ class MultipleComponentSignalTest(test.APITestCase):
         cu = models.ComponentUsage.objects.filter(
             resource=self.resource, component=self.cpu
         ).first()
+        assert cu is not None
         cu.usage = Decimal("15")
         cu.save()
 
@@ -1248,7 +1250,7 @@ class IncludeTerminatedUsageEndpointsTest(test.APITestCase):
         self.fixture = structure_fixtures.ProjectFixture()
         offering, self.component, self.live_resource = (
             PerOfferingStatsTest._create_offering_with_component(
-                self, BillingTypes.LIMIT, LimitPeriods.QUARTERLY
+                cast(Any, self), BillingTypes.LIMIT, LimitPeriods.QUARTERLY
             )
         )
         self.offering = offering
@@ -1375,7 +1377,10 @@ class IncludeTerminatedUsageEndpointsTest(test.APITestCase):
         self,
     ):
         _, _, idle = PerOfferingStatsTest._create_offering_with_component(
-            self, BillingTypes.LIMIT, LimitPeriods.MONTH, component_type="gpu"
+            cast(Any, self),
+            BillingTypes.LIMIT,
+            LimitPeriods.MONTH,
+            component_type="gpu",
         )
         idle.state = ResourceStates.TERMINATED
         idle.save()

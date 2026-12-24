@@ -8,6 +8,7 @@ Tests the user-facing checklist functionality via ViewSet mixins including:
 """
 
 from datetime import timedelta
+from typing import Any
 
 from ddt import data, ddt
 from django.db import connection
@@ -286,7 +287,7 @@ class UserChecklistMixinIntegrationTest(test.APITestCase):
         ]
 
         # Create POST request
-        self.request = test.APIRequestFactory().post(
+        self.request: Any = test.APIRequestFactory().post(
             "/", data=request_data, format="json"
         )
         self.request.user = user_obj
@@ -323,7 +324,7 @@ class UserChecklistMixinIntegrationTest(test.APITestCase):
             }
         ]
 
-        self.request = test.APIRequestFactory().post(
+        self.request: Any = test.APIRequestFactory().post(
             "/", data=request_data, format="json"
         )
         self.request.user = self.staff
@@ -353,7 +354,7 @@ class UserChecklistMixinIntegrationTest(test.APITestCase):
             }
         ]
 
-        self.request = test.APIRequestFactory().post(
+        self.request: Any = test.APIRequestFactory().post(
             "/", data=request_data, format="json"
         )
         self.request.user = self.staff
@@ -784,7 +785,9 @@ class MixinSecurityBoundariesTest(test.APITestCase):
             }
         ]
 
-        request = test.APIRequestFactory().post("/", data=request_data, format="json")
+        request: Any = test.APIRequestFactory().post(
+            "/", data=request_data, format="json"
+        )
         request.user = self.fixture.staff
         request.data = request_data
 
@@ -1199,7 +1202,9 @@ class AnswerRemovalIntegrationTest(test.APITestCase):
             }
         ]
 
-        request = test.APIRequestFactory().post("/", data=request_data, format="json")
+        request: Any = test.APIRequestFactory().post(
+            "/", data=request_data, format="json"
+        )
         request.user = user_obj
         request.data = request_data
 
@@ -1227,7 +1232,9 @@ class AnswerRemovalIntegrationTest(test.APITestCase):
             }
         ]
 
-        request = test.APIRequestFactory().post("/", data=request_data, format="json")
+        request: Any = test.APIRequestFactory().post(
+            "/", data=request_data, format="json"
+        )
         request.user = self.staff
         request.data = request_data
 
@@ -1286,7 +1293,9 @@ class AnswerRemovalIntegrationTest(test.APITestCase):
             },
         ]
 
-        request = test.APIRequestFactory().post("/", data=request_data, format="json")
+        request: Any = test.APIRequestFactory().post(
+            "/", data=request_data, format="json"
+        )
         request.user = self.staff
         request.data = request_data
 
@@ -1345,7 +1354,9 @@ class AnswerRemovalIntegrationTest(test.APITestCase):
             }
         ]
 
-        request = test.APIRequestFactory().post("/", data=request_data, format="json")
+        request: Any = test.APIRequestFactory().post(
+            "/", data=request_data, format="json"
+        )
         request.user = self.staff
         request.data = request_data
 
@@ -1395,7 +1406,9 @@ class AnswerRemovalIntegrationTest(test.APITestCase):
             }
         ]
 
-        request = test.APIRequestFactory().post("/", data=request_data, format="json")
+        request: Any = test.APIRequestFactory().post(
+            "/", data=request_data, format="json"
+        )
         request.user = self.staff
         request.data = request_data
 
@@ -1436,7 +1449,9 @@ class AnswerRemovalIntegrationTest(test.APITestCase):
             }
         ]
 
-        request = test.APIRequestFactory().post("/", data=request_data, format="json")
+        request: Any = test.APIRequestFactory().post(
+            "/", data=request_data, format="json"
+        )
         request.user = self.staff
         request.data = request_data
 

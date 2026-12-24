@@ -8,7 +8,7 @@ from waldur_autoprovisioning.tests import factories as autoprovisioning_factorie
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
 from waldur_core.core.models import User
-from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.core.tests.helpers import override_waldur_core_settings, present
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
@@ -207,10 +207,10 @@ class GetOrCreateProjectWithTemplateTest(TestCase):
     @patch("waldur_autoprovisioning.handlers.process_order_on_commit")
     def test_get_or_create_project_uses_template(self, mock_process_order):
         project = handlers.get_or_create_project(
-            self.rule, self.user, self.rule.customer
+            self.rule, self.user, present(self.rule.customer)
         )
 
-        self.assertIsNotNone(project)
+        assert project is not None
         self.assertEqual(project.name, "test_user_custom_workspace")
         self.assertEqual(project.customer, self.rule.customer)
 
@@ -237,10 +237,10 @@ class GetOrCreateProjectWithTemplateTest(TestCase):
         self.rule.save()
 
         project = handlers.get_or_create_project(
-            self.rule, self.user, self.rule.customer
+            self.rule, self.user, present(self.rule.customer)
         )
 
-        self.assertIsNotNone(project)
+        assert project is not None
         self.assertEqual(project.name, "test_user")
         self.assertEqual(project.customer, self.rule.customer)
 
@@ -248,13 +248,15 @@ class GetOrCreateProjectWithTemplateTest(TestCase):
     def test_get_or_create_project_returns_existing_project(self, mock_process_order):
         # Create project first time
         project1 = handlers.get_or_create_project(
-            self.rule, self.user, self.rule.customer
+            self.rule, self.user, present(self.rule.customer)
         )
+        assert project1 is not None
 
         # Call again should return same project
         project2 = handlers.get_or_create_project(
-            self.rule, self.user, self.rule.customer
+            self.rule, self.user, present(self.rule.customer)
         )
+        assert project2 is not None
 
         self.assertEqual(project1.id, project2.id)
         self.assertEqual(project1.name, "test_user_custom_workspace")
@@ -275,10 +277,10 @@ class GetOrCreateProjectWithTemplateTest(TestCase):
         )
 
         project = handlers.get_or_create_project(
-            self.rule, new_user, self.rule.customer
+            self.rule, new_user, present(self.rule.customer)
         )
 
-        self.assertIsNotNone(project)
+        assert project is not None
         self.assertTrue(project.has_user(new_user, ProjectRole.MANAGER))
         self.assertFalse(project.has_user(new_user, ProjectRole.ADMIN))
 
@@ -345,7 +347,7 @@ class GetOrCreateProjectPolicyTest(TestCase):
         CustomerRoleConcealment.objects.create(
             role=ProjectRole.ADMIN,
             content_type=ContentType.objects.get_for_model(Customer),
-            object_id=rule.customer.id,
+            object_id=present(rule.customer).id,
         )
         return rule
 
@@ -354,7 +356,7 @@ class GetOrCreateProjectPolicyTest(TestCase):
         user = self._make_user()
         # No project exists yet -> exercises the Project.DoesNotExist branch.
         project = handlers.get_or_create_project(rule, user, rule.customer)
-        self.assertIsNotNone(project)
+        assert project is not None
         self.assertFalse(project.has_user(user, ProjectRole.ADMIN))
 
     def test_concealed_role_skipped_for_existing_project(self):
@@ -364,6 +366,7 @@ class GetOrCreateProjectPolicyTest(TestCase):
             name=rule.resolve_project_name(user), customer=rule.customer
         )
         result = handlers.get_or_create_project(rule, user, rule.customer)
+        assert result is not None
         self.assertEqual(result.pk, project.pk)
         self.assertFalse(project.has_user(user, ProjectRole.ADMIN))
 

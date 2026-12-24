@@ -12,6 +12,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.tests.pat_utils import use_pat
@@ -24,7 +25,7 @@ from . import factories, fixtures
 MANAGE_INSTANCE = PermissionEnum.CAN_MANAGE_OPENSTACK_INSTANCE.value
 
 
-class TwoProjectsMixin:
+class TwoProjectsMixin(ApiTestCaseHost):
     """A user who administers projects A and B, each with a tenant."""
 
     def setUp(self):

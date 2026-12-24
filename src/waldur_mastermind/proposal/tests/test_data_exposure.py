@@ -33,10 +33,7 @@ from waldur_mastermind.proposal.tests import factories, fixtures
 # =============================================================================
 
 
-@ddt
-class ReviewDataExposureTestCase(APITestCase):
-    """Test that review data respects visibility settings and protects sensitive fields."""
-
+class ReviewExposureTestBase(APITestCase):
     def setUp(self):
         # Create call with manager
         self.customer = structure_factories.CustomerFactory()
@@ -77,6 +74,11 @@ class ReviewDataExposureTestCase(APITestCase):
 
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.other_user = structure_factories.UserFactory()
+
+
+@ddt
+class ReviewDataExposureTestCase(ReviewExposureTestBase):
+    """Test that review data respects visibility settings and protects sensitive fields."""
 
     def test_submitter_cannot_see_private_comment_when_reviews_visible(self):
         """summary_private_comment MUST NEVER be visible to submitters."""
@@ -1126,12 +1128,12 @@ class CrossCallIsolationTestCase(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
 
-class ReviewerFacetExposureTestCase(APITestCase):
+class ReviewerFacetExposureTestCase(ReviewExposureTestBase):
     """The reviewer facet, and the reviewer filter, name no more reviewers
     than the reviews show."""
 
     def setUp(self):
-        ReviewDataExposureTestCase.setUp(self)
+        super().setUp()
         self.url = "/api/proposal-reviews/facets/"
 
     def _reviewers(self, user):

@@ -2,7 +2,6 @@
 
 import time
 
-from django.test import TestCase
 from django.test.utils import override_settings
 from rest_framework import test
 
@@ -13,7 +12,7 @@ from waldur_mastermind.proposal.tests.fixtures import ProposalFixture
 
 
 @override_settings(DEBUG=True)
-class CallManagerCustomerListPerformanceTest(TestCase):
+class CallManagerCustomerListPerformanceTest(test.APITestCase):
     """Test performance of customer list for call_manager users."""
 
     def setUp(self):
@@ -42,7 +41,6 @@ class CallManagerCustomerListPerformanceTest(TestCase):
                     customer=customer, name=f"Project {i}-{j}"
                 )
 
-        self.client = test.APIClient()
         self.client.force_authenticate(user=self.call_manager)
 
     def test_customer_list_query_count_with_fields(self):

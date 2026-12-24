@@ -3,6 +3,7 @@ from unittest import mock
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -104,7 +105,7 @@ class RegistrationTest(APITestCase):
     def test_read_only_mcp_tools_for_signed_in_users_only(self):
         for name in PREVIEW_TOOLS:
             with self.subTest(tool=name.value):
-                definition = tool_registry.get(name).definition
+                definition = present(tool_registry.get(name)).definition
                 self.assertEqual(definition.category, ToolCategory.MARKETPLACE)
                 self.assertTrue(definition.read_only)
                 self.assertTrue(definition.mcp_exposed)

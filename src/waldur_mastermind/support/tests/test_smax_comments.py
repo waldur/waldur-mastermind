@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from django.db import IntegrityError
@@ -35,7 +36,7 @@ class CommentCreateTest(smax_base.BaseTest):
 
         self.smax_comment = Comment(
             description="comment text",
-            backend_user_id=self.support_user.backend_id,
+            backend_user_id=cast(Any, self.support_user.backend_id),
             is_public=True,
             id="abc123",
         )
@@ -176,7 +177,11 @@ class SyncFromSmaxTest(smax_base.BaseTest):
             id=self.comment.backend_id,
         )
         self.smax_issue = Issue(
-            1, "test", "description", "RequestStatusReady", comments=[self.smax_comment]
+            cast(Any, 1),
+            "test",
+            "description",
+            "RequestStatusReady",
+            comments=[self.smax_comment],
         )
         self.mock_smax().get_issue.return_value = self.smax_issue
         self.backend = SmaxServiceBackend()

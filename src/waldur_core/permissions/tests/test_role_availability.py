@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -234,7 +236,7 @@ class ResourceProjectRoleTest(test.APITestCase):
             object_id=self.resource_project_a.id,
         )
 
-        request = type("Request", (), {"user": self.user})()
+        request: Any = type("Request", (), {"user": self.user})()
         self.assertTrue(
             has_permission(
                 request, PermissionEnum.UPDATE_RESOURCE, self.resource_project_a
@@ -260,7 +262,7 @@ class ResourceProjectRoleTest(test.APITestCase):
             object_id=self.resource_project_b.id,
         )
 
-        request = type("Request", (), {"user": self.user})()
+        request: Any = type("Request", (), {"user": self.user})()
 
         # Admin permission in project A
         self.assertTrue(
@@ -277,7 +279,7 @@ class ResourceProjectRoleTest(test.APITestCase):
 
     def test_user_without_role_has_no_access(self):
         other_user = structure_factories.UserFactory()
-        request = type("Request", (), {"user": other_user})()
+        request: Any = type("Request", (), {"user": other_user})()
         self.assertFalse(
             has_permission(
                 request, PermissionEnum.UPDATE_RESOURCE, self.resource_project_a
@@ -286,7 +288,7 @@ class ResourceProjectRoleTest(test.APITestCase):
 
     def test_staff_bypass_works_for_resource_project(self):
         staff = structure_factories.UserFactory(is_staff=True)
-        request = type("Request", (), {"user": staff})()
+        request: Any = type("Request", (), {"user": staff})()
         self.assertTrue(
             has_permission(
                 request, PermissionEnum.UPDATE_RESOURCE, self.resource_project_a
@@ -369,7 +371,7 @@ class ResourceLevelPermissionTest(test.APITestCase):
             object_id=self.resource.id,
         )
 
-        request = type("Request", (), {"user": self.user})()
+        request: Any = type("Request", (), {"user": self.user})()
         self.assertTrue(
             has_permission(request, PermissionEnum.UPDATE_RESOURCE, self.resource)
         )
@@ -385,7 +387,7 @@ class ResourceLevelPermissionTest(test.APITestCase):
         other_resource = marketplace_factories.ResourceFactory(
             offering=self.fixture.offering
         )
-        request = type("Request", (), {"user": self.user})()
+        request: Any = type("Request", (), {"user": self.user})()
         self.assertFalse(
             has_permission(request, PermissionEnum.UPDATE_RESOURCE, other_resource)
         )

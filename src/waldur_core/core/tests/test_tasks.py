@@ -3,6 +3,7 @@
 import threading
 from datetime import timedelta
 from io import StringIO
+from typing import Any, cast
 from unittest import mock
 
 from django.core.management import call_command
@@ -203,7 +204,7 @@ class ConcurrentTaskRunTest(SimpleTestCase):
 
     def test_each_run_saves_its_own_error_message(self):
         task = core_tasks.ErrorMessageTask()
-        task.AsyncResult = lambda result_id: mock.Mock(
+        cast(Any, task).AsyncResult = lambda result_id: mock.Mock(
             result=f"{result_id} failed", traceback=""
         )
         first = mock.Mock(

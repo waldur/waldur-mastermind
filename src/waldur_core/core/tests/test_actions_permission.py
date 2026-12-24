@@ -159,6 +159,7 @@ class ActionsPermissionRoutesTest(SimpleTestCase):
             actions = getattr(callback, "actions", None)
             if not actions or not uses_actions_permission(cls):
                 continue
+            assert cls is not None
             if (cls.lookup_url_kwarg or cls.lookup_field) in url_kwargs:
                 continue
             for method, action in actions.items():

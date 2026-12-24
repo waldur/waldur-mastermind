@@ -207,7 +207,7 @@ class OfferingUserChecklistCompletionsViewSetTest(test.APITestCase):
             ),
             None,
         )
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertEqual(result["completion_percentage"], 50.0)
 
     def test_completion_percentage_with_few_answers(self):
@@ -242,7 +242,7 @@ class OfferingUserChecklistCompletionsViewSetTest(test.APITestCase):
             ),
             None,
         )
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertEqual(result["completion_percentage"], 10.0)
 
     def test_completion_percentage_retrieve_path(self):
@@ -314,7 +314,7 @@ class OfferingUserChecklistCompletionsViewSetTest(test.APITestCase):
             ),
             None,
         )
-        self.assertIsNotNone(result)
+        assert result is not None
         self.assertFalse(result["is_completed"])
         self.assertEqual(result["completion_percentage"], 100)
 

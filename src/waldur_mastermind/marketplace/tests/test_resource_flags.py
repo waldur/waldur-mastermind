@@ -1,7 +1,7 @@
 from ddt import data, ddt, unpack
 from rest_framework import status, test
-from reversion.models import Version
 
+from waldur_core.core.tests.helpers import versions_of
 from waldur_core.logging.models import Event
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
@@ -120,7 +120,8 @@ class StaffFlagAttributionTest(test.APITestCase):
     def test_entry_is_saved_in_the_flags_revision(self, action, field):
         self._post(action, field, True)
 
-        version = Version.objects.get_for_object(self.resource).first()
+        version = versions_of(self.resource).first()
+        assert version is not None
         self.assertEqual(version.revision.user, self.fixture.staff)
         self.assertTrue(version.field_dict[field])
         self.assertEqual(

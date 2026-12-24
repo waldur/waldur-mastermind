@@ -7,14 +7,14 @@ from django.apps import apps as global_apps
 from django.db import connection
 from django.utils import timezone
 from rest_framework import status, test
-from reversion.models import Version
 
+from waldur_core.core.tests.helpers import present, versions_of
 from waldur_core.structure import models
 from waldur_core.structure.tests import factories, fixtures
 
 
 def get_versions(project):
-    return Version.objects.get_for_object(project)
+    return versions_of(project)
 
 
 def get_comments(project):
@@ -91,7 +91,7 @@ class ProjectRevisionUpdateTest(test.APITestCase):
         # The JSON serializer keeps milliseconds only.
         self.assertAlmostEqual(
             version.field_dict["end_date_updated_at"],
-            self.project.end_date_updated_at,
+            present(self.project.end_date_updated_at),
             delta=datetime.timedelta(milliseconds=1),
         )
 

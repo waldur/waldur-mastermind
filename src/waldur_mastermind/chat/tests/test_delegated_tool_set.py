@@ -7,12 +7,14 @@ agree with the executor, or the model is offered tools it is then refused.
 """
 
 import re
+from typing import Any, cast
 from unittest import mock
 
 from django.urls import reverse
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present, streamed_content
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_firecrest.tests.test_hpc_tools import API_URL, HpcToolsTestBase
 from waldur_mastermind.chat.context_assembler import build_context
@@ -89,7 +91,9 @@ class DelegatedToolSetTest(HpcToolsTestBase):
                     runnable = {
                         tool.value
                         for tool in executor.permitted
-                        if not tool_registry.get(tool).definition.requires_confirmation
+                        if not present(
+                            tool_registry.get(tool)
+                        ).definition.requires_confirmation
                     } - meta
                     self.assertEqual(catalog_tools(user, delegated), runnable)
                     self.assertEqual(
@@ -113,7 +117,7 @@ class DelegatedStreamTest(test.APITestCase):
         mock_openai_cls.return_value = _mock_openai_client([_make_content_chunk("Hi")])
         response = self.client.post(self.url, data={"input": "Hello"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        list(response.streaming_content)
+        streamed_content(response)
         create = mock_openai_cls.return_value.chat.completions.create
         messages = create.call_args_list[0].kwargs["messages"]
         return next(m["content"] for m in messages if m["role"] == "system")
@@ -125,6 +129,8 @@ class DelegatedStreamTest(test.APITestCase):
 
     @mock.patch("waldur_mastermind.chat.llm_streamer.openai.OpenAI")
     def test_impersonated_user_gets_no_hpc_catalog(self, mock_openai_cls):
-        self.user.impersonator = structure_factories.UserFactory(is_staff=True)
+        cast(Any, self.user).impersonator = structure_factories.UserFactory(
+            is_staff=True
+        )
         self.client.force_authenticate(user=self.user)
         self.assertNotIn("## hpc", self.sent_system_prompt(mock_openai_cls))

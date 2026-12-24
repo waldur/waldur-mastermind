@@ -3,12 +3,15 @@ that takes answers: the compliance checklist, a resource request's
 questions, a workflow step's checklist and a round report's form. Each
 upload is open to whoever may send the answers it is for."""
 
+from typing import Any
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status, test
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_mastermind.proposal.enums import ProposalStates
 from waldur_mastermind.proposal.tests import factories
 from waldur_mastermind.proposal.tests.test_proposal_compliance import (
@@ -23,7 +26,7 @@ from waldur_mastermind.proposal.tests.test_round_steps import (
     note_url,
 )
 from waldur_mastermind.proposal.tests.test_step_checklist import (
-    StepChecklistApiTest,
+    StepChecklistTestBase,
 )
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
@@ -42,7 +45,9 @@ def file_question(checklist):
     )
 
 
-class UploadClientMixin:
+class UploadClientMixin(ApiTestCaseHost):
+    file_question: Any
+
     def upload(self, url, user, question=None, content=PDF, name="plan.pdf"):
         self.client.force_authenticate(user)
         return self.client.post(
@@ -177,9 +182,7 @@ class ResourceRequestUploadTest(UploadClientMixin, RequestChecklistBase):
         self.assertFalse(checklist_models.UploadedAnswerFile.objects.exists())
 
 
-class StepChecklistUploadTest(UploadClientMixin, test.APITestCase):
-    setUp = StepChecklistApiTest.setUp
-
+class StepChecklistUploadTest(UploadClientMixin, StepChecklistTestBase):
     def urls(self):
         upload_url = (
             factories.ProposalFactory.get_url(

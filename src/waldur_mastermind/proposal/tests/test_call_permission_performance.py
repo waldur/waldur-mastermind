@@ -7,6 +7,7 @@ Based on the CustomerPermissionPerformanceTest from waldur_core.structure.
 """
 
 import logging
+from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import DEFAULT_DB_ALIAS, connections
@@ -603,7 +604,7 @@ class CallPermissionPerformanceTest(test.APITestCase):
 
         # Group queries by type
         query_types = {}
-        repeated_patterns = {}
+        repeated_patterns: dict[str, Any] = {}
         call_specific_queries = []
 
         for i, query in enumerate(queries):

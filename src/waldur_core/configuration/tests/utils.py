@@ -4,9 +4,10 @@ from contextlib import contextmanager
 from django.db import connection
 
 from waldur_core.configuration.migration_utils import CONSTANCE_TABLE, table_exists
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 
 
-class ConstanceTableMixin:
+class ConstanceTableMixin(ApiTestCaseHost):
     """Gives a test django-constance's settings table.
 
     Migrations written against it run on databases that have it. The table is

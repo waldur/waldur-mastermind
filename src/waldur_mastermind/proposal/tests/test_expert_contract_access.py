@@ -9,6 +9,7 @@ role now stays, but gives nothing until the contract is signed again.
 """
 
 import datetime
+from typing import Any, cast
 from unittest import mock
 
 from django.db import transaction
@@ -18,6 +19,7 @@ from rest_framework import status, test
 
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import (
     CallRole,
@@ -483,7 +485,9 @@ class EvaluatorSlotContractTest(EvaluatorRoleAccessBase, test.APITestCase):
 
     def test_managers_are_told_the_role_waits_for_a_contract(self):
         instance = self.completer_form().proposal_step
-        self.assertIn("expert contract", contributions._completer_missing(instance))
+        self.assertIn(
+            "expert contract", present(contributions._completer_missing(instance))
+        )
 
         self.external.allows_lead = True
         self.external.save()
@@ -501,6 +505,7 @@ class EvaluatorSlotContractTest(EvaluatorRoleAccessBase, test.APITestCase):
         )
         call_step.full_clean()
         reason = proposal_roles.missing_lead(self.proposal, call_step)
+        assert reason is not None
         self.assertIn("no signed expert contract", reason)
         contract(self.holder, self.call, self.round)
         self.assertIsNone(proposal_roles.missing_lead(self.proposal, call_step))
@@ -769,7 +774,9 @@ class PanelContractAccessTest(PanelReadsBase):
                 proposal=self.of_earth, call_step=step
             )
             self.assertIn(
-                "expert contract", contributions._completer_missing(instance), key
+                "expert contract",
+                present(contributions._completer_missing(instance)),
+                key,
             )
         contract(self.super_chair, self.call, self.round)
         for key in ("panel_review", "chair_review"):
@@ -1878,6 +1885,6 @@ class SettleFailureTest(PanelSlotsBase):
             tasks.settle_expert_slots_of_call,
             tasks.settle_expert_slots_of_contract,
         ):
-            self.assertEqual(task.autoretry_for, (Exception,))
-            self.assertTrue(task.retry_backoff)
+            self.assertEqual(cast(Any, task).autoretry_for, (Exception,))
+            self.assertTrue(cast(Any, task).retry_backoff)
             self.assertEqual(task.max_retries, 5)

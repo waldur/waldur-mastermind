@@ -4,8 +4,8 @@ from unittest import mock
 import yaml
 from django.test import SimpleTestCase, override_settings
 from rest_framework import serializers, status, test
-from reversion.models import Version
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, versions_of
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -89,7 +89,7 @@ def cscs_file(offering_uuid, unit_factor=60, extra_offerings=""):
     ) + textwrap.indent(textwrap.dedent(extra_offerings), "  ")
 
 
-class ImportTestMixin:
+class ImportTestMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
         # Test roles do not load permissions.yaml.
@@ -247,7 +247,7 @@ class DryRunTest(ImportTestMixin, test.APITestCase):
         self.assertEqual(self.offering.agent_configuration, stored)
         self.assertFalse(self.data["applied"])
         self.assertFalse(
-            Version.objects.get_for_object(self.offering)
+            versions_of(self.offering)
             .filter(revision__comment=agent_configuration.CHANGE_REVISION_COMMENT)
             .exists()
         )
@@ -268,7 +268,7 @@ class ApplyTest(ImportTestMixin, test.APITestCase):
         self.assertEqual(
             [
                 version.revision.user
-                for version in Version.objects.get_for_object(self.offering)
+                for version in versions_of(self.offering)
                 if version.revision.comment
                 == agent_configuration.CHANGE_REVISION_COMMENT
             ],

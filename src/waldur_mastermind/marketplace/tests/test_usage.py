@@ -15,6 +15,7 @@ from jwt.warnings import InsecureKeyLengthWarning
 from rest_framework import status, test
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -351,6 +352,7 @@ class SubmitUsageTest(test.APITestCase):
         response = self.submit_usage(**self.get_valid_payload(description=description))
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         report = models.ComponentUsage.objects.filter(resource=self.resource).first()
+        assert report is not None
         self.assertEqual(report.description, description)
 
     def test_plan_period_linking(self):
@@ -555,6 +557,7 @@ class SubmitUsageTest(test.APITestCase):
             ).count(),
         )
         component_usage = component_usages.last()
+        assert component_usage is not None
         self.assertEqual(self.fixture.staff, component_usage.modified_by)
 
     @freeze_time("2019-06-19")
@@ -614,7 +617,7 @@ class SubmitUsageTest(test.APITestCase):
         component_user_usage = models.ComponentUserUsage.objects.filter(
             component_usage=component_usage
         ).first()
-        self.assertIsNotNone(component_user_usage)
+        assert component_user_usage is not None
         self.assertIsNotNone(component_user_usage.user)
         self.assertEqual(usage_amount, float(component_user_usage.usage))
 
@@ -644,7 +647,7 @@ class SubmitUsageTest(test.APITestCase):
         component_user_usage = models.ComponentUserUsage.objects.filter(
             component_usage=component_usage
         ).first()
-        self.assertIsNotNone(component_user_usage)
+        assert component_user_usage is not None
         self.assertIsNone(component_user_usage.user)
         self.assertEqual(usage_amount, float(component_user_usage.usage))
 
@@ -831,6 +834,7 @@ class SubmitUsageTest(test.APITestCase):
         response = self.submit_usage(**self.get_valid_payload(amount=15))
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         usage = models.ComponentUsage.objects.first()
+        assert usage is not None
         self.assertEqual(usage.usage, 15)
         self.assertIsNone(usage.modified_by)
 
@@ -1311,7 +1315,7 @@ class HistoricalUsagePlanPeriodDuplicateTest(test.APITestCase):
             billing_period=datetime.date(2024, 3, 1),
         )
         self.assertEqual(usages.count(), 1)
-        self.assertIsNone(usages.first().plan_period)
+        self.assertIsNone(present(usages.first()).plan_period)
 
         # Step 2: A wider plan period is created (e.g., by get_or_create_plan_period
         # or migration 0122) that covers historical dates
@@ -1337,6 +1341,7 @@ class HistoricalUsagePlanPeriodDuplicateTest(test.APITestCase):
         )
         self.assertEqual(usages.count(), 1)
         usage = usages.first()
+        assert usage is not None
         self.assertEqual(usage.plan_period, wide_plan_period)
         self.assertEqual(usage.usage, 200)
 
@@ -1392,7 +1397,7 @@ class HistoricalUsagePlanPeriodDuplicateTest(test.APITestCase):
             billing_period=billing_period,
         )
         self.assertEqual(usages.count(), 1)
-        self.assertEqual(usages.first().usage, 300)
+        self.assertEqual(present(usages.first()).usage, 300)
 
 
 @freeze_time("2024-07-15")
@@ -1552,14 +1557,14 @@ class UsageBackfillInvoiceTest(test.APITestCase):
             year=2023,
             month=12,
         ).first()
-        self.assertIsNotNone(december_invoice)
+        assert december_invoice is not None
 
         # Check that invoice item was created for the resource
         invoice_item = december_invoice.items.filter(
             resource=self.resource,
             details__offering_component_type="cpu",
         ).first()
-        self.assertIsNotNone(invoice_item)
+        assert invoice_item is not None
         self.assertEqual(invoice_item.quantity, 5)
         self.assertEqual(invoice_item.unit_price, 10)
 
@@ -1604,6 +1609,7 @@ class UsageBackfillInvoiceTest(test.APITestCase):
             resource=self.resource,
             details__offering_component_type="cpu",
         ).first()
+        assert invoice_item is not None
         self.assertEqual(invoice_item.quantity, 3)
 
         # Second usage report for same month - should update, not create new item
@@ -1673,10 +1679,12 @@ class UsageBackfillInvoiceTest(test.APITestCase):
             resource=self.resource,
             details__offering_component_type="cpu",
         ).first()
+        assert december_item is not None
         november_item = november_invoice.items.filter(
             resource=self.resource,
             details__offering_component_type="cpu",
         ).first()
+        assert november_item is not None
 
         self.assertEqual(december_item.quantity, 5)
         self.assertEqual(november_item.quantity, 3)
@@ -1727,10 +1735,12 @@ class UsageBackfillInvoiceTest(test.APITestCase):
             resource=self.resource,
             details__offering_component_type="cpu",
         ).first()
+        assert current_item is not None
         historical_item = historical_invoice.items.filter(
             resource=self.resource,
             details__offering_component_type="cpu",
         ).first()
+        assert historical_item is not None
 
         self.assertEqual(current_item.quantity, 10)
         self.assertEqual(historical_item.quantity, 7)
@@ -2832,14 +2842,14 @@ class BulkSetUserUsageTest(test.APITestCase):
             username="user1",
         )
         self.assertEqual(may_usages.count(), 1)
-        self.assertEqual(float(may_usages.first().usage), 30)
+        self.assertEqual(float(present(may_usages.first()).usage), 30)
         # user2 should be in the original component_usage (June)
         june_usages = models.ComponentUserUsage.objects.filter(
             component_usage=self.component_usage,
             username="user2",
         )
         self.assertEqual(june_usages.count(), 1)
-        self.assertEqual(float(june_usages.first().usage), 40)
+        self.assertEqual(float(present(june_usages.first()).usage), 40)
 
     def test_with_offering_user(self):
         self.client.force_authenticate(self.fixture.staff)

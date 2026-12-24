@@ -6,6 +6,7 @@ import logging
 import types
 import zipfile
 from io import BytesIO
+from typing import Any, cast
 from unittest import mock
 
 import httpx
@@ -135,7 +136,9 @@ def undecryptable(event_id):
 def fake_client(*chunks):
     """A bot client whose /messages pages are ``chunks``, then an empty page."""
     client = mock.Mock(access_token="bot-token", olm=OLM)
-    answers = [(list(chunk), f"t{i + 1}") for i, chunk in enumerate(chunks)]
+    answers: list[tuple[list, str | None]] = [
+        (list(chunk), f"t{i + 1}") for i, chunk in enumerate(chunks)
+    ]
     answers.append(([], None))
     client.export_pages = mock.AsyncMock(side_effect=answers)
     return client
@@ -1309,8 +1312,8 @@ class ExportSlotsTest(TestCase):
         async def settle():
             # The slots renew the lease at the start of every round of claims:
             # three more renewals are two whole rounds since the last change.
-            target = self.bot._renew_lease.await_count + 3
-            while self.bot._renew_lease.await_count < target:
+            target = cast(Any, self.bot._renew_lease).await_count + 3
+            while cast(Any, self.bot._renew_lease).await_count < target:
                 await asyncio.sleep(0.001)
 
         slots.settle = settle
@@ -1804,7 +1807,7 @@ class BotSenderIdentityTest(TestCase):
         self.assertEqual(self._identity("@stranger:elsewhere"), ("unknown", {}))
         self.assertEqual(self._identity(), ("unknown", {}))
         self._set(pinned_master_key=recovery_vectors.MASTER_PUBLIC)
-        self.bot.query_keys.side_effect = lambda users: {"master_keys": {}}
+        cast(Any, self.bot.query_keys).side_effect = lambda users: {"master_keys": {}}
         self.assertEqual(self._identity(), ("unknown", {}))
 
     def test_a_failed_check_is_unknown_not_a_failed_export(self):

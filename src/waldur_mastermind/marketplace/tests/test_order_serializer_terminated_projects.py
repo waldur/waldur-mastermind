@@ -1,6 +1,9 @@
+from typing import Any, cast
+
 from rest_framework import serializers
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import error_detail
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.orders.serializers import OrderCreateSerializer
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -26,7 +29,7 @@ class OrderSerializerTerminatedProjectTest(APITestCase):
         with self.assertRaises(serializers.ValidationError) as cm:
             serializer.validate_project(self.project)
 
-        error_message = str(cm.exception.detail[0]).lower()
+        error_message = str(error_detail(cm.exception)[0]).lower()
         self.assertIn("cannot create orders", error_message)
         self.assertIn("terminated projects", error_message)
 
@@ -70,5 +73,5 @@ class OrderSerializerTerminatedProjectTest(APITestCase):
         project_field = serializer.fields["project"]
 
         # Should be configured to use project-detail view and uuid lookup
-        self.assertEqual(project_field.view_name, "project-detail")
-        self.assertEqual(project_field.lookup_field, "uuid")
+        self.assertEqual(cast(Any, project_field).view_name, "project-detail")
+        self.assertEqual(cast(Any, project_field).lookup_field, "uuid")

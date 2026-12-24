@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
@@ -28,15 +30,17 @@ class ChatMailModelsTest(TestCase):
         profile = models.MatrixUserProfile(
             user=user, matrix_user_id="@old-pod:matrix.example.com"
         )
-        profile._meta.get_field("created").pre_save(profile, add=True)
-        profile._meta.get_field("modified").pre_save(profile, add=True)
+        cast(Any, profile._meta.get_field("created")).pre_save(profile, add=True)
+        cast(Any, profile._meta.get_field("modified")).pre_save(profile, add=True)
         old_fields = [
             field
             for field in models.MatrixUserProfile._meta.concrete_fields
             if field.name != "email_level" and not field.primary_key
         ]
         # The INSERT the old code sends: every column but the new one.
-        models.MatrixUserProfile.objects._insert([profile], fields=old_fields)
+        cast(Any, models.MatrixUserProfile.objects)._insert(
+            [profile], fields=old_fields
+        )
 
         self.assertEqual(
             models.MatrixUserProfile.objects.get(user=user).email_level,

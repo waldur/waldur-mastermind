@@ -62,22 +62,26 @@ class FakeRancherBindings:
 @mock.patch("waldur_rancher.backend.RancherBackend.client")
 class GroupBindingSyncTest(TestCase):
     def setUp(self):
-        self.settings = factories.RancherServiceSettingsFactory()
+        self.service_settings = factories.RancherServiceSettingsFactory()
         self.cluster_a = self.make_cluster("cluster-a")
         self.cluster_b = self.make_cluster("cluster-b")
         self.project_a = factories.ProjectFactory(
-            settings=self.settings, cluster=self.cluster_a, backend_id="project-a"
+            settings=self.service_settings,
+            cluster=self.cluster_a,
+            backend_id="project-a",
         )
         self.project_b = factories.ProjectFactory(
-            settings=self.settings, cluster=self.cluster_a, backend_id="project-b"
+            settings=self.service_settings,
+            cluster=self.cluster_a,
+            backend_id="project-b",
         )
         self.cluster_role = factories.RoleTemplateFactory(
-            settings=self.settings,
+            settings=self.service_settings,
             scope_type=enums.RoleScopeType.CLUSTER,
             name="cluster-member",
         )
         self.project_role = factories.RoleTemplateFactory(
-            settings=self.settings,
+            settings=self.service_settings,
             scope_type=enums.RoleScopeType.PROJECT,
             name="project-member",
         )
@@ -85,8 +89,8 @@ class GroupBindingSyncTest(TestCase):
 
     def make_cluster(self, backend_id):
         return factories.ClusterFactory(
-            settings=self.settings,
-            service_settings=self.settings,
+            settings=self.service_settings,
+            service_settings=self.service_settings,
             state=CoreStates.OK,
             backend_id=backend_id,
         )

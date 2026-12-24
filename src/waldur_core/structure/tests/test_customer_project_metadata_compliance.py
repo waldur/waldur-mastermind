@@ -281,6 +281,7 @@ class CustomerProjectMetadataComplianceAPITest(test.APITestCase):
 
         # Verify completion project
         self.assertIsNotNone(project_with_completion)
+        assert project_with_completion is not None
         self.assertGreater(project_with_completion["completion_percentage"], 0)
         self.assertFalse(project_with_completion["is_completed"])
         self.assertFalse(project_with_completion["requires_review"])
@@ -355,6 +356,7 @@ class CustomerProjectMetadataComplianceAPITest(test.APITestCase):
         self.assertIsNotNone(project_with_completion)
 
         # Verify we have the expected data
+        assert project_with_completion is not None
         self.assertEqual(project_with_completion["answers_count"], 1)
         self.assertGreater(project_with_completion["unanswered_required_count"], 0)
 
@@ -465,7 +467,7 @@ class CustomerProjectMetadataComplianceAPITest(test.APITestCase):
             ),
             None,
         )
-        self.assertIsNotNone(question1_data)
+        assert question1_data is not None
         self.assertEqual(
             question1_data["answered_projects_count"], 2
         )  # Answered in 2 projects
@@ -479,7 +481,7 @@ class CustomerProjectMetadataComplianceAPITest(test.APITestCase):
             ),
             None,
         )
-        self.assertIsNotNone(question2_data)
+        assert question2_data is not None
         self.assertEqual(
             question2_data["answered_projects_count"], 1
         )  # Answered in 1 project
@@ -882,6 +884,7 @@ class CustomerProjectMetadataComplianceDataAccuracyTest(test.APITestCase):
         self.assertIsNotNone(select_question_data)
 
         # Test question_options field
+        assert select_question_data is not None
         self.assertIn("question_options", select_question_data)
         question_options = select_question_data["question_options"]
         self.assertEqual(len(question_options), 2)
@@ -900,6 +903,7 @@ class CustomerProjectMetadataComplianceDataAccuracyTest(test.APITestCase):
                 break
 
         self.assertIsNotNone(answered_project)
+        assert answered_project is not None
         self.assertIn("answer_labels", answered_project)
 
         # Verify answer_labels contains the human-readable label instead of UUID
@@ -972,6 +976,7 @@ class CustomerProjectMetadataComplianceDataAccuracyTest(test.APITestCase):
         self.assertIsNotNone(multi_question_data)
 
         # Test question_options field
+        assert multi_question_data is not None
         self.assertIn("question_options", multi_question_data)
         question_options = multi_question_data["question_options"]
         self.assertEqual(len(question_options), 3)
@@ -989,6 +994,7 @@ class CustomerProjectMetadataComplianceDataAccuracyTest(test.APITestCase):
                 break
 
         self.assertIsNotNone(answered_project)
+        assert answered_project is not None
         self.assertIn("answer_labels", answered_project)
 
         # Verify answer_labels contains the human-readable labels

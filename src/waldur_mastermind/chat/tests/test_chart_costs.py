@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
@@ -34,6 +35,7 @@ def chart_block(result: dict) -> dict:
     """The block the thread stores for a chart result, through the same
     parser the stream uses, validated as a stored block."""
     ui = StreamParser().parse_tool_result(result)
+    assert ui is not None
     assert ui["k"] == "chart", ui
     block = persisted_block(json.loads(json.dumps(ui)))
     serializer = BlockSerializer(data=block)
@@ -73,7 +75,7 @@ class ChartCostsTest(TestCase):
         )
 
     def test_registered_for_every_role(self):
-        definition = tool_registry.get(ToolName.CHART_COSTS).definition
+        definition = present(tool_registry.get(ToolName.CHART_COSTS)).definition
         self.assertEqual(definition.category, ToolCategory.ACCOUNT)
         self.assertTrue(definition.read_only)
         for tool_set in (END_USER_TOOLS, SUPPORT_TOOLS, STAFF_TOOLS):
@@ -397,6 +399,7 @@ class InvalidChartTest(TestCase):
         }
 
         ui = StreamParser().parse_tool_result(result)
+        assert ui is not None
 
         self.assertEqual(ui["k"], "markdown")
         self.assertEqual(ui["c"], "Costs went up.")

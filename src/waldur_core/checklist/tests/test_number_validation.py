@@ -5,6 +5,7 @@ from rest_framework import status, test
 
 from waldur_core.checklist import enums, models
 from waldur_core.checklist.tests import factories
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import fixtures as structure_fixtures
 
 
@@ -335,8 +336,8 @@ class NumberValidationSerializerTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
         question.refresh_from_db()
-        self.assertEqual(float(question.min_value), 5.5)
-        self.assertEqual(float(question.max_value), 95.25)
+        self.assertEqual(float(present(question.min_value)), 5.5)
+        self.assertEqual(float(present(question.max_value)), 95.25)
 
     @data("staff")
     def test_remove_limits_from_question(self, user):

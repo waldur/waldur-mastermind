@@ -1,4 +1,5 @@
 import datetime
+from typing import Any, cast
 from unittest import mock
 
 from django.utils import timezone
@@ -528,6 +529,7 @@ class ReviewFixesReadTest(Scenario):
         series = models.MetricSeries.objects.filter(
             offering_metric=self.completions
         ).first()
+        assert series is not None
         old_day = (self.now - datetime.timedelta(days=20)).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
@@ -549,7 +551,7 @@ class ReviewFixesReadTest(Scenario):
             self.now,
         )
 
-        self.assertEqual(figure, 100 + series.points.get().value)
+        self.assertEqual(figure, 100 + cast(Any, series).points.get().value)
 
     def test_the_default_policy_cannot_be_removed_or_renamed(self):
         self.client.force_authenticate(self.fixture.staff)

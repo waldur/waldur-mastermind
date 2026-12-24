@@ -1,5 +1,6 @@
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
@@ -47,7 +48,9 @@ class GetProjectResourcesToolTest(TestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.GET_PROJECT_RESOURCES, tool_registry)
         self.assertEqual(
-            tool_registry.get(ToolName.GET_PROJECT_RESOURCES).definition.category,
+            present(
+                tool_registry.get(ToolName.GET_PROJECT_RESOURCES)
+            ).definition.category,
             ToolCategory.ACCOUNT,
         )
 

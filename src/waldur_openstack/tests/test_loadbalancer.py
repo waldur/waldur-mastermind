@@ -1,3 +1,4 @@
+from typing import Any
 from unittest import mock
 
 from django.db.models import RestrictedError
@@ -1143,7 +1144,7 @@ class LoadBalancerVipAddressFamilyTest(BaseLoadBalancerTest):
             project=self.fixture.project,
             service_settings=self.fixture.settings,
         )
-        field = models.LoadBalancer._meta.get_field("vip_address")
+        field: Any = models.LoadBalancer._meta.get_field("vip_address")
         self.assertEqual(field.clean("2001:db8:42::10", lb), "2001:db8:42::10")
         self.assertEqual(field.clean("192.168.42.10", lb), "192.168.42.10")
 

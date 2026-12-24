@@ -3,6 +3,7 @@ reports, stale or stuck operations, and readers who may not see a system's
 layout."""
 
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from django.conf import settings
@@ -185,7 +186,7 @@ class EventFormatTest(AgentOperationBase):
                 self.agent,
                 {"protocolVersion": "1.0", "seq": 2**31, "event": "started"},
             )
-        self.assertIn("seq", caught.exception.detail)
+        self.assertIn("seq", cast(Any, caught.exception).detail)
 
     def test_a_revision_is_a_utc_time(self):
         for revision in ("latest", "../2026-11-25T10-00-00Z", "2026-11-25"):

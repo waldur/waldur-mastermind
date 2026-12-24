@@ -3,6 +3,7 @@ from unittest import mock
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.onboarding.backends.base import ErrorCode, ValidationRequest
 from waldur_core.onboarding.backends.dnb import client as dnb_client_module
 from waldur_core.onboarding.backends.dnb.client import (
@@ -970,7 +971,7 @@ class DnbNorwayBackendTest(TestCase):
         self.assertFalse(result.is_valid)
         self.assertEqual(result.error_code, ErrorCode.PERSON_NOT_LISTED)
         self.assertEqual(result.user_roles, [])
-        self.assertIn("not found", result.error_message.lower())
+        self.assertIn("not found", present(result.error_message).lower())
 
     def test_person_in_non_signatories_uses_not_authorized_message(self):
         # Person IS in nonSignatories[] → NOT_AUTHORIZED with the more
@@ -986,8 +987,8 @@ class DnbNorwayBackendTest(TestCase):
 
         self.assertFalse(result.is_valid)
         self.assertEqual(result.error_code, ErrorCode.NOT_AUTHORIZED)
-        self.assertIn("signing authority", result.error_message.lower())
-        self.assertNotIn("not found", result.error_message.lower())
+        self.assertIn("signing authority", present(result.error_message).lower())
+        self.assertNotIn("not found", present(result.error_message).lower())
 
     def test_signing_rules_land_in_company_data(self):
         # signingRules[] is flattened into human-readable strings matching
@@ -1304,9 +1305,7 @@ class DnbBackendRegistrationTest(TestCase):
 
         for method in ["dnb_se", "dnb_no", "dnb_dk", "dnb_fi"]:
             backend = backend_registry.find_backend_by_method(method)
-            self.assertIsNotNone(
-                backend, f"Backend for method {method!r} not registered"
-            )
+            assert backend is not None, f"Backend for method {method!r} not registered"
             self.assertEqual(backend.get_validation_method(), method)
 
 

@@ -16,8 +16,9 @@ that own the files.
 import contextlib
 import logging
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
+from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import FileField, Model, Q
 from django.utils.module_loading import autodiscover_modules
@@ -29,7 +30,8 @@ from . import models
 
 logger = logging.getLogger(__name__)
 
-AccessRule = Callable[[models.File, User], bool]
+# The second argument is a user, anonymous or not, or a request.
+AccessRule = Callable[[models.File, Any], bool]
 
 # prefix -> rule. Lookup takes the longest matching prefix, so a nested prefix
 # (``matrix_exports/.../media/``) can be given a rule of its own.
@@ -147,7 +149,9 @@ SERVES_FILE_TO = core_access.custom(
 )
 
 
-def user_can_access_file(file: models.File, user: User, request=None) -> bool:
+def user_can_access_file(
+    file: models.File, user: User | AnonymousUser, request=None
+) -> bool:
     prefix = _match_prefix(file.name)
     if prefix is None:
         logger.debug(

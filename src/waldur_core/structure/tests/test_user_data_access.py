@@ -371,7 +371,7 @@ class LogUserDataAccessTransactionSafetyTest(test.APITestCase):
             target_user=self.user,
             accessor=self.staff,
         ).first()
-        self.assertIsNotNone(log_entry)
+        assert log_entry is not None
         self.assertIsNone(log_entry.ip_address)
 
 
@@ -403,7 +403,7 @@ class UserDataAccessLoggingTest(test.APITestCase):
             accessor=self.staff,
         ).first()
 
-        self.assertIsNotNone(log_entry)
+        assert log_entry is not None
         self.assertEqual(log_entry.accessor_type, "staff")
         self.assertGreater(len(log_entry.accessed_fields), 0)
 
@@ -657,7 +657,7 @@ class GlobalDataAccessLogsListTest(test.APITestCase):
         log_data = next(
             (log for log in response.data if log["uuid"] == str(self.log1.uuid)), None
         )
-        self.assertIsNotNone(log_data)
+        assert log_data is not None
 
         # Check user field is present and correct
         self.assertIn("user", log_data)
@@ -672,6 +672,7 @@ class GlobalDataAccessLogsListTest(test.APITestCase):
         log_data = next(
             (log for log in response.data if log["uuid"] == str(self.log1.uuid)), None
         )
+        assert log_data is not None
 
         self.assertIn("accessor", log_data)
         self.assertEqual(log_data["accessor"]["uuid"], str(self.staff.uuid))
@@ -684,6 +685,7 @@ class GlobalDataAccessLogsListTest(test.APITestCase):
         log_data = next(
             (log for log in response.data if log["uuid"] == str(self.log1.uuid)), None
         )
+        assert log_data is not None
 
         # Check all expected fields are present
         self.assertIn("uuid", log_data)

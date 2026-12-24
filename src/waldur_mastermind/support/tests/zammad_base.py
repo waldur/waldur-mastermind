@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -27,7 +28,7 @@ class BaseTest(test.APITestCase):
         )
         self.mock_zammad = mock_patch.start()
         self.mock_zammad().get_user_by_login.return_value = User(
-            1, "test@test.com", "test", "test", "test", "test", True
+            cast(Any, 1), "test@test.com", "test", "test", "test", "test", True
         )
 
     def tearDown(self):

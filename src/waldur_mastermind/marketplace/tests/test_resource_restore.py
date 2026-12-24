@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures
@@ -72,7 +73,7 @@ class ResourceRestoreTest(test.APITestCase):
 
     def test_restore_allowed_for_service_provider_owner(self):
         sp_owner = UserFactory()
-        self.offering.customer.add_user(sp_owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(sp_owner, CustomerRole.OWNER)
         CustomerRole.OWNER.add_permission(PermissionEnum.SET_RESOURCE_STATE)
 
         self.client.force_authenticate(sp_owner)

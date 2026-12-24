@@ -12,24 +12,24 @@ AGGREGATE_URL = "/api/marketplace-stats/openstack_instances_aggregate/"
 class BaseOpenStackInstanceReportTest(test.APITestCase):
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
-        self.settings = openstack_factories.SettingsFactory(
+        self.service_settings = openstack_factories.SettingsFactory(
             customer=self.fixture.customer,
             state=CoreStates.OK,
         )
         self.tenant = openstack_factories.TenantFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             state=CoreStates.OK,
         )
         self.az = openstack_factories.InstanceAvailabilityZoneFactory(
             tenant=self.tenant,
-            settings=self.settings,
+            settings=self.service_settings,
             name="az-1",
         )
         self.instance = openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             state=CoreStates.OK,
             runtime_state=openstack_models.Instance.RuntimeStates.ACTIVE,
             cores=4,
@@ -44,14 +44,14 @@ class BaseOpenStackInstanceReportTest(test.APITestCase):
         self.port = openstack_factories.PortFactory(
             instance=self.instance,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             fixed_ips=[{"ip_address": "10.0.0.5", "subnet_id": "sub1"}],
         )
         self.floating_ip = openstack_factories.FloatingIPFactory(
             port=self.port,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             address="203.0.113.10",
         )
@@ -61,7 +61,7 @@ class BaseOpenStackInstanceReportTest(test.APITestCase):
         self.volume = openstack_factories.VolumeFactory(
             instance=self.instance,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.fixture.project,
             size=20480,
         )
@@ -156,7 +156,7 @@ class OpenStackInstancesListTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             flavor_name="m1.small",
         )
         response = self.client.get(LIST_URL, {"flavor_name": "large"})
@@ -167,7 +167,7 @@ class OpenStackInstancesListTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             hypervisor_hostname="compute-02.cloud",
         )
         response = self.client.get(LIST_URL, {"hypervisor_hostname": "compute-01"})
@@ -199,7 +199,7 @@ class OpenStackInstancesListTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             runtime_state=openstack_models.Instance.RuntimeStates.SHUTOFF,
         )
         response = self.client.get(LIST_URL, {"runtime_state": "ACTIVE"})
@@ -210,7 +210,7 @@ class OpenStackInstancesListTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             cores=2,
         )
         response = self.client.get(LIST_URL, {"cores_min": 3})
@@ -226,7 +226,7 @@ class OpenStackInstancesListTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             name="aaa-first",
         )
         response = self.client.get(LIST_URL, {"o": "name"})
@@ -237,7 +237,7 @@ class OpenStackInstancesListTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             cores=16,
         )
         response = self.client.get(LIST_URL, {"o": "-cores"})
@@ -279,7 +279,7 @@ class OpenStackInstancesAggregateTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             flavor_name="m1.large",
             cores=4,
             ram=8192,
@@ -298,7 +298,7 @@ class OpenStackInstancesAggregateTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             runtime_state=openstack_models.Instance.RuntimeStates.SHUTOFF,
         )
         response = self.client.get(AGGREGATE_URL, {"group_by": "runtime_state"})
@@ -320,7 +320,7 @@ class OpenStackInstancesAggregateTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             hypervisor_hostname="compute-02.cloud",
             cores=8,
         )
@@ -332,7 +332,7 @@ class OpenStackInstancesAggregateTest(BaseOpenStackInstanceReportTest):
         openstack_factories.InstanceFactory(
             project=self.fixture.project,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             runtime_state=openstack_models.Instance.RuntimeStates.SHUTOFF,
             flavor_name="m1.small",
         )

@@ -12,6 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 from rest_framework import status, test
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users.enums import InvitationState
@@ -297,7 +298,7 @@ class SoftDeleteRevokesRolesTest(_RecoverBase):
         )
         # Metadata captured
         self.assertIsNotNone(rp.termination_metadata)
-        snapshot = rp.termination_metadata["user_roles"]
+        snapshot = present(rp.termination_metadata)["user_roles"]
         self.assertEqual(len(snapshot), 1)
         self.assertEqual(snapshot[0]["user_username"], self.user.username)
         self.assertEqual(snapshot[0]["role_name"], "rp-member")
@@ -346,7 +347,7 @@ class RecoverTest(_RecoverBase):
             ).exists()
         )
         # Snapshot is_restored marker is set
-        snapshot = rp.termination_metadata["user_roles"][0]
+        snapshot = present(rp.termination_metadata)["user_roles"][0]
         self.assertTrue(snapshot["is_restored"])
         self.assertEqual(snapshot["restored_by"], self.staff.username)
 
@@ -472,7 +473,7 @@ class RecoverInvitationDuplicateTest(_RecoverBase):
         self.assertEqual(pending.first().uuid, existing.uuid)
 
         rp.refresh_from_db()
-        snapshot = rp.termination_metadata["user_roles"][0]
+        snapshot = present(rp.termination_metadata)["user_roles"][0]
         self.assertTrue(snapshot["invitation_sent"])
         self.assertEqual(snapshot["existing_invitation_uuid"], str(existing.uuid))
         self.assertNotIn("invitation_uuid", snapshot)

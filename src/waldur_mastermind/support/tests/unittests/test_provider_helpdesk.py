@@ -7,6 +7,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.support import models
 from waldur_mastermind.support.backend import (
     SupportBackendError,
@@ -363,7 +364,7 @@ class TestBasicBackendCreateComment(TestCase):
         )
         self.backend.create_comment(comment)
         comment.refresh_from_db()
-        self.assertTrue(comment.backend_id.startswith("WLD-C-"))
+        self.assertTrue(present(comment.backend_id).startswith("WLD-C-"))
 
 
 @override_config(

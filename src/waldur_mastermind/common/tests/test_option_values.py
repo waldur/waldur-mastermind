@@ -1,6 +1,7 @@
 from django.test import TestCase
 from rest_framework import serializers
 
+from waldur_core.core.tests.helpers import error_detail
 from waldur_mastermind.common.serializers import transform_option_value
 from waldur_mastermind.marketplace.option_registry import (
     get_hidden_options,
@@ -320,7 +321,7 @@ class OptionTransformTest(TestCase):
         with self.assertRaises(serializers.ValidationError) as e:
             validate_options(self.options, {"bucket": "acme-"})
         self.assertEqual(
-            str(e.exception.detail["bucket"]),
+            str(error_detail(e.exception)["bucket"]),
             "Enter a value besides the prefix and suffix.",
         )
 

@@ -1,5 +1,6 @@
 import asyncio
 import threading
+from typing import Any, cast
 from unittest import mock
 
 from asgiref.sync import async_to_sync
@@ -227,7 +228,10 @@ class DraftTicketTest(SimpleTestCase):
         self, start, draft, fail, discard, posted, reader_class
     ):
         start.return_value = tickets.TicketRequest(
-            **{**REQUEST.__dict__, "in_thread": True, "thread_root": "$root"}
+            **cast(
+                dict[str, Any],
+                {**REQUEST.__dict__, "in_thread": True, "thread_root": "$root"},
+            )
         )
         reader = self._reader(reader_class)
         instance = _bot()

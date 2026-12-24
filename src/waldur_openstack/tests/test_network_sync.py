@@ -113,6 +113,7 @@ class NetworkSyncTest(test.APITestCase):
         # Assert: A new network should have been created, and it MUST have the correct owner.
         self.assertEqual(Network.objects.count(), 1)
         new_network = Network.objects.first()
+        assert new_network is not None
         self.assertEqual(new_network.backend_id, "new-shared-network-id")
         self.assertEqual(
             new_network.tenant,

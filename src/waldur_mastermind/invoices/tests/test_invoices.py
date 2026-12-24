@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.media.utils import dummy_image
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -349,7 +350,7 @@ class InvoiceStatsTest(test.APITestCase):
                 "aggregated_tax": Decimal(0),
                 "aggregated_total": aggregated_total,
                 "service_category_title": self.offering.category.title,
-                "service_provider_name": self.offering.customer.name,
+                "service_provider_name": present(self.offering.customer).name,
                 "service_provider_uuid": self.provider.uuid.hex,
             },
         )
@@ -374,7 +375,7 @@ class InvoiceStatsTest(test.APITestCase):
                 "aggregated_tax": Decimal(0),
                 "aggregated_total": aggregated_total,
                 "service_category_title": self.offering_2.category.title,
-                "service_provider_name": self.offering_2.customer.name,
+                "service_provider_name": present(self.offering_2.customer).name,
                 "service_provider_uuid": self.provider_2.uuid.hex,
             },
         )
@@ -398,7 +399,7 @@ class InvoiceStatsTest(test.APITestCase):
                 "aggregated_tax": Decimal(0),
                 "aggregated_total": aggregated_total,
                 "service_category_title": self.marketplace_support_offering.category.title,
-                "service_provider_name": self.offering.customer.name,
+                "service_provider_name": present(self.offering.customer).name,
                 "service_provider_uuid": self.provider.uuid.hex,
             },
         )

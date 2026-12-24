@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.reverse import reverse
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -604,7 +605,9 @@ class GateTimeoutEventTest(RecoverBase):
             },
         )
         operation.refresh_from_db()
-        self.assertEqual(protocol.failure(operation)["detail"], {"gate": gate.uuid.hex})
+        self.assertEqual(
+            present(protocol.failure(operation))["detail"], {"gate": gate.uuid.hex}
+        )
 
 
 class ScopeQueryTest(AuditBase):

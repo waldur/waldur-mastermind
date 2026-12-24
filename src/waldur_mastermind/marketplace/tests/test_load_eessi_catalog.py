@@ -157,6 +157,7 @@ class LoadEessiCatalogCommandTest(test.APITestCase):
         # Check catalog was created
         self.assertEqual(models.SoftwareCatalog.objects.count(), 1)
         catalog = models.SoftwareCatalog.objects.first()
+        assert catalog is not None
         self.assertEqual(catalog.name, "EESSI")
         self.assertEqual(catalog.version, "2023.06")
         self.assertEqual(catalog.source_url, "https://software.eessi.io/")
@@ -197,6 +198,7 @@ class LoadEessiCatalogCommandTest(test.APITestCase):
         )
 
         catalog = models.SoftwareCatalog.objects.first()
+        assert catalog is not None
         self.assertEqual(catalog.name, "Custom Software")
         self.assertEqual(catalog.version, "1.0")
 
@@ -227,6 +229,7 @@ class LoadEessiCatalogCommandTest(test.APITestCase):
 
         # Check catalog was updated
         updated_catalog = SoftwareCatalog.objects.first()
+        assert updated_catalog is not None
         self.assertEqual(updated_catalog.uuid, initial_catalog.uuid)
         # Description and URL should be updated to the standard EESSI values
         self.assertNotEqual(updated_catalog.description, initial_description)
@@ -323,6 +326,7 @@ class LoadEessiCatalogCommandTest(test.APITestCase):
         call_command("load_eessi_catalog", "--json-file", json_file)
 
         catalog = models.SoftwareCatalog.objects.first()
+        assert catalog is not None
         self.assertEqual(catalog.version, "2024.01")
 
     def test_architecture_extraction_from_targets(self):

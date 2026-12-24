@@ -108,6 +108,7 @@ class HourlyAccumulationTest(test.APITestCase):
         )
         self.assertEqual(records.count(), 1)
         record = records.first()
+        assert record is not None
         self.assertEqual(record.raw_usage, Decimal("6.00"))
         self.assertEqual(record.accumulated_total, Decimal("22.00"))
 

@@ -6,6 +6,7 @@ from importlib import import_module
 from django.apps import apps as django_apps
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import ProjectRole, ProposalRole
 from waldur_core.permissions.models import UserRole
@@ -52,7 +53,7 @@ class RetireAwardedProjectRolesTest(TestCase):
 
         self.assertEqual(
             {
-                (m.proposal_role.name, m.project_role.name)
+                (m.proposal_role.name, present(m.project_role).name)
                 for m in call.proposalprojectrolemapping_set.all()
             },
             {

@@ -1,5 +1,6 @@
 import datetime
 import gzip
+from typing import Any, cast
 
 from django.utils import timezone
 from google.protobuf import json_format
@@ -99,12 +100,16 @@ class OtlpTest(test.APITestCase):
     def post_protobuf(self, message, gzipped=False):
         self.client.force_authenticate(self.fixture.owner)
         body = message.SerializeToString()
-        headers = {}
+        headers: dict[str, Any] = {}
         if gzipped:
             body = gzip.compress(body)
             headers["HTTP_CONTENT_ENCODING"] = "gzip"
         return self.client.generic(
-            "POST", URL, body, content_type="application/x-protobuf", **headers
+            "POST",
+            URL,
+            cast(Any, body),
+            content_type="application/x-protobuf",
+            **headers,
         )
 
     def test_json_gauge_is_recorded(self):
@@ -180,7 +185,7 @@ class OtlpTest(test.APITestCase):
         response = self.client.generic(
             "POST",
             URL,
-            bomb,
+            cast(Any, bomb),
             content_type="application/x-protobuf",
             HTTP_CONTENT_ENCODING="gzip",
         )

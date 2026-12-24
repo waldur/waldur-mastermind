@@ -3,6 +3,7 @@ from django.contrib.contenttypes.models import ContentType
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
@@ -65,7 +66,7 @@ class GetResourceToolTest(APITestCase):
 
     def test_registered_in_account_category_and_role_sets(self):
         self.assertEqual(
-            tool_registry.get(ToolName.GET_RESOURCE).definition.category,
+            present(tool_registry.get(ToolName.GET_RESOURCE)).definition.category,
             ToolCategory.ACCOUNT,
         )
         for tool_set in (END_USER_TOOLS, SUPPORT_TOOLS, STAFF_TOOLS):

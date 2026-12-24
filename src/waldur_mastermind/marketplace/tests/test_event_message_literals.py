@@ -1,6 +1,7 @@
 """Names, descriptions and reasons show in event messages as written."""
 
 import datetime
+from typing import cast
 
 from django.utils import timezone
 from rest_framework import status, test
@@ -189,7 +190,9 @@ class ImpersonatedUserTest(test.APITestCase):
     def test_a_message_naming_the_user_does_not_name_the_impersonator(self):
         staff = structure_factories.UserFactory(is_staff=True)
         user = structure_factories.UserFactory()
-        impersonated = ImpersonatedUser.all_objects.get(pk=user.pk)
+        impersonated = cast(
+            ImpersonatedUser, ImpersonatedUser.all_objects.get(pk=user.pk)
+        )
         impersonated.impersonator = staff
         resource = factories.ResourceFactory(end_date=timezone.now().date())
 

@@ -68,6 +68,8 @@ if TYPE_CHECKING:
     # accept only Django's own class as a user, so type checkers see that one.
     from django.contrib.auth.base_user import AbstractBaseUser
     from django.db.models.fields.related_descriptors import RelatedManager
+
+    from waldur_core.permissions.models import UserRole
 else:
     from .shims import AbstractBaseUser
 
@@ -342,6 +344,7 @@ class User(
         changeemailrequest: "ChangeEmailRequest"
         personal_access_tokens: RelatedManager["PersonalAccessToken"]
         sshpublickey_set: RelatedManager["SshPublicKey"]
+        userrole_set: RelatedManager["UserRole"]
 
         # Set on an instance by core.handlers while it is saved.
         _old_values: dict[str, Any]

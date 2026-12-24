@@ -13,6 +13,7 @@ from rest_framework import status, test
 from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.enums import AutofillSources
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role
@@ -427,7 +428,7 @@ class ReviewerInvitationAPITest(test.APITestCase):
         )
         token = pool_member.invitation_token
 
-        self.client.force_authenticate(pool_member.reviewer.user)
+        self.client.force_authenticate(present(pool_member.reviewer).user)
         url = f"http://testserver/api/reviewer-invitations/{token}/accept/"
         response = self.client.post(url)
 
@@ -445,7 +446,7 @@ class ReviewerInvitationAPITest(test.APITestCase):
         )
         token = pool_member.invitation_token
 
-        self.client.force_authenticate(pool_member.reviewer.user)
+        self.client.force_authenticate(present(pool_member.reviewer).user)
         url = f"http://testserver/api/reviewer-invitations/{token}/decline/"
         response = self.client.post(url, {"reason": "Too busy"})
 
@@ -615,7 +616,9 @@ class ReviewerProfileVisibilityTest(test.APITestCase):
         CustomerRole.OWNER.add_permission(PermissionEnum.LIST_CALLS)
         CustomerRole.READER.add_permission(PermissionEnum.LIST_CALLS)
 
-        self.pooled = factories.CallReviewerPoolFactory(call=self.call).reviewer
+        self.pooled = present(
+            factories.CallReviewerPoolFactory(call=self.call).reviewer
+        )
         self.pending = factories.CallReviewerPoolFactory(
             call=self.call,
             invitation_status=ReviewerPoolInvitationStatuses.PENDING,
@@ -698,6 +701,7 @@ class ReviewerProfileVisibilityTest(test.APITestCase):
         own = factories.CallReviewerPoolFactory(
             call=self.call, reviewer=factories.ReviewerProfileFactory(user=user)
         ).reviewer
+        assert own is not None
         self.assertFalse(self.manages_pool(user))
         self.assertEqual(self.visible(user), {own.uuid.hex})
 
@@ -716,6 +720,7 @@ class ReviewerProfileVisibilityTest(test.APITestCase):
 
         def add_pooled_profile():
             profile = factories.CallReviewerPoolFactory(call=self.call).reviewer
+            assert profile is not None
             factories.ReviewerAffiliationFactory(reviewer_profile=profile)
             factories.ReviewerExpertiseFactory(
                 reviewer_profile=profile, expertise_category=category

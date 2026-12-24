@@ -8,6 +8,8 @@ while mocking external DNS resolution for testing purposes.
 import socket
 from unittest import mock
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
+
 
 def create_selective_dns_mock():
     """
@@ -47,7 +49,7 @@ def create_selective_dns_mock():
     return mock.patch("socket.getaddrinfo", side_effect=mock_getaddrinfo)
 
 
-class SelectiveDNSMockMixin:
+class SelectiveDNSMockMixin(ApiTestCaseHost):
     """
     Mixin class that provides selective DNS mocking for test classes.
 

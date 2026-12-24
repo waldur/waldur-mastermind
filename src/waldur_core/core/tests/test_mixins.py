@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from rest_framework import serializers, test
@@ -37,9 +38,9 @@ class ExecutorMixinTest(test.APITestCase):
     def test_if_executor_fails_and_atomic_transaction_is_not_used_database_object_is_saved(
         self,
     ):
-        self.executor.create_executor.execute.side_effect = (
-            exceptions.IncorrectStateException()
-        )
+        cast(
+            Any, self.executor.create_executor
+        ).execute.side_effect = exceptions.IncorrectStateException()
         self.assertRaises(
             exceptions.IncorrectStateException,
             self.executor.perform_create,
@@ -50,9 +51,9 @@ class ExecutorMixinTest(test.APITestCase):
     def test_if_executor_fails_and_atomic_transaction_is_used_database_object_is_not_saved(
         self,
     ):
-        self.executor.create_executor.execute.side_effect = (
-            exceptions.IncorrectStateException()
-        )
+        cast(
+            Any, self.executor.create_executor
+        ).execute.side_effect = exceptions.IncorrectStateException()
         self.assertRaises(
             exceptions.IncorrectStateException,
             self.executor.perform_create,

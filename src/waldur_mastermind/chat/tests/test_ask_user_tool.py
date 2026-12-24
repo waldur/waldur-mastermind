@@ -34,31 +34,37 @@ class AskUserToolDefinitionTest(TestCase):
 
     def test_category_is_none(self):
         tool = tool_registry.get(ToolName.ASK_USER)
+        assert tool is not None
         self.assertIsNone(tool.definition.category)
 
     def test_description_mentions_question_range(self):
         tool = tool_registry.get(ToolName.ASK_USER)
+        assert tool is not None
         self.assertIn("1", tool.definition.description)
         self.assertIn("4", tool.definition.description)
 
     def test_usage_instructions_nonempty(self):
         tool = tool_registry.get(ToolName.ASK_USER)
+        assert tool is not None
         self.assertNotEqual(tool.definition.usage_instructions.strip(), "")
 
     def test_input_schema_top_level_requires_questions(self):
         tool = tool_registry.get(ToolName.ASK_USER)
+        assert tool is not None
         schema = tool.definition.inputSchema
         self.assertEqual(schema["type"], "object")
         self.assertIn("questions", schema["required"])
 
     def test_input_schema_caps_questions_between_one_and_four(self):
         tool = tool_registry.get(ToolName.ASK_USER)
+        assert tool is not None
         questions = tool.definition.inputSchema["properties"]["questions"]
         self.assertEqual(questions["minItems"], 1)
         self.assertEqual(questions["maxItems"], 4)
 
     def test_input_schema_caps_options_between_two_and_twenty(self):
         tool = tool_registry.get(ToolName.ASK_USER)
+        assert tool is not None
         options = tool.definition.inputSchema["properties"]["questions"]["items"][
             "properties"
         ]["options"]

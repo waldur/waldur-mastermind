@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 from django.test import SimpleTestCase, TestCase
@@ -237,7 +238,7 @@ class SchemaMessageEchoTest(SimpleTestCase):
     """A schema message that names refused keys repeats only part of each."""
 
     def test_long_nested_key_is_cut(self):
-        definition = SimpleNamespace(
+        definition: Any = SimpleNamespace(
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -251,6 +252,7 @@ class SchemaMessageEchoTest(SimpleTestCase):
         )
 
         error = argument_error(definition, {"filter": {LONG: 1, "y": 2}})
+        assert error is not None
 
         self.assertIn("Additional properties are not allowed", error)
         self.assertIn(shorten(repr(LONG)), error)

@@ -6,6 +6,7 @@ import datetime
 import logging
 import types
 import uuid
+from typing import Any
 from unittest import mock
 
 from django.db import connection
@@ -16,6 +17,7 @@ from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core import encryption
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.tests.helpers import error_detail, present
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.enums import ProjectKind
@@ -40,47 +42,45 @@ class AccountServicesPureChecksTest(SimpleTestCase):
     """Pure rule tests that run without database access."""
 
     def test_check_state_transition_accepts_valid_and_rejects_invalid(self):
-        ou = types.SimpleNamespace(state=OfferingUserStates.CREATING)
+        ou: Any = types.SimpleNamespace(state=OfferingUserStates.CREATING)
         accounts_services.check_offering_user_state_transition(
-            ou,  # type: ignore[arg-type]
+            ou,
             (OfferingUserStates.CREATING,),
             "OK",
         )
 
         with self.assertRaises(rf_exceptions.ValidationError) as ctx:
             accounts_services.check_offering_user_state_transition(
-                ou,  # type: ignore[arg-type]
+                ou,
                 (OfferingUserStates.DELETING,),
                 "DELETED",
             )
         self.assertIn("detail", ctx.exception.detail)
-        self.assertIn("Creating", str(ctx.exception.detail["detail"]))
+        self.assertIn("Creating", str(error_detail(ctx.exception)["detail"]))
 
     def test_refuse_deletion_ack_on_live_account_raises_conflict(self):
-        live = types.SimpleNamespace(state=OfferingUserStates.OK)
+        live: Any = types.SimpleNamespace(state=OfferingUserStates.OK)
         with self.assertRaises(IncorrectStateException):
             accounts_services.check_offering_user_state_transition(
-                live,  # type: ignore[arg-type]
+                live,
                 (OfferingUserStates.DELETING,),
                 "DELETED",
                 refuse_live_deletion_ack=True,
             )
 
     def test_check_offering_username_generation_policy_blocks_service_provider(self):
-        provider_managed = types.SimpleNamespace(
+        provider_managed: Any = types.SimpleNamespace(
             resolve_account_setting=lambda key, default=None: "service_provider"
         )
         with self.assertRaises(rf_exceptions.ValidationError):
             accounts_services.check_offering_username_generation_policy(
-                provider_managed  # type: ignore[arg-type]
+                provider_managed
             )
 
-        generated = types.SimpleNamespace(
+        generated: Any = types.SimpleNamespace(
             resolve_account_setting=lambda key, default=None: "waldur_username"
         )
-        accounts_services.check_offering_username_generation_policy(
-            generated  # type: ignore[arg-type]
-        )
+        accounts_services.check_offering_username_generation_policy(generated)
 
     def test_derive_home_dir_preserves_explicit_override_and_updates_derived(self):
         # Absent homeDir gets derived when username is assigned.
@@ -133,12 +133,12 @@ class AccountServicesPureChecksTest(SimpleTestCase):
         )
 
     def test_create_offering_user_refuses_disallowed_offering(self):
-        offering = types.SimpleNamespace(plugin_options={})
-        user = types.SimpleNamespace()
+        offering: Any = types.SimpleNamespace(plugin_options={})
+        user: Any = types.SimpleNamespace()
         with self.assertRaises(rf_exceptions.ValidationError):
             accounts_services.create_offering_user(
-                user=user,  # type: ignore[arg-type]
-                offering=offering,  # type: ignore[arg-type]
+                user=user,
+                offering=offering,
                 username="alice",
             )
 
@@ -703,7 +703,7 @@ class AccountServicesAuditFixesTest(TestCase):
         # Case-insensitive duplicate rejected under lock.
         with self.assertRaises(rf_exceptions.ValidationError) as ctx:
             accounts_services.update_provider_account(
-                account=account, updates={"username": other.username.lower()}
+                account=account, updates={"username": present(other.username).lower()}
             )
         self.assertIn("username", ctx.exception.detail)
 

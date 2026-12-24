@@ -116,3 +116,23 @@ class ScienceDomainViewSet(ActionsViewSet):
 
 Annotate with `User` from `waldur_core.core.models`, not with the result of
 `get_user_model()`, which ty knows only as Django's `AbstractBaseUser`.
+
+## Tests
+
+`waldur_core.core.tests.helpers` has what the checker needs most often in tests:
+
+- `ApiTestCaseHost` is the base of a test mixin that uses `self.client` or the
+  assertions. At run time it is `object`.
+- `present(value)` returns a value that may be `None` by its type but not in the test:
+  `present(offering.customer).uuid`. After an assignment, use
+  `assert event is not None`; ty does not narrow on `assertIsNotNone`.
+- `streamed_content`, `redirect_url`, `html_body`, `error_detail` and `versions_of` read
+  what the stubs do not show on a response, a message, an API error or a model.
+
+Test classes that share a `setUp` or helper methods inherit them from a common base
+class. ty does not follow `setUp = OtherTest.setUp`.
+
+Attributes that a mixin gets from its subclasses, or that `setUp` sets with `setattr`,
+are declared on the class: `create_image: mock.Mock`. `self.client`, `self.run` and
+`self.id` belong to the test case, so a test keeps its own objects under other names:
+`self.s3 = S3Client(...)`.

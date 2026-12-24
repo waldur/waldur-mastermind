@@ -1,5 +1,6 @@
 import datetime
 import uuid
+from typing import Any, cast
 from unittest import mock
 
 from cinderclient import exceptions as cinder_exceptions
@@ -16,6 +17,7 @@ from novaclient.v2.servers import Server
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_openstack import models
@@ -1159,6 +1161,7 @@ class PullPortsTest(BaseBackendTest):
         self.assertEqual(ports.count(), 1)
 
         port = ports.first()
+        assert port is not None
         self.assertEqual(port.instance, None)
         self.assertEqual(port.backend_id, "port_id")
         self.assertEqual(port.mac_address, "DC-D6-5E-9B-49-70")
@@ -1371,7 +1374,7 @@ class GetInstancesTest(BaseBackendTest):
 
         result = self.backend.get_instances(self.tenant)
 
-        returned_backend_ids = [item.backend_id for item in result]
+        returned_backend_ids = [present(item.backend_id) for item in result]
         expected_backend_ids = [item.id for item in instances]
         self.assertEqual(sorted(returned_backend_ids), sorted(expected_backend_ids))
 
@@ -1578,7 +1581,10 @@ class AttachFloatingIpToPortTest(BaseBackendTest):
             )
         self.assertIn(
             "192.168.42.5",
-            [fixed_ip["ip_address"] for fixed_ip in self.floating_ip.port.fixed_ips],
+            [
+                fixed_ip["ip_address"]
+                for fixed_ip in present(self.floating_ip.port).fixed_ips
+            ],
         )
 
     def test_a_port_with_an_ipv6_fixed_address_can_be_attached(self):
@@ -1590,7 +1596,7 @@ class AttachFloatingIpToPortTest(BaseBackendTest):
         self.assertEqual(self.floating_ip.port, port)
         # Postgres' inet column takes either family, so only the field's own
         # validation says whether the stored value belongs there.
-        models.FloatingIP._meta.get_field("address").clean(
+        cast(Any, models.FloatingIP._meta.get_field("address")).clean(
             self.floating_ip.address, self.floating_ip
         )
 

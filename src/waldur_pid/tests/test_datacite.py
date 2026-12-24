@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 import requests
@@ -21,7 +22,7 @@ class DataciteTest(test.APITestCase):
     def test_create_doi_succeeded(self):
         response = requests.Response()
         response.status_code = 201
-        response.json = lambda: {"data": {"id": "ID"}}
+        cast(Any, response).json = lambda: {"data": {"id": "ID"}}
         self.mock_requests.post.return_value = response
 
         self.assertFalse(self.offering.datacite_doi)

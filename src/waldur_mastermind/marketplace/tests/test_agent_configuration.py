@@ -1,4 +1,5 @@
 import importlib
+from typing import Any
 from unittest import mock
 
 import yaml
@@ -7,8 +8,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status, test
-from reversion.models import Version
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, versions_of
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -34,7 +35,7 @@ DWDI_SETTINGS = {
     "cscs_dwdi_client_id": "waldur",
     "cscs_dwdi_oidc_token_url": "https://auth.example.com/token",
 }
-SLURM_WITH_DWDI = {
+SLURM_WITH_DWDI: dict[str, Any] = {
     "order_processing_backend": "slurm",
     "membership_sync_backend": "slurm",
     "reporting_backend": "cscs-dwdi-compute",
@@ -43,7 +44,7 @@ SLURM_WITH_DWDI = {
 }
 
 # A backend whose settings schema allows no other properties.
-WALDUR_BACKEND = {
+WALDUR_BACKEND: dict[str, Any] = {
     "order_processing_backend": "waldur",
     "membership_sync_backend": "waldur",
     "reporting_backend": "waldur",
@@ -55,7 +56,7 @@ WALDUR_BACKEND = {
 }
 
 
-class AgentConfigurationTestMixin:
+class AgentConfigurationTestMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
@@ -79,9 +80,7 @@ def configuration_changes(offering):
     """(username, comment) of the revisions recording agent configuration changes."""
     return [
         (version.revision.user.username, version.revision.comment)
-        for version in Version.objects.get_for_object(offering).select_related(
-            "revision__user"
-        )
+        for version in versions_of(offering).select_related("revision__user")
         if version.revision.comment == agent_configuration.CHANGE_REVISION_COMMENT
     ]
 
@@ -198,7 +197,7 @@ class AgentConfigurationUpdateTest(AgentConfigurationTestMixin, test.APITestCase
         # keeps them, rather than asking for settings that were never stored.
         self.offering.plugin_options = {"customer_prefix": "c-", "project_prefix": "p-"}
         self.offering.save()
-        before = config_builder.offering_agent_config(self.offering)["offering"]
+        before: Any = config_builder.offering_agent_config(self.offering)["offering"]
 
         response = self.update({"order_processing_backend": "slurm"})
 
@@ -213,7 +212,7 @@ class AgentConfigurationUpdateTest(AgentConfigurationTestMixin, test.APITestCase
                 "default_account": "root",
             },
         )
-        after = config_builder.offering_agent_config(self.offering)["offering"]
+        after: Any = config_builder.offering_agent_config(self.offering)["offering"]
         for key in ("customer_prefix", "project_prefix", "allocation_prefix"):
             self.assertEqual(
                 after["backend_settings"][key], before["backend_settings"][key]

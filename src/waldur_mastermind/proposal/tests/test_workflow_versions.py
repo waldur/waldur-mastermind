@@ -2,6 +2,7 @@
 
 import copy
 import datetime
+from typing import Any, cast
 from unittest import mock
 
 from django.test import SimpleTestCase
@@ -778,8 +779,8 @@ class RecordingTest(test.APITestCase):
         viewset = views.ProtectedCallViewSet
         actions = {"create", "update", "partial_update", "destroy"}
         for extra in viewset.get_extra_actions():
-            if set(extra.mapping) - {"get", "head", "options"}:
-                actions.add(extra.__name__)
+            if set(cast(Any, extra).mapping) - {"get", "head", "options"}:
+                actions.add(cast(Any, extra).__name__)
         for name in dir(viewset):
             if not name.startswith("_") and (
                 name.endswith("_detail") or name.endswith("_round")

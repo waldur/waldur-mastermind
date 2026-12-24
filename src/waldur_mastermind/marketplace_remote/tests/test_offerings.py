@@ -1,6 +1,7 @@
 import io
 import json
 import uuid
+from typing import Any, cast
 from unittest import mock
 from uuid import uuid4
 
@@ -16,7 +17,7 @@ from waldur_api_client.models.public_offering_details import PublicOfferingDetai
 
 from waldur_core.core.client import RemoteCallLimits, remote_call_limits
 from waldur_core.core.fields import StringUUID
-from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.core.tests.helpers import override_waldur_core_settings, present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -225,7 +226,7 @@ class OfferingDetailsPullTest(test.APITestCase):
         self.plan.backend_id = self.remote_plan_uuid
         self.plan.save()
 
-        self.remote_offering = {
+        self.remote_offering: dict[str, Any] = {
             "uuid": self.offering.backend_id,
             "name": self.offering.name,
             "description": self.offering.description,
@@ -436,7 +437,7 @@ class OfferingDetailsPullTest(test.APITestCase):
         self.assertEqual(plan_component_new_price, self.plan_component.price)
 
         new_plan_component = self.plan.components.all()[1]
-        self.assertEqual(new_component_type, new_plan_component.component.type)
+        self.assertEqual(new_component_type, present(new_plan_component.component).type)
         self.assertEqual(new_plan_component_price, new_plan_component.price)
         self.assertEqual(new_plan_component_amount, new_plan_component.amount)
 
@@ -561,6 +562,7 @@ class OfferingDetailsPullTest(test.APITestCase):
 
         # Verify the content is correct
         tos = tos_objects.first()
+        assert tos is not None
         self.assertEqual(tos.terms_of_service, "Remote Terms of Service")
         self.assertEqual(tos.terms_of_service_link, "https://example.com/tos")
         self.assertEqual(tos.version, "1.0")
@@ -633,6 +635,7 @@ class OfferingDetailsPullTest(test.APITestCase):
         self.assertEqual(tos_objects.count(), 1)
 
         tos = tos_objects.first()
+        assert tos is not None
         self.assertEqual(tos.terms_of_service, "Additional Properties ToS")
         self.assertEqual(tos.terms_of_service_link, "https://additional.com/tos")
         self.assertEqual(tos.version, "1.0")
@@ -674,6 +677,7 @@ class OfferingDetailsPullTest(test.APITestCase):
         self.assertEqual(tos_objects.count(), 1)
 
         tos = tos_objects.first()
+        assert tos is not None
         self.assertEqual(tos.terms_of_service, "Remote Endpoint ToS")
         self.assertEqual(tos.terms_of_service_link, "https://remote-endpoint.com/tos")
         self.assertEqual(tos.version, "2.0")
@@ -722,6 +726,7 @@ class OfferingDetailsPullTest(test.APITestCase):
         self.assertEqual(tos_objects.count(), 1)
 
         tos = tos_objects.first()
+        assert tos is not None
         self.assertEqual(tos.terms_of_service, "Updated Remote ToS")
         self.assertEqual(tos.terms_of_service_link, "https://updated.com/tos")
         self.assertEqual(tos.version, "1.0")
@@ -828,7 +833,7 @@ class OfferingRemoteVersionTest(test.APITestCase):
         self.offering.secret_options = {
             "token": "0b67edfecdda37fe4b6e7d6c3e6360acb3a1f2bf",
             "api_url": self.api_url,
-            "customer_uuid": remote_offering.customer.uuid.hex,
+            "customer_uuid": present(remote_offering.customer).uuid.hex,
         }
         self.offering.plugin_options = {
             "service_provider_can_create_offering_user": False,
@@ -1146,8 +1151,8 @@ class OfferingScreenshotsTest(test.APITestCase):
             offering=self.offering
         )
         self.assertEqual(screenshots.count(), 1)
-        self.assertEqual(screenshots.first().name, "Screenshot 1")
-        self.assertEqual(screenshots.first().description, "Description 1")
+        self.assertEqual(present(screenshots.first()).name, "Screenshot 1")
+        self.assertEqual(present(screenshots.first()).description, "Description 1")
 
     def test_import_screenshots_http_error(self):
         """Test that HTTP error is handled"""
@@ -1178,7 +1183,9 @@ class OfferingScreenshotsTest(test.APITestCase):
             name="Stale Screenshot",
             description="Will be deleted",
         )
-        stale_screenshot.image.save("stale.png", io.BytesIO(b"stale-image-data"))
+        stale_screenshot.image.save(
+            "stale.png", cast(Any, io.BytesIO(b"stale-image-data"))
+        )
         stale_screenshot.save()
         self.mock_screenshots_list()
         # Act

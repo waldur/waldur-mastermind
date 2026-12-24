@@ -5,6 +5,7 @@ import yaml
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import text2html
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -34,8 +35,7 @@ def parse_text_document(description):
     return yaml.safe_load(textwrap.dedent(block))
 
 
-@override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
-class YamlTicketTest(TestCase):
+class YamlTicketTestBase(TestCase):
     def setUp(self):
         self.offering = marketplace_factories.OfferingFactory(
             type="Support.OfferingTemplate",
@@ -72,6 +72,12 @@ class YamlTicketTest(TestCase):
             ],
         }
 
+    def document(self):
+        return parse_text_document(utils.format_create_description(self.order))
+
+
+@override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
+class YamlTicketTest(YamlTicketTestBase):
     def make_vpc(self, project, name="vpc-1"):
         tenant = structure_factories.ServiceSettingsFactory()
         vpc = marketplace_factories.ResourceFactory(
@@ -91,9 +97,6 @@ class YamlTicketTest(TestCase):
                 scope=tenant,
             )
         return vpc, offerings
-
-    def document(self):
-        return parse_text_document(utils.format_create_description(self.order))
 
     def test_text_format_is_unchanged_without_the_option(self):
         self.offering.plugin_options = {}
@@ -119,7 +122,9 @@ class YamlTicketTest(TestCase):
         self.assertEqual(document["customer"]["name"], project.customer.name)
         self.assertEqual(document["customer"]["slug"], project.customer.slug)
         self.assertEqual(document["offering"]["name"], self.offering.name)
-        self.assertEqual(document["created_by"]["email"], self.order.created_by.email)
+        self.assertEqual(
+            document["created_by"]["email"], present(self.order.created_by).email
+        )
 
     def test_options_keep_their_types_and_order(self):
         options = self.document()["options"]
@@ -140,7 +145,7 @@ class YamlTicketTest(TestCase):
 
         self.assertEqual(site["uuid"], self.site.uuid.hex)
         self.assertEqual(site["name"], "Site A")
-        self.assertEqual(site["provider"], self.site.customer.name)
+        self.assertEqual(site["provider"], present(self.site.customer).name)
         self.assertIn(f"marketplace-public-offering/{self.site.uuid.hex}/", site["url"])
         self.assertNotIn("site_offering", datacenter)
         self.assertEqual(datacenter["vpcs"], [])
@@ -253,11 +258,7 @@ class YamlTicketTest(TestCase):
 
 
 @override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.BASIC)
-class YamlTicketReviewFixesTest(TestCase):
-    setUp = YamlTicketTest.setUp
-    cluster = YamlTicketTest.cluster
-    document = YamlTicketTest.document
-
+class YamlTicketReviewFixesTest(YamlTicketTestBase):
     def set_site(self, site_uuid):
         self.order.attributes["k8s_cluster"] = self.cluster(site_uuid)
         self.order.save(update_fields=["attributes"])

@@ -4,6 +4,7 @@ from decimal import Decimal
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.tasks import create_monthly_invoices
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -137,7 +138,7 @@ class PrepaidLimitChangeWithoutOrderTest(test.APITestCase):
         resource = marketplace_factories.ResourceFactory(
             offering=offering,
             plan=plan,
-            project=offering.customer.projects.create(name="test-project"),
+            project=present(offering.customer).projects.create(name="test-project"),
             limits={"storage": storage},
             end_date=datetime.date(2024, 4, 15),
         )

@@ -22,6 +22,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import TYPE_MAP
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -147,7 +148,7 @@ class OrderAttachmentPermissionsTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertNotEqual(self.order.attachment.name, self.original_attachment)
-        self.assertIn("replacement", self.order.attachment.name)
+        self.assertIn("replacement", present(self.order.attachment.name))
 
     @data(*ALLOWED)
     def test_caller_who_may_place_order_can_delete_attachment(self, role):
@@ -163,7 +164,7 @@ class OrderAttachmentPermissionsTest(test.APITestCase):
         response = self.post(self.fixture.owner, "update_attachment")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertIn("replacement", self.order.attachment.name)
+        self.assertIn("replacement", present(self.order.attachment.name))
 
     @data(*ACTIONS)
     def test_attachment_of_finished_order_cannot_be_changed(self, action):

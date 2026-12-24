@@ -133,17 +133,19 @@ class ServiceSettingsOptionsEncryptionTest(TestCase):
     }
 
     def setUp(self):
-        self.settings = factories.ServiceSettingsFactory(options=dict(self.OPTIONS))
+        self.service_settings = factories.ServiceSettingsFactory(
+            options=dict(self.OPTIONS)
+        )
 
     def test_credential_values_are_encrypted_at_rest(self):
-        raw = _raw_options(self.settings)
+        raw = _raw_options(self.service_settings)
 
         for key in ("client_secret", "keycloak_password", "vault_token"):
             self.assertTrue(raw[key].startswith("gAAAA"), key)
             self.assertNotEqual(raw[key], self.OPTIONS[key])
 
     def test_configuration_values_stay_plaintext_at_rest(self):
-        raw = _raw_options(self.settings)
+        raw = _raw_options(self.service_settings)
 
         # Identifiers, endpoints and tuning flags grant no access on their own, and
         # keeping them readable preserves the column for support and debugging.
@@ -151,12 +153,12 @@ class ServiceSettingsOptionsEncryptionTest(TestCase):
             self.assertEqual(raw[key], self.OPTIONS[key], key)
 
     def test_values_are_decrypted_on_read(self):
-        fresh = ServiceSettings.objects.get(pk=self.settings.pk)
+        fresh = ServiceSettings.objects.get(pk=self.service_settings.pk)
 
         self.assertEqual(fresh.options, self.OPTIONS)
 
     def test_unchanged_resave_is_not_a_tracked_change(self):
-        fresh = ServiceSettings.objects.get(pk=self.settings.pk)
+        fresh = ServiceSettings.objects.get(pk=self.service_settings.pk)
 
         # The attribute stays plaintext on both sides, so re-encryption under a fresh
         # Fernet IV must not look like an edit to handlers gated on a change.

@@ -13,6 +13,7 @@ from unittest import mock
 from django.db import IntegrityError
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_openstack import models
 from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.exceptions import OpenStackBackendError
@@ -99,7 +100,7 @@ class PullTenantRoutersPortsTest(test.APITestCase):
         )
         self.assertEqual(imported.device_id, ROUTER_BACKEND_ID)
         self.assertEqual(imported.device_owner, "network:router_interface")
-        self.assertEqual(imported.subnet.backend_id, "subnet-backend-id")
+        self.assertEqual(present(imported.subnet).backend_id, "subnet-backend-id")
 
     def test_port_with_null_fixed_ips_does_not_abort_the_pull(self):
         port = {

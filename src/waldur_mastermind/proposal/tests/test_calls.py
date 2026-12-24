@@ -394,6 +394,7 @@ class CallUpdateTest(test.APITestCase):
         )
         self._upload_call_document()
         call_document_for_removal = models.CallDocument.objects.last()
+        assert call_document_for_removal is not None
         payload = {
             "documents": [call_document_for_removal.uuid],
         }

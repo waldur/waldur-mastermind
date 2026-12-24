@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.http import HttpResponse
 from django.test import RequestFactory
 from django.utils import timezone
 from rest_framework import test
@@ -87,7 +88,7 @@ class PatAttributionEndToEndTest(test.APITestCase):
         self.assertEqual(response.status_code, 201, response.data)
 
         event = Event.objects.filter(event_type="project_creation_succeeded").first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertEqual(event.context["auth_method"], "pat")
         self.assertEqual(event.context["pat_uuid"], self.pat.uuid.hex)
         self.assertEqual(event.context["pat_name"], "ci token")
@@ -107,7 +108,7 @@ class PatAttributionEndToEndTest(test.APITestCase):
             ),
         )
         event = Event.objects.filter(event_type="pat_created").first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertEqual(event.context["auth_method"], "session")
 
 
@@ -145,7 +146,7 @@ class NoIpContextTest(test.APITestCase):
         fixture = fixtures.CustomerFixture()
         request.user = fixture.owner
 
-        CaptureEventContextMiddleware(lambda r: None).process_request(request)
+        CaptureEventContextMiddleware(lambda r: HttpResponse()).process_request(request)
         context = get_event_context()
         self.assertIsNotNone(context)
         self.assertIn("user_uuid", context)

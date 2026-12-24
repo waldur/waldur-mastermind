@@ -4,6 +4,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -559,7 +560,7 @@ class AssignmentResponseConsentTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.item.refresh_from_db()
         self.assertEqual(self.item.status, AssignmentItemStatuses.ACCEPTED)
-        self.assertEqual(self.item.review.reviewer, self.reviewer_user)
+        self.assertEqual(present(self.item.review).reviewer, self.reviewer_user)
 
     def test_reviewer_cannot_delete_instead_of_declining(self):
         self.client.force_authenticate(self.reviewer_user)

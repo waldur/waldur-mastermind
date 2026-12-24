@@ -9,6 +9,7 @@ from django.core import mail
 from rest_framework import status
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole, ProjectRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -33,10 +34,13 @@ from waldur_mastermind.proposal.tests.test_notification_rules import (
 )
 
 
-class ApplicantRolesMixin:
+class ApplicantRolesMixin(ApiTestCaseHost):
+    call: models.Call
+    proposal: models.Proposal
+
     def setUp(self):
         super().setUp()
-        self.applicant = self.proposal.created_by
+        self.applicant = present(self.proposal.created_by)
         self.applicant.email = "applicant@example.com"
         self.applicant.save()
         self.pi = structure_factories.UserFactory(email="pi@example.com")

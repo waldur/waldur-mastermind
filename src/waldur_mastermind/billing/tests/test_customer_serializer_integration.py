@@ -5,19 +5,17 @@ These tests ensure that the optimizations applied to CustomerSerializer
 don't cause recursion errors when accessing the /api/customers/ endpoint.
 """
 
-from django.test import TestCase
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.test import APITestCase
 
 from waldur_core.structure.tests import fixtures
 
 
-class CustomerSerializerIntegrationTest(TestCase):
+class CustomerSerializerIntegrationTest(APITestCase):
     """Test CustomerSerializer optimizations in real API scenarios."""
 
     def setUp(self):
         self.fixture = fixtures.ProjectFixture()
-        self.client = APIClient()
 
     def test_customers_list_endpoint_with_billing_and_credit_fields(self):
         """Test that /api/customers/ endpoint works with both billing and credit fields."""

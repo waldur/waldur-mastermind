@@ -1,6 +1,7 @@
 import contextlib
 import copy
 import tempfile
+from typing import Any, cast
 from unittest import mock
 
 import jsonschema
@@ -19,7 +20,7 @@ from waldur_mastermind.matrix_chat.crypto import nio_compat
 # the left room has a timeline but no ``state``. Its id is a room version 12
 # one, without a server part.
 V12_ROOM = "!fXCwzz5i4T8lgNGY_pERAGV1LRa10xhd-WxutZYGJ2Y"
-INCREMENTAL_SYNC_AFTER_LEAVING = {
+INCREMENTAL_SYNC_AFTER_LEAVING: dict[str, Any] = {
     "next_batch": "134",
     "rooms": {
         "leave": {
@@ -66,9 +67,9 @@ def _first_pre_key_message(directory):
     """A bot device and the pre-key message that opens its first Olm session."""
     alice = Olm(*ALICE, DefaultStore(*ALICE, directory))
     bot = Olm(*BOT, DefaultStore(*BOT, directory))
-    bot_device = OlmDevice(*BOT, bot.account.identity_keys)
+    bot_device = OlmDevice(*BOT, cast(Any, bot.account.identity_keys))
     alice.device_store.add(bot_device)
-    bot.device_store.add(OlmDevice(*ALICE, alice.account.identity_keys))
+    bot.device_store.add(OlmDevice(*ALICE, cast(Any, alice.account.identity_keys)))
 
     bot.account.generate_one_time_keys(1)
     one_time_key = next(iter(bot.account.one_time_keys["curve25519"].values()))

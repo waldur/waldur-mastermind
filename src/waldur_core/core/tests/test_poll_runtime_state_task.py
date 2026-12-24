@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 from unittest.mock import Mock, patch
 
 from django.test import TestCase
@@ -71,7 +72,7 @@ class PollRuntimeStateTaskTestGetInstanceInfo(TestCase):
 
     def test_minimal_instance(self):
         """Test instance with only pk and class name."""
-        instance = MockMinimalInstance(pk=123)
+        instance: Any = MockMinimalInstance(pk=123)
         info = self.task._get_instance_info(instance)
 
         self.assertEqual(info["pk"], 123)
@@ -81,7 +82,7 @@ class PollRuntimeStateTaskTestGetInstanceInfo(TestCase):
 
     def test_instance_with_name_only(self):
         """Test instance with name but no UUID."""
-        instance = MockInstanceWithName(pk=456, name="test-resource")
+        instance: Any = MockInstanceWithName(pk=456, name="test-resource")
         info = self.task._get_instance_info(instance)
 
         self.assertEqual(info["pk"], 456)
@@ -92,7 +93,7 @@ class PollRuntimeStateTaskTestGetInstanceInfo(TestCase):
     def test_instance_with_uuid_only(self):
         """Test instance with UUID but no name."""
         test_uuid = uuid.uuid4()
-        instance = MockInstanceWithUUID(pk=789, uuid_val=test_uuid)
+        instance: Any = MockInstanceWithUUID(pk=789, uuid_val=test_uuid)
         info = self.task._get_instance_info(instance)
 
         self.assertEqual(info["pk"], 789)
@@ -103,7 +104,9 @@ class PollRuntimeStateTaskTestGetInstanceInfo(TestCase):
     def test_full_instance(self):
         """Test instance with all attributes."""
         test_uuid = uuid.uuid4()
-        instance = MockFullInstance(pk=999, name="full-resource", uuid_val=test_uuid)
+        instance: Any = MockFullInstance(
+            pk=999, name="full-resource", uuid_val=test_uuid
+        )
         info = self.task._get_instance_info(instance)
 
         self.assertEqual(info["pk"], 999)
@@ -113,7 +116,7 @@ class PollRuntimeStateTaskTestGetInstanceInfo(TestCase):
 
     def test_instance_with_empty_values(self):
         """Test instance with empty/falsy attribute values."""
-        instance = MockInstanceWithEmptyValues(pk=111)
+        instance: Any = MockInstanceWithEmptyValues(pk=111)
         info = self.task._get_instance_info(instance)
 
         self.assertEqual(info["pk"], 111)
@@ -124,7 +127,7 @@ class PollRuntimeStateTaskTestGetInstanceInfo(TestCase):
 
     def test_instance_with_special_characters(self):
         """Test instance with special characters in name."""
-        instance = MockInstanceWithSpecialChars(pk=222)
+        instance: Any = MockInstanceWithSpecialChars(pk=222)
         info = self.task._get_instance_info(instance)
 
         self.assertEqual(info["pk"], 222)
@@ -145,7 +148,7 @@ class PollRuntimeStateTaskTestGetInstanceInfo(TestCase):
 
     def test_real_model_instance(self):
         """Test with actual Django model instance."""
-        project = factories.ProjectFactory(name="test-project")
+        project: Any = factories.ProjectFactory(name="test-project")
         info = self.task._get_instance_info(project)
 
         self.assertEqual(info["pk"], project.pk)
@@ -165,7 +168,7 @@ class PollRuntimeStateTaskTestLogging(TestCase):
         """Test info logging with instance that has all attributes."""
         # Create mock instance with all attributes
         test_uuid = uuid.uuid4()
-        instance = MockFullInstance(pk=999, name="test-vm", uuid_val=test_uuid)
+        instance: Any = MockFullInstance(pk=999, name="test-vm", uuid_val=test_uuid)
         instance.runtime_state = "creating"
         instance.get_backend = Mock(return_value=Mock())
         instance.refresh_from_db = Mock()
@@ -193,7 +196,7 @@ class PollRuntimeStateTaskTestLogging(TestCase):
 
     def test_runtime_exception_with_minimal_instance(self):
         """Test RuntimeStateException with minimal instance info."""
-        instance = MockMinimalInstance(pk=123)
+        instance: Any = MockMinimalInstance(pk=123)
         instance.runtime_state = "error"
         instance.get_backend = Mock(return_value=Mock())
         instance.refresh_from_db = Mock()
@@ -217,7 +220,7 @@ class PollRuntimeStateTaskTestLogging(TestCase):
     @patch("waldur_core.core.tasks.logger")
     def test_info_log_with_minimal_instance(self, mock_logger):
         """Test info logging with minimal instance."""
-        instance = MockMinimalInstance(pk=456)
+        instance: Any = MockMinimalInstance(pk=456)
         instance.runtime_state = "pending"
         instance.get_backend = Mock(return_value=Mock())
         instance.refresh_from_db = Mock()
@@ -244,7 +247,7 @@ class PollRuntimeStateTaskTestLogging(TestCase):
 
     def test_successful_execution_no_logging(self):
         """Test that successful execution doesn't trigger enhanced logging."""
-        instance = MockFullInstance(pk=999)
+        instance: Any = MockFullInstance(pk=999)
         instance.runtime_state = "active"  # Success state
         instance.get_backend = Mock(return_value=Mock())
         instance.refresh_from_db = Mock()
@@ -267,7 +270,7 @@ class PollRuntimeStateTaskTestLogging(TestCase):
 
     def test_logging_handles_special_characters_safely(self):
         """Test that logging handles special characters in names without errors."""
-        instance = MockInstanceWithSpecialChars(pk=333)
+        instance: Any = MockInstanceWithSpecialChars(pk=333)
         instance.runtime_state = "updating"
         instance.get_backend = Mock(return_value=Mock())
         instance.refresh_from_db = Mock()
@@ -348,7 +351,7 @@ class PollRuntimeStateTaskTestRealResources(TestCase):
 
     def test_with_project_model(self):
         """Test _get_instance_info with Project model."""
-        project = factories.ProjectFactory(name="integration-test-project")
+        project: Any = factories.ProjectFactory(name="integration-test-project")
         info = self.task._get_instance_info(project)
 
         self.assertEqual(info["pk"], project.pk)
@@ -379,7 +382,7 @@ class PollRuntimeStateTaskTestRealResources(TestCase):
     @patch("waldur_core.core.tasks.logger")
     def test_integration_logging_with_real_model(self, mock_logger):
         """Integration test: actual logging with real Django model."""
-        project = factories.ProjectFactory(name="log-test-project")
+        project: Any = factories.ProjectFactory(name="log-test-project")
         project.runtime_state = "updating"
         project.get_backend = Mock(return_value=Mock())
         project.refresh_from_db = Mock()
@@ -408,7 +411,7 @@ class PollRuntimeStateTaskTestRealResources(TestCase):
     def test_logging_with_unicode_characters(self):
         """Test logging handles Unicode characters correctly."""
         # Create project with Unicode characters in name
-        project = factories.ProjectFactory(name="тест-проект-🚀")
+        project: Any = factories.ProjectFactory(name="тест-проект-🚀")
         project.runtime_state = "creating"
         project.get_backend = Mock(return_value=Mock())
         project.refresh_from_db = Mock()

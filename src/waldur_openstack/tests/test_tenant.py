@@ -9,6 +9,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
@@ -504,9 +505,11 @@ class TenantCreateTest(BaseTenantActionsTest):
         tenant = models.Tenant.objects.get(name=payload["name"])
         self.assertEqual(tenant.security_groups.count(), 1)
         sg = tenant.security_groups.first()
+        assert sg is not None
         self.assertEqual(sg.name, "web")
         self.assertEqual(sg.rules.count(), 1)
         rule = sg.rules.first()
+        assert rule is not None
         self.assertEqual(rule.from_port, 80)
 
     @override_openstack_settings(DEFAULT_SECURITY_GROUPS=[{"name": "default-sg"}])
@@ -519,7 +522,7 @@ class TenantCreateTest(BaseTenantActionsTest):
 
         tenant = models.Tenant.objects.get(name=payload["name"])
         self.assertEqual(tenant.security_groups.count(), 1)
-        self.assertEqual(tenant.security_groups.first().name, "web")
+        self.assertEqual(present(tenant.security_groups.first()).name, "web")
         self.assertFalse(tenant.security_groups.filter(name="default-sg").exists())
 
     def test_tenant_is_not_created_if_custom_security_group_names_are_not_unique(self):

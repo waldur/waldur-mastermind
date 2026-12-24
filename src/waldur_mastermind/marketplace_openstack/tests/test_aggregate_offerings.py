@@ -1,4 +1,5 @@
 import importlib
+from typing import Any, cast
 
 from django.apps import apps
 from django.urls import reverse
@@ -140,12 +141,12 @@ class AggregateOfferingsTest(AggregateFixtureMixin, test.APITestCase):
         for offering in self.aggregates().values():
             self.assertFalse(offering.organization_groups.exists())
 
-        group.offerings.add(self.parent)
+        cast(Any, group).offerings.add(self.parent)
         for offering in self.aggregates().values():
             self.assertEqual(list(offering.organization_groups.all()), [group])
 
         # Cleared from the group's side, which clears the entries' links too.
-        group.offerings.clear()
+        cast(Any, group).offerings.clear()
         for offering in self.aggregates().values():
             self.assertFalse(offering.organization_groups.exists())
 

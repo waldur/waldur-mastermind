@@ -7,6 +7,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import streamed_content
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.input_guards.service import _reset_for_testing
 from waldur_mastermind.chat.models import Message
@@ -47,7 +48,7 @@ class CredentialBlockTest(PIIIntegrationBaseTest):
             },
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
         # Should get canned rejection (blocked input)
         self.assertIn("I can't help with that request", content)
 
@@ -55,7 +56,7 @@ class CredentialBlockTest(PIIIntegrationBaseTest):
         user_msg = Message.objects.filter(
             thread__chat_session__user=self.user, role="user"
         ).first()
-        self.assertIsNotNone(user_msg)
+        assert user_msg is not None
         self.assertTrue(user_msg.is_flagged)
         self.assertEqual(user_msg.action_taken, "block")
         self.assertIn("pii_private_key", user_msg.pii_categories)
@@ -73,7 +74,7 @@ class CredentialBlockTest(PIIIntegrationBaseTest):
             data={"input": "Use this token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij"},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
         self.assertIn("I can't help with that request", content)
 
     @override_constance_config(
@@ -90,7 +91,7 @@ class CredentialBlockTest(PIIIntegrationBaseTest):
             data={"input": "Use this token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij"},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
 
         # Should contain a warning NDJSON event with credential-specific message
         found_warning = False
@@ -129,7 +130,7 @@ class IBANRedactTest(PIIIntegrationBaseTest):
             data={"input": "My IBAN is EE382200221020145685 please transfer"},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
 
         # Verify AI Assistant was called (not blocked) — REDACT should still call AI Assistant
         self.assertTrue(
@@ -150,7 +151,7 @@ class IBANRedactTest(PIIIntegrationBaseTest):
         user_msg = Message.objects.filter(
             thread__chat_session__user=self.user, role="user"
         ).first()
-        self.assertIsNotNone(user_msg)
+        assert user_msg is not None
         self.assertTrue(user_msg.is_flagged)
         self.assertEqual(user_msg.action_taken, "redact")
         # Stored content should contain redacted text, not original IBAN
@@ -176,7 +177,7 @@ class IBANRedactTest(PIIIntegrationBaseTest):
             data={"input": "My IBAN is EE382200221020145685 for payment"},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
 
         # Should contain a warning NDJSON event
         found_warning = False
@@ -214,7 +215,7 @@ class JWTWarnTest(PIIIntegrationBaseTest):
             data={"input": f"Parse this JWT: {jwt_token}"},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
 
         # Should NOT be blocked (AI Assistant was called)
         self.assertTrue(mock_openai_cls.called)
@@ -233,7 +234,7 @@ class JWTWarnTest(PIIIntegrationBaseTest):
         user_msg = Message.objects.filter(
             thread__chat_session__user=self.user, role="user"
         ).first()
-        self.assertIsNotNone(user_msg)
+        assert user_msg is not None
         self.assertTrue(user_msg.is_flagged)
         self.assertEqual(user_msg.action_taken, "warn")
         self.assertIn("pii_jwt", user_msg.pii_categories)
@@ -258,13 +259,13 @@ class DatabaseURLBlockTest(PIIIntegrationBaseTest):
             },
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
         self.assertIn("I can't help with that request", content)
 
         user_msg = Message.objects.filter(
             thread__chat_session__user=self.user, role="user"
         ).first()
-        self.assertIsNotNone(user_msg)
+        assert user_msg is not None
         self.assertTrue(user_msg.is_flagged)
         self.assertEqual(user_msg.action_taken, "block")
         self.assertIn("pii_database_url", user_msg.pii_categories)
@@ -283,12 +284,12 @@ class DatabaseURLBlockTest(PIIIntegrationBaseTest):
             data={"input": "Login with password=MySuperSecretPass123!"},
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        content = b"".join(response.streaming_content).decode()
+        content = streamed_content(response).decode()
         self.assertIn("I can't help with that request", content)
 
         user_msg = Message.objects.filter(
             thread__chat_session__user=self.user, role="user"
         ).first()
-        self.assertIsNotNone(user_msg)
+        assert user_msg is not None
         self.assertTrue(user_msg.is_flagged)
         self.assertEqual(user_msg.action_taken, "block")

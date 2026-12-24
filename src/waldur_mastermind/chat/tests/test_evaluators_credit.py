@@ -3,6 +3,7 @@ the support-assistant validation harness."""
 
 from django.test import SimpleTestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.chat.validation.evaluators import (
     DataMatchEvaluator,
     ToolArgumentsEvaluator,
@@ -21,7 +22,7 @@ class DataMatchEvaluatorTest(SimpleTestCase):
         )
         self.assertTrue(result.passed)
         self.assertEqual(result.score, 1.0)
-        self.assertEqual(result.details["missing"], [])
+        self.assertEqual(present(result.details)["missing"], [])
 
     def test_fails_when_any_value_missing(self):
         result = self.ev.evaluate(
@@ -29,7 +30,7 @@ class DataMatchEvaluatorTest(SimpleTestCase):
             {"expected_values": ["Alpha", "Beta"], "rationale": "x"},
         )
         self.assertFalse(result.passed)
-        self.assertEqual(result.details["missing"], ["Alpha"])
+        self.assertEqual(present(result.details)["missing"], ["Alpha"])
 
     def test_case_insensitive(self):
         result = self.ev.evaluate(

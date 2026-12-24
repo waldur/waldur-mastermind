@@ -16,6 +16,7 @@ from rest_framework import serializers as rf_serializers
 from rest_framework import status, test
 
 from waldur_core.core.serializers import SlugSerializerMixin
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PERMISSION_DESCRIPTION, PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -32,7 +33,7 @@ from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, Resourc
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
-class GrantMixin:
+class GrantMixin(ApiTestCaseHost):
     def grant(self, role, permission):
         role.add_permission(permission)
         self.addCleanup(lambda: role.delete_permission(permission))

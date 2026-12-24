@@ -196,7 +196,7 @@ class NotificationTemplateListTest(test.APITestCase):
             None,
         )
 
-        self.assertIsNotNone(template_data)
+        assert template_data is not None
         # The list view must return the raw, invalid content string.
         self.assertEqual(template_data["content"], INVALID_CONTENT)
 
@@ -448,7 +448,7 @@ class LoadNotificationsPruneTest(TestCase):
         shared_template = NotificationTemplate.objects.filter(
             notification__isnull=False
         ).first()
-        self.assertIsNotNone(shared_template)
+        assert shared_template is not None
 
         orphan = factories.NotificationFactory(key="fake_app.orphaned_event")
         orphan.templates.add(shared_template)
@@ -464,6 +464,7 @@ class LoadNotificationsPruneTest(TestCase):
         """A template with operator-overridden content survives pruning."""
         notification = factories.NotificationFactory(key="fake_app.orphaned_event")
         template = notification.templates.first()
+        assert template is not None
         template.content = "Custom override content"
         template.save()
 

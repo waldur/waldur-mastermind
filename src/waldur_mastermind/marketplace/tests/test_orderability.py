@@ -3,6 +3,7 @@ from unittest import mock
 
 from rest_framework import serializers, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingModes,
@@ -45,7 +46,7 @@ class OrderProblemTest(test.APITestCase):
         self.assertIn("takes no orders", self.problem())
 
     def test_blocked_provider(self):
-        self.offering.customer.blocked = True
+        present(self.offering.customer).blocked = True
         self.assertIn("is blocked", self.problem())
 
     def test_archived_plan(self):
@@ -100,7 +101,7 @@ class OrderProblemEdgeCasesTest(test.APITestCase):
         )
 
     def test_archived_provider(self):
-        self.offering.customer.archived = True
+        present(self.offering.customer).archived = True
         self.assertIn("is archived", order_queries.order_problem(self.offering))
 
     def test_none_skips_the_limits_and_an_empty_dict_checks_them(self):
@@ -159,11 +160,11 @@ class ChangeProblemTest(test.APITestCase):
         )
 
     def test_resize_with_a_blocked_or_archived_provider(self):
-        self.offering.customer.blocked = True
+        present(self.offering.customer).blocked = True
         self.assertEqual(
             order_queries.change_problem(self.resource, limits={"cores": 8}), ""
         )
-        self.offering.customer.archived = True
+        present(self.offering.customer).archived = True
         self.assertEqual(
             order_queries.change_problem(self.resource, limits={"cores": 8}), ""
         )

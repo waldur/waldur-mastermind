@@ -12,6 +12,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import exceptions, status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.enums import PermissionEnum
@@ -122,7 +123,7 @@ class CustomerCreditCreateTest(test.APITestCase):
 
             days_in_current_month = Decimal(30)
             days_until_credit_end = Decimal(
-                (credit.end_date.replace(day=1) - datetime.date.today()).days
+                (present(credit.end_date).replace(day=1) - datetime.date.today()).days
             )
             time_left_factor = days_in_current_month / days_until_credit_end
             self.assertEqual(
@@ -834,7 +835,7 @@ class CustomerCreditTest(test.APITestCase):
         event = logging_models.Event.objects.filter(
             event_type="set_to_zero_overdue_credit"
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn("user_uuid", event.context)
         self.assertEqual(event.context["user_full_name"], "System Robot")
 
@@ -1677,7 +1678,8 @@ class CompensationQueryOptimizationTest(test.APITestCase):
             expected_processed_items = [
                 item
                 for item in invoice_items
-                if item.resource.offering in self.customer_credit.offerings.all()
+                if present(item.resource).offering
+                in self.customer_credit.offerings.all()
             ]
             self.assertEqual(len(expected_processed_items), 5)
 

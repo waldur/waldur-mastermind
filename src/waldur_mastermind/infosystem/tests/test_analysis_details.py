@@ -1,5 +1,6 @@
 from rest_framework import status
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.infosystem import analysis, models
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -36,8 +37,8 @@ class AnalysisDetailsTest(ComponentDetailsBase):
             resource.offering.type = "OpenStack.Instance"
             resource.offering.save()
             models.OfferingSite.objects.create(offering=resource.offering, site=site)
-        self.planned.intended_plan.offering.name = "Planned offering"
-        self.planned.intended_plan.offering.save()
+        present(self.planned.intended_plan).offering.name = "Planned offering"
+        present(self.planned.intended_plan).offering.save()
 
     def analyse(self, user):
         self.client.force_authenticate(user)
@@ -87,14 +88,20 @@ class AnalysisDetailsTest(ComponentDetailsBase):
                 {
                     "offering": "Offering A",
                     "offering_uuid": self.resource_a.offering.uuid.hex,
-                    "customer_uuid": self.resource_a.offering.customer.uuid.hex,
+                    "customer_uuid": present(
+                        self.resource_a.offering.customer
+                    ).uuid.hex,
                     "components": ["in A"],
                 },
                 {
                     "offering": "Planned offering",
-                    "offering_uuid": self.planned.intended_plan.offering.uuid.hex,
+                    "offering_uuid": present(
+                        self.planned.intended_plan
+                    ).offering.uuid.hex,
                     "customer_uuid": (
-                        self.planned.intended_plan.offering.customer.uuid.hex
+                        present(
+                            present(self.planned.intended_plan).offering.customer
+                        ).uuid.hex
                     ),
                     "components": ["planned"],
                 },

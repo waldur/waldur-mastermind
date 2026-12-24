@@ -4,6 +4,7 @@ manages its team."""
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import ProjectRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -14,7 +15,7 @@ from waldur_mastermind.proposal.tests import factories, fixtures
 ADMIN = RoleEnum.PROPOSAL_ADMIN
 
 
-class ProposalAdminMixin:
+class ProposalAdminMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         # Mirrors permissions.yaml.

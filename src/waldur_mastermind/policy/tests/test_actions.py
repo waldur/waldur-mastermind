@@ -12,7 +12,12 @@ from rest_framework import status, test
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.tests.concurrency import wait_until_blocked_on_us
-from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
+from waldur_core.core.tests.helpers import (
+    present,
+    recorded_recipients,
+    recorded_scopes,
+    versions_of,
+)
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.tests import factories as logging_factories
@@ -1072,9 +1077,7 @@ class PolicyActionReversionTest(test.APITestCase):
         offering.save()
 
     def _get_versions(self):
-        from reversion.models import Version
-
-        return Version.objects.get_for_object(self.resource)
+        return versions_of(self.resource)
 
     def test_request_downscaling_creates_revision(self):
         self._setup_offering(supports_downscaling=True)
@@ -1286,14 +1289,14 @@ class PolicyActionBulkPerformanceTest(test.APITestCase):
         self.assertEqual(feeds.count(), 5 * 3)
 
     def test_bulk_downscaling_creates_revisions_for_all_resources(self):
-        from reversion.models import Version
-
         policy_actions.request_downscaling(self.policy)
 
         for resource in self.resources:
-            versions = Version.objects.get_for_object(resource)
+            versions = versions_of(resource)
             self.assertGreaterEqual(versions.count(), 1)
-            self.assertIn("request_downscaling", versions.first().revision.comment)
+            self.assertIn(
+                "request_downscaling", present(versions.first()).revision.comment
+            )
 
     def test_bulk_pausing_creates_events_for_all_resources(self):
         policy_actions.request_pausing(self.policy)
@@ -1480,9 +1483,8 @@ class ConcurrentPolicyEvaluationTest(TransactionTestCase):
 
         # Check that policy was only marked as fired once by counting
         # the reversion entries — each fire creates one revision.
-        from reversion.models import Version
 
-        versions = Version.objects.get_for_object(self.resource)
+        versions = versions_of(self.resource)
         pause_versions = [
             v for v in versions if "request_pausing" in (v.revision.comment or "")
         ]
@@ -1701,9 +1703,7 @@ class ConcurrentReconciliationTest(TransactionTestCase):
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
 
-        from reversion.models import Version
-
-        versions = Version.objects.get_for_object(self.resource)
+        versions = versions_of(self.resource)
         pause_versions = [
             v for v in versions if "request_pausing" in (v.revision.comment or "")
         ]

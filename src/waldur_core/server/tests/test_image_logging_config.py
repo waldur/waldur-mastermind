@@ -12,10 +12,13 @@ automated coverage was the one deployment where the bug could not appear.
 import copy
 import logging
 import pathlib
+from typing import Any
 
 from django.test import SimpleTestCase
 
-from waldur_core.server.base_settings import LOGGING as BASE_LOGGING
+from waldur_core.server.base_settings import LOGGING
+
+BASE_LOGGING: dict[str, Any] = LOGGING
 
 IMAGE_CONFIG_DIR = (
     pathlib.Path(__file__).parents[4] / "docker" / "rootfs" / "etc" / "waldur"

@@ -4,6 +4,7 @@ from ddt import data, ddt
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.utils import move_project
 from waldur_openstack import models
@@ -626,6 +627,7 @@ class SecurityGroupSetRulesTest(BaseSecurityGroupTest):
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED, response.data)
         self.assertEqual(self.security_group.rules.count(), 1)
         created_rule = self.security_group.rules.first()
+        assert created_rule is not None
         self.assertEqual(created_rule.remote_group, remote_group)
 
 
@@ -772,7 +774,7 @@ class TenantPushSecurityGroupsTest(BaseSecurityGroupTest):
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         sg_to_update.refresh_from_db()
         self.assertEqual(sg_to_update.rules.count(), 1)
-        self.assertEqual(sg_to_update.rules.first().from_port, 80)
+        self.assertEqual(present(sg_to_update.rules.first()).from_port, 80)
         mock_executor.assert_called_once_with(self.tenant)
 
     @patch("waldur_openstack.executors.TenantPushSecurityGroupsExecutor.execute")

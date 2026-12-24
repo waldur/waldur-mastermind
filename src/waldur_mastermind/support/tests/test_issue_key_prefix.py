@@ -3,6 +3,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.forms import SettingsForm
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.support.backend import build_backend_id
 from waldur_mastermind.support.backend.basic import BasicBackend
@@ -87,7 +88,9 @@ class BasicBackendKeyTest(TestCase):
         self.backend.create_attachment(attachment)
 
         self.assertTrue(issue.key.startswith("ACME-"), issue.key)
-        self.assertTrue(comment.backend_id.startswith("ACME-C-"), comment.backend_id)
+        self.assertTrue(
+            present(comment.backend_id).startswith("ACME-C-"), comment.backend_id
+        )
         self.assertTrue(
             attachment.backend_id.startswith("ACME-A-"), attachment.backend_id
         )
@@ -120,7 +123,9 @@ class EmailBackendKeyTest(TestCase):
         self.backend.create_attachment(attachment)
 
         self.assertTrue(issue.key.startswith("ACME-E-"), issue.key)
-        self.assertTrue(comment.backend_id.startswith("ACME-EC-"), comment.backend_id)
+        self.assertTrue(
+            present(comment.backend_id).startswith("ACME-EC-"), comment.backend_id
+        )
         self.assertTrue(
             attachment.backend_id.startswith("ACME-EA-"), attachment.backend_id
         )

@@ -1,7 +1,9 @@
 import copy
+from typing import Any
 
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -14,7 +16,7 @@ from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateT
 SLUG_PATTERN = "[a-z][a-z0-9-]{2,30}"
 SLUG_ERROR = "Lowercase letters, digits and dashes; 3-31 characters."
 
-PATTERN_OPTIONS = {
+PATTERN_OPTIONS: dict[str, Any] = {
     "order": ["slug", "notes"],
     "options": {
         "slug": {
@@ -242,4 +244,4 @@ class ResourceOptionsPatternTest(test.APITestCase):
         response = self.update({"slug": "other-project"})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["slug"], "other-project")
+        self.assertEqual(present(self.resource.options)["slug"], "other-project")

@@ -1,4 +1,5 @@
 import io
+from typing import Any, cast
 from unittest import mock
 
 from django.core.files.base import ContentFile
@@ -106,7 +107,7 @@ class ImageDownscalingTest(TestCase):
         self.assertEqual(result, animated)
         img = Image.open(io.BytesIO(result))
         self.assertTrue(getattr(img, "is_animated", False))
-        self.assertEqual(img.n_frames, 5)
+        self.assertEqual(cast(Any, img).n_frames, 5)
 
     def test_palette_image_without_transparency_is_resampled_smoothly(self):
         # One-pixel black and white columns: NEAREST at half size keeps only one
@@ -120,7 +121,7 @@ class ImageDownscalingTest(TestCase):
 
         result = Image.open(io.BytesIO(downscaled)).convert("L")
         self.assertEqual(result.size, (400, 50))
-        low, high = result.crop((10, 10, 390, 40)).getextrema()
+        low, high = cast(Any, result.crop((10, 10, 390, 40)).getextrema())
         self.assertGreater(low, 64)
         self.assertLess(high, 192)
 
@@ -426,9 +427,9 @@ class ImageDownscalingTest(TestCase):
         self.assertEqual(result_img.size, (400, 400))
         self.assertEqual(result_img.mode, "P")
         rgba = result_img.convert("RGBA")
-        self.assertEqual(rgba.getpixel((0, 0))[3], 0)
+        self.assertEqual(cast(Any, rgba.getpixel((0, 0)))[3], 0)
         # FASTOCTREE quantizes alpha in steps, so opaque may come back as 254.
-        red, green, blue, alpha = rgba.getpixel((200, 200))
+        red, green, blue, alpha = cast(Any, rgba.getpixel((200, 200)))
         self.assertEqual((red, green, blue), (255, 0, 0))
         self.assertGreaterEqual(alpha, 250)
 

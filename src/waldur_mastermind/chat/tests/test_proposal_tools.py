@@ -3,6 +3,7 @@ from django.test import TestCase
 
 from waldur_core.checklist.models import ChecklistCompletion
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
@@ -63,6 +64,7 @@ class ProposalToolDefinitionTest(TestCase):
 
     def test_find_matching_calls_definition(self):
         tool = tool_registry.get(ToolName.FIND_MATCHING_CALLS)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.FIND_MATCHING_CALLS)
         self.assertIn("keywords", tool.definition.inputSchema["properties"])
         self.assertIn("keywords", tool.definition.inputSchema["required"])
@@ -73,6 +75,7 @@ class ProposalToolDefinitionTest(TestCase):
 
     def test_guide_proposal_definition(self):
         tool = tool_registry.get(ToolName.GUIDE_PROPOSAL)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.GUIDE_PROPOSAL)
         properties = tool.definition.inputSchema["properties"]
         self.assertIn("uuid", properties)
@@ -85,11 +88,13 @@ class ProposalToolDefinitionTest(TestCase):
 
     def test_review_workload_definition(self):
         tool = tool_registry.get(ToolName.REVIEW_WORKLOAD)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.REVIEW_WORKLOAD)
         self.assertEqual(tool.definition.inputSchema["required"], [])
 
     def test_call_insights_definition(self):
         tool = tool_registry.get(ToolName.CALL_INSIGHTS)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.CALL_INSIGHTS)
         properties = tool.definition.inputSchema["properties"]
         self.assertIn("uuid", properties)
@@ -98,6 +103,7 @@ class ProposalToolDefinitionTest(TestCase):
 
     def test_proposal_overview_definition(self):
         tool = tool_registry.get(ToolName.PROPOSAL_OVERVIEW)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.PROPOSAL_OVERVIEW)
         properties = tool.definition.inputSchema["properties"]
         self.assertIn("uuid", properties)
@@ -110,6 +116,7 @@ class ProposalToolDefinitionTest(TestCase):
 
     def test_review_assistant_definition(self):
         tool = tool_registry.get(ToolName.REVIEW_ASSISTANT)
+        assert tool is not None
         self.assertEqual(tool.definition.name, ToolName.REVIEW_ASSISTANT)
         properties = tool.definition.inputSchema["properties"]
         self.assertIn("uuid", properties)
@@ -121,13 +128,13 @@ class ProposalToolDefinitionTest(TestCase):
         )
 
     def test_list_calls_definition(self):
-        d = tool_registry.get(ToolName.LIST_CALLS).definition
+        d = present(tool_registry.get(ToolName.LIST_CALLS)).definition
         self.assertEqual(d.category, ToolCategory.PROPOSALS_RESEARCHER)
         # Workflow guidance lives only on list_calls (entry point of funnel).
         self.assertIn("PROPOSALS DISCOVERY FUNNEL", d.workflow_instructions)
 
     def test_list_proposals_definition(self):
-        d = tool_registry.get(ToolName.LIST_PROPOSALS).definition
+        d = present(tool_registry.get(ToolName.LIST_PROPOSALS)).definition
         self.assertEqual(d.category, ToolCategory.PROPOSALS_RESEARCHER)
         props = d.inputSchema["properties"]
         for field in ("call_uuid", "call_name", "state", "mine", "search"):

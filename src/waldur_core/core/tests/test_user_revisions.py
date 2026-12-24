@@ -11,18 +11,19 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import test
 from rest_framework.authtoken.models import Token
-from reversion.models import Revision, Version
+from reversion.models import Revision
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import handlers as core_handlers
 from waldur_core.core import models as core_models
 from waldur_core.core import tasks as core_tasks
+from waldur_core.core.tests.helpers import versions_of
 from waldur_core.permissions import handlers as permission_handlers
 from waldur_core.structure.tests import factories as structure_factories
 
 
 def get_versions(user):
-    return Version.objects.get_for_object(user)
+    return versions_of(user)
 
 
 def get_comments(user):
@@ -393,13 +394,11 @@ class UserRevisionRetentionTest(test.APITestCase):
         offering = structure_factories.CustomerFactory()
         self.make_revisions(9)
         self.age_all_revisions(days=365)
-        customer_versions = Version.objects.get_for_object(offering).count()
+        customer_versions = versions_of(offering).count()
 
         core_tasks.delete_stale_user_revisions()
 
-        self.assertEqual(
-            Version.objects.get_for_object(offering).count(), customer_versions
-        )
+        self.assertEqual(versions_of(offering).count(), customer_versions)
 
 
 class UserRevisionBackfillTest(test.APITestCase):

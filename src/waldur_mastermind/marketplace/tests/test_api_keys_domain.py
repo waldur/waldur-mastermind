@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
@@ -69,5 +71,5 @@ class ApiKeysDomainModuleTest(SimpleTestCase):
                 "resource"
             ]
         )
-        self.assertIs(create_field.queryset.model, models.Resource)
-        self.assertIs(report_field.queryset.model, models.Resource)
+        self.assertIs(cast(Any, create_field).queryset.model, models.Resource)
+        self.assertIs(cast(Any, report_field).queryset.model, models.Resource)

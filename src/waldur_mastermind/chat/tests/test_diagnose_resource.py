@@ -4,6 +4,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests.fixtures import CustomerFixture, ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
 from waldur_mastermind.chat.tools.access import AccessContext
@@ -49,7 +50,7 @@ class DiagnoseResourceTest(APITestCase):
         return self.tool.execute(AccessContext(user), arguments)
 
     def test_registered_in_account_category_and_role_sets(self):
-        definition = tool_registry.get(ToolName.DIAGNOSE_RESOURCE).definition
+        definition = present(tool_registry.get(ToolName.DIAGNOSE_RESOURCE)).definition
         self.assertEqual(definition.category, ToolCategory.ACCOUNT)
         self.assertTrue(definition.mcp_exposed)
         self.assertTrue(definition.read_only)

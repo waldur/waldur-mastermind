@@ -10,6 +10,7 @@ scenario could run.
 import socket
 import threading
 import traceback
+from typing import Any, cast
 from unittest import mock
 
 import httpx
@@ -26,6 +27,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.models import Role, RoleManager, UserRole
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
@@ -131,7 +133,7 @@ class TransactionTimerTest(DryRunMixin, test.APITestCase):
         super().setUp()
         if (
             connection.vendor != "postgresql"
-            or connection.pg_version < dry_run.TRANSACTION_TIMEOUT_SINCE
+            or cast(Any, connection).pg_version < dry_run.TRANSACTION_TIMEOUT_SINCE
         ):
             self.skipTest("transaction_timeout needs PostgreSQL 17.")
 
@@ -142,7 +144,8 @@ class TransactionTimerTest(DryRunMixin, test.APITestCase):
         # A later run's timeout, 5 s, held for 4.5 s: a timer left behind
         # by the first run fires within it and ends the session, while
         # this one's own does not.
-        sid = transaction.savepoint()
+        # Its replacement is only in a later Django.
+        sid = transaction.savepoint()  # ty: ignore[deprecated]
         with connection.cursor() as cursor:
             cursor.execute("SET LOCAL transaction_timeout = 5000")
             cursor.execute("SELECT pg_sleep(4.5)")
@@ -163,11 +166,12 @@ class BudgetTest(DryRunMixin, test.APITestCase):
             .order_by("order")
             .first()
         )
-        self.assertIsNotNone(step)
+        assert step is not None
         actions, data = self.walk(
             call,
             stop=lambda d: any(
-                s["step"] == step.key and s["outcomes"] for s in d["next"]["steps"]
+                s["step"] == present(step).key and s["outcomes"]
+                for s in d["next"]["steps"]
             ),
         )
         following = next(s for s in data["next"]["steps"] if s["step"] == step.key)
@@ -496,7 +500,7 @@ class CallScenariosRunTest(ScenarioTestBase):
         self.assertEqual(
             task.soft_time_limit, workflow_scenarios.CHECK_RUN_SOFT_LIMIT_SECONDS
         )
-        self.assertGreater(task.time_limit, task.soft_time_limit)
+        self.assertGreater(present(task.time_limit), present(task.soft_time_limit))
 
 
 class SyntheticRecipientsTest(DryRunMixin, test.APITestCase):

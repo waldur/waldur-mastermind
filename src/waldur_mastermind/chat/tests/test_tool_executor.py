@@ -9,6 +9,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -499,7 +500,7 @@ class ToolExecutorAnonymousUserTest(test.APITestCase):
         arguments = {"keyword": "gpu"}
         executor.execute_tool("search_offerings", arguments)
 
-        definition = tool_registry.get("search_offerings").definition
+        definition = present(tool_registry.get("search_offerings")).definition
         with mock.patch(
             "waldur_mastermind.chat.tools.registry.tool_registry.get"
         ) as mock_get:
@@ -604,7 +605,7 @@ class CreateVMSuccessTest(CreateVMBaseTest):
             project=self.fixture.project,
             offering=self.offering,
         ).first()
-        self.assertIsNotNone(order)
+        assert order is not None
         self.assertEqual(order.type, OrderTypes.CREATE)
         self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
         self.assertEqual(order.created_by, self.user)
@@ -626,6 +627,7 @@ class CreateVMSuccessTest(CreateVMBaseTest):
         order = Order.objects.filter(
             project=self.fixture.project, offering=self.offering
         ).first()
+        assert order is not None
         self.assertEqual(result["ui_data"]["order_id"], str(order.uuid))
 
     def test_response_contains_success_status(self):
@@ -1064,6 +1066,7 @@ class CreateVMResolutionTest(CreateVMBaseTest):
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
+        assert order is not None
         self.assertIn("subnet", order.attributes["ports"][0])
 
     def test_network_uuid_default_keyword(self):
@@ -1082,6 +1085,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
+        assert order is not None
         self.assertIn("ssh_public_key", order.attributes)
         self.assertIn(str(ssh_key.uuid), order.attributes["ssh_public_key"])
 
@@ -1092,6 +1096,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
+        assert order is not None
         self.assertIn("security_groups", order.attributes)
         self.assertEqual(len(order.attributes["security_groups"]), 1)
 
@@ -1102,6 +1107,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
+        assert order is not None
         self.assertEqual(order.attributes["system_volume_size"], 50 * 1024)  # MiB
 
     def test_default_system_volume_size_uses_image_min_disk(self):
@@ -1110,6 +1116,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
+        assert order is not None
         self.assertEqual(order.attributes["system_volume_size"], self.image.min_disk)
 
     def test_with_user_data(self):
@@ -1119,6 +1126,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
+        assert order is not None
         self.assertEqual(order.attributes["user_data"], "#!/bin/bash\necho hello")
 
     def test_without_optional_params_no_ssh_key_in_attributes(self):
@@ -1126,6 +1134,7 @@ class CreateVMOptionalParamsTest(CreateVMBaseTest):
 
         self.assertEqual(result["type"], "success")
         order = Order.objects.filter(offering=self.offering).first()
+        assert order is not None
         self.assertNotIn("ssh_public_key", order.attributes)
         self.assertNotIn("security_groups", order.attributes)
         self.assertNotIn("user_data", order.attributes)

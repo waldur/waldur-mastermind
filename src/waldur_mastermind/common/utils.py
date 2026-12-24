@@ -98,7 +98,7 @@ def get_request(view: Callable, user: core_models.User, **extra) -> Response:
 def create_request(
     view: Callable,
     user: core_models.User,
-    post_data: dict,
+    post_data: dict | None,
     query_params: dict | None = None,
     **kwargs,
 ) -> Response:

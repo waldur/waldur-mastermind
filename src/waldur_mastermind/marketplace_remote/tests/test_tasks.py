@@ -1881,6 +1881,7 @@ class OfferingUserPullTaskRuntimeMetadataTest(testcases.TransactionTestCase):
             .order_by("-created")
             .first()
         )
+        assert event is not None
         self.assertEqual(
             event.context["changed_fields"],
             [

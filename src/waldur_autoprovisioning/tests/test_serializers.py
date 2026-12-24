@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.test import RequestFactory, TestCase
 
 from waldur_autoprovisioning.serializers import RuleSerializer
@@ -39,7 +41,7 @@ class RuleSerializerTest(TestCase):
         )
 
     def test_wildcard_pattern_gets_a_regex_suggestion(self):
-        data = {**self.valid_data, "user_email_patterns": ["*@example.org"]}
+        data: Any = {**self.valid_data, "user_email_patterns": ["*@example.org"]}
 
         serializer = RuleSerializer(data=data)
 
@@ -67,7 +69,10 @@ class RuleSerializerTest(TestCase):
         )
 
     def test_invalid_pattern_without_a_wildcard_gets_no_suggestion(self):
-        data = {**self.valid_data, "user_email_patterns": ["(unclosed@example.org"]}
+        data: Any = {
+            **self.valid_data,
+            "user_email_patterns": ["(unclosed@example.org"],
+        }
 
         serializer = RuleSerializer(data=data)
 
@@ -129,7 +134,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_project_role_description_exposed(self):
         """Test that project_role_description is properly exposed."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role"] = permission_factories.RoleFactory.get_url(
             self.project_admin_role
         )
@@ -147,7 +152,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_project_role_assignment_by_uuid(self):
         """Test that project_role can be assigned by UUID."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role"] = permission_factories.RoleFactory.get_url(
             self.project_admin_role
         )
@@ -160,7 +165,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_project_role_assignment_by_name(self):
         """Test that project_role can be assigned by name using project_role_name."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role_name"] = "PROJECT.ADMIN"
 
         serializer = RuleSerializer(data=data)
@@ -171,7 +176,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_project_role_name_lookup_different_role(self):
         """Test project_role_name lookup works with different roles."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role_name"] = "PROJECT.MANAGER"
 
         serializer = RuleSerializer(data=data)
@@ -182,7 +187,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_project_role_name_nonexistent_role_error(self):
         """Test error when project_role_name refers to non-existent role."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role_name"] = "PROJECT.NONEXISTENT"
 
         serializer = RuleSerializer(data=data)
@@ -192,7 +197,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_mutual_exclusivity_both_provided_error(self):
         """Test error when both project_role and project_role_name are provided."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role"] = permission_factories.RoleFactory.get_url(
             self.project_admin_role
         )
@@ -206,7 +211,7 @@ class RuleSerializerProjectRoleTest(TestCase):
     def test_neither_provided_is_invalid(self):
         """A rule has to grant something: neither a project nor an organization
         role is not a valid rule."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
 
         serializer = RuleSerializer(data=data)
         self.assertFalse(serializer.is_valid())
@@ -218,7 +223,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_customer_role_alone_is_enough(self):
         """An organization-level rule grants no project role at all."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["customer_role_name"] = self.customer_owner_role.name
         data["create_project"] = False
 
@@ -230,7 +235,7 @@ class RuleSerializerProjectRoleTest(TestCase):
         self.assertFalse(rule.create_project)
 
     def test_rule_without_project_must_have_customer_role(self):
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role_name"] = "PROJECT.ADMIN"
         data["create_project"] = False
 
@@ -243,7 +248,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_project_role_name_null_is_invalid(self):
         """Test that project_role_name cannot be null."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role_name"] = None
 
         serializer = RuleSerializer(data=data)
@@ -251,7 +256,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_project_role_name_empty_string_is_invalid(self):
         """Test that empty string for project_role_name is valid."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role_name"] = ""
 
         serializer = RuleSerializer(data=data)
@@ -322,7 +327,7 @@ class RuleSerializerProjectRoleTest(TestCase):
 
     def test_case_sensitive_role_name_lookup(self):
         """Test that role name lookup is case sensitive."""
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["project_role_name"] = "project.admin"  # lowercase
 
         serializer = RuleSerializer(data=data)
@@ -389,7 +394,7 @@ class RuleSerializerPlanFieldTest(TestCase):
         }
 
     def test_public_plan_is_accepted(self):
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["plan"] = marketplace_factories.PlanFactory.get_public_url(self.plan)
 
         serializer = RuleSerializer(data=data, context={"request": self.request})
@@ -398,7 +403,7 @@ class RuleSerializerPlanFieldTest(TestCase):
         self.assertEqual(rule.plan, self.plan)
 
     def test_private_plan_is_not_accepted(self):
-        data = self.base_data.copy()
+        data: Any = self.base_data.copy()
         data["plan"] = marketplace_factories.PlanFactory.get_url(self.plan)
 
         serializer = RuleSerializer(data=data, context={"request": self.request})
@@ -425,7 +430,7 @@ class RuleSerializerNoCustomerTest(TestCase):
         )
 
     def test_rule_creation_without_customer_is_valid_if_flag_true(self):
-        data = self.valid_data.copy()
+        data: Any = self.valid_data.copy()
         data["use_user_organization_as_customer_name"] = True
         serializer = RuleSerializer(data=data)
         self.assertTrue(serializer.is_valid(), serializer.errors)

@@ -2,6 +2,7 @@ from ddt import data, ddt
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_openstack import models
 from waldur_openstack.utils import volume_type_name_to_quota_name
 
@@ -58,6 +59,7 @@ class SnapshotRestoreTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(models.SnapshotRestoration.objects.count(), 1)
         restoration = models.SnapshotRestoration.objects.first()
+        assert restoration is not None
         restored_volume = models.Volume.objects.exclude(
             pk=self.fixture.snapshot.source_volume.pk
         ).first()
@@ -78,7 +80,7 @@ class SnapshotRestoreTest(test.APITestCase):
         response = self.client.post(url, request_data)
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        created_volume = models.SnapshotRestoration.objects.first().volume
+        created_volume = present(models.SnapshotRestoration.objects.first()).volume
         self.assertIn(expected_name, created_volume.name)
         self.assertEqual(response.data["uuid"], created_volume.uuid.hex)
         self.assertEqual(response.data["name"], created_volume.name)
@@ -98,7 +100,7 @@ class SnapshotRestoreTest(test.APITestCase):
         response = self.client.post(url, request_data)
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        created_volume = models.SnapshotRestoration.objects.first().volume
+        created_volume = present(models.SnapshotRestoration.objects.first()).volume
         self.assertIn(expected_description, created_volume.description)
         self.assertEqual(response.data["uuid"], created_volume.uuid.hex)
         self.assertEqual(response.data["description"], created_volume.description)

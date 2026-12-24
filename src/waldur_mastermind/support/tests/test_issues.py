@@ -13,7 +13,7 @@ from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
-from waldur_core.core.tests.helpers import load_json_resource
+from waldur_core.core.tests.helpers import load_json_resource, present
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.serializers import clone_role_for_customer
 from waldur_core.structure.tests import factories as structure_factories
@@ -963,7 +963,7 @@ class IssueFilterTest(base.BaseTest):
         self.assertEqual(len(response.data), 0)
 
         response = self.client.get(
-            self.url, data={"resource_external_ip": floating_ip.address}
+            self.url, data={"resource_external_ip": present(floating_ip.address)}
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)

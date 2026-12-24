@@ -5,6 +5,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
@@ -16,7 +17,7 @@ class BaseArchiveOfferingTest(TestCase):
         self.offering = marketplace_factories.OfferingFactory(
             state=OfferingStates.ACTIVE,
         )
-        self.project = self.offering.customer.projects.first()
+        self.project = present(self.offering.customer).projects.first()
 
     def _call_command(self, *args, **kwargs):
         stdout = StringIO()

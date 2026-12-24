@@ -6,6 +6,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests.pat_utils import use_pat
@@ -482,13 +483,14 @@ class MigrationTest(test.APITestCase):
 
         # Assert that only the selected network is created in the destination tenant
         self.assertEqual(dst_tenant.networks.count(), 1)
-        self.assertEqual(dst_tenant.networks.first().name, network1.name)
+        self.assertEqual(present(dst_tenant.networks.first()).name, network1.name)
 
         # Assert that the subnet is also created
         self.assertEqual(SubNet.objects.filter(tenant=dst_tenant).count(), 1)
 
         # Assert that only the static route associated with the selected network is created
         dst_router = dst_tenant.routers.first()
+        assert dst_router is not None
         self.assertEqual(len(dst_router.routes), 1)
         self.assertEqual(dst_router.routes[0]["destination"], "192.168.1.0/24")
 
@@ -537,6 +539,7 @@ class MigrationTest(test.APITestCase):
 
         # Assert that both static routes are created
         dst_router = dst_tenant.routers.first()
+        assert dst_router is not None
         self.assertEqual(len(dst_router.routes), 2)
         routes = [route["destination"] for route in dst_router.routes]
         self.assertIn("192.168.1.0/24", routes)
@@ -605,7 +608,7 @@ class CreateReplicatedPortTaskTest(test.APITestCase):
         created_port = openstack_models.Port.objects.filter(
             tenant=self.fixture.tenant, name="test-port"
         ).first()
-        self.assertIsNotNone(created_port)
+        assert created_port is not None
         self.assertEqual(created_port.description, "Test port")
 
     def test_port_task_handles_missing_network_gracefully(self):
@@ -658,7 +661,7 @@ class CreateReplicatedPortTaskTest(test.APITestCase):
         created_port = openstack_models.Port.objects.filter(
             tenant=self.fixture.tenant, name="test-port"
         ).first()
-        self.assertIsNotNone(created_port)
+        assert created_port is not None
         self.assertTrue(
             created_port.security_groups.filter(
                 name=self.fixture.security_group.name

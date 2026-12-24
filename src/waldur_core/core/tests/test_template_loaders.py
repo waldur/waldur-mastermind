@@ -1,4 +1,5 @@
 import tempfile
+from typing import Any, cast
 
 from django.core.cache import cache
 from django.core.management import call_command
@@ -12,7 +13,7 @@ from waldur_core.structure.tests.factories import NotificationTemplateFactory
 
 class DatabaseTemplateLoaderTest(TestCase):
     def setUp(self):
-        self.loader = DatabaseTemplateLoader(engines["django"].engine)
+        self.loader = DatabaseTemplateLoader(cast(Any, engines["django"]).engine)
         cache.clear()
 
     def _origin(self, path):

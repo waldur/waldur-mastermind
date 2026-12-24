@@ -13,7 +13,7 @@ from django.contrib.contenttypes.models import ContentType
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
-from waldur_core.core.tests.helpers import create_pat
+from waldur_core.core.tests.helpers import ApiTestCaseHost, create_pat
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -29,7 +29,7 @@ from waldur_mastermind.marketplace_site_agent.tests.fixtures import GlauthUserFi
 ACTIONS = ("glauth_users_config", "glauth_tree")
 
 
-class ResourceGlauthAccessMixin:
+class ResourceGlauthAccessMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = GlauthUserFixture()
         self.offering = self.fixture.offering

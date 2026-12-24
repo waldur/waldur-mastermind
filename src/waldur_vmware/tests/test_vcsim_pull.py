@@ -10,6 +10,7 @@ from unittest import mock
 
 import pytest
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_vmware import models, sessions, vim_utils
 from waldur_vmware.backend import VMwareBackend, VMwareBackendError
@@ -58,6 +59,7 @@ class ClusterPullTest(VcsimTestCase):
     def test_renamed_cluster_is_updated_in_place(self):
         self.backend.pull_clusters()
         cluster = models.Cluster.objects.filter(settings=self.service_settings).first()
+        assert cluster is not None
         cluster.name = "stale name"
         cluster.save()
 
@@ -120,7 +122,7 @@ class DatastorePullTest(VcsimTestCase):
         self.assertTrue(datastores.exists())
         for datastore in datastores:
             self.assertTrue(datastore.backend_id.startswith("datastore-"))
-            self.assertGreater(datastore.capacity, 0)
+            self.assertGreater(present(datastore.capacity), 0)
             self.assertIsNotNone(datastore.type)
 
     def test_datastores_missing_from_the_inventory_are_deleted(self):

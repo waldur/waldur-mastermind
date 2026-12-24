@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from rest_framework import status
 
 from waldur_core.structure.tests import factories as structure_factories
@@ -13,7 +15,7 @@ class IssueCreateTest(zammad_base.BaseTest):
         self.caller = structure_factories.UserFactory()
         factories.SupportCustomerFactory(user=self.caller)
 
-        self.zammad_issue = Issue(1, "open", "test_issue")
+        self.zammad_issue = Issue(cast(Any, 1), "open", "test_issue")
         self.mock_zammad().add_issue.return_value = self.zammad_issue
 
     def _get_valid_payload(self, **additional):
@@ -54,7 +56,7 @@ class IssueWebHookTest(zammad_base.BaseTest):
         super().setUp()
         self.issue = factories.IssueFactory(backend_id=1)
         self.url = "/api/support-zammad-webhook/"
-        self.zammad_issue = Issue(1, "open", "test_issue")
+        self.zammad_issue = Issue(cast(Any, 1), "open", "test_issue")
         self.mock_zammad().get_issue.return_value = self.zammad_issue
 
     def test_update_issue(self):

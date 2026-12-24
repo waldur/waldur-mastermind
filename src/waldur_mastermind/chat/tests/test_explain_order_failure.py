@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, GlobalRole, ProjectRole
@@ -78,7 +79,9 @@ class ExplainOrderFailureBase(APITestCase):
 
 class ExplainOrderFailureAccessTest(ExplainOrderFailureBase):
     def test_registered_in_account_category_and_role_sets(self):
-        definition = tool_registry.get(ToolName.EXPLAIN_ORDER_FAILURE).definition
+        definition = present(
+            tool_registry.get(ToolName.EXPLAIN_ORDER_FAILURE)
+        ).definition
         self.assertEqual(definition.category, ToolCategory.ACCOUNT)
         self.assertTrue(definition.mcp_exposed)
         self.assertTrue(definition.read_only)

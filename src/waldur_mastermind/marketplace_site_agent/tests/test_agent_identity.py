@@ -5,6 +5,7 @@ from unittest import mock
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import models as logging_models
 from waldur_core.permissions.enums import PermissionEnum
@@ -220,6 +221,7 @@ class AgentIdentityEventSubscriptionTest(test.APITestCase):
         # Verify subscription was created
         self.assertEqual(logging_models.EventSubscription.objects.count(), 1)
         subscription = logging_models.EventSubscription.objects.first()
+        assert subscription is not None
         self.assertEqual(subscription.user, user)
         self.assertEqual(subscription.description, payload["description"])
         self.assertEqual(
@@ -389,6 +391,7 @@ class AgentIdentityEventSubscriptionTest(test.APITestCase):
         # Verify default description was generated
         expected_description = f"Event subscription for {payload['observable_object_type']} ({agent_identity.name})"
         subscription = logging_models.EventSubscription.objects.first()
+        assert subscription is not None
         self.assertEqual(subscription.description, expected_description)
 
         mock_create_rabbitmq_virtual_host.assert_called_once()
@@ -618,7 +621,9 @@ class AgentIdentityRegisterServiceTest(test.APITestCase):
 
         # Verify no duplicate was created
         self.assertEqual(models.AgentService.objects.count(), 1)
-        self.assertEqual(models.AgentService.objects.first().mode, payload["mode"])
+        self.assertEqual(
+            present(models.AgentService.objects.first()).mode, payload["mode"]
+        )
 
         # Verify same service data is returned
         self.assertEqual(response1.json()["uuid"], response2.json()["uuid"])

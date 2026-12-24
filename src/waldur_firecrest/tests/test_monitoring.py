@@ -9,7 +9,7 @@ from rest_framework import status
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.chart_spec import ChartSpecSerializer
-from waldur_core.core.tests.helpers import assert_uses_bundled_font
+from waldur_core.core.tests.helpers import assert_uses_bundled_font, present
 from waldur_firecrest import monitoring, pdf
 
 from .test_workspace_api import API_URL, SYSTEM, HpcWorkspaceTestBase, firecrest_job
@@ -141,7 +141,7 @@ class JobPerformanceTest(HpcWorkspaceTestBase):
         self.assertEqual(
             series.calls[0].request.headers["Authorization"], f"Bearer {self.token}"
         )
-        self.assertIn("resolution_in_s=60", series.calls[0].request.url)
+        self.assertIn("resolution_in_s=60", present(series.calls[0].request.url))
         summary = data["summary"]
         self.assertEqual(summary["nodes"], 2)
         self.assertEqual(summary["gpus"], 4)  # only the cards the job used
@@ -214,7 +214,7 @@ class JobPerformanceTest(HpcWorkspaceTestBase):
         response = self.performance()
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertFalse(
-            any(MONITOR_URL in call.request.url for call in responses.calls)
+            any(MONITOR_URL in present(call.request.url) for call in responses.calls)
         )
 
     @responses.activate
@@ -270,7 +270,9 @@ class ReportWithoutMonitorTest(HpcWorkspaceTestBase):
             self.assertIn(expected, text)
         self.assertNotIn("monitor", text.lower())
         # Nothing but FirecREST was asked.
-        self.assertTrue(all(c.request.url.startswith(API_URL) for c in responses.calls))
+        self.assertTrue(
+            all(present(c.request.url).startswith(API_URL) for c in responses.calls)
+        )
 
 
 class JobWindowTest(SimpleTestCase):
@@ -281,6 +283,7 @@ class JobWindowTest(SimpleTestCase):
             "time": {"start": START, "end": None},
         }
         window = monitoring.job_window(job, now=now)
+        assert window is not None
         self.assertEqual(window["end_time_in_s"], now)
         self.assertLess(
             window["end_time_in_s"] - window["start_time_in_s"],

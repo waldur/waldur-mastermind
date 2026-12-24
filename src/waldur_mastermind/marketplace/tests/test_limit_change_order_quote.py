@@ -14,6 +14,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.core.middleware import skip_side_effects
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
@@ -36,7 +37,7 @@ from waldur_mastermind.marketplace_support import utils as support_utils
 TIER = "30 if usage >= 100 else 0"
 
 
-class LimitChangeOrderQuoteMixin:
+class LimitChangeOrderQuoteMixin(ApiTestCaseHost):
     def _make_resource(
         self, limits, end_date, discount_formula="", prepaid=True, cpu=False
     ):
@@ -78,7 +79,9 @@ class LimitChangeOrderQuoteMixin:
             factories.PlanComponentFactory(
                 plan=self.plan, component=component, price=Decimal("1")
             )
-        self.project = self.offering.customer.projects.create(name="test-project")
+        self.project = present(self.offering.customer).projects.create(
+            name="test-project"
+        )
         self.resource = factories.ResourceFactory(
             offering=self.offering,
             plan=self.plan,

@@ -21,6 +21,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.tests.helpers import present
 from waldur_core.media.utils import dummy_image
 from waldur_core.permissions.fixtures import ProjectRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -742,7 +743,7 @@ class ArchivedCallOtherWritesTest(ArchivedCallProposalsBase):
         self.item = factories.AssignmentItemFactory(
             batch=self.batch, proposal=self.proposal
         )
-        self.reviewer_profile = pool.reviewer
+        self.reviewer_profile = present(pool.reviewer)
         role = models.CallProposalRole.objects.create(
             call=self.call,
             key="rapporteur",
@@ -1074,6 +1075,7 @@ class ArchivedCallRefusalOrderTest(ArchivedCallProposalsBase):
 
     def test_a_pool_member_is_told_the_call_is_archived(self):
         member = factories.CallReviewerPoolFactory(call=self.call).reviewer
+        assert member is not None
         self.client.force_authenticate(member.user)
         url = "http://testserver" + reverse("reviewer-bid-list")
         self.assert_archived(

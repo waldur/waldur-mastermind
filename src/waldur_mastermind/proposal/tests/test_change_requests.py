@@ -2,12 +2,14 @@
 review, and a submitted contribution reopened for its contributor."""
 
 import datetime
+from typing import cast
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.mail import EmailMultiAlternatives
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, test
@@ -608,8 +610,8 @@ class ChangeRequestNotificationTest(ChangeRequestBase):
         [message] = [m for m in mail.outbox if m.to == [self.call_manager.email]]
         # Submitted without an edit: the mail names what was open for
         # changes, and does not say any of it was changed.
-        [(html, _)] = message.alternatives
-        for body in (message.body, html):
+        [(html, _)] = cast(EmailMultiAlternatives, message).alternatives
+        for body in (str(message.body), str(html)):
             self.assertIn(
                 "Parts that were open for changes: project summary, documents.", body
             )

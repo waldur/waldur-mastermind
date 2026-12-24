@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from ddt import data, ddt
@@ -340,7 +341,7 @@ class ZammadSupportUserPullTest(base.BaseTest):
         # Mock get_users to return test data
         self.mock_zammad().get_users.return_value = [
             User(
-                id=1,
+                id=cast(Any, 1),
                 email="alice@example.com",
                 login="alice",
                 firstname="Alice",
@@ -349,7 +350,7 @@ class ZammadSupportUserPullTest(base.BaseTest):
                 is_active=True,
             ),
             User(
-                id=2,
+                id=cast(Any, 2),
                 email="bob@example.com",
                 login="bob",
                 firstname="Bob",

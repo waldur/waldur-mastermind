@@ -3,6 +3,7 @@ from django.test import SimpleTestCase
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -283,7 +284,7 @@ class ReleaseApiTest(test.APITestCase):
         )
         self.assertIn(
             "integration",
-            resources_releases.change_refusal(resource),
+            present(resources_releases.change_refusal(resource)),
         )
 
     def test_body_that_is_not_an_object_is_refused(self):
@@ -385,7 +386,7 @@ class ReleaseOrderTest(test.APITestCase):
         order = models.Order.objects.get(uuid=response.data["uuid"])
         self.assertEqual(order.attributes["release_version"], "v1.0.0")
         self.assertEqual(order.attributes["name"], "x")
-        self.assertEqual(order.resource.options["release_version"], "v1.0.0")
+        self.assertEqual(present(order.resource.options)["release_version"], "v1.0.0")
         self.assertFalse(order.is_release_change)
         self.assertEqual(self.complete(order).options["release_version"], "v1.0.0")
 
@@ -623,7 +624,9 @@ class SwitchReleaseTest(test.APITestCase):
         self.assertIsNone(order.plan)
         self.assertFalse(order.cost)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["release_version"], "v1.0.0-beta.1")
+        self.assertEqual(
+            present(self.resource.options)["release_version"], "v1.0.0-beta.1"
+        )
 
         self.client.force_authenticate(self.fixture.staff)
         detail = self.client.get(factories.OrderFactory.get_url(order)).data
@@ -645,7 +648,9 @@ class SwitchReleaseTest(test.APITestCase):
         order.save()
         orders_services.fail_order(order_or_resource=order, error_message="boom")
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["release_version"], "v1.0.0-beta.1")
+        self.assertEqual(
+            present(self.resource.options)["release_version"], "v1.0.0-beta.1"
+        )
 
     def _process(self, order, processor_class):
         order.state = OrderStates.EXECUTING
@@ -660,7 +665,9 @@ class SwitchReleaseTest(test.APITestCase):
         order = models.Order.objects.get(uuid=self.switch("v1.1.0").data["order_uuid"])
         self._process(order, processors.BasicUpdateResourceProcessor)
         self.assertEqual(order.state, OrderStates.EXECUTING)
-        self.assertEqual(self.resource.options["release_version"], "v1.0.0-beta.1")
+        self.assertEqual(
+            present(self.resource.options)["release_version"], "v1.0.0-beta.1"
+        )
 
     def test_processor_that_changes_releases_completes_the_order(self):
         class Processor(processors.BasicUpdateResourceProcessor):
@@ -670,7 +677,7 @@ class SwitchReleaseTest(test.APITestCase):
         order = models.Order.objects.get(uuid=self.switch("v1.1.0").data["order_uuid"])
         self._process(order, Processor)
         self.assertEqual(order.state, OrderStates.DONE)
-        self.assertEqual(self.resource.options["release_version"], "v1.1.0")
+        self.assertEqual(present(self.resource.options)["release_version"], "v1.1.0")
 
     def test_processor_still_completes_other_option_changes(self):
         order = factories.OrderFactory(
@@ -793,8 +800,10 @@ class SwitchReleaseTest(test.APITestCase):
             response = self.update_options(options)
             self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
             self.resource.refresh_from_db()
-            self.assertEqual(self.resource.options["release_version"], "v1.0.0-beta.1")
-        self.assertEqual(self.resource.options["size"], "medium")
+            self.assertEqual(
+                present(self.resource.options)["release_version"], "v1.0.0-beta.1"
+            )
+        self.assertEqual(present(self.resource.options)["size"], "medium")
 
     def test_option_change_order_is_not_a_release_change(self):
         self.offering.plugin_options = {

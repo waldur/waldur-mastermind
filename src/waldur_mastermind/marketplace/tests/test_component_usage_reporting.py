@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from django.core.management import call_command
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status, test
@@ -328,7 +329,7 @@ class ComponentUsageReportingTest(test.APITestCase):
         )
 
         # 1. Run command for 6 months back
-        with test.override_settings(CELERY_TASK_ALWAYS_EAGER=True):
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=True):
             call_command("init_component_usage_reporting", months=6)
 
         # Check if record was created
@@ -337,13 +338,13 @@ class ComponentUsageReportingTest(test.APITestCase):
             billing_period=past_period,
         ).first()
 
-        self.assertIsNotNone(record)
+        assert record is not None
         self.assertEqual(record.total_consumed, Decimal("10"))
 
         initial_count = models.ComponentUsageMonthly.objects.count()
 
         # 2. Run command again (Idempotency check)
-        with test.override_settings(CELERY_TASK_ALWAYS_EAGER=True):
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=True):
             call_command("init_component_usage_reporting", months=6)
 
         # Count should not increase, and record should remain intact
@@ -357,7 +358,7 @@ class ComponentUsageReportingTest(test.APITestCase):
 
         initial_count = models.ComponentUsageMonthly.objects.count()
 
-        with test.override_settings(CELERY_TASK_ALWAYS_EAGER=True):
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=True):
             call_command("init_component_usage_reporting", months=3)
 
         # It should skip creating rows for months where both consumed and allocated are 0

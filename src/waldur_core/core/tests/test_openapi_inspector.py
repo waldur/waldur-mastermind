@@ -50,6 +50,7 @@ class WaldurOpenApiInspectorTest(unittest.TestCase):
             )
 
         # Assert
+        assert operation is not None
         self.assertIn("x-permissions", operation)
         self.assertEqual(
             operation["x-permissions"],
@@ -80,6 +81,7 @@ class WaldurOpenApiInspectorTest(unittest.TestCase):
             )
 
         # Assert
+        assert operation is not None
         self.assertEqual(operation["x-permissions"], [{"kind": "undeclared"}])
 
     def test_get_operation_with_custom_visibility(self):
@@ -101,6 +103,7 @@ class WaldurOpenApiInspectorTest(unittest.TestCase):
                 "/api/dummies/", r"^/api/dummies/$", "/api/", "GET", MagicMock()
             )
 
+        assert operation is not None
         self.assertEqual(operation["x-permissions"], [{"kind": "authenticated"}])
         self.assertEqual(operation["x-visibility"], "custom")
         self.assertEqual(
@@ -128,6 +131,7 @@ class WaldurOpenApiInspectorTest(unittest.TestCase):
                 MagicMock(),
             )
 
+        assert operation is not None
         self.assertEqual(operation["x-permissions"], [{"kind": "authenticated"}])
         self.assertEqual(operation["x-visibility"], "custom")
         self.assertEqual(

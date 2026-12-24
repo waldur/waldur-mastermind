@@ -10,6 +10,7 @@ from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
 from waldur_core.core.models import NAME_LENGTH
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -101,7 +102,7 @@ class OrderCreateTest(BaseOrderCreateTest):
 
     def test_can_not_create_order_if_offering_is_not_available_to_customer(self):
         offering = factories.OfferingFactory(state=OfferingStates.ACTIVE, shared=False)
-        offering.customer.add_user(self.fixture.owner, CustomerRole.OWNER)
+        present(offering.customer).add_user(self.fixture.owner, CustomerRole.OWNER)
         plan = factories.PlanFactory(offering=offering)
         add_payload = {
             "offering": factories.OfferingFactory.get_public_url(offering),
@@ -238,10 +239,10 @@ class OrderCreateTest(BaseOrderCreateTest):
 
         # Verify resource options contain only the options defined in offering.resource_options
         self.assertTrue(isinstance(resource.options, dict))
-        self.assertEqual(resource.options["cpu"], 2)
-        self.assertEqual(resource.options["ram"], 1024)
+        self.assertEqual(present(resource.options)["cpu"], 2)
+        self.assertEqual(present(resource.options)["ram"], 1024)
         self.assertNotIn(
-            "storage", resource.options
+            "storage", present(resource.options)
         )  # storage is not in resource_options
 
     def test_order_creating_is_not_available_for_blocked_organization(self):
@@ -943,6 +944,7 @@ class OrderLimitsCreateTest(BaseOrderCreateTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
         order = models.Order.objects.last()
+        assert order is not None
         self.assertEqual(order.limits["cpu_count"], 5)
 
     def build_limit_offering(self, **component_kwargs):
@@ -1007,6 +1009,7 @@ class OrderLimitsCreateTest(BaseOrderCreateTest):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         order = models.Order.objects.last()
+        assert order is not None
         self.assertEqual(order.limits["cpu_count"], 0.5)
         # The whole ones alongside it keep their shape.
         self.assertIsInstance(order.limits["storage"], int)
@@ -1680,7 +1683,7 @@ class OrderFilterTest(test.APITestCase):
     def test_service_provider_can_see_order(self):
         # Arrange
         user = structure_factories.UserFactory()
-        self.order.offering.customer.add_user(user, CustomerRole.OWNER)
+        present(self.order.offering.customer).add_user(user, CustomerRole.OWNER)
         CustomerRole.OWNER.add_permission(PermissionEnum.LIST_ORDERS)
 
         # Act

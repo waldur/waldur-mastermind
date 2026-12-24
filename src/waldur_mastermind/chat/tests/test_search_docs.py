@@ -16,6 +16,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.tests.test_pat_list_filtering import (
     _auth_header,
@@ -102,7 +103,7 @@ def write_corpus(directory, sections) -> Path:
     return path
 
 
-class DocsTestMixin:
+class DocsTestMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         cache.clear()
@@ -668,6 +669,7 @@ class LoadDocsCorpusTest(TestCase):
         # A savepoint around the read of the existing rows, and no write.
         with self.assertNumQueries(3):
             result = corpus.load_corpus(path)
+        assert result is not None
         self.assertEqual(result.written, 0)
         self.assertEqual(result.unchanged, len(CORPUS))
 
@@ -676,6 +678,7 @@ class LoadDocsCorpusTest(TestCase):
         changed = {**PROJECTS, "text": "Projects group resources."}
         new = {**PROJECTS, "anchor": "delete-a-project"}
         result = corpus.load_corpus(write_corpus(self.tmp.name, [PAT, changed, new]))
+        assert result is not None
         self.assertEqual(
             (result.created, result.updated, result.deleted, result.unchanged),
             (1, 1, 4, 1),

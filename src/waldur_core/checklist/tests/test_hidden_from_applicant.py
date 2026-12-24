@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from rest_framework import status, test
 
 from waldur_core.checklist import enums, models
@@ -111,7 +113,7 @@ class HiddenQuerySetTest(test.APITestCase):
         cell = factories.QuestionFactory(checklist=checklist, parent=group)
 
         self.assertCountEqual(
-            checklist.questions.hidden_from_applicant(),
+            cast(Any, checklist.questions).hidden_from_applicant(),
             [hidden_section, own, in_hidden, group, cell],
         )
 

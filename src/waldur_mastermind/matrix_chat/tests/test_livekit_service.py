@@ -1,4 +1,5 @@
 import logging
+from typing import Any, cast
 from unittest import mock
 
 import httpx
@@ -72,7 +73,9 @@ class LiveKitServiceTest(test.APITestCase):
     def setUp(self):
         cache.clear()
         self.patches = {
-            name: mock.patch.object(matrix_client, name, **kwargs).start()
+            name: mock.patch.object(
+                matrix_client, name, **cast(dict[str, Any], kwargs)
+            ).start()
             for name, kwargs in {
                 "get_openid_user": {"return_value": ALICE},
                 "is_joined": {"return_value": True},
@@ -480,7 +483,9 @@ class LiveKitWaldurRoomTest(test.APITestCase):
         self.profile = self.fixture.matrix_user_profile
         self.fixture.matrix_room_member
         self.patches = {
-            name: mock.patch.object(matrix_client, name, **kwargs).start()
+            name: mock.patch.object(
+                matrix_client, name, **cast(dict[str, Any], kwargs)
+            ).start()
             for name, kwargs in {
                 "get_openid_user": {"return_value": self.profile.matrix_user_id},
                 "is_joined": {"return_value": True},
@@ -596,7 +601,7 @@ class GetOpenIdUserTest(test.APITestCase):
         )
 
         for log_filter in logging.getLogger("httpx").filters:
-            log_filter.filter(record)
+            cast(Any, log_filter).filter(record)
 
         self.assertNotIn("openid-secret", record.getMessage())
         self.assertIn("access_token=[Filtered]", record.getMessage())

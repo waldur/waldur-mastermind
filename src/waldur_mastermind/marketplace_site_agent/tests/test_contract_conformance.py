@@ -17,6 +17,7 @@ import contextlib
 import datetime
 import json
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -29,6 +30,7 @@ from rest_framework import test
 
 import waldur_mastermind
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions import models as permission_models
@@ -382,8 +384,10 @@ class ConformanceErrorsTest(SimpleTestCase):
         self.assertEqual(sorted(action.enum), sorted(ResourceApiKeyActions.values))
 
 
-class ConformanceMixin:
+class ConformanceMixin(ApiTestCaseHost):
     """Capture what a consumer queue receives and check it against a contract."""
+
+    consumer: Any
 
     def make_consumer(self, *scopes, user):
         return logging_factories.EventConsumerFactory.with_scopes(

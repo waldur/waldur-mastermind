@@ -7,6 +7,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import access
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.tests import factories as structure_factories
@@ -1074,7 +1075,7 @@ class ProviderTicketResolveTest(ProviderHelpdeskBaseTest):
         url = _provider_ticket_url(self.child_issue, action="resolve")
         self.client.post(url)
         comment = self.parent_issue.comments.order_by("created").last()
-        self.assertIsNotNone(comment)
+        assert comment is not None
         self.assertTrue(comment.is_public)
         # is_forwarded prevents the note from looping back to the child.
         self.assertTrue(comment.is_forwarded)
@@ -2093,8 +2094,8 @@ class IssueEscalateTest(ProviderHelpdeskBaseTest):
         self.client.post(url, data, format="json")
         comments = models.Comment.objects.filter(issue=self.issue)
         self.assertEqual(comments.count(), 1)
-        self.assertIn("[ESCALATED]", comments.first().description)
-        self.assertIn("SLA breach imminent", comments.first().description)
+        self.assertIn("[ESCALATED]", present(comments.first()).description)
+        self.assertIn("SLA breach imminent", present(comments.first()).description)
 
     @mock.patch("waldur_mastermind.support.views.tasks")
     def test_caller_cannot_escalate_due_to_permission_design(self, mock_tasks):

@@ -14,6 +14,7 @@ from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core import yaml_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.media import models as media_models
 from waldur_core.permissions.fixtures import CallRole
 from waldur_mastermind.proposal import call_transfer, models, serializers
@@ -140,7 +141,9 @@ class CallTransferTest(test.APITestCase):
         self.assertIn(
             {
                 "name": self.requested_offering.offering.name,
-                "provider_name": self.requested_offering.offering.customer.name,
+                "provider_name": present(
+                    self.requested_offering.offering.customer
+                ).name,
             },
             [ro["offering"] for ro in export_data["requested_offerings"]],
         )
@@ -163,7 +166,7 @@ class CallTransferTest(test.APITestCase):
         self.assertEqual(new_call.compliance_checklist, self.call.compliance_checklist)
         requested = new_call.requestedoffering_set.get(
             offering=self.requested_offering.offering,
-            plan__name=self.requested_offering.plan.name,
+            plan__name=present(self.requested_offering.plan).name,
         )
         self.assertEqual(requested.state, RequestedOfferingStates.REQUESTED)
         self.assertEqual(requested.plan, self.requested_offering.plan)
@@ -501,11 +504,11 @@ class CallTransferSectionFlagsTest(test.APITestCase):
     def test_every_section_has_an_export_and_an_import_flag(self):
         export_flags = {
             name.removeprefix("include_")
-            for name in serializers.CallExportParametersSerializer().fields
+            for name in serializers.CallExportParametersSerializer().fields.keys()
         }
         import_flags = {
             name.removeprefix("import_")
-            for name in serializers.CallImportParametersSerializer().fields
+            for name in serializers.CallImportParametersSerializer().fields.keys()
             if name.startswith("import_")
         }
         self.assertEqual(export_flags, set(call_transfer.SECTIONS))

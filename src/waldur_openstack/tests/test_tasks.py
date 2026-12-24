@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from cinderclient import exceptions as cinder_exceptions
@@ -164,7 +165,7 @@ class PollBackupSnapshotsDeletedTaskTest(TestCase):
         snapshot.refresh_from_db()
         self.assertEqual(snapshot.state, CoreStates.DELETING)
         self.assertEqual(
-            self.task.retry.call_args.kwargs["countdown"],
+            cast(Any, self.task.retry).call_args.kwargs["countdown"],
             self.task.default_retry_delay,
         )
 

@@ -89,7 +89,7 @@ _COLOR_SPACES = {
 
 
 def downscale_image(
-    content: bytes,
+    content: bytes | memoryview,
     max_size: tuple[int, int] = DEFAULT_AVATAR_MAX_SIZE,
     quality: int = DEFAULT_IMAGE_QUALITY,
 ) -> bytes:
@@ -105,12 +105,11 @@ def downscale_image(
     sources are re-quantized so a resized logo stays compact, and the colour
     profile is kept while the colour space is unchanged.
     """
-    if not content:
-        return content
-
     if isinstance(content, (bytearray, memoryview)):
         content = bytes(content)
     elif not isinstance(content, bytes):
+        return content
+    if not content:
         return content
 
     ext = guess_image_extension(content)

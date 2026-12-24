@@ -6,6 +6,7 @@ from rest_framework import status, test
 from rest_framework.test import APIRequestFactory
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_openstack import models
 from waldur_openstack.serializers import OpenStackBackupRestorationSerializer
@@ -437,7 +438,9 @@ class BackupRestorationTest(test.APITestCase):
         self.assertEqual(response.data["floating_ips"][0]["uuid"], floating_ip.uuid.hex)
         instance = models.Instance.objects.get(name=payload["name"])
         self.assertEqual(instance.floating_ips.count(), 1)
-        self.assertEqual(instance.floating_ips.first().uuid.hex, floating_ip.uuid.hex)
+        self.assertEqual(
+            present(instance.floating_ips.first()).uuid.hex, floating_ip.uuid.hex
+        )
 
     def test_ports_are_not_associated_with_instance_if_subnet_belongs_to_another_settings(
         self,
@@ -461,7 +464,9 @@ class BackupRestorationTest(test.APITestCase):
         instance = models.Instance.objects.get(name=payload["name"])
         self.assertEqual(instance.ports.count(), 1)
         self.assertEqual(instance.subnets.count(), 1)
-        self.assertEqual(instance.subnets.first().uuid.hex, self.subnet.uuid.hex)
+        self.assertEqual(
+            present(instance.subnets.first()).uuid.hex, self.subnet.uuid.hex
+        )
         self.assertEqual(instance.flavor_name, self.valid_flavor.name)
 
     def test_backup_can_be_restored_for_instance_with_1_volume(self):

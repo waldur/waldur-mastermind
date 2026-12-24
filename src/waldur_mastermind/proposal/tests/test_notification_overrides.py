@@ -15,6 +15,7 @@ from django.utils.safestring import mark_safe
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification, NotificationTemplate
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
@@ -182,7 +183,7 @@ class SandboxTest(test.APITestCase):
         self.assertEqual(text, "[][][]")
 
 
-class OverrideApiMixin:
+class OverrideApiMixin(ApiTestCaseHost):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
         self.call = self.fixture.call

@@ -9,6 +9,7 @@ gating tests are explicit and duplicated across two layers
 
 import datetime
 import inspect
+from typing import Any
 
 from django.test import SimpleTestCase
 from django.urls import reverse
@@ -73,13 +74,13 @@ class InteractionPermissionTest(test.APITestCase):
         # Defense-in-depth: if a future action drops _permissions, the
         # queryset alone must not leak rows.
         user = structure_factories.UserFactory()
-        viewset = anonymous_views.AnonymousChatInteractionViewSet()
+        viewset: Any = anonymous_views.AnonymousChatInteractionViewSet()
         viewset.request = type("Req", (), {"user": user})()
         self.assertEqual(viewset.get_queryset().count(), 0)
 
     def test_get_queryset_returns_rows_for_staff(self):
         staff = structure_factories.UserFactory(is_staff=True)
-        viewset = anonymous_views.AnonymousChatInteractionViewSet()
+        viewset: Any = anonymous_views.AnonymousChatInteractionViewSet()
         viewset.request = type("Req", (), {"user": staff})()
         self.assertEqual(viewset.get_queryset().count(), 1)
 

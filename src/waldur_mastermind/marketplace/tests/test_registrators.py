@@ -98,6 +98,7 @@ class TestPrepaidCreationBilling(PrepaidBillingTestBase):
         # Assert
         self.assertEqual(invoice_models.InvoiceItem.objects.count(), 1)
         item = invoice_models.InvoiceItem.objects.first()
+        assert item is not None
         self.assertEqual(item.resource, new_resource)
         self.assertEqual(
             item.details["offering_component_type"], self.prepaid_component.type
@@ -145,6 +146,7 @@ class TestPrepaidTotalUsageBilling(PrepaidBillingTestBase):
 
         self.assertEqual(invoice_models.InvoiceItem.objects.count(), 1)
         item = invoice_models.InvoiceItem.objects.first()
+        assert item is not None
         self.assertEqual(
             item.details["offering_component_type"], self.overage_component.type
         )
@@ -181,7 +183,7 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
 
         # Assert
         item = invoice_models.InvoiceItem.objects.first()
-        self.assertIsNotNone(item)
+        assert item is not None
         self.assertEqual(item.quantity, 20)
         self.assertEqual(
             item.details["offering_component_type"], self.overage_component.type
@@ -214,6 +216,7 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         # Assert
         self.assertEqual(invoice_models.InvoiceItem.objects.count(), 1)
         item = invoice_models.InvoiceItem.objects.first()
+        assert item is not None
         self.assertEqual(item.quantity, 20)
 
     @freeze_time("2024-06-15")
@@ -243,4 +246,5 @@ class TestPrepaidPeriodicUsageBilling(PrepaidBillingTestBase):
         # Assert
         self.assertEqual(invoice_models.InvoiceItem.objects.count(), 1)
         item = invoice_models.InvoiceItem.objects.first()
+        assert item is not None
         self.assertEqual(item.quantity, 20)

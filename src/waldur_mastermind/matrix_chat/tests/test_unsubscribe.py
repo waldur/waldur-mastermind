@@ -8,6 +8,7 @@ import datetime
 import email
 import email.policy
 import uuid
+from typing import Any, cast
 from unittest import mock
 from urllib.parse import quote
 
@@ -303,7 +304,7 @@ class UnsubscribeTest(test.APITestCase):
         )
 
         response = self.client.post(
-            self._with_query_token(unsubscribe.mint(other.matrix_profile)),
+            self._with_query_token(unsubscribe.mint(cast(Any, other).matrix_profile)),
             {"token": unsubscribe.mint(self._profile())},
         )
 

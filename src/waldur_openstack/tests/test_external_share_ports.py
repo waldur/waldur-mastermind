@@ -12,6 +12,7 @@ from ddt import data, ddt, unpack
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_openstack.models import NetworkRBACPolicy, Port
 
 from . import factories, fixtures
@@ -20,7 +21,7 @@ SHARED = NetworkRBACPolicy.NetworkShareType.SHARED
 EXTERNAL = NetworkRBACPolicy.NetworkShareType.EXTERNAL
 
 
-class ExternalShareMixin:
+class ExternalShareMixin(ApiTestCaseHost):
     """The owner's network, shared with the consumer's tenant in one cloud."""
 
     def setUp(self):
@@ -101,6 +102,9 @@ class InstancePortsTest(ExternalShareMixin, test.APITestCase):
 
 @ddt
 class RouterInterfaceTest(ExternalShareMixin, test.APITestCase):
+    # Patched by name in setUp.
+    add_router_interface: mock.Mock
+
     def setUp(self):
         super().setUp()
         self.router = factories.RouterFactory(

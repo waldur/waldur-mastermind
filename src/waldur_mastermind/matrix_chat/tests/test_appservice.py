@@ -4,6 +4,7 @@ import logging
 import re
 from contextlib import contextmanager
 from datetime import timedelta
+from typing import Any
 from unittest import mock
 
 import sentry_sdk
@@ -2054,7 +2055,7 @@ class HomeserverCallRequestLogTest(test.APITestCase):
     @contextmanager
     def _console(self):
         stream = io.StringIO()
-        console = logging.getHandlerByName("console")
+        console: Any = logging.getHandlerByName("console")
         previous = console.setStream(stream)
         try:
             yield stream

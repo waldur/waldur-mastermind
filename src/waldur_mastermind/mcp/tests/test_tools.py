@@ -5,6 +5,7 @@ import time
 from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 from asgiref.sync import async_to_sync
@@ -25,6 +26,7 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import middleware as core_middleware
 from waldur_core.core.models import PersonalAccessToken, User
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import PermissionEnum
@@ -61,7 +63,9 @@ def access_token(user, scopes=None) -> AccessToken:
     user.can_use_personal_access_tokens = True
     user.save(update_fields=["can_use_personal_access_tokens"])
     pat = create_pat(user, scopes)
-    return auth.verify_personal_access_token(pat.plaintext, CLIENT_IP)
+    return cast(
+        AccessToken, auth.verify_personal_access_token(pat.plaintext, CLIENT_IP)
+    )
 
 
 def as_caller(token, action):
@@ -95,7 +99,7 @@ class StubTool(BaseTool):
     """Stands in for a registered tool, recording what it ran with."""
 
     def __init__(self, name: ToolName, result=None, **definition_changes):
-        self.wrapped = tool_registry.get(name)
+        self.wrapped = present(tool_registry.get(name))
         self.result = result or {"type": "success", "data": {}, "summary": "Done."}
         self.definition_changes = {"output_schema": {}, **definition_changes}
         self.calls = []
@@ -145,7 +149,7 @@ class ToolRegistrationTest(MCPToolsTestCase):
         self.assertLessEqual(len(result.tools), MCP_TOOL_LIMIT)
         for tool in result.tools:
             with self.subTest(tool=tool.name):
-                definition = tool_registry.get(tool.name).definition
+                definition = present(tool_registry.get(tool.name)).definition
                 self.assertEqual(tool.description, tools.tool_description(definition))
                 self.assertEqual(tool.input_schema, definition.inputSchema)
                 self.assertEqual(tool.output_schema, definition.output_schema)
@@ -417,7 +421,7 @@ class VisibilityTest(MCPToolsTestCase):
     def test_create_vm_is_never_exposed(self):
         # It places an order once the user confirms a preview: MCP serves
         # read-only tools, and its callers have nothing to confirm with.
-        definition = tool_registry.get(ToolName.CREATE_VM).definition
+        definition = present(tool_registry.get(ToolName.CREATE_VM)).definition
         self.assertFalse(definition.mcp_exposed)
         self.assertTrue(definition.requires_confirmation)
         self.assertNotIn("create_vm", listed_names(access_token(self.user)))
@@ -786,7 +790,9 @@ class StaleTokenTest(MCPToolsTestCase):
         super().setUp()
         self.user = structure_factories.UserFactory()
         self.token = access_token(self.user)
-        self.pat = PersonalAccessToken.objects.get(uuid=self.token.claims["pat_uuid"])
+        self.pat = PersonalAccessToken.objects.get(
+            uuid=present(self.token.claims)["pat_uuid"]
+        )
 
     def assert_refused(self):
         tool = StubTool(ToolName.LIST_PROJECTS).install(self)
@@ -879,7 +885,9 @@ class CallerContextTest(MCPToolsTestCase):
         self.assertEqual(seen.current_user, self.first)
         self.assertEqual(seen.event_context["user_uuid"], self.first.uuid.hex)
         self.assertEqual(seen.event_context["auth_method"], "pat")
-        self.assertEqual(seen.event_context["pat_uuid"], token.claims["pat_uuid"])
+        self.assertEqual(
+            seen.event_context["pat_uuid"], present(token.claims)["pat_uuid"]
+        )
         self.assertEqual(seen.event_context["pat_name"], "mcp-pat")
         self.assertEqual(seen.event_context["ip_address"], CLIENT_IP)
 
@@ -897,7 +905,7 @@ class CallerContextTest(MCPToolsTestCase):
         self.assertEqual(second.current_user, self.second)
         self.assertEqual(second.event_context["user_uuid"], self.second.uuid.hex)
         self.assertEqual(
-            second.event_context["pat_uuid"], second_token.claims["pat_uuid"]
+            second.event_context["pat_uuid"], present(second_token.claims)["pat_uuid"]
         )
         self.assertNotIn("ip_address", second.event_context)
 
@@ -948,7 +956,7 @@ class AuditTest(MCPToolsTestCase):
         self.assertEqual(event.context["tool_name"], "list_projects")
         self.assertEqual(event.context["server"], "/mcp")
         self.assertEqual(event.context["auth_method"], "pat")
-        self.assertEqual(event.context["pat_uuid"], token.claims["pat_uuid"])
+        self.assertEqual(event.context["pat_uuid"], present(token.claims)["pat_uuid"])
         self.assertIn(self.user.username, event.message)
         self.assertNotIn("private words", json.dumps(event.context))
         self.assertTrue(
@@ -976,9 +984,9 @@ class AuditTest(MCPToolsTestCase):
 
     def test_braces_in_the_token_name_are_harmless(self):
         token = access_token(self.user)
-        PersonalAccessToken.objects.filter(uuid=token.claims["pat_uuid"]).update(
-            name="{user_uuid} {unknown}"
-        )
+        PersonalAccessToken.objects.filter(
+            uuid=present(token.claims)["pat_uuid"]
+        ).update(name="{user_uuid} {unknown}")
 
         result = call(token, "list_categories")
 
@@ -1301,7 +1309,7 @@ class StatementTimeoutTest(MCPToolsTestCase):
         self.assertLess(time.monotonic() - started, 4)
         self.assertTrue(result.is_error)
         self.assertEqual(texts(result), [tools.TOOL_ERROR])
-        self.assertIsInstance(logs.records[0].exc_info[1], OperationalError)
+        self.assertIsInstance(cast(Any, logs.records[0].exc_info)[1], OperationalError)
 
         # Under ORM_THREAD_SENSITIVE the next call runs on the same thread and
         # connection.

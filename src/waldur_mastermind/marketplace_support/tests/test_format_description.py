@@ -3,6 +3,7 @@ import datetime
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import text2html
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.enums import (
@@ -78,7 +79,7 @@ class FormatCreateDescriptionTest(TestCase):
         self.assertIn("Plan details:\n    Plan: none", description)
         self.assertIn(f"Resource UUID: {order.resource.uuid}", description)
         self.assertIn("CPU (cpu): 10 cores", description)
-        self.assertIn(f"Email: {order.created_by.email}", description)
+        self.assertIn(f"Email: {present(order.created_by).email}", description)
 
 
 class FormatDeleteDescriptionTest(TestCase):
@@ -99,7 +100,7 @@ class FormatCreateDescriptionApplicantTest(TestCase):
         self.proposal = proposal_factories.ProposalFactory(
             project=self.fixture.project, name="Cold storage for imaging"
         )
-        self.applicant = self.proposal.created_by
+        self.applicant = present(self.proposal.created_by)
 
     def make_allocated_order(self):
         order = marketplace_factories.OrderFactory(

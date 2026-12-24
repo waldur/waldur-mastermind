@@ -10,13 +10,13 @@ from waldur_openstack.tests import factories, fixtures
 class TenantSerializerTest(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.OpenStackFixture()
-        self.settings = self.fixture.settings
+        self.service_settings = self.fixture.settings
         self.project = self.fixture.project
 
     def test_create_tenant_skips_default_subnet_creation(self):
         validated_data = {
             "name": "test-tenant",
-            "service_settings": self.settings,
+            "service_settings": self.service_settings,
             "project": self.project,
             "skip_creation_of_default_subnet": True,
             "subnet_cidr": "192.168.42.0/24",
@@ -41,7 +41,7 @@ class TenantSerializerTest(test.APITestCase):
     def test_create_tenant_creates_default_subnet_by_default(self):
         validated_data = {
             "name": "test-tenant-default",
-            "service_settings": self.settings,
+            "service_settings": self.service_settings,
             "project": self.project,
             "subnet_cidr": "192.168.42.0/24",
             "security_groups": [],

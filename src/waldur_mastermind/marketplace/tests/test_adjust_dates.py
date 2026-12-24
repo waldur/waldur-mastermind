@@ -1,8 +1,8 @@
 import datetime
 
-import reversion
 from ddt import data, ddt
 from rest_framework import status, test
+from reversion.models import Version
 
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import OrderTypes, ResourceStates
@@ -55,7 +55,7 @@ class AdjustResourceDatesTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
         self.resource.refresh_from_db()
-        versions = reversion.models.Version.objects.get_for_object(self.resource)
+        versions = Version.objects.all().get_for_object(self.resource)
         self.assertGreater(versions.count(), 0)
         self.assertEqual(versions.first().revision.comment, "helpdesk shift")
 
@@ -64,7 +64,7 @@ class AdjustResourceDatesTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
         self.resource.refresh_from_db()
-        versions = reversion.models.Version.objects.get_for_object(self.resource)
+        versions = Version.objects.all().get_for_object(self.resource)
         self.assertIn("Staff adjusted dates", versions.first().revision.comment)
 
     @data("offering_owner", "service_manager")

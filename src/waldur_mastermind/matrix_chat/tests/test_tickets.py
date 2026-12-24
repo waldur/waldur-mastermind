@@ -726,9 +726,9 @@ class SendCommandTest(TicketTestBase):
 
 
 @override_config(**ENABLED)
-class DraftApiTest(test.APITestCase):
+class DraftApiTest(TicketTestBase, test.APITestCase):
     def setUp(self):
-        TicketTestBase.setUp(self)
+        super().setUp()
         request = tickets.start(
             self.room.room_id, MEMBER, "$cmd", tasks.parse_command("!ticket web-vm")
         )

@@ -4,6 +4,7 @@ copies and deletes its templates through the checklist administration, and
 reads the portal's to start from."""
 
 from datetime import timedelta
+from typing import Any, cast
 
 from django.utils import timezone
 from rest_framework import status, test
@@ -343,7 +344,7 @@ class FormTemplatesTest(test.APITestCase):
         )
 
     def test_a_long_name_in_use_is_shortened(self):
-        limit = checklist_models.Checklist._meta.get_field("name").max_length
+        limit = cast(Any, checklist_models.Checklist._meta.get_field("name")).max_length
         template = self.form("x" * limit, None)
         self.client.force_authenticate(self.organizer)
         response = self.copy(template, name=template.name)
@@ -414,6 +415,7 @@ class DeletedCallFormsTest(test.APITestCase):
         self.call.compliance_checklist = self.form
         self.call.save(update_fields=["compliance_checklist"])
         step = self.call.workflow_steps.first()
+        assert step is not None
         step.checklist = self.step_form
         step.save(update_fields=["checklist"])
 

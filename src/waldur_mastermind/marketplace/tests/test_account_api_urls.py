@@ -1,5 +1,6 @@
 import datetime
 from io import StringIO
+from typing import Any, cast
 from unittest.mock import patch
 
 import httpx
@@ -76,7 +77,9 @@ class AccountUsernameTest(test.APITestCase):
             with self.assertRaises(
                 accounts_service_accounts.InvalidAccountUsername, msg=username
             ):
-                accounts_service_accounts.account_api_url(SERVICE_ACCOUNT_URL, username)
+                accounts_service_accounts.account_api_url(
+                    SERVICE_ACCOUNT_URL, cast(Any, username)
+                )
 
     def test_length_is_checked_against_the_column(self):
         accounts_service_accounts.validate_service_account_username("a" * 32)

@@ -9,6 +9,7 @@ listed here.
 """
 
 import uuid
+from typing import Any, cast
 from unittest import mock
 
 import responses
@@ -33,10 +34,10 @@ class FederatedAccessKeystoneContractTest(TestCase):
     def setUp(self):
         self.fixture = fixtures.OpenStackFixture()
         self.tenant = self.fixture.tenant
-        self.settings = self.fixture.settings
-        self.settings.options = {"federated_user_domain": "endusers"}
-        self.settings.save()
-        self.backend = OpenStackBackend(settings=self.settings)
+        self.service_settings = self.fixture.settings
+        self.service_settings.options = {"federated_user_domain": "endusers"}
+        self.service_settings.save()
+        self.backend = OpenStackBackend(settings=self.service_settings)
 
         keystone = keystone_client.Client(
             session=ks_session.Session(
@@ -54,7 +55,7 @@ class FederatedAccessKeystoneContractTest(TestCase):
             ),
             ("waldur_core.core.tasks.BackendMethodTask.delay", {}),
         ):
-            patcher = mock.patch(target, **kwargs)
+            patcher = mock.patch(target, **cast(dict[str, Any], kwargs))
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -164,12 +165,12 @@ class FederatedAccessKeystoneContractTest(TestCase):
         self.backend.sync_federated_user_access(self.tenant, admin.uuid.hex)
 
     def test_shadow_user_is_found_by_federated_identity(self):
-        self.settings.options = {
+        self.service_settings.options = {
             "federated_user_domain": "endusers",
             "federated_user_match": "federation",
             "federated_idp_id": "keycloak",
         }
-        self.settings.save()
+        self.service_settings.save()
         member = self.add_member(ProjectRole.MEMBER)
         self.expect_context()
         self.expect_get(

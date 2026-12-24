@@ -7,6 +7,7 @@ attempts across usernames instead.
 """
 
 from datetime import timedelta
+from typing import Any
 
 from axes.models import AccessAttempt
 from django.core.cache import cache
@@ -481,7 +482,7 @@ class ProxiedClientAddressTest(test.APITestCase):
     factory = test.APIRequestFactory()
 
     def resolve(self, forwarded_for=None, remote_addr=INGRESS):
-        meta = {"REMOTE_ADDR": remote_addr}
+        meta: dict[str, Any] = {"REMOTE_ADDR": remote_addr}
         if forwarded_for is not None:
             meta["HTTP_X_FORWARDED_FOR"] = forwarded_for
         return get_rate_limit_address(self.factory.get("/", **meta))

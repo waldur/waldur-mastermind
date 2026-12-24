@@ -94,7 +94,7 @@ class PendingOrderProviderTest(APITestCase):
 
         # Check approve action
         approve_action = next((a for a in actions if a.label == "Approve Order"), None)
-        self.assertIsNotNone(approve_action)
+        assert approve_action is not None
         self.assertEqual(approve_action.category, ActionCategory.APPROVE)
         self.assertEqual(approve_action.severity, ActionSeverity.LOW)
         self.assertEqual(approve_action.method, "POST")
@@ -106,7 +106,7 @@ class PendingOrderProviderTest(APITestCase):
         view_action = next(
             (a for a in actions if a.label == "View Order Details"), None
         )
-        self.assertIsNotNone(view_action)
+        assert view_action is not None
         self.assertEqual(view_action.category, ActionCategory.VIEW)
         self.assertEqual(view_action.severity, ActionSeverity.SAFE)
 
@@ -474,7 +474,7 @@ class MarketplaceUserActionsIntegrationTest(APITestCase):
         view_action = next(
             (a for a in actions if a.category == ActionCategory.VIEW), None
         )
-        self.assertIsNotNone(view_action)
+        assert view_action is not None
         self.assertEqual(view_action.route_name, "marketplace-orders.details")
         self.assertEqual(view_action.route_params["order_uuid"], str(order.uuid))
 

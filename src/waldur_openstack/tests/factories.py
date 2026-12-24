@@ -1,9 +1,11 @@
 import datetime
 import uuid
 from random import randint
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import factory
+import factory.fuzzy
 from django.urls import reverse
 from factory import fuzzy
 
@@ -74,7 +76,7 @@ class ImageFactory(
 
 class TenantMixin:
     @classmethod
-    def _create(cls, model_class, *args, **kwargs):
+    def _create(cls: Any, model_class, *args, **kwargs):
         """Create an instance of the model, and save it to the database."""
         manager = cls._get_manager(model_class)
 

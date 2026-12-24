@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.utils import timezone
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.models import Role
@@ -52,8 +53,8 @@ class ExplainResourcePausedReasonToolTest(TestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.EXPLAIN_RESOURCE_PAUSED_REASON, tool_registry)
         self.assertEqual(
-            tool_registry.get(
-                ToolName.EXPLAIN_RESOURCE_PAUSED_REASON
+            present(
+                tool_registry.get(ToolName.EXPLAIN_RESOURCE_PAUSED_REASON)
             ).definition.category,
             ToolCategory.ACCOUNT,
         )

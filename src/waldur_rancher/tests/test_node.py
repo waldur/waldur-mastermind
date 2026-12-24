@@ -1,3 +1,4 @@
+from typing import Any
 from unittest import mock
 
 from rest_framework import status, test
@@ -370,8 +371,8 @@ class NodePullBackendTest(test.APITestCase):
 class NodeLinkTest(test_cluster.BaseClusterCreateTest):
     def setUp(self):
         super().setUp()
-        self.settings = factories.RancherServiceSettingsFactory()
-        self.cluster = factories.ClusterFactory(settings=self.settings)
+        self.service_settings = factories.RancherServiceSettingsFactory()
+        self.cluster = factories.ClusterFactory(settings=self.service_settings)
         self.node = factories.NodeFactory(cluster=self.cluster)
         self.url = factories.NodeFactory.get_url(self.node, "link_openstack")
         self.instance = openstack_factories.InstanceFactory()
@@ -445,6 +446,11 @@ class NodeUnlinkTest(test_cluster.BaseClusterCreateTest):
 
 
 class NodeActionsTest(test.APITestCase):
+    # Set by the subclasses.
+    action: str
+    backend_method: str
+    backend_return_value: Any
+
     def setUp(self):
         self.fixture = fixtures.RancherFixture()
         self.node = self.fixture.node

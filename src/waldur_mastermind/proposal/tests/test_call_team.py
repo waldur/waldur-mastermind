@@ -18,6 +18,7 @@ from django.utils import timezone
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
 from waldur_core.permissions.models import Role, UserRole
@@ -586,7 +587,9 @@ class TeamScopeSwitchTest(RoundTeamBase):
     def test_a_started_workflow_locks_the_team_scope(self):
         proposal = factories.ProposalFactory(round=self.first)
         models.ProposalWorkflowStepInstance.objects.create(
-            proposal=proposal, step=self.call.workflow_steps.first().key, order=0
+            proposal=proposal,
+            step=present(self.call.workflow_steps.first()).key,
+            order=0,
         )
         self.assertTrue(self.locked())
 

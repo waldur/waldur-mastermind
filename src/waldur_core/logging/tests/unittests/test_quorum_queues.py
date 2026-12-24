@@ -1,4 +1,5 @@
 import io
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
@@ -20,7 +21,7 @@ RABBITMQ_SETTINGS = {
     "PASSWORD": "guest",
 }
 
-CLASSIC_QUEUE = {
+CLASSIC_QUEUE: dict[str, Any] = {
     "name": "subscription_a_offering_b_order",
     "type": "classic",
     "messages": 3,
@@ -33,7 +34,7 @@ CLASSIC_QUEUE = {
     },
 }
 
-QUORUM_QUEUE = {
+QUORUM_QUEUE: dict[str, Any] = {
     "name": "subscription_a_offering_b_order",
     "type": "quorum",
     "messages": 0,

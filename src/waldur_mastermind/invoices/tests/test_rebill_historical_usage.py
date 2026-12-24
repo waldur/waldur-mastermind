@@ -18,6 +18,7 @@ from django.core.management import call_command
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import compensations
 from waldur_mastermind.invoices import models as invoice_models
@@ -303,7 +304,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
             credit=credit,
             transaction_type=invoice_models.CreditTransaction.Types.ADJUSTMENT,
         ).first()
-        self.assertIsNotNone(transaction)
+        assert transaction is not None
         self.assertEqual(transaction.amount, decimal.Decimal("30"))
 
     def test_credit_that_paid_the_month_later_is_not_drawn_again(self):
@@ -895,7 +896,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
             credit=credit,
             transaction_type=invoice_models.CreditTransaction.Types.ADJUSTMENT,
         ).first()
-        self.assertIsNotNone(transaction)
+        assert transaction is not None
         # Ledger amount is the raw change in credit.value -- negative for a
         # draw (matches test_credit_delta_is_corrected's +30 for a refund).
         self.assertEqual(transaction.amount, decimal.Decimal("-100"))
@@ -1217,7 +1218,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
         self.assertIn("no plan period covered this billing period", out.getvalue())
         usage.refresh_from_db()
         self.assertIsNotNone(usage.plan_period)
-        self.assertEqual(usage.plan_period.end, later_period.start)
+        self.assertEqual(present(usage.plan_period).end, later_period.start)
 
     def test_unexpected_error_does_not_abort_whole_run(self):
         other_resource = self._create_resource()

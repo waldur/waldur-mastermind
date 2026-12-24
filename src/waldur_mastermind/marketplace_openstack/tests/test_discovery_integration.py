@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.enums import OPENSTACK_TENANT_OFFERING
@@ -52,7 +53,7 @@ class DiscoveryApplyTest(test.APITestCase):
             type=OPENSTACK_TENANT_OFFERING,
             scope=structure_factories.ServiceSettingsFactory(type="OpenStack"),
         )
-        self.settings = self.offering.scope
+        self.service_settings = present(self.offering.scope)
         self.url = factories.OfferingFactory.get_url(
             self.offering, "update_integration"
         )
@@ -95,18 +96,18 @@ class DiscoveryApplyTest(test.APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.settings.refresh_from_db()
+        self.service_settings.refresh_from_db()
         self.assertEqual(
-            self.settings.options["external_network_id"], EXTERNAL_NETWORK_ID
+            self.service_settings.options["external_network_id"], EXTERNAL_NETWORK_ID
         )
         self.assertEqual(
-            self.settings.options["valid_availability_zones"], {"nova": "nova"}
+            self.service_settings.options["valid_availability_zones"], {"nova": "nova"}
         )
         self.assertEqual(
-            self.settings.options["volume_availability_zone_name"], "cinder-az1"
+            self.service_settings.options["volume_availability_zone_name"], "cinder-az1"
         )
-        self.assertIs(self.settings.options["verify_ssl"], True)
-        self.assertEqual(self.settings.options["certificate"], self.certificate)
+        self.assertIs(self.service_settings.options["verify_ssl"], True)
+        self.assertEqual(self.service_settings.options["certificate"], self.certificate)
         self.offering.refresh_from_db()
         self.assertEqual(
             self.offering.secret_options["openstack_api_tls_certificate"],
@@ -119,9 +120,9 @@ class DiscoveryApplyTest(test.APITestCase):
         response = self.apply(self.preview())
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.settings.refresh_from_db()
+        self.service_settings.refresh_from_db()
         self.assertEqual(
-            self.settings.options["external_network_id"], EXTERNAL_NETWORK_ID
+            self.service_settings.options["external_network_id"], EXTERNAL_NETWORK_ID
         )
 
     def test_an_invalid_certificate_is_refused(self):
@@ -138,8 +139,8 @@ class DiscoveryApplyTest(test.APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.settings.refresh_from_db()
-        self.assertEqual(self.settings.options["certificate"], self.certificate)
+        self.service_settings.refresh_from_db()
+        self.assertEqual(self.service_settings.options["certificate"], self.certificate)
 
     def test_an_empty_certificate_still_clears_it(self):
         self.apply(self.preview(certificate=self.certificate))
@@ -151,8 +152,8 @@ class DiscoveryApplyTest(test.APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.settings.refresh_from_db()
-        self.assertNotIn("certificate", self.settings.options)
+        self.service_settings.refresh_from_db()
+        self.assertNotIn("certificate", self.service_settings.options)
 
     def test_availability_zones_must_be_a_mapping(self):
         response = self.client.post(

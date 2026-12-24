@@ -8,6 +8,7 @@ request stays as it was submitted.
 import datetime
 import types
 from importlib import import_module
+from typing import Any, cast
 
 import pytest
 from dateutil.relativedelta import relativedelta
@@ -1295,7 +1296,7 @@ class BackfillMigrationTest(migration_helpers.OneMigrationRun, test.APITestCase)
     @staticmethod
     def _case(step, allocated=False):
         case = types.SimpleNamespace()
-        AwardedResourcesBase.setUp(case)
+        AwardedResourcesBase.setUp(cast(Any, case))
         if step is not None:
             case.admin_instance.status = WorkflowStepInstanceStatuses.COMPLETED
             case.admin_instance.save(update_fields=["status"])

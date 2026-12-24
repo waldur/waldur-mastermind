@@ -5,6 +5,8 @@ individual offering associations: losing one offering while still holding anothe
 must not delete the entry the other one depends on.
 """
 
+from typing import Any, cast
+
 from django.db import IntegrityError
 from rest_framework import test
 
@@ -240,4 +242,4 @@ class ProviderAccountUsernameUniquenessTest(test.APITestCase):
             factories.ServiceProviderAccountFactory(
                 service_provider=self.provider, username=username
             )
-        self.assertEqual(self.provider.provider_accounts.count(), 4)
+        self.assertEqual(cast(Any, self.provider).provider_accounts.count(), 4)

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any
 from unittest import mock
 
 from ddt import data, ddt, unpack
@@ -65,7 +66,7 @@ class ThrottleProvisionTaskTest(TestCase):
         dict(size=tasks.ThrottleProvisionTask.DEFAULT_LIMIT - 1, retried=False),
     )
     def test_if_limit_is_reached_provisioning_is_delayed(self, params):
-        service_settings = factories.ServiceSettingsFactory()
+        service_settings: Any = factories.ServiceSettingsFactory()
         project = factories.ProjectFactory()
         factories.TestNewInstanceFactory.create_batch(
             size=params["size"],
@@ -121,7 +122,7 @@ class SetErredProvisioningResourcesTaskTest(TestCase):
 
 class ExceptionTest(TestCase):
     def test_exception_must_include_setting_name_and_type(self):
-        service_settings = factories.ServiceSettingsFactory()
+        service_settings: Any = factories.ServiceSettingsFactory()
 
         class Backend:
             def pull_resources(self):

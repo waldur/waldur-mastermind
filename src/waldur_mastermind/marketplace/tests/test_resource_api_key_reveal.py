@@ -1,5 +1,7 @@
 """Who may reveal a resource API key, and with which credential."""
 
+from typing import Any, cast
+
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status, test
@@ -275,7 +277,9 @@ class RevealWithAccessTokenTest(RevealTestBase):
         )
         for user, key, expected in cases:
             with self.subTest(user=user, key=key.client_id):
-                self.client.force_authenticate(user, token={"sub": "homeport"})
+                self.client.force_authenticate(
+                    user, token=cast(Any, {"sub": "homeport"})
+                )
                 response = self.client.post(reveal_url(key))
                 self.assertEqual(response.status_code, expected)
 

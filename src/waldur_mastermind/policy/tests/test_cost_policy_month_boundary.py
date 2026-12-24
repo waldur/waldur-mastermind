@@ -13,6 +13,7 @@ so it runs after the burst settles, when all items are present.
 """
 
 from decimal import Decimal
+from typing import Any, cast
 from unittest import mock
 
 from django.core.cache import cache
@@ -668,7 +669,9 @@ class CustomerCreditOfferingsListScopeTest(test.APITestCase):
         third_credit = invoices_factories.CustomerCreditFactory()
 
         customers = self._dispatched_customers(
-            lambda: self.offering.customercredit_set.add(self.credit, third_credit)
+            lambda: cast(Any, self.offering).customercredit_set.add(
+                self.credit, third_credit
+            )
         )
 
         self.assertCountEqual(
@@ -679,7 +682,7 @@ class CustomerCreditOfferingsListScopeTest(test.APITestCase):
         self.credit.offerings.add(self.offering)
 
         customers = self._dispatched_customers(
-            lambda: self.offering.customercredit_set.remove(self.credit)
+            lambda: cast(Any, self.offering).customercredit_set.remove(self.credit)
         )
 
         self.assertEqual(customers, [self.credit.customer_id])
@@ -687,7 +690,9 @@ class CustomerCreditOfferingsListScopeTest(test.APITestCase):
     def test_reverse_clear_evaluates_the_organizations_that_lost_the_offering(self):
         self.credit.offerings.add(self.offering)
 
-        customers = self._dispatched_customers(self.offering.customercredit_set.clear)
+        customers = self._dispatched_customers(
+            cast(Any, self.offering).customercredit_set.clear
+        )
 
         self.assertCountEqual(
             customers, [self.credit.customer_id, self.other_credit.customer_id]

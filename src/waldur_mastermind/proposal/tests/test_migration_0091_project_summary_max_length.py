@@ -11,6 +11,7 @@ it is the API, not the migration, that applies the rule from then on (see
 """
 
 from importlib import import_module
+from typing import Any, cast
 
 from django.apps import apps as django_apps
 from django.db import connection, models
@@ -42,7 +43,7 @@ class ProjectSummaryMaxLengthMigrationTest(TestCase):
         self.assertIsInstance(operation.field, models.TextField)
         self.assertEqual(operation.field.max_length, PROJECT_SUMMARY_LENGTH)
         self.assertEqual(
-            Proposal._meta.get_field("project_summary").max_length,
+            cast(Any, Proposal._meta.get_field("project_summary")).max_length,
             PROJECT_SUMMARY_LENGTH,
         )
 

@@ -28,7 +28,11 @@ from rest_framework.test import APIClient, APITestCase
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core.models import Notification, User
-from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.core.tests.helpers import (
+    html_body,
+    override_waldur_core_settings,
+    present,
+)
 from waldur_core.logging.models import NotificationDelivery
 from waldur_core.server import celeryconf
 from waldur_core.structure.models import Project
@@ -197,7 +201,7 @@ class ChatMailTest(TestCase):
                 "type": "m.room.encrypted",
                 "content": {"ciphertext": "secret-ciphertext"},
             },
-            "ts": int((at or NOW - age).timestamp() * 1000),
+            "ts": int((at or NOW - present(age)).timestamp() * 1000),
             "read": read,
         }
 
@@ -1084,11 +1088,11 @@ class ChatMailTest(TestCase):
         self.assertEqual(chat_mail.run(), 1)
 
         message = mail.outbox[0]
-        match = UNSUBSCRIBE_LINK_RE.search(message.body)
-        self.assertIsNotNone(match, message.body)
+        match = UNSUBSCRIBE_LINK_RE.search(str(message.body))
+        assert match is not None, message.body
         self.assertIn(f"Unsubscribe from chat email: {match.group(0)}", message.body)
         self.assertEqual(user_of_link(match), self.bob)
-        html = message.alternatives[0][0]
+        html = html_body(message)
         self.assertIn(f'href="{match.group(0)}"', html)
 
     def test_the_link_of_a_sent_mail_unsubscribes(self):
@@ -1118,7 +1122,7 @@ class ChatMailTest(TestCase):
         for message in mail.outbox:
             (user,) = [u for u in (self.bob, carol) if [u.email] == message.to]
             with self.subTest(user=user.username):
-                token = UNSUBSCRIBE_LINK_RE.search(message.body).group(1)
+                token = present(UNSUBSCRIBE_LINK_RE.search(str(message.body))).group(1)
                 response = APIClient().post(
                     reverse("matrix-email-unsubscribe"), {"token": token}
                 )
@@ -1163,11 +1167,12 @@ class ChatMailTest(TestCase):
             "<" + re.escape(endpoint + "?token=") + r"(.+)>",
             headers["List-Unsubscribe"],
         )
-        self.assertIsNotNone(match, headers["List-Unsubscribe"])
+        assert match is not None, headers["List-Unsubscribe"]
         self.assertEqual(user_of_link(match), self.bob)
         # The same token as the footer link's.
         self.assertEqual(
-            UNSUBSCRIBE_LINK_RE.search(mail.outbox[0].body).group(1), match.group(1)
+            present(UNSUBSCRIBE_LINK_RE.search(str(mail.outbox[0].body))).group(1),
+            match.group(1),
         )
 
         # As the SMTP backend writes it. Folded at 78 characters, the

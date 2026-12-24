@@ -1,9 +1,11 @@
 import copy
+from typing import Any, cast
 
 import yaml
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -25,7 +27,7 @@ ACCOUNT_CHOICES = ["Own account", "Request a new account on behalf of the projec
 
 # The motivating case: each backup kind is a boolean, and only when it is
 # ticked does the offering ask which storage account to use for it.
-BACKUP_OPTIONS = {
+BACKUP_OPTIONS: dict[str, Any] = {
     "order": [
         "etcd_snapshots",
         "etcd_snapshots_account",
@@ -53,7 +55,7 @@ BACKUP_OPTIONS = {
 }
 
 # A follow-up that is asked only while a box is left unticked.
-UNCHECKED_OPTIONS = {
+UNCHECKED_OPTIONS: dict[str, Any] = {
     "order": ["backups", "no_backups_reason"],
     "options": {
         "backups": {"type": "boolean", "label": "Backups"},
@@ -68,7 +70,7 @@ UNCHECKED_OPTIONS = {
 }
 
 # A controls B and B controls C; C is also limited by a cross-field validator.
-CHAIN_OPTIONS = {
+CHAIN_OPTIONS: dict[str, Any] = {
     "order": ["features", "tier", "size", "min_size"],
     "options": {
         "features": {
@@ -95,7 +97,7 @@ CHAIN_OPTIONS = {
 }
 
 
-class OfferingVisibleIfSaveTest(test.APITestCase):
+class OfferingVisibleIfTestBase(test.APITestCase):
     def setUp(self):
         self.fixture = structure_fixtures.ProjectFixture()
         self.customer = self.fixture.customer
@@ -114,17 +116,19 @@ class OfferingVisibleIfSaveTest(test.APITestCase):
             factories.OfferingFactory.get_list_url(), payload, format="json"
         )
 
+    def assert_rejected(self, options):
+        response = self.create_offering(options)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("options", response.data)
+
+
+class OfferingVisibleIfSaveTest(OfferingVisibleIfTestBase):
     def options_with_rule(self, rule, order=None):
         options = copy.deepcopy(BACKUP_OPTIONS)
         options["options"]["velero_backups_account"]["visible_if"] = rule
         if order is not None:
             options["order"] = order
         return options
-
-    def assert_rejected(self, options):
-        response = self.create_offering(options)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("options", response.data)
 
     def test_rule_is_saved_and_returned(self):
         response = self.create_offering(BACKUP_OPTIONS)
@@ -228,7 +232,7 @@ class OfferingVisibleIfSaveTest(test.APITestCase):
         )
 
 
-class OrderVisibleIfTest(BaseOrderCreateTest):
+class OrderVisibleIfTestBase(BaseOrderCreateTest):
     def create_offering(self, options, resource_options=None):
         return factories.OfferingFactory(
             state=OfferingStates.ACTIVE,
@@ -248,6 +252,8 @@ class OrderVisibleIfTest(BaseOrderCreateTest):
     def stored_order(self, response):
         return models.Order.objects.get(uuid=response.data["uuid"])
 
+
+class OrderVisibleIfTest(OrderVisibleIfTestBase):
     def test_hidden_required_option_may_be_omitted(self):
         offering = self.create_offering(BACKUP_OPTIONS)
         response = self.order(offering, {"velero_backups": False})
@@ -498,7 +504,7 @@ class OrderApproveByProviderVisibleIfTest(test.APITestCase):
             type=OrderTypes.UPDATE,
             state=OrderStates.PENDING_PROVIDER,
             attributes={
-                "old_options": dict(self.resource.options),
+                "old_options": dict(cast(Any, self.resource.options)),
                 "new_options": {"velero_backups": False},
             },
         )
@@ -576,7 +582,7 @@ class ResourceOptionsVisibleIfTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
         self.assertEqual(
-            self.resource.options["velero_backups_account"],
+            present(self.resource.options)["velero_backups_account"],
             "Request a new account on behalf of the project",
         )
 
@@ -670,7 +676,7 @@ class OfferingVisibleIfExportImportTest(test.APITestCase):
 
 # Longhorn backups are asked for only when the cluster installs Longhorn, a
 # key inside the cluster option's value.
-LONGHORN_OPTIONS = {
+LONGHORN_OPTIONS: dict[str, Any] = {
     "order": ["k8s_cluster", "longhorn_backups"],
     "options": {
         "k8s_cluster": {"type": "k8s_cluster_config", "label": "Cluster"},
@@ -766,11 +772,7 @@ class NestedVisibleIfTest(test.APITestCase):
         self.assertEqual(get_hidden_options(options, {"a.b": True}), set())
 
 
-class OfferingNestedVisibleIfSaveTest(test.APITestCase):
-    setUp = OfferingVisibleIfSaveTest.setUp
-    create_offering = OfferingVisibleIfSaveTest.create_offering
-    assert_rejected = OfferingVisibleIfSaveTest.assert_rejected
-
+class OfferingNestedVisibleIfSaveTest(OfferingVisibleIfTestBase):
     def nested(self, field="k8s_cluster.install_longhorn", values=(True,), order=None):
         options = copy.deepcopy(LONGHORN_OPTIONS)
         options["options"]["longhorn_backups"]["visible_if"] = {
@@ -816,11 +818,7 @@ class OfferingNestedVisibleIfSaveTest(test.APITestCase):
         self.assert_rejected(self.nested(order=["longhorn_backups", "k8s_cluster"]))
 
 
-class OrderNestedVisibleIfTest(BaseOrderCreateTest):
-    create_offering = OrderVisibleIfTest.create_offering
-    order = OrderVisibleIfTest.order
-    stored_order = OrderVisibleIfTest.stored_order
-
+class OrderNestedVisibleIfTest(OrderVisibleIfTestBase):
     def test_option_follows_the_cluster_key(self):
         offering = self.create_offering(LONGHORN_OPTIONS)
 
@@ -841,7 +839,7 @@ class OrderNestedVisibleIfTest(BaseOrderCreateTest):
 
 # The cluster is configured only once a platform resource is selected: a rule
 # on whether an input has a value rather than on which value it has.
-PLATFORM_OPTIONS = {
+PLATFORM_OPTIONS: dict[str, Any] = {
     "order": ["platform", "k8s_cluster"],
     "options": {
         "platform": {
@@ -951,11 +949,7 @@ class NotEmptyVisibleIfTest(test.APITestCase):
         self.assertEqual(get_hidden_options(options, {"first": "x"}), {"second"})
 
 
-class OfferingNotEmptyVisibleIfSaveTest(test.APITestCase):
-    setUp = OfferingVisibleIfSaveTest.setUp
-    create_offering = OfferingVisibleIfSaveTest.create_offering
-    assert_rejected = OfferingVisibleIfSaveTest.assert_rejected
-
+class OfferingNotEmptyVisibleIfSaveTest(OfferingVisibleIfTestBase):
     def options(self, controller, rule=None):
         return {
             "order": ["first", "second"],
@@ -1083,10 +1077,7 @@ class OfferingNotEmptyVisibleIfSaveTest(test.APITestCase):
         self.assert_rejected(options)
 
 
-class OrderNotEmptyVisibleIfTest(BaseOrderCreateTest):
-    order = OrderVisibleIfTest.order
-    stored_order = OrderVisibleIfTest.stored_order
-
+class OrderNotEmptyVisibleIfTest(OrderVisibleIfTestBase):
     def setUp(self):
         super().setUp()
         self.platform = factories.OfferingFactory(state=OfferingStates.ACTIVE)

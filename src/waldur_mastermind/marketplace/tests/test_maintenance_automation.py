@@ -4,6 +4,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace import tasks
 from waldur_mastermind.marketplace.enums import MaintenanceState
 from waldur_mastermind.marketplace.tests import factories
@@ -145,7 +146,7 @@ class MaintenanceAnnouncementAutomationTest(TestCase):
         self.assertIsNotNone(banner)
         self.assertEqual(
             banner.active_from,
-            maintenance.actual_start - datetime.timedelta(minutes=60),
+            present(maintenance.actual_start) - datetime.timedelta(minutes=60),
         )
         self.assertEqual(
             banner.active_to,

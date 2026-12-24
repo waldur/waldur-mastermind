@@ -9,6 +9,7 @@ from waldur_core.configuration.forms import SettingsForm
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import utils
 from waldur_core.core.models import Notification, VersionUpdateNotification
+from waldur_core.core.tests.helpers import html_body
 from waldur_core.structure.tests.factories import UserFactory
 
 CURRENT = "8.1.3"
@@ -51,7 +52,7 @@ class SendVersionUpdateNotificationTest(test.APITestCase):
             "https://docs.waldur.com/latest/admin-guide/deployment/docker-compose/",
             message.body,
         )
-        html = message.alternatives[0][0]
+        html = html_body(message)
         self.assertIn("Waldur 8.1.4 is now available.", html)
 
     def test_records_each_notified_recipient(self, _fetch):

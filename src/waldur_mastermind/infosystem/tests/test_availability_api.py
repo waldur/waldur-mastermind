@@ -4,6 +4,7 @@ from rest_framework import status, test
 from rest_framework.reverse import reverse
 
 from waldur_core.core.models import Feature
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -312,13 +313,13 @@ class LabShapeTest(InfosystemEnvironmentTestBase):
                     "offering_uuid": self.vms.uuid.hex,
                     # The provider of the cloud states it, not the
                     # organization the per-tenant offering belongs to.
-                    "customer_uuid": self.cloud.customer.uuid.hex,
+                    "customer_uuid": present(self.cloud.customer).uuid.hex,
                     "components": ["is-app", "is-bastion", "is-db", "is-web"],
                 },
                 {
                     "offering": "lab-cloud",
                     "offering_uuid": self.cloud.uuid.hex,
-                    "customer_uuid": self.cloud.customer.uuid.hex,
+                    "customer_uuid": present(self.cloud.customer).uuid.hex,
                     "components": ["is-app", "is-bastion", "is-db", "is-web"],
                 },
             ],
@@ -409,6 +410,7 @@ class LabShapeTest(InfosystemEnvironmentTestBase):
         # The database moves to a project the member cannot see.
         other = structure_factories.ProjectFactory(customer=self.customer)
         db = models.Binding.objects.get(component=self.components["is-db"]).resource
+        assert db is not None
         type(db).objects.filter(pk=db.pk).update(project=other)
         secret = marketplace_factories.OfferingFactory(
             name="Secret DB", type="OpenStack.Instance", parent=self.cloud

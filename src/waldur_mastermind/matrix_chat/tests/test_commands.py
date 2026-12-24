@@ -335,9 +335,9 @@ class ParityTest(CommandTestBase):
 
 
 @override_config(**ENABLED)
-class CommandsApiTest(test.APITestCase):
+class CommandsApiTest(CommandTestBase, test.APITestCase):
     def setUp(self):
-        CommandTestBase.setUp(self)
+        super().setUp()
         self.url = reverse("matrix-room-commands", kwargs={"uuid": self.room.uuid.hex})
 
     def test_lists_the_caller_s_commands(self):

@@ -14,6 +14,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -24,6 +25,7 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.api_keys import key_models
 from waldur_mastermind.marketplace.api_keys import service as resource_api_keys
+from waldur_mastermind.marketplace.api_keys.models import ResourceApiKey
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -163,7 +165,7 @@ class ResourceOptionTest(SelectionTestBase):
                 response = self.update(value)
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
                 self.resource.refresh_from_db()
-                self.assertEqual(self.resource.options["models"], value)
+                self.assertEqual(present(self.resource.options)["models"], value)
 
     def test_every_model_cannot_be_combined_with_a_model(self):
         for value in (["*", "mistral"], ["mistral", "*"], ["*", "*"]):
@@ -171,7 +173,7 @@ class ResourceOptionTest(SelectionTestBase):
                 response = self.update(value)
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.resource.refresh_from_db()
-                self.assertEqual(self.resource.options["models"], ALL_MODELS)
+                self.assertEqual(present(self.resource.options)["models"], ALL_MODELS)
 
     def test_a_model_the_offering_does_not_list_is_refused(self):
         response = self.update(["gpt-5"])
@@ -339,7 +341,7 @@ class OrderedSelectionChangeTest(test.APITestCase):
         self.order.refresh_from_db()
         self.assertEqual(self.order.attributes["models"], ALL_MODELS)
         self.resource.refresh_from_db()
-        self.assertEqual(self.resource.options["models"], ALL_MODELS)
+        self.assertEqual(present(self.resource.options)["models"], ALL_MODELS)
 
     def test_the_provider_may_not_mix_every_model_with_names(self):
         response = self.approve({"models": ["*", "qwen"]})
@@ -674,7 +676,7 @@ class SelectionChangeTest(SelectionTestBase):
         self.assertEqual(payload["action"], Actions.UPDATE)
         self.assertEqual(payload["client_id"], "cid-9")
         self.assertEqual(payload["allowed_models"], ["qwen"])
-        key = self.resource.api_keys.get(client_id="cid-9")
+        key = ResourceApiKey.objects.get(resource=self.resource, client_id="cid-9")
         self.assertEqual(key.allowed_models, ALL_MODELS)
         self.assertEqual(key.pending_action, Actions.UPDATE)
 

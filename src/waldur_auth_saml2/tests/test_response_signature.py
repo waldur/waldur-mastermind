@@ -28,6 +28,7 @@ from saml2.saml import NAME_FORMAT_URI, NAMEID_FORMAT_TRANSIENT, NameID
 from saml2.server import Server
 
 from waldur_auth_saml2 import models
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 
 XMLSEC_BINARY = shutil.which("xmlsec1")
@@ -161,7 +162,7 @@ class Saml2SignedMessagesTestCase(test.APITestCase):
         self.assertEqual(data["binding"], "redirect")
         saml_request = parse_qs(urlparse(data["url"]).query)["SAMLRequest"][0]
         authn_request = decode_base64_and_inflate(saml_request).decode()
-        return re.search(r'\bID="([^"]+)"', authn_request).group(1)
+        return present(re.search(r'\bID="([^"]+)"', authn_request)).group(1)
 
     def signed_response(
         self, entity_id, key_name, username, sign=True, in_response_to=None

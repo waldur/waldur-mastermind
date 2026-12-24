@@ -1,6 +1,7 @@
 import json
 import time
 from types import SimpleNamespace
+from typing import cast
 
 import jwt
 import responses
@@ -252,7 +253,7 @@ class JobsTest(HpcWorkspaceTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(response.data["job_id"], "42")
-        job = json.loads(submit.calls[0].request.body)["job"]
+        job = json.loads(cast(str, submit.calls[0].request.body))["job"]
         self.assertEqual(job["account"], ACCOUNT)
         self.assertEqual(job["workingDirectory"], f"/home/{USERNAME}")
         self.assertIn(f"#SBATCH --account={ACCOUNT}", job["script"])
@@ -274,7 +275,7 @@ class JobsTest(HpcWorkspaceTestBase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        job = json.loads(submit.calls[0].request.body)["job"]
+        job = json.loads(cast(str, submit.calls[0].request.body))["job"]
         self.assertIn(
             "cat > prog.py <<'EOF'\nprint(1)\nEOF\n\npython3 prog.py\n", job["script"]
         )
@@ -465,8 +466,10 @@ class TokenTest(HpcWorkspaceTestBase):
         with override_config(FIRECREST_ALLOWED_API_URLS=f"{API_URL}|firecrest"):
             response = self.client.get(self.url("jobs"))
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertIn("audience=firecrest", responses.calls[0].request.body)
-        self.assertIn(f"subject_token={self.token}", responses.calls[0].request.body)
+        self.assertIn("audience=firecrest", cast(str, responses.calls[0].request.body))
+        self.assertIn(
+            f"subject_token={self.token}", cast(str, responses.calls[0].request.body)
+        )
         # FirecREST gets the exchanged token, never the sign-in token.
         self.assertEqual(
             responses.calls[1].request.headers["Authorization"], f"Bearer {exchanged}"

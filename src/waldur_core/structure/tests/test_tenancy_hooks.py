@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 import requests
@@ -88,7 +89,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
     @override_settings(WALDUR_AUTH_SOCIAL={"REMOTE_EDUTEAMS_ENABLED": True})
     def test_pull_remote_user_raises_when_puller_not_registered(self):
         viewset = structure_views.UserViewSet()
-        fake_user = SimpleNamespace(
+        fake_user: Any = SimpleNamespace(
             username="alice",
             identity_source=enums.ProviderChoices.EDUTEAMS,
             registration_method=enums.ProviderChoices.EDUTEAMS,
@@ -195,7 +196,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
         )
 
     def test_scim_get_user_ssh_login_nodes_logs_warning_on_scim_logger(self):
-        fake_user = SimpleNamespace(uuid="user-uuid-1")
+        fake_user: Any = SimpleNamespace(uuid="user-uuid-1")
         provider_empty_users = scim_hooks.ScimOfferingProvider(
             get_user_offering_usernames=lambda user, pids: {},
             get_reconciliation_user_ids=lambda cutoff: set(),
@@ -243,7 +244,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
 
     def test_freeipa_registers_external_profile_provider(self):
         provider = users_utils.external_profile_provider.get()
-        self.assertIsNotNone(provider)
+        assert provider is not None
         self.assertIs(
             provider.generate_safe_username,
             freeipa_utils.generate_safe_username,
@@ -281,20 +282,25 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 (requests.RequestException,),
             )
             self.assertEqual(
-                users_utils.get_external_profile_username(SimpleNamespace(id=42)), ""
+                users_utils.get_external_profile_username(
+                    cast(Any, SimpleNamespace(id=42))
+                ),
+                "",
             )
 
     def test_check_fails_when_installed_directory_app_did_not_register(self):
-        self.assertEqual(users_checks.users_hooks_registered(None), [])
+        self.assertEqual(users_checks.users_hooks_registered(app_configs=None), [])
         with users_utils.external_profile_provider.override(None):
             self.assertEqual(
-                [e.id for e in users_checks.users_hooks_registered(None)],
+                [e.id for e in users_checks.users_hooks_registered(app_configs=None)],
                 ["waldur.users.E001"],
             )
             with mock.patch.object(
                 apps, "is_installed", side_effect=lambda app: app != "waldur_freeipa"
             ):
-                self.assertEqual(users_checks.users_hooks_registered(None), [])
+                self.assertEqual(
+                    users_checks.users_hooks_registered(app_configs=None), []
+                )
 
     def test_marketplace_and_proposal_structure_hooks_registered(self):
         self.assertIs(
@@ -314,7 +320,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
         self.assertIn("proposal", structure_hooks._customer_permission_query_builders)
 
     def test_structure_hooks_fallbacks_when_unregistered(self):
-        fake_user = SimpleNamespace(id=1)
+        fake_user: Any = SimpleNamespace(id=1)
         fake_project = SimpleNamespace(id=10, customer_id=2)
         fake_qs = mock.Mock()
         fake_qs.none.return_value = "empty-qs"
@@ -397,7 +403,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
 
     def test_organization_groups_serializer_saves_m2m(self):
         fake_instance = SimpleNamespace(organization_groups=mock.Mock())
-        serializer = structure_serializers.OrganizationGroupsSerializer(
+        serializer: Any = structure_serializers.OrganizationGroupsSerializer(
             instance=fake_instance
         )
         serializer._validated_data = {"organization_groups": ["g1", "g2"]}
@@ -406,7 +412,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
         fake_instance.organization_groups.add.assert_called_once_with("g1", "g2")
 
     def test_late_binding_for_marketplace_and_proposal_managers(self):
-        fake_user = SimpleNamespace(id=7)
+        fake_user: Any = SimpleNamespace(id=7)
         with mock.patch(
             "waldur_mastermind.marketplace.managers.get_user_resource_descended_project_ids",
             return_value="patched-project-ids",

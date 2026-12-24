@@ -9,6 +9,7 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import month_end
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import models as invoices_models
@@ -158,7 +159,7 @@ class InvoicesTest(InvoicesBaseTest):
         details = invoice.items.first().details
         self.assertTrue("service_provider_name" in details.keys())
         self.assertEqual(
-            details["service_provider_name"], self.order.offering.customer.name
+            details["service_provider_name"], present(self.order.offering.customer).name
         )
         self.assertTrue("service_provider_uuid" in details.keys())
         self.assertEqual(

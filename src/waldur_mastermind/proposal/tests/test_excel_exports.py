@@ -10,6 +10,7 @@ from ddt import data, ddt
 from django.db import connection
 from django.test import SimpleTestCase
 from django.test.utils import CaptureQueriesContext
+from openpyxl.utils import get_column_letter
 from rest_framework import status
 
 from waldur_mastermind.proposal import exports, models
@@ -348,9 +349,7 @@ class ExcelCellTest(BaseExcelExportTest):
         sheet = self.workbook("export-proposals")
         header = sheet_rows(sheet)[0]
         widths = {
-            title: sheet.column_dimensions[
-                openpyxl.utils.get_column_letter(index + 1)
-            ].width
+            title: sheet.column_dimensions[get_column_letter(index + 1)].width
             for index, title in enumerate(header)
         }
         self.assertGreater(widths["Applicant email"], widths["State"])

@@ -9,6 +9,7 @@ from rest_framework import status
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_mastermind.marketplace import models, processors
@@ -50,6 +51,7 @@ class OrderEndDateCreateTest(BaseOrderCreateTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         resource = models.Resource.objects.last()
+        assert resource is not None
         end_date = resource.created + datetime.timedelta(days=7)
         self.assertEqual(resource.end_date, end_date.date())
 
@@ -101,6 +103,7 @@ class OrderEndDateCreateTest(BaseOrderCreateTest):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         resource = models.Resource.objects.last()
+        assert resource is not None
         self.assertEqual(resource.end_date, end_date)
 
     @freeze_time("2022-01-01")
@@ -137,6 +140,7 @@ class OrderEndDateCreateTest(BaseOrderCreateTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         resource = models.Resource.objects.last()
+        assert resource is not None
         self.assertEqual(resource.end_date, datetime.date(2025, 1, 1))
 
     def test_malformed_date_string(self):
@@ -195,6 +199,7 @@ class OrderEndDateCreateTest(BaseOrderCreateTest):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         resource = models.Resource.objects.last()
+        assert resource is not None
         self.assertEqual(resource.end_date, datetime.date(2026, 12, 4))
 
     @freeze_time("2026-07-27")
@@ -309,6 +314,7 @@ class OrderEndDateCreateTest(BaseOrderCreateTest):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         resource = models.Resource.objects.last()
+        assert resource is not None
         self.assertEqual(resource.end_date, datetime.date(2026, 12, 4))
 
 
@@ -341,7 +347,7 @@ class OrderCreatePrepaidTest(BaseOrderCreateTest):
         # Assert
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         order = models.Order.objects.get(uuid=response.data["uuid"])
-        self.assertEqual(order.resource.end_date.isoformat(), valid_end_date)
+        self.assertEqual(present(order.resource.end_date).isoformat(), valid_end_date)
         self.assertEqual(order.resource.end_date_requested_by, self.user)
 
     def test_create_prepaid_order_fails_without_end_date(self):

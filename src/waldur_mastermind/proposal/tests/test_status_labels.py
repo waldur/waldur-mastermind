@@ -3,6 +3,7 @@
 import copy
 import json
 import pathlib
+from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connection
@@ -61,7 +62,7 @@ class StatusLabelConfigurationTest(test.APITestCase):
         return self.client.patch(self.url, {"status_labels": labels}, format="json")
 
     def test_call_manager_configures_labels(self):
-        labels = copy.deepcopy(ADMIN_LABELS)
+        labels: Any = copy.deepcopy(ADMIN_LABELS)
         labels["applicant"]["active"] = "  Under administrative check  "
         labels["evaluators"]["outcomes"] = {"eligible": ""}
         response = self.patch(labels)
@@ -134,15 +135,7 @@ class StatusLabelConfigurationTest(test.APITestCase):
             call_transfer.import_call(document, self.call.manager, self.fixture.staff)
 
 
-class StatusLabelReadTest(ChangeRequestBase):
-    """A proposal at an administrative check that labels itself."""
-
-    def setUp(self):
-        super().setUp()
-        self.call_step.applicant_visible = True
-        self.call_step.status_labels = ADMIN_LABELS
-        self.call_step.save()
-
+class StatusLabelTestBase(ChangeRequestBase):
     def step_label(self, user, key="administrative_check"):
         self.client.force_authenticate(user)
         response = self.client.get(
@@ -157,6 +150,16 @@ class StatusLabelReadTest(ChangeRequestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         rows = [r for r in response.data if r["uuid"] == self.proposal.uuid.hex]
         return rows[0]["status_labels"] if rows else None
+
+
+class StatusLabelReadTest(StatusLabelTestBase):
+    """A proposal at an administrative check that labels itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.call_step.applicant_visible = True
+        self.call_step.status_labels = ADMIN_LABELS
+        self.call_step.save()
 
     def detail_labels(self, user):
         self.client.force_authenticate(user)
@@ -377,7 +380,7 @@ class ParallelStageLabelTest(ParallelStageBase):
             factories.ProposalFactory.get_url(self.proposal, "workflow_states")
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        labels = {s["step"]: s["status_label"] for s in response.data}
+        labels: Any = {s["step"]: s["status_label"] for s in response.data}
         self.assertEqual(labels["technical_assessment"], "Under Technical Assessment")
         self.assertIsNone(labels["panel_review"])
 
@@ -409,7 +412,7 @@ class AfterTheAwardLabelTest(SimpleTestCase):
                     self.assertTrue(
                         step["status_labels"].get("evaluators"), step["key"]
                     )
-                labels = {s["key"]: s["applicant"]["labels"] for s in after}
+                labels: Any = {s["key"]: s["applicant"]["labels"] for s in after}
                 # A preset may name its report for what it reports on, such
                 # as an experiment report.
                 (report,) = [s["name"] for s in after if s["key"] == "final_report"]
@@ -438,7 +441,7 @@ class AfterTheAwardLabelTest(SimpleTestCase):
 
 class AudienceAndCountConfigurationTest(StatusLabelConfigurationTest):
     def test_call_team_and_offering_team_labels_are_kept(self):
-        labels = {
+        labels: Any = {
             "evaluators": {"active": "Pending administrative check"},
             "call_team": {"active": "{submitted} of {expected} checks in"},
             "offering_team": {"completed": "Checked"},
@@ -513,14 +516,11 @@ class AudienceFallbackTest(SimpleTestCase):
         self.assertEqual(calls, [])
 
 
-class CallTeamLabelReadTest(ChangeRequestBase):
-    step_label = StatusLabelReadTest.step_label
-    list_labels = StatusLabelReadTest.list_labels
-
+class CallTeamLabelReadTest(StatusLabelTestBase):
     def setUp(self):
         super().setUp()
         self.call_step.applicant_visible = True
-        labels = copy.deepcopy(ADMIN_LABELS)
+        labels: Any = copy.deepcopy(ADMIN_LABELS)
         labels["call_team"] = {"active": "Admin check pending"}
         self.call_step.status_labels = labels
         self.call_step.save()
@@ -679,7 +679,7 @@ class SharedPlaceholderFixtureTest(SimpleTestCase):
         self.assertEqual(fixture["placeholders"], list(status_labels.PLACEHOLDERS))
         for case in fixture["cases"]:
             with self.subTest(case=case):
-                labels = {case["audience"]: {"active": case["text"]}}
+                labels: Any = {case["audience"]: {"active": case["text"]}}
                 if case["valid"]:
                     self.assertEqual(status_labels.clean(labels, "eligibility"), labels)
                 else:

@@ -4,8 +4,8 @@ from datetime import timedelta
 import reversion
 from django.utils import timezone
 from rest_framework import status, test
-from reversion.models import Version
 
+from waldur_core.core.tests.helpers import versions_of
 from waldur_core.core.views import CreateReversionMixin
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.tests import factories, fixtures
@@ -28,8 +28,8 @@ class ResourceReversionRegistrationTest(test.APITestCase):
             resource.name = "Test Name"
             resource.save()
 
-        version = Version.objects.get_for_object(resource).first()
-        self.assertIsNotNone(version)
+        version = versions_of(resource).first()
+        assert version is not None
 
         # Check serialized data contains expected fields
         import json
@@ -148,9 +148,7 @@ class ResourceHistoryEndpointTest(test.APITestCase):
         """history/at should explain when the timestamp predates version history."""
         self.client.force_authenticate(self.fixture.staff)
 
-        first_version = Version.objects.get_for_object(self.resource).earliest(
-            "revision__date_created"
-        )
+        first_version = versions_of(self.resource).earliest("revision__date_created")
         past_time = timezone.now() - timedelta(days=365)
         url = self._get_history_at_url()
         response = self.client.get(url, {"timestamp": past_time.isoformat()})
@@ -273,17 +271,18 @@ class ResourceActionReversionTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
 
         # Get initial version count
-        initial_count = Version.objects.get_for_object(self.resource).count()
+        initial_count = versions_of(self.resource).count()
 
         url = self._get_action_url("set_slug")
         self.client.post(url, {"slug": "new-slug"})
 
         # Verify a new version was created
-        new_count = Version.objects.get_for_object(self.resource).count()
+        new_count = versions_of(self.resource).count()
         self.assertEqual(new_count, initial_count + 1)
 
         # Verify the version has correct comment
-        latest_version = Version.objects.get_for_object(self.resource).first()
+        latest_version = versions_of(self.resource).first()
+        assert latest_version is not None
         self.assertIn("Slug changed", latest_version.revision.comment)
 
     def test_set_downscaled_creates_revision(self):
@@ -291,17 +290,18 @@ class ResourceActionReversionTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
 
         # Get initial version count
-        initial_count = Version.objects.get_for_object(self.resource).count()
+        initial_count = versions_of(self.resource).count()
 
         url = self._get_action_url("set_downscaled")
         self.client.post(url, {"downscaled": True})
 
         # Verify a new version was created
-        new_count = Version.objects.get_for_object(self.resource).count()
+        new_count = versions_of(self.resource).count()
         self.assertEqual(new_count, initial_count + 1)
 
         # Verify the version has correct comment
-        latest_version = Version.objects.get_for_object(self.resource).first()
+        latest_version = versions_of(self.resource).first()
+        assert latest_version is not None
         self.assertIn("Downscaled changed", latest_version.revision.comment)
 
     def test_set_paused_creates_revision(self):
@@ -309,17 +309,18 @@ class ResourceActionReversionTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
 
         # Get initial version count
-        initial_count = Version.objects.get_for_object(self.resource).count()
+        initial_count = versions_of(self.resource).count()
 
         url = self._get_action_url("set_paused")
         self.client.post(url, {"paused": True})
 
         # Verify a new version was created
-        new_count = Version.objects.get_for_object(self.resource).count()
+        new_count = versions_of(self.resource).count()
         self.assertEqual(new_count, initial_count + 1)
 
         # Verify the version has correct comment
-        latest_version = Version.objects.get_for_object(self.resource).first()
+        latest_version = versions_of(self.resource).first()
+        assert latest_version is not None
         self.assertIn("Paused changed", latest_version.revision.comment)
 
     def test_set_restrict_member_access_creates_revision(self):
@@ -327,17 +328,18 @@ class ResourceActionReversionTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
 
         # Get initial version count
-        initial_count = Version.objects.get_for_object(self.resource).count()
+        initial_count = versions_of(self.resource).count()
 
         url = self._get_action_url("set_restrict_member_access")
         self.client.post(url, {"restrict_member_access": True})
 
         # Verify a new version was created
-        new_count = Version.objects.get_for_object(self.resource).count()
+        new_count = versions_of(self.resource).count()
         self.assertEqual(new_count, initial_count + 1)
 
         # Verify the version has correct comment
-        latest_version = Version.objects.get_for_object(self.resource).first()
+        latest_version = versions_of(self.resource).first()
+        assert latest_version is not None
         self.assertIn("Restrict member access changed", latest_version.revision.comment)
 
     def test_resource_update_creates_revision(self):
@@ -345,13 +347,13 @@ class ResourceActionReversionTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
 
         # Get initial version count
-        initial_count = Version.objects.get_for_object(self.resource).count()
+        initial_count = versions_of(self.resource).count()
 
         url = factories.ResourceFactory.get_url(self.resource)
         self.client.patch(url, {"name": "Updated Name"})
 
         # Verify a new version was created
-        new_count = Version.objects.get_for_object(self.resource).count()
+        new_count = versions_of(self.resource).count()
         self.assertEqual(new_count, initial_count + 1)
 
     def test_revision_tracks_user(self):
@@ -361,7 +363,8 @@ class ResourceActionReversionTest(test.APITestCase):
         url = self._get_action_url("set_slug")
         self.client.post(url, {"slug": "new-slug"})
 
-        latest_version = Version.objects.get_for_object(self.resource).first()
+        latest_version = versions_of(self.resource).first()
+        assert latest_version is not None
         self.assertEqual(latest_version.revision.user, self.fixture.staff)
 
 
@@ -401,7 +404,7 @@ class OfferingCreationRevisionTest(test.APITestCase):
     def test_offering_has_initial_revision_after_creation(self):
         """Creating an offering should record an initial version for history tracking."""
         offering = self.fixture.offering
-        versions = Version.objects.get_for_object(offering)
+        versions = versions_of(offering)
         self.assertGreaterEqual(
             versions.count(),
             1,
@@ -424,7 +427,7 @@ class ResourceCreationRevisionTest(test.APITestCase):
 
     def test_resource_has_initial_revision_after_creation(self):
         """A newly created resource should have at least one version in history."""
-        versions = Version.objects.get_for_object(self.resource)
+        versions = versions_of(self.resource)
         self.assertGreaterEqual(
             versions.count(),
             1,
@@ -456,7 +459,7 @@ class PlanCreationRevisionTest(test.APITestCase):
     def test_plan_has_initial_revision_after_creation(self):
         """A newly created plan should have at least one version in history."""
         plan = self.fixture.plan
-        versions = Version.objects.get_for_object(plan)
+        versions = versions_of(plan)
         self.assertGreaterEqual(
             versions.count(),
             1,

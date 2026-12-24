@@ -8,6 +8,7 @@ from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.marketplace import models
@@ -173,7 +174,7 @@ class LimitChangeCreatingTheInvoiceTest(test.APITestCase):
             resource = factories.ResourceFactory(
                 offering=offering,
                 plan=plan,
-                project=offering.customer.projects.create(name="project"),
+                project=present(offering.customer).projects.create(name="project"),
                 limits={"cpu": 10},
             )
             resource.set_state_ok()
@@ -308,7 +309,7 @@ class PlanSwitchCreatingTheInvoiceTest(test.APITestCase):
         )
         self.old_plan = self._plan(offering, "31", "31")
         self.new_plan = self._plan(offering, "62", "93")
-        project = offering.customer.projects.create(name="project")
+        project = present(offering.customer).projects.create(name="project")
         with freeze_time("2026-11-10"):
             resource, other = (
                 factories.ResourceFactory(
@@ -327,8 +328,8 @@ class PlanSwitchCreatingTheInvoiceTest(test.APITestCase):
     def _items(self, resource):
         return sorted(
             (
-                item.plan_component.plan_id == self.new_plan.pk,
-                item.plan_component.component.type,
+                present(item.plan_component).plan_id == self.new_plan.pk,
+                present(present(item.plan_component).component).type,
                 item.start,
                 item.end,
                 item.total,

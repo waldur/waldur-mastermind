@@ -411,6 +411,7 @@ class EventSubscriptionCreateQueueActionTest(test.APITestCase):
         self.assertEqual(models.EventSubscriptionQueue.objects.count(), 1)
 
         queue = models.EventSubscriptionQueue.objects.first()
+        assert queue is not None
         self.assertEqual(queue.event_subscription, self.event_subscription)
         self.assertEqual(queue.offering_uuid, offering.uuid)
         self.assertEqual(queue.object_type, "resource")

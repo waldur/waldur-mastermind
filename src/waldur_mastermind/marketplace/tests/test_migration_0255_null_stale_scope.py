@@ -13,6 +13,7 @@ from django.apps import apps as django_apps
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -28,8 +29,9 @@ def _load_migration_module():
     spec = importlib.util.spec_from_file_location(
         "_migration_0255_under_test", MIGRATION_PATH
     )
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    present(spec.loader).exec_module(module)
     return module
 
 

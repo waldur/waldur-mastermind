@@ -1,5 +1,6 @@
 import json
 import time
+from typing import cast
 
 import jwt
 import responses
@@ -8,6 +9,7 @@ from django.test import SimpleTestCase, TestCase
 
 from waldur_auth_social import oauth_tokens
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_firecrest.chat_tools.cluster import (
     GetHpcClusterStatusTool,
@@ -142,7 +144,7 @@ class HpcToolsTest(HpcToolsTestBase):
             self.assertIn(name, tool_registry)
             self.assertIn(name, END_USER_TOOLS)
             self.assertEqual(
-                tool_registry.get(name).definition.category, ToolCategory.HPC
+                present(tool_registry.get(name)).definition.category, ToolCategory.HPC
             )
 
     def test_allocations_are_listed_for_member_only(self):
@@ -263,7 +265,7 @@ class HpcToolsTest(HpcToolsTestBase):
         result = SubmitHpcJobTool().execute(AccessContext(self.user), self.job_args)
         self.assertEqual(result["type"], "success", result)
         self.assertEqual(result["data"]["job_id"], "7")
-        job = json.loads(submit.calls[0].request.body)["job"]
+        job = json.loads(cast(str, submit.calls[0].request.body))["job"]
         self.assertEqual(job["account"], ACCOUNT)
         self.assertEqual(job["partition"], "batch")
 

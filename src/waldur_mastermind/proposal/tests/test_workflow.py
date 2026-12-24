@@ -9,6 +9,7 @@ from rest_framework import status, test
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import contributions, round_steps, workflow_service
@@ -3154,7 +3155,7 @@ class WorkflowStepResponsibleUsersTest(test.APITestCase):
         )
         self.assertEqual(
             self._contributors("assigned_reviewers"),
-            [accepted.reviewer.user.email],
+            [present(accepted.reviewer).user.email],
         )
 
     def test_call_role_contributors_are_its_holders(self):

@@ -1,5 +1,6 @@
 import datetime
 from decimal import Decimal
+from typing import Any
 
 import factory
 from django.contrib.contenttypes.models import ContentType
@@ -876,7 +877,7 @@ class ComponentUserUsageLimitFactory(
         return url if action is None else url + action + "/"
 
     @factory.post_generation
-    def add_user_to_project(self, create, extracted, **kwargs):
+    def add_user_to_project(self: Any, create, extracted, **kwargs):
         if not create:
             return
 

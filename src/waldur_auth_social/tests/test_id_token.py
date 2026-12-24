@@ -1,4 +1,5 @@
 import time
+from typing import Any
 
 import jwt
 import responses
@@ -60,7 +61,7 @@ class OidcLoginTestCase(test.APITestCase):
         self.addCleanup(responses.stop)
 
         self.sub = "subject-1"
-        self.user_info = {
+        self.user_info: dict[str, Any] = {
             "sub": self.sub,
             "given_name": "Alice",
             "family_name": "Doe",
@@ -212,7 +213,7 @@ class TaraIdTokenValidationTest(IdTokenValidationTest):
     def setUp(self):
         super().setUp()
         self.sub = "EE60001019906"
-        self.user_info = {
+        self.user_info: dict[str, Any] = {
             "sub": self.sub,
             "given_name": "Mari",
             "family_name": "Maasikas",
@@ -349,7 +350,9 @@ class CombineUserClaimsTest(SimpleTestCase):
         )
 
     def test_protocol_claims_are_left_out(self):
-        id_token_claims = {name: "x" for name in ID_TOKEN_PROTOCOL_CLAIMS}
+        id_token_claims: dict[str, Any] = {
+            name: "x" for name in ID_TOKEN_PROTOCOL_CLAIMS
+        }
         id_token_claims.update({"sub": "s", "acr": "high", "amr": ["pwd"]})
 
         claims = combine_user_claims(id_token_claims, {})
@@ -366,7 +369,7 @@ class CombineUserClaimsTest(SimpleTestCase):
         self.assertEqual(claims["name"], "Token Name")
 
     def test_inputs_are_not_modified(self):
-        id_token_claims = {"sub": "s", "iss": "https://idp.example.com"}
+        id_token_claims: dict[str, Any] = {"sub": "s", "iss": "https://idp.example.com"}
         user_info = {"sub": "s"}
 
         combine_user_claims(id_token_claims, user_info)

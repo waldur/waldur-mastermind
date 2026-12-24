@@ -46,13 +46,14 @@ class StepActionStandingTest(TeamTestMixin, test.APITestCase):
         before its lock, as a concurrent request committing would."""
         named_step = views.ProposalViewSet._named_step
 
+        raced = []
+
         def racing(proposal, step_uuid):
-            if not racing.done:
-                racing.done = True
+            if not raced:
+                raced.append(True)
                 side_effect()
             return named_step(proposal, step_uuid)
 
-        racing.done = False
         return mock.patch.object(
             views.ProposalViewSet, "_named_step", staticmethod(racing)
         )

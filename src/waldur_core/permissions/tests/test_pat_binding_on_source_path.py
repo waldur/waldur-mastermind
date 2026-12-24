@@ -10,6 +10,7 @@ nothing.
 """
 
 from datetime import timedelta
+from typing import Any
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
@@ -20,7 +21,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReauthenticationAction
-from waldur_core.core.tests.helpers import reauthenticated
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present, reauthenticated
 from waldur_core.permissions.enums import TYPE_KEY_BY_CT, PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -60,7 +61,7 @@ class BindingSetup:
         self.resource = self.fixture.resource
         self.offering = self.resource.offering
         self.provider = self.fixture.service_provider
-        self.organization = self.offering.customer
+        self.organization = present(self.offering.customer)
         self.consumer_project = self.resource.project
         self.project = structure_factories.ProjectFactory(customer=self.organization)
         self.owner = self.make_user()
@@ -97,7 +98,7 @@ class SourcePathRuleTest(BindingSetup, test.APITestCase):
             scopes=[permission.value] if scopes is None else scopes,
             bindings=[binding] if binding else [],
         )
-        request = RequestFactory().get("/")
+        request: Any = RequestFactory().get("/")
         request.user = user
         request.auth = pat
         return request
@@ -313,7 +314,7 @@ class SourcePathRuleTest(BindingSetup, test.APITestCase):
 
     def test_request_without_a_token_needs_only_the_role(self):
         for user, expected in ((self.owner, True), (self.make_user(), False)):
-            request = RequestFactory().get("/")
+            request: Any = RequestFactory().get("/")
             request.user = user
             request.auth = None
             self.assertEqual(
@@ -368,7 +369,7 @@ class SourcePathRuleTest(BindingSetup, test.APITestCase):
             self.allows(self.owner, self.offering, self.resource, role_index=index)
         )
         customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
-        index[(permission, customer_ct.id, self.organization.id)] = False
+        index[(permission, customer_ct.id, present(self.organization).id)] = False
         self.assertFalse(
             self.allows(self.owner, self.offering, self.resource, role_index=index)
         )
@@ -490,7 +491,7 @@ class SourcePathApiTest(BindingSetup, test.APITestCase):
         )
 
 
-class NotOptedInMixin:
+class NotOptedInMixin(ApiTestCaseHost):
     def post(self, url, data):
         return self.client.post(url, data or {}, format="json")
 
@@ -647,14 +648,14 @@ class NotOptedInSharedScopeTest(NotOptedInMixin, test.APITestCase):
     def setUp(self):
         self.customer = structure_factories.CustomerFactory()
         marketplace_factories.ServiceProviderFactory(customer=self.customer)
-        self.settings = structure_factories.ServiceSettingsFactory(
+        self.service_settings = structure_factories.ServiceSettingsFactory(
             customer=self.customer,
             backend_url="https://backend.example.com",
             username="admin",
             password="shared-secret",
         )
         self.offering = marketplace_factories.OfferingFactory(
-            customer=self.customer, shared=True, scope=self.settings
+            customer=self.customer, shared=True, scope=self.service_settings
         )
         self.owner = structure_factories.UserFactory(
             can_use_personal_access_tokens=True
@@ -690,7 +691,7 @@ class NotOptedInSharedScopeTest(NotOptedInMixin, test.APITestCase):
     def test_sync(self):
         CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_OFFERING_COMPONENTS)
         marketplace_factories.OfferingFactory(
-            customer=self.customer, shared=True, scope=self.settings
+            customer=self.customer, shared=True, scope=self.service_settings
         )
         self.assert_binding_stays_on_source(
             self.owner,

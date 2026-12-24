@@ -10,7 +10,9 @@ cleanup.
 """
 
 from celery import signals
-from celery.fixups.django import DjangoWorkerFixup
+
+# The stubs leave it out.
+from celery.fixups.django import DjangoWorkerFixup  # ty: ignore[missing-module-member]
 from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
 from django.test import SimpleTestCase
 

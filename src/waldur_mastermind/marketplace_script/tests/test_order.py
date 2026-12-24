@@ -2,6 +2,7 @@ from unittest import mock
 
 from rest_framework import test
 
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -115,7 +116,7 @@ class UpdateOrderValidationTest(test.APITestCase):
         processor = plugins.manager.get_processor(
             self.offering.type, "update_resource_processor"
         )
-        processor(order).validate_order(mock.Mock())
+        present(processor)(order).validate_order(mock.Mock())
 
     def test_limit_update_stores_the_validated_limits(self, validate_limits):
         validate_limits.return_value = {"cpu": 4, "derived": 8}

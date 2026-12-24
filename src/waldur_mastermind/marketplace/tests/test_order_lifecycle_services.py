@@ -23,10 +23,12 @@ from waldur_core.core.tests.concurrency import (
     run_concurrently,
     wait_until_blocked_on_us,
 )
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models, plugins
+from waldur_mastermind.marketplace.api_keys.models import ResourceApiKey
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SITE_AGENT_OFFERING,
@@ -231,7 +233,9 @@ class OrderLifecycleReviewCommandsTest(rf_test.APITestCase):
         self.assertEqual(order.state, OrderStates.EXECUTING)
         self.assertEqual(order.provider_reviewed_by, self.fixture.owner)
         self.assertEqual(order.attributes["cluster_key"], "assigned-by-provider")
-        self.assertEqual(self.resource.options["cluster_key"], "assigned-by-provider")
+        self.assertEqual(
+            present(self.resource.options)["cluster_key"], "assigned-by-provider"
+        )
         mock_process.assert_called_once_with(order, self.fixture.owner)
 
     def test_concurrent_provider_review_and_stale_edit_are_refused_under_lock(self):
@@ -478,7 +482,7 @@ class UnifiedOrderSettlementParityTest(rf_test.APITestCase):
                 resource=resource, end=None
             )
             self.assertEqual(open_periods.count(), 1)
-            self.assertEqual(open_periods.first().plan, resource.plan)
+            self.assertEqual(present(open_periods.first()).plan, resource.plan)
 
     def test_terminate_settlement_parity_between_sync_processor_and_async_callback(
         self,
@@ -516,7 +520,9 @@ class UnifiedOrderSettlementParityTest(rf_test.APITestCase):
             resource.refresh_from_db()
             self.assertEqual(order.state, OrderStates.DONE)
             self.assertEqual(resource.state, ResourceStates.TERMINATED)
-            self.assertEqual(resource.api_keys.count(), 0)
+            self.assertEqual(
+                ResourceApiKey.objects.filter(resource=resource).count(), 0
+            )
             self.assertTrue(
                 logging_models.Event.objects.filter(
                     event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED,

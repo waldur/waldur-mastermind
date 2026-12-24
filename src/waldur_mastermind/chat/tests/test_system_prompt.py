@@ -1,6 +1,6 @@
 from django.db import IntegrityError
 from django.test import TestCase
-from rest_framework.test import APIClient
+from rest_framework.test import APITestCase
 
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
@@ -188,11 +188,10 @@ class SystemPromptContextAssemblerTest(TestCase):
         self.assertNotIn("ADDITIONAL INSTRUCTIONS", system_msg["content"])
 
 
-class SystemPromptAPITest(TestCase):
+class SystemPromptAPITest(APITestCase):
     def setUp(self):
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.user = structure_factories.UserFactory()
-        self.client = APIClient()
         self.list_url = "/api/chat-system-prompts/"
 
     def test_non_staff_cannot_list(self):

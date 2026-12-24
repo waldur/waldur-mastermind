@@ -7,6 +7,7 @@ from unittest import mock
 from django.test import TestCase
 from django.utils import timezone
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -386,7 +387,7 @@ class ReconcileConsumptionRecordTest(TestCase):
         self.assertTrue(self._reconcile(record, "95.00", "76.00"))
 
         record.refresh_from_db()
-        self.assertEqual(record.compensation_item.unit_price, Decimal("95.00"))
+        self.assertEqual(present(record.compensation_item).unit_price, Decimal("95.00"))
 
     def test_compares_with_invoiced_amount_not_consumption(self):
         """An issued item keeps its amount; consumption may have moved on."""

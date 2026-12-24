@@ -1,4 +1,5 @@
 import uuid
+from typing import Any, cast
 
 from ddt import data, ddt
 from rest_framework import status, test
@@ -495,7 +496,7 @@ class ChecklistQuestionsEndpointTest(test.APITestCase):
         file_question_data = next(
             (q for q in data if q["description"] == "File upload question"), None
         )
-        self.assertIsNotNone(file_question_data)
+        assert file_question_data is not None
 
         # Check that file fields are included and have correct values
         self.assertEqual(file_question_data["allowed_file_types"], [".pdf"])
@@ -519,7 +520,7 @@ class ChecklistQuestionsEndpointTest(test.APITestCase):
         number_question_data = next(
             (q for q in data if q["description"] == "Number input question"), None
         )
-        self.assertIsNotNone(number_question_data)
+        assert number_question_data is not None
 
         # Check that number fields are included and have correct values
         self.assertEqual(float(number_question_data["min_value"]), 0.0)
@@ -544,7 +545,7 @@ class ChecklistQuestionsEndpointTest(test.APITestCase):
         multiple_files_question_data = next(
             (q for q in data if q["description"] == "Multiple files question"), None
         )
-        self.assertIsNotNone(multiple_files_question_data)
+        assert multiple_files_question_data is not None
 
         # Check that multiple files fields are included and have correct values
         self.assertEqual(
@@ -709,7 +710,9 @@ class QuestionAdminTypeChangeTest(test.APITestCase):
             if name == "required":
                 continue
             field = models.Question._meta.get_field(name)
-            self.assertEqual(getattr(question, name), field.get_default(), name)
+            self.assertEqual(
+                getattr(question, name), cast(Any, field).get_default(), name
+            )
 
     def test_settings_the_new_type_uses_are_kept(self):
         question = self._question(enums.QuestionTypes.NUMBER)

@@ -1,5 +1,8 @@
+from typing import Any, cast
+
 from rest_framework import status
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.media.utils import dummy_image
 from waldur_mastermind.support import models
 from waldur_mastermind.support.backend.smax import SmaxServiceBackend
@@ -93,16 +96,16 @@ class SyncFromSmaxTest(smax_base.BaseTest):
             backend_user_id=self.support_user.backend_id,
         )
         self.smax_issue = Issue(
-            1,
+            cast(Any, 1),
             "test",
             "description",
             "RequestStatusReady",
             attachments=[self.smax_attachment],
         )
         self.smax_user = User(
-            email=self.support_user.user.email,
-            name=self.support_user.user.username,
-            id=self.support_user.backend_id,
+            email=present(self.support_user.user).email,
+            name=present(self.support_user.user).username,
+            id=cast(Any, self.support_user.backend_id),
             upn=self.support_user.uuid.hex,
         )
         self.mock_smax().get_issue.return_value = self.smax_issue

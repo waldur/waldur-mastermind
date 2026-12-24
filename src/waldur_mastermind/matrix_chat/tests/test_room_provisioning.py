@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from django.test import TestCase
@@ -15,7 +16,9 @@ class ProvisionProjectRoomTest(TestCase):
 
         room = room_provisioning.provision_project_room(project)
 
-        max_length = models.MatrixRoom._meta.get_field("room_name").max_length
+        max_length = cast(
+            Any, models.MatrixRoom._meta.get_field("room_name")
+        ).max_length
         room.refresh_from_db()
         self.assertEqual(room.room_name, "x" * max_length)
         mock_tasks.create_room.delay.assert_called_once_with(str(room.uuid))

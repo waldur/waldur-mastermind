@@ -13,6 +13,7 @@ from unittest import mock
 
 from axes.models import AccessAttempt
 from django.core.cache import cache
+from django.http import HttpResponse
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework import status, test
@@ -233,7 +234,7 @@ class AuditTrailTest(test.APITestCase):
     def event_address(self, **meta):
         request = self.factory.get("/", **meta)
         logging_middleware.CaptureEventContextMiddleware(
-            lambda r: None
+            lambda r: HttpResponse()
         ).process_request(request)
         return (logging_middleware.get_event_context() or {}).get("ip_address")
 

@@ -5,6 +5,7 @@ from ddt import data, ddt, unpack
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -249,7 +250,7 @@ class OrderSetStateDoneOptionsUpdateTest(test.APITestCase):
             attributes={},  # No new_options
         )
 
-        original_options = self.resource.options.copy()
+        original_options = present(self.resource.options).copy()
 
         self.client.force_authenticate(self.fixture.staff)
         url = factories.OrderFactory.get_url(order_without_options, "set_state_done")
@@ -315,7 +316,7 @@ class OrderSetStateErredTest(BaseOrderSetStateTest):
             .order_by("-created")
             .first()
         )
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn("Unable to remove user with buckets", event.message)
         self.assertIn(resource.name, event.message)
 
@@ -337,7 +338,7 @@ class OrderSetStateErredTest(BaseOrderSetStateTest):
             .order_by("-created")
             .first()
         )
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertTrue(event.message.endswith("deletion has failed."), event.message)
 
     def test_set_state_erred_transitions_resource_to_erred_for_create(self):

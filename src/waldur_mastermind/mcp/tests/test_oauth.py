@@ -18,7 +18,11 @@ from rest_framework import test
 from rest_framework.throttling import SimpleRateThrottle
 
 from waldur_core.configuration.testing import override_config
-from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.core.tests.helpers import (
+    ApiTestCaseHost,
+    override_waldur_core_settings,
+    present,
+)
 from waldur_core.structure.tests import factories
 from waldur_mastermind.mcp import auth, tasks
 from waldur_mastermind.mcp.apps import configure_django_cors_headers
@@ -45,7 +49,7 @@ def token_hash(raw):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-class OAuthTestMixin:
+class OAuthTestMixin(ApiTestCaseHost):
     def post_form(self, url, data, **extra):
         return self.client.post(
             url, urlencode(data, doseq=True), content_type=FORM, **extra
@@ -606,9 +610,9 @@ class PublishedClientDocumentTest(OAuthTestMixin, test.APITestCase):
         self.assertEqual(token.resource, [MCP_URL])
         # The check /mcp runs on every request.
         verified = auth.verify_oauth_token(data["access_token"])
-        self.assertIsNotNone(verified)
+        assert verified is not None
         self.assertEqual(verified.subject, self.user.uuid.hex)
-        self.assertIsNone(verified.claims["missing_scope"])
+        self.assertIsNone(present(verified.claims)["missing_scope"])
 
     def test_claude_signs_in(self):
         self.assert_signs_in(CLAUDE_DOCUMENT, "https://claude.ai/api/mcp/auth_callback")

@@ -15,6 +15,7 @@ case, and the one pinned here.
 """
 
 import datetime
+from typing import Any, cast
 
 from dateutil.relativedelta import relativedelta
 from rest_framework import test
@@ -91,7 +92,7 @@ class DoubleCreditDeductionTest(test.APITestCase):
         )
 
     def period_total(self):
-        items = self.fixture.resource.invoice_items.all()
+        items = cast(Any, self.fixture.resource).invoice_items.all()
         return ProjectEstimatedCostPolicy._scoped_cost(items)
 
     def test_period_cost_over_the_limit_fires_after_credit_is_applied(self):

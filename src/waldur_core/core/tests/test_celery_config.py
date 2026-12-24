@@ -4,6 +4,7 @@ Tests for Celery configuration to prevent runtime errors with health checks.
 
 import importlib
 import os
+from typing import Any, cast
 from unittest.mock import patch
 
 from django.conf import settings
@@ -70,7 +71,7 @@ class CeleryConfigurationTest(TestCase):
 
         # Assert on what actually reaches the broker, not just the settings:
         # kombu builds the pidbox queues from the app config.
-        mailbox = app.control.mailbox
+        mailbox = cast(Any, app.control).mailbox
         for queue in (mailbox.get_queue("worker@example"), mailbox.get_reply_queue()):
             self.assertTrue(
                 queue.exclusive,
@@ -147,7 +148,7 @@ class CeleryConfigurationTest(TestCase):
             self.assertEqual(queue_names, {"tasks", "heavy", "background"})
 
         # But if the health check received the dict values as a list:
-        incorrect_queue_list = list(incorrect_queues.values())
+        incorrect_queue_list: list[Any] = list(incorrect_queues.values())
 
         # This would cause AttributeError: 'dict' object has no attribute 'name'
         with self.assertRaises(AttributeError) as context:

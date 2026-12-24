@@ -11,6 +11,7 @@ from unittest import mock
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_openstack import models
 from waldur_openstack.exceptions import OpenStackBackendError
 from waldur_openstack.serializers import _connect_floating_ip_to_instance
@@ -20,7 +21,7 @@ from . import factories, fixtures
 EXTERNAL_NETWORK_ID = "0c6b1b4c-7d6a-4a7e-9f7b-3b1d4f2e8a10"
 
 
-class SharedSubnetMixin:
+class SharedSubnetMixin(ApiTestCaseHost):
     def setUp(self):
         super().setUp()
         self.owner = fixtures.OpenStackFixture()

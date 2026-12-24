@@ -12,6 +12,7 @@ from rest_framework.exceptions import ValidationError
 from sentry_sdk.transport import Transport
 
 from waldur_core.core import encryption
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.logging import sentry
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
@@ -636,7 +637,7 @@ class OfferingResourceOptionReferenceTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
 
-class SecretAbsenceMixin:
+class SecretAbsenceMixin(ApiTestCaseHost):
     def assert_secret_absent(self, *payloads):
         for payload in payloads:
             text = (
@@ -714,8 +715,8 @@ class SecretOrderTest(SecretAbsenceMixin, BaseOrderCreateTest):
             order.attributes["vpn"]["provider"]["gateway_ip"], "203.0.113.10"
         )
         # Seeded from the order, without the secret.
-        self.assertEqual(resource.options["vpn"], order.attributes["vpn"])
-        self.assertNotIn("vpn_key", resource.options)
+        self.assertEqual(present(resource.options)["vpn"], order.attributes["vpn"])
+        self.assertNotIn("vpn_key", present(resource.options))
         self.assertNotIn("vpn_key", resource.attributes)
         stored = models.ResourceOptionSecret.objects.get(resource=resource)
         self.assertEqual(stored.option_name, "vpn_key")
@@ -923,9 +924,10 @@ class ResourceOptionsUpdateTest(ResourceSecretTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
         self.assertEqual(
-            self.resource.options["vpn"]["provider"]["gateway_ip"], "203.0.113.99"
+            present(self.resource.options)["vpn"]["provider"]["gateway_ip"],
+            "203.0.113.99",
         )
-        self.assertNotIn("key", self.resource.options)
+        self.assertNotIn("key", present(self.resource.options))
         self.assertEqual(
             encryption.decrypt_value(models.ResourceOptionSecret.objects.get().value),
             SECRET,
@@ -987,7 +989,7 @@ class ResourceOptionsUpdateTest(ResourceSecretTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.resource.refresh_from_db()
         self.assertEqual(
-            self.resource.options["vpn"]["provider"],
+            present(self.resource.options)["vpn"]["provider"],
             {"gateway_ip": "203.0.113.20", "local_subnets": ["10.9.0.0/16"]},
         )
 
@@ -1490,11 +1492,11 @@ class ProviderSubnetOverlapResourceTest(ResourceSecretTestBase):
         )
         self.resource.refresh_from_db()
         self.assertEqual(
-            self.resource.options["vpn"]["remote_subnets"], ["172.16.0.0/24"]
+            present(self.resource.options)["vpn"]["remote_subnets"], ["172.16.0.0/24"]
         )
 
     def test_provider_override_overlapping_the_remote_subnets_is_refused(self):
-        stored = self.resource.options["vpn"]
+        stored = present(self.resource.options)["vpn"]
         response = self.post(
             self.fixture.offering_owner,
             "update_options_direct",
@@ -1518,5 +1520,6 @@ class ProviderSubnetOverlapResourceTest(ResourceSecretTestBase):
         )
         self.resource.refresh_from_db()
         self.assertEqual(
-            self.resource.options["vpn"]["provider"]["local_subnets"], ["10.9.0.0/16"]
+            present(self.resource.options)["vpn"]["provider"]["local_subnets"],
+            ["10.9.0.0/16"],
         )

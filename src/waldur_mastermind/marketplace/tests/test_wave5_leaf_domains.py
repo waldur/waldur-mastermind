@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
@@ -46,18 +48,20 @@ class Wave5LeafDomainsTest(SimpleTestCase):
 
     def test_lazy_fields_resolve_target_models(self):
         self.assertIs(
-            slurm_serializers.OfferingPartitionSerializer()
-            .fields["offering"]
-            .queryset.model,
+            cast(
+                Any, slurm_serializers.OfferingPartitionSerializer().fields["offering"]
+            ).queryset.model,
             models.Offering,
         )
         self.assertIs(
-            slurm_serializers.OfferingQoSSerializer().fields["offering"].queryset.model,
+            cast(
+                Any, slurm_serializers.OfferingQoSSerializer().fields["offering"]
+            ).queryset.model,
             models.Offering,
         )
         self.assertIs(
-            rp_serializers.ResourceProjectSerializer()
-            .fields["resource"]
-            .queryset.model,
+            cast(
+                Any, rp_serializers.ResourceProjectSerializer().fields["resource"]
+            ).queryset.model,
             models.Resource,
         )

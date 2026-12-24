@@ -313,6 +313,7 @@ class EmitWebhookDispatchRaceConditionTest(test.APITestCase):
             .order_by("-id")
             .first()
         )
+        assert event is not None
         self.assertTrue(models.Feed.objects.filter(event=event).exists())
 
         # The Celery task should have been enqueued
@@ -374,5 +375,6 @@ class EmitWebhookDispatchRaceConditionTest(test.APITestCase):
             .order_by("-id")
             .first()
         )
+        assert event is not None
         # Task IS enqueued because SystemNotification condition is True
         mock_process_event.assert_called_once_with(event.pk)

@@ -161,7 +161,7 @@ class LivePushInstancePortsTest(TransactionTestCase):
     def setUp(self):
         super().setUp()
         cfg = live_config()
-        self.settings = factories.SettingsFactory(
+        self.service_settings = factories.SettingsFactory(
             backend_url=cfg["WALDUR_LIVE_OS_AUTH_URL"],
             username=cfg["WALDUR_LIVE_OS_USERNAME"],
             password=cfg["WALDUR_LIVE_OS_PASSWORD"],
@@ -174,13 +174,13 @@ class LivePushInstancePortsTest(TransactionTestCase):
         # tenant). On a real cloud there is no per-tenant service user for a
         # hand-built row, so point the tenant credentials at the same account.
         self.tenant = factories.TenantFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             backend_id=self.project_id,
             user_username=cfg["WALDUR_LIVE_OS_USERNAME"],
             user_password=cfg["WALDUR_LIVE_OS_PASSWORD"],
         )
         self.network = factories.NetworkFactory(
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.tenant.project,
             tenant=self.tenant,
             state=CoreStates.OK,
@@ -189,12 +189,12 @@ class LivePushInstancePortsTest(TransactionTestCase):
         self.subnet = factories.SubNetFactory(
             network=self.network,
             tenant=self.tenant,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             project=self.tenant.project,
             state=CoreStates.OK,
             backend_id=self.backend_subnet["id"],
         )
-        self.backend = OpenStackBackend(self.settings)
+        self.backend = OpenStackBackend(self.service_settings)
         self.addCleanup(self.drop_backend_ports)
 
     def drop_backend_ports(self):
@@ -237,7 +237,7 @@ class LivePushInstancePortsTest(TransactionTestCase):
             subnet=self.subnet,
             tenant=self.tenant,
             project=self.tenant.project,
-            service_settings=self.settings,
+            service_settings=self.service_settings,
             state=CoreStates.OK,
             instance=instance,
             # NULL, not "": Port.backend_id was made nullable in migration 0055
@@ -303,7 +303,7 @@ class LivePushInstancePortsTest(TransactionTestCase):
         def push(label, instance):
             try:
                 barrier.wait(timeout=30)
-                OpenStackBackend(self.settings).push_instance_ports(instance)
+                OpenStackBackend(self.service_settings).push_instance_ports(instance)
             except Exception as exc:  # noqa: BLE001 - recorded and asserted on
                 errors[label] = exc
             finally:

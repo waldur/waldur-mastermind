@@ -1,3 +1,4 @@
+from typing import Any
 from unittest import mock
 
 from ddt import data, ddt
@@ -7,6 +8,7 @@ from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_openstack.backend import OpenStackBackend
@@ -122,7 +124,7 @@ class PortCreateTest(BasePortTest):
                 "port": {
                     "name": port.name,
                     "description": port.description,
-                    "network_id": port.network.backend_id,
+                    "network_id": present(port.network).backend_id,
                     "tenant_id": port.tenant.backend_id,
                     "port_security_enabled": True,
                     "fixed_ips": self.fixed_ips,
@@ -176,7 +178,7 @@ class PortCreateTest(BasePortTest):
                 "port": {
                     "name": port.name,
                     "description": port.description,
-                    "network_id": port.network.backend_id,
+                    "network_id": present(port.network).backend_id,
                     "tenant_id": port.tenant.backend_id,
                     "port_security_enabled": False,
                     "fixed_ips": self.fixed_ips,
@@ -406,7 +408,7 @@ class PortUpdateTest(BasePortTest):
         "waldur_openstack.executors.PortUpdateNameAndDescriptionExecutor.execute"
     )
     def test_port_update_read_only_fields_ignored(self, update_port_executor_mock):
-        update_data = self.update_data.copy()
+        update_data: Any = self.update_data.copy()
         update_data["port_security_enabled"] = False  # This should be ignored
 
         response = self.client.patch(self.url, update_data)
@@ -427,7 +429,7 @@ class PortUpdateTest(BasePortTest):
         self, update_port_executor_mock
     ):
         security_group = factories.SecurityGroupFactory(tenant=self.port.tenant)
-        update_data = self.update_data.copy()
+        update_data: Any = self.update_data.copy()
         update_data["security_groups"] = [
             {"url": factories.SecurityGroupFactory.get_url(security_group)}
         ]

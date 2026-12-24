@@ -5,6 +5,7 @@ complete the change without making it."""
 
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -276,4 +277,4 @@ class EnabledWithoutCapabilityTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
         self.assertEqual(order.attributes["release_version"], "v1.1.0")
-        self.assertEqual(order.resource.options["release_version"], "v1.1.0")
+        self.assertEqual(present(order.resource.options)["release_version"], "v1.1.0")

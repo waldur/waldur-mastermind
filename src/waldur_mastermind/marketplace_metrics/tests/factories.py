@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import factory
 from rest_framework.reverse import reverse
 
@@ -21,7 +23,7 @@ class MetricDefinitionFactory(
 
     @classmethod
     def get_url(cls, definition=None):
-        definition = definition or cls()
+        definition = definition or cast(Any, cls())
         return reverse(
             "marketplace-metric-definition-detail", kwargs={"uuid": definition.uuid.hex}
         )
@@ -42,7 +44,7 @@ class OfferingMetricFactory(
 
     @classmethod
     def get_url(cls, offering_metric=None, action=None):
-        offering_metric = offering_metric or cls()
+        offering_metric = offering_metric or cast(Any, cls())
         url = reverse(
             "marketplace-offering-metric-detail",
             kwargs={"uuid": offering_metric.uuid.hex},

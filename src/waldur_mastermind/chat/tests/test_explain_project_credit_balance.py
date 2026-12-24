@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.test import TestCase
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests.fixtures import ProjectFixture
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
@@ -23,8 +24,8 @@ class ExplainProjectCreditBalanceToolTest(TestCase):
     def test_registered_with_account_category(self):
         self.assertIn(ToolName.EXPLAIN_PROJECT_CREDIT_BALANCE, tool_registry)
         self.assertEqual(
-            tool_registry.get(
-                ToolName.EXPLAIN_PROJECT_CREDIT_BALANCE
+            present(
+                tool_registry.get(ToolName.EXPLAIN_PROJECT_CREDIT_BALANCE)
             ).definition.category,
             ToolCategory.ACCOUNT,
         )

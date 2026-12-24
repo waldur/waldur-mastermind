@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any, cast
 from unittest import mock
 
 from django.core.cache import cache
@@ -59,7 +60,7 @@ class PatNetworkAclEnforcementTest(test.APITestCase):
         self.user.save(update_fields=["can_use_personal_access_tokens"])
 
     def _get(self, pat, remote_addr="203.0.113.5", xff=None):
-        extra = {"REMOTE_ADDR": remote_addr}
+        extra: dict[str, Any] = {"REMOTE_ADDR": remote_addr}
         if xff is not None:
             extra["HTTP_X_FORWARDED_FOR"] = xff
         return self.client.get(
@@ -510,7 +511,7 @@ class PatNetworkAclApiTest(test.APITestCase):
         pat.refresh_from_db()
         self.assertEqual(pat.allowed_networks, ["203.0.113.7/32"])
         event = Event.objects.filter(event_type="pat_network_acl_updated").first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertEqual(event.context["old_allowed_networks"], ["203.0.113.0/24"])
         self.assertEqual(event.context["new_allowed_networks"], ["203.0.113.7/32"])
 
@@ -1029,7 +1030,9 @@ class PatNetworkAclDelegatedCallerTest(NetworkAclChangeTest):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_an_oidc_access_token_can_narrow_but_not_widen(self):
-        self.client.force_authenticate(user=self.user, token={"sub": "someone"})
+        self.client.force_authenticate(
+            user=self.user, token=cast(Any, {"sub": "someone"})
+        )
 
         response = self.set_acl(
             self.pat, ["198.51.100.0/24"], **reauthenticated(self.user, WIDEN)

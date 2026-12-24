@@ -6,10 +6,13 @@ with has_permission for clones narrowed by staff, for clones that drifted behind
 their template, and for disabled roles. These tests pin down the agreement.
 """
 
+from typing import Any
+
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.serializers import clone_role_for_customer
@@ -91,10 +94,13 @@ class OrderListByPermissionTest(test.APITestCase):
         self.assertIn(self.order.uuid.hex, self.listed_orders(user))
 
 
-class ScopeHelperAgreementMixin:
+class ScopeHelperAgreementMixin(ApiTestCaseHost):
     """Each helper must list exactly the scopes has_permission allows."""
 
     permission = PermissionEnum.LIST_ORDERS
+    # Set by the subclasses.
+    helper: Any
+    scope: Any
 
     def assertAgrees(self, user, expected):
         self.assertEqual(has_permission(user, self.permission, self.scope), expected)

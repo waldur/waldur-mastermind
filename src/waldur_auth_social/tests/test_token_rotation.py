@@ -1,3 +1,4 @@
+from typing import cast
 from unittest import mock
 
 import responses
@@ -94,7 +95,8 @@ class RefreshTokenRotationTest(TestCase):
 
         self.assertEqual(len(responses.calls), 1)
         request_body = responses.calls[0].request.body
-        self.assertIn("offline_access", request_body)
+        assert request_body is not None
+        self.assertIn("offline_access", cast(str, request_body))
 
     @responses.activate
     @override_config(REMOTE_EDUTEAMS_REFRESH_TOKEN="")

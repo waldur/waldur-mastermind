@@ -8,7 +8,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.configuration.testing import override_config
-from waldur_core.core.tests.helpers import create_pat
+from waldur_core.core.tests.helpers import ApiTestCaseHost, create_pat
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, GlobalRole
 from waldur_core.permissions.models import Role, RolePermission
@@ -19,7 +19,7 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 
 
 @ddt
-class ProjectMetadataTestMixin:
+class ProjectMetadataTestMixin(ApiTestCaseHost):
     """Shared test setup and utilities for project metadata tests."""
 
     def setUp(self):

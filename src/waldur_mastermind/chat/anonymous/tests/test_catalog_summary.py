@@ -3,6 +3,7 @@
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_mastermind.chat.anonymous.catalog import build_catalog_summary
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.tests import factories as mp_factories
@@ -102,8 +103,8 @@ class CatalogSummaryCountryPrecedenceTest(TestCase):
         )
         offering.country = "DE"
         offering.save()
-        offering.customer.country = "EE"
-        offering.customer.save()
+        present(offering.customer).country = "EE"
+        present(offering.customer).save()
         result = build_catalog_summary()
         self.assertIn("(DE)", result)
         self.assertNotIn("(EE)", result)

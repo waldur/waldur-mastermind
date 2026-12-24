@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import unittest
+from typing import Any, cast
 
 import structlog
 from django.core.servers.basehttp import WSGIRequestHandler
@@ -54,7 +55,7 @@ class EventLoggerAdapterTest(unittest.TestCase):
     def setUp(self):
         self.records = []
         handler = logging.Handler()
-        handler.emit = self.records.append
+        cast(Any, handler).emit = self.records.append
         self.logger = logging.getLogger("waldur_test_event_format")
         self.logger.addHandler(handler)
         self.logger.setLevel(logging.INFO)
@@ -121,10 +122,10 @@ class RunserverRequestLineTest(SimpleTestCase):
     a homeserver in the matrix-dev stack calls it with its hs_token."""
 
     def _log(self, request_line):
-        server = WSGIRequestHandler.__new__(WSGIRequestHandler)
+        server: Any = WSGIRequestHandler.__new__(WSGIRequestHandler)
         server.request = None
         stream = io.StringIO()
-        console = logging.getHandlerByName("console")
+        console: Any = logging.getHandlerByName("console")
         previous = console.setStream(stream)
         try:
             server.log_message('"%s" %s %s', request_line, "200", "2")

@@ -14,6 +14,7 @@ from neutronclient.common import exceptions as neutron_exceptions
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.helpers import present
 from waldur_openstack import models
 from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.exceptions import OpenStackBackendError
@@ -441,7 +442,7 @@ class PullSubnetRouterTest(test.APITestCase):
     def test_the_router_holding_the_interface_is_recorded(self):
         self._pull({ROUTER_BACKEND_ID: [self._interface_port(ROUTER_BACKEND_ID)]})
 
-        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+        self.assertEqual(present(self.subnet.router).backend_id, ROUTER_BACKEND_ID)
 
     def test_a_subnet_on_no_router_gets_none(self):
         self._pull({ROUTER_BACKEND_ID: []})
@@ -461,7 +462,9 @@ class PullSubnetRouterTest(test.APITestCase):
             }
         )
 
-        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+        self.assertEqual(
+            present(self.subnet.router).backend_id, OTHER_ROUTER_BACKEND_ID
+        )
 
     def test_a_detached_subnet_keeps_the_router_it_was_last_on(self):
         """Disconnecting pulls the routers immediately afterwards, so clearing
@@ -470,7 +473,7 @@ class PullSubnetRouterTest(test.APITestCase):
         self._pull({ROUTER_BACKEND_ID: [self._interface_port(ROUTER_BACKEND_ID)]})
         self._pull({ROUTER_BACKEND_ID: []})
 
-        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+        self.assertEqual(present(self.subnet.router).backend_id, ROUTER_BACKEND_ID)
 
     def test_deleting_the_router_nulls_the_column_rather_than_the_subnet(self):
         self._pull({ROUTER_BACKEND_ID: [self._interface_port(ROUTER_BACKEND_ID)]})
@@ -488,14 +491,18 @@ class PullSubnetRouterTest(test.APITestCase):
         self._pull(
             {OTHER_ROUTER_BACKEND_ID: [self._interface_port(OTHER_ROUTER_BACKEND_ID)]}
         )
-        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+        self.assertEqual(
+            present(self.subnet.router).backend_id, OTHER_ROUTER_BACKEND_ID
+        )
 
         self._pull(
             {ROUTER_BACKEND_ID: [self._interface_port(ROUTER_BACKEND_ID)]},
             router_backend_id=ROUTER_BACKEND_ID,
         )
 
-        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+        self.assertEqual(
+            present(self.subnet.router).backend_id, OTHER_ROUTER_BACKEND_ID
+        )
 
     def test_a_single_router_pull_reassigns_once_the_old_router_let_go(self):
         """Moving an interface with remove_router_interface + add_router_interface
@@ -506,7 +513,9 @@ class PullSubnetRouterTest(test.APITestCase):
         self._pull(
             {OTHER_ROUTER_BACKEND_ID: [self._interface_port(OTHER_ROUTER_BACKEND_ID)]}
         )
-        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+        self.assertEqual(
+            present(self.subnet.router).backend_id, OTHER_ROUTER_BACKEND_ID
+        )
 
         # The interface is removed from the first router: its own pull drops the
         # port, which is what remove_router_interface_safely does.
@@ -518,7 +527,7 @@ class PullSubnetRouterTest(test.APITestCase):
             router_backend_id=ROUTER_BACKEND_ID,
         )
 
-        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+        self.assertEqual(present(self.subnet.router).backend_id, ROUTER_BACKEND_ID)
 
     def test_a_single_router_pull_records_the_subnet_as_well(self):
         """This is the path create_subnet takes right after attaching."""
@@ -527,7 +536,7 @@ class PullSubnetRouterTest(test.APITestCase):
             router_backend_id=ROUTER_BACKEND_ID,
         )
 
-        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+        self.assertEqual(present(self.subnet.router).backend_id, ROUTER_BACKEND_ID)
 
     def test_interfaces_on_several_routers_resolve_deterministically(self):
         """Neutron allows it, and the listing order is not defined, so the pick
@@ -538,13 +547,13 @@ class PullSubnetRouterTest(test.APITestCase):
             ROUTER_BACKEND_ID: [self._interface_port(ROUTER_BACKEND_ID)],
         }
         self._pull(routers_with_ports)
-        first = self.subnet.router.backend_id
+        first = present(self.subnet.router).backend_id
 
         self.subnet.router = None
         self.subnet.save()
         self._pull(dict(reversed(list(routers_with_ports.items()))))
 
-        self.assertEqual(first, self.subnet.router.backend_id)
+        self.assertEqual(first, present(self.subnet.router).backend_id)
 
     def test_a_router_already_recorded_is_kept_when_it_still_holds_an_interface(self):
         """Otherwise a subnet attached to two routers would flap between them on
@@ -552,7 +561,9 @@ class PullSubnetRouterTest(test.APITestCase):
         self._pull(
             {OTHER_ROUTER_BACKEND_ID: [self._interface_port(OTHER_ROUTER_BACKEND_ID)]}
         )
-        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+        self.assertEqual(
+            present(self.subnet.router).backend_id, OTHER_ROUTER_BACKEND_ID
+        )
 
         self._pull(
             {
@@ -563,7 +574,9 @@ class PullSubnetRouterTest(test.APITestCase):
             }
         )
 
-        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+        self.assertEqual(
+            present(self.subnet.router).backend_id, OTHER_ROUTER_BACKEND_ID
+        )
 
     def _port_at(self, router_backend_id, ip_address):
         port = self._interface_port(router_backend_id)
@@ -587,7 +600,7 @@ class PullSubnetRouterTest(test.APITestCase):
             }
         )
 
-        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+        self.assertEqual(present(self.subnet.router).backend_id, ROUTER_BACKEND_ID)
 
     def test_the_gateway_router_replaces_a_side_router_recorded_earlier(self):
         self.subnet.gateway_ip = "192.168.10.1"
@@ -598,7 +611,9 @@ class PullSubnetRouterTest(test.APITestCase):
             ]
         }
         self._pull(side)
-        self.assertEqual(self.subnet.router.backend_id, OTHER_ROUTER_BACKEND_ID)
+        self.assertEqual(
+            present(self.subnet.router).backend_id, OTHER_ROUTER_BACKEND_ID
+        )
 
         self._pull(
             {
@@ -607,7 +622,7 @@ class PullSubnetRouterTest(test.APITestCase):
             }
         )
 
-        self.assertEqual(self.subnet.router.backend_id, ROUTER_BACKEND_ID)
+        self.assertEqual(present(self.subnet.router).backend_id, ROUTER_BACKEND_ID)
 
     def test_a_subnet_of_an_unrelated_tenant_is_left_alone(self):
         """No RBAC share, so this tenant has no business with that subnet."""
@@ -726,8 +741,8 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
         )
 
         self.assertIsNotNone(self.subnet.router)
-        self.assertEqual(self.subnet.router.backend_id, "consumer-router")
-        self.assertEqual(self.subnet.router.tenant, self.consumer)
+        self.assertEqual(present(self.subnet.router).backend_id, "consumer-router")
+        self.assertEqual(present(self.subnet.router).tenant, self.consumer)
 
     def test_the_owner_router_wins_over_the_consumer_router(self):
         self._pull(
@@ -739,7 +754,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
             {"owner-router": [self._port("owner-router", self.owner)]},
         )
 
-        self.assertEqual(self.subnet.router.backend_id, "owner-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "owner-router")
 
     def test_a_consumer_pull_never_displaces_the_owner_router(self):
         """It is also what connect_subnet re-attaches to, and the owner's tenant
@@ -753,7 +768,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
             {"consumer-router": [self._port("consumer-router", self.consumer)]},
         )
 
-        self.assertEqual(self.subnet.router.backend_id, "owner-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "owner-router")
 
     def test_several_consumers_resolve_deterministically_and_do_not_flap(self):
         """Each consumer's pull sees only its own routers, so "last pull wins"
@@ -778,7 +793,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
 
         self._pull(*consumer_pull)
         self._pull(*second_pull)
-        after_one_order = self.subnet.router.backend_id
+        after_one_order = present(self.subnet.router).backend_id
 
         # And again in the opposite order, plus a repeat sweep.
         self.subnet.router = None
@@ -787,7 +802,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
         self._pull(*consumer_pull)
         self._pull(*second_pull)
 
-        self.assertEqual(self.subnet.router.backend_id, "b-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "b-router")
         self.assertEqual(after_one_order, "b-router")
 
     def test_the_owner_handing_the_subnet_over_records_the_consumer_router(self):
@@ -800,7 +815,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
             self.owner,
             {"owner-router": [self._port("owner-router", self.owner)]},
         )
-        self.assertEqual(self.subnet.router.backend_id, "owner-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "owner-router")
 
         # The owner removes its interface; its own pull drops the port.
         self._pull(self.owner, {"owner-router": []})
@@ -809,7 +824,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
             {"consumer-router": [self._port("consumer-router", self.consumer)]},
         )
 
-        self.assertEqual(self.subnet.router.backend_id, "consumer-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "consumer-router")
 
     def test_a_live_owner_attachment_still_beats_a_consumer(self):
         self._pull(
@@ -821,7 +836,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
             {"consumer-router": [self._port("consumer-router", self.consumer)]},
         )
 
-        self.assertEqual(self.subnet.router.backend_id, "owner-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "owner-router")
 
     def test_a_consumer_that_detached_is_replaced_by_one_that_is_still_routing(self):
         """The lowest backend id wins between consumers, but only among routers
@@ -843,14 +858,14 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
             {"a-router": [self._port("a-router", self.consumer)]},
         )
         self._pull(second, {"z-router": [self._port("z-router", second)]})
-        self.assertEqual(self.subnet.router.backend_id, "a-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "a-router")
 
         # The first consumer removes its interface: its own pull drops the port
         # from that router, and the subnet no longer appears in its pull at all.
         self._pull(self.consumer, {"a-router": []})
         self._pull(second, {"z-router": [self._port("z-router", second)]})
 
-        self.assertEqual(self.subnet.router.backend_id, "z-router")
+        self.assertEqual(present(self.subnet.router).backend_id, "z-router")
 
     def test_a_recorded_consumer_router_is_not_used_for_reconnecting(self):
         """connect_subnet must fall back to the implicit resolution rather than
@@ -859,7 +874,7 @@ class PullSubnetRouterOverRbacTest(test.APITestCase):
             self.consumer,
             {"consumer-router": [self._port("consumer-router", self.consumer)]},
         )
-        self.assertEqual(self.subnet.router.tenant, self.consumer)
+        self.assertEqual(present(self.subnet.router).tenant, self.consumer)
 
         with (
             mock.patch("waldur_openstack.backend.get_tenant_session"),

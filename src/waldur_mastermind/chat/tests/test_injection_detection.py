@@ -1,5 +1,6 @@
 import time
 import unittest
+from typing import Any, cast
 from unittest import mock
 from unittest.mock import Mock
 
@@ -29,7 +30,7 @@ class InjectionResultTest(unittest.TestCase):
         """Each instance must get its own list, not a shared mutable."""
         r1 = InjectionResult()
         r2 = InjectionResult()
-        r1.matched_patterns.append("test")
+        r1.matched_patterns.append(cast(Any, "test"))
         self.assertEqual(r2.matched_patterns, [])
 
 
@@ -1142,7 +1143,7 @@ class BaseDetectorTest(unittest.TestCase):
 
     def test_cannot_instantiate_directly(self):
         with self.assertRaises(TypeError):
-            BaseDetector()
+            cast(Any, BaseDetector)()
 
     def test_subclass_must_implement_detect(self):
         class IncompleteDetector(BaseDetector):
@@ -1151,7 +1152,7 @@ class BaseDetectorTest(unittest.TestCase):
                 return "incomplete"
 
         with self.assertRaises(TypeError):
-            IncompleteDetector()
+            cast(Any, IncompleteDetector)()
 
     def test_subclass_must_implement_name(self):
         class IncompleteDetector(BaseDetector):
@@ -1159,7 +1160,7 @@ class BaseDetectorTest(unittest.TestCase):
                 return None
 
         with self.assertRaises(TypeError):
-            IncompleteDetector()
+            cast(Any, IncompleteDetector)()
 
     def test_complete_subclass_can_be_instantiated(self):
         class CompleteDetector(BaseDetector):

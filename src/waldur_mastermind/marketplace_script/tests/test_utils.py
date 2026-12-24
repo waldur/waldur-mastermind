@@ -6,6 +6,7 @@ from django.test import TestCase
 from docker.errors import ContainerError, DockerException, ImageNotFound
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_kubernetes.exceptions import KubernetesException
 from waldur_mastermind.marketplace_script.utils import (
     execute_script_in_docker,
@@ -35,7 +36,9 @@ class ExecuteScriptInDockerTest(TestCase):
             self.assertEqual(archive.getnames(), ["work", "work/script"])
             script = archive.getmember("work/script")
             self.assertEqual(script.mode, 0o444)
-            self.assertEqual(archive.extractfile(script).read(), b"print('done')")
+            self.assertEqual(
+                present(archive.extractfile(script)).read(), b"print('done')"
+            )
         container.start.assert_called_once()
         container.remove.assert_called_once_with(force=True)
 

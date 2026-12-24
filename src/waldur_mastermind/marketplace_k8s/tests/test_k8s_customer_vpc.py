@@ -1,6 +1,7 @@
 """Kubernetes clusters ordered into the project's existing VPCs."""
 
 import copy
+from typing import Any, cast
 
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
@@ -20,7 +21,7 @@ from waldur_mastermind.marketplace_k8s import sites as k8s_sites
 from waldur_mastermind.proposal.utils import normalize_option_values
 from waldur_openstack.tests import factories as openstack_factories
 
-OPTIONS = {
+OPTIONS: dict[str, Any] = {
     "cluster": {
         "type": "k8s_cluster_config",
         "label": "Cluster",
@@ -44,7 +45,7 @@ class CustomerVpcMixin:
         site = factories.OfferingFactory(
             type=OPENSTACK_TENANT_OFFERING, name=name, scope=settings
         )
-        site.test_flavors = {
+        cast(Any, site).test_flavors = {
             "m1.large": openstack_factories.FlavorFactory(
                 settings=settings, name="m1.large", cores=4, ram=8192
             ),

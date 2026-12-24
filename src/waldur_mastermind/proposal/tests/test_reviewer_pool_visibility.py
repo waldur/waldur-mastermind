@@ -7,6 +7,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CallRole,
@@ -26,7 +27,7 @@ from waldur_mastermind.proposal.enums import (
 from waldur_mastermind.proposal.tests import factories
 
 
-class ReviewRolesMixin:
+class ReviewRolesMixin(ApiTestCaseHost):
     def setUp(self):
         self.customer = structure_factories.CustomerFactory()
         self.organisation = factories.CallManagingOrganisationFactory(
@@ -174,7 +175,7 @@ class ReviewerPoolVisibilityTest(ReviewRolesMixin, test.APITestCase):
 
     def test_reviewer_whose_profile_is_linked_sees_their_own_entry(self):
         self.assertEqual(
-            self.listed(self.accepted.reviewer.user), {self.accepted.uuid.hex}
+            self.listed(present(self.accepted.reviewer).user), {self.accepted.uuid.hex}
         )
 
     def test_another_reviewer_of_the_call_sees_only_their_own_entry(self):

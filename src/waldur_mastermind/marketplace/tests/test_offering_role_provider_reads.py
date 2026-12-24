@@ -10,6 +10,7 @@ role that carries a permission, keep their reach.
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.permissions.models import Role
@@ -79,7 +80,7 @@ class OfferingRoleProviderReadsTest(test.APITestCase):
 
     def test_the_provider_owner_keeps_its_reach(self):
         owner = structure_factories.UserFactory()
-        self.offering.customer.add_user(owner, CustomerRole.OWNER)
+        present(self.offering.customer).add_user(owner, CustomerRole.OWNER)
         seen = self.sees(owner)
         self.assertEqual(seen, dict.fromkeys(seen, True))
 

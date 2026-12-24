@@ -74,7 +74,7 @@ class OfferingOptionsHandlerTest(APITestCase):
         event = Event.objects.filter(
             event_type="marketplace_offering_options_updated"
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn(self.fixture.offering.name, event.message)
         self.assertIn("storageRequest", event.message)
         self.assertIn("Details:", event.message)
@@ -99,7 +99,7 @@ class OfferingOptionsHandlerTest(APITestCase):
         event = Event.objects.filter(
             event_type="marketplace_offering_resource_options_updated"
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn(self.fixture.offering.name, event.message)
         self.assertIn("researchFields", event.message)
         self.assertIn("Details:", event.message)
@@ -1344,7 +1344,7 @@ class OfferingUserRestorationOnProjectAccessGainedTest(APITestCase):
             event_type="marketplace_offering_user_updated",
             message__contains="has been restored",
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn("was Requested deletion, now OK", event.message)
         self.assertIn("because the user regained project access", event.message)
         self.assertIn(self.test_user.username, event.message)
@@ -1375,7 +1375,7 @@ class OfferingUserRestorationOnProjectAccessGainedTest(APITestCase):
             event_type="marketplace_offering_user_updated",
             message__contains="requested again",
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn("was Requested deletion, now Requested", event.message)
         self.assertIn("because the user regained project access", event.message)
         self.assertIn(self.test_user.username, event.message)
@@ -1404,7 +1404,7 @@ class OfferingUserRestorationOnProjectAccessGainedTest(APITestCase):
             event_type="marketplace_offering_user_updated",
             message__contains="requested again",
         ).first()
-        self.assertIsNotNone(event)
+        assert event is not None
         self.assertIn("was Deleted, now Requested", event.message)
         self.assertIn("because the user regained project access", event.message)
         self.assertIn(self.test_user.username, event.message)

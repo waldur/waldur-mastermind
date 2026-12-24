@@ -41,7 +41,7 @@ class RouteIssueToProviderTest(TestCase):
         tasks.route_issue_to_provider(self.issue.id)
 
         child_issue = models.Issue.objects.filter(parent_issue=self.issue).first()
-        self.assertIsNotNone(child_issue)
+        assert child_issue is not None
         self.assertEqual(child_issue.parent_issue, self.issue)
         self.assertEqual(child_issue.summary, self.issue.summary)
         mock_backend.create_issue.assert_called_once_with(child_issue)
@@ -53,7 +53,7 @@ class RouteIssueToProviderTest(TestCase):
         tasks.route_issue_to_provider(self.issue.id)
 
         child_issue = models.Issue.objects.filter(parent_issue=self.issue).first()
-        self.assertIsNotNone(child_issue)
+        assert child_issue is not None
         self.assertEqual(child_issue.provider_helpdesk, self.helpdesk)
 
     @mock.patch("waldur_mastermind.support.backend.get_backend_for_provider")
@@ -142,7 +142,7 @@ class RouteIssueToProviderTest(TestCase):
         tasks.route_issue_to_provider(issue.id)
 
         child_issue = models.Issue.objects.filter(parent_issue=issue).first()
-        self.assertIsNotNone(child_issue)
+        assert child_issue is not None
         self.assertEqual(child_issue.provider_helpdesk, self.helpdesk)
 
     @mock.patch("waldur_mastermind.support.backend.get_backend_for_provider")
@@ -170,7 +170,7 @@ class RouteIssueToProviderTest(TestCase):
         tasks.route_issue_to_provider(issue.id)
 
         child_issue = models.Issue.objects.filter(parent_issue=issue).first()
-        self.assertIsNotNone(child_issue)
+        assert child_issue is not None
         self.assertEqual(child_issue.provider_helpdesk, other_helpdesk)
 
     def test_skips_routing_when_no_resource_and_no_offering(self):
@@ -207,6 +207,7 @@ class ForwardCommentToChildTest(TestCase):
         child_comments = models.Comment.objects.filter(issue=self.child_issue)
         self.assertEqual(child_comments.count(), 1)
         forwarded = child_comments.first()
+        assert forwarded is not None
         self.assertEqual(forwarded.description, "Parent comment text")
         self.assertEqual(forwarded.author, self.author)
 
@@ -221,7 +222,7 @@ class ForwardCommentToChildTest(TestCase):
         tasks.forward_comment_to_child(comment.id)
 
         forwarded = models.Comment.objects.filter(issue=self.child_issue).first()
-        self.assertIsNotNone(forwarded)
+        assert forwarded is not None
         self.assertTrue(forwarded.is_forwarded)
 
     def test_forwards_to_multiple_child_issues(self):
@@ -257,6 +258,7 @@ class ForwardCommentToChildTest(TestCase):
         tasks.forward_comment_to_child(comment.id)
 
         forwarded = models.Comment.objects.filter(issue=self.child_issue).first()
+        assert forwarded is not None
         self.assertTrue(forwarded.is_public)
 
 
@@ -285,6 +287,7 @@ class PropagateCommentToParentTest(TestCase):
         )
         self.assertEqual(parent_comments.count(), 1)
         propagated = parent_comments.first()
+        assert propagated is not None
         self.assertEqual(propagated.description, "Provider response")
         self.assertEqual(propagated.author, self.author)
 
@@ -301,7 +304,7 @@ class PropagateCommentToParentTest(TestCase):
         propagated = models.Comment.objects.filter(
             issue=self.parent_issue, is_forwarded=True
         ).first()
-        self.assertIsNotNone(propagated)
+        assert propagated is not None
         self.assertTrue(propagated.is_forwarded)
 
     def test_skips_when_child_has_no_parent(self):

@@ -6,6 +6,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import models, tasks
 from waldur_mastermind.invoices.handlers import process_affiliate_fees
@@ -281,7 +282,7 @@ class CreditLedgerTest(BaseAffiliateTest):
         credit.save(update_fields=["value"])
         self.assertEqual(credit.transactions.count(), 2)
         self.assertEqual(
-            credit.transactions.order_by("created").last().amount,
+            present(credit.transactions.order_by("created").last()).amount,
             decimal.Decimal("-20"),
         )
 

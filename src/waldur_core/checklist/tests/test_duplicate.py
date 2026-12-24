@@ -1,3 +1,4 @@
+from typing import Any, cast
 from unittest import mock
 
 from rest_framework import exceptions, status, test
@@ -292,7 +293,7 @@ class QuestionDuplicateTest(FormMixin, test.APITestCase):
         )
 
     def test_a_long_text_is_cut_to_fit_the_mark(self):
-        limit = models.Question._meta.get_field("description").max_length
+        limit = cast(Any, models.Question._meta.get_field("description")).max_length
         self.select.description = "x" * limit
         self.select.save()
 
