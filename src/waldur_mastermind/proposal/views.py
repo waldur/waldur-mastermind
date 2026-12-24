@@ -18623,6 +18623,11 @@ class AssignmentItemViewSet(ActionsViewSet):
             .covering(proposal.round)
             .exclude(id__in=existing_reviewers)
             .exclude(id__in=declined_reviewers)
+            .exclude(
+                reviewer__user_id__in=proposal_roles.users_with_recorded_conflicts(
+                    proposal
+                )
+            )
             .with_open_assignments()
         )
 
@@ -18633,16 +18638,6 @@ class AssignmentItemViewSet(ActionsViewSet):
                 reviewer=entry.reviewer,
                 proposal=proposal,
             ).first()
-
-            # Check COI
-            has_coi = models.ConflictOfInterest.objects.filter(
-                user_id=entry.reviewer.user_id,
-                proposal=proposal,
-                status=COIStatuses.PENDING,
-            ).exists()
-
-            if has_coi:
-                continue
 
             suggestions.append(
                 {
