@@ -6356,7 +6356,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "customer": customer,
                     "month": month,
                     "year": year,
-                    "state": invoice_data.get("state", "pending"),
+                    "state": invoice_data.get("state", Invoice.States.PENDING),
                     "total_cost": invoice_data.get("total_cost", 0),
                     "total_price": invoice_data.get("total_price", 0),
                     "tax_percent": invoice_data.get("tax_percent", 0),
@@ -9004,7 +9004,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     uuid=uuid,
                     credit=credit,
                     amount=amount,
-                    transaction_type=item.get("transaction_type", "staff_grant"),
+                    transaction_type=item.get(
+                        "transaction_type", CreditTransaction.Types.STAFF_GRANT
+                    ),
                     comment=item.get("comment", ""),
                 )
                 # Each transaction is a signed delta to the credit value. Apply it

@@ -20,6 +20,7 @@ from waldur_core.configuration import config
 from waldur_core.core import pdf
 from waldur_core.core import utils as core_utils
 from waldur_core.structure.models import Customer
+from waldur_mastermind.invoices.enums import PaymentTypes
 
 from . import models
 
@@ -501,7 +502,7 @@ def get_upcoming_ends_of_fixed_payment_profiles():
     upcoming_ends = []
 
     for profile in models.PaymentProfile.objects.filter(
-        is_active=True, payment_type=models.PaymentType.FIXED_PRICE
+        is_active=True, payment_type=PaymentTypes.FIXED_PRICE
     ):
         end = get_end_date_for_profile(profile)
 
@@ -522,7 +523,7 @@ def get_monthly_invoicing_reports_context():
     }
 
     for profile in models.PaymentProfile.objects.filter(
-        payment_type=models.PaymentType.FIXED_PRICE, is_active=True
+        payment_type=PaymentTypes.FIXED_PRICE, is_active=True
     ).order_by("organization__abbreviation", "organization__name"):
         ids_fixed.append(profile.organization.id)
         name = profile.organization.abbreviation or profile.organization.name

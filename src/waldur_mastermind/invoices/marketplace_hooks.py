@@ -48,7 +48,7 @@ def _move_resource_invoice_items(resource, old_project, target_project) -> None:
     touched_invoice_ids = set()
     for invoice_item in models.InvoiceItem.objects.filter(
         resource=resource,
-        invoice__state__in=models.Invoice.States.MUTABLE_STATES,
+        invoice__state__in=models.Invoice.MUTABLE_STATES,
         project=old_project,
     ):
         start_invoice = invoice_item.invoice
@@ -60,7 +60,7 @@ def _move_resource_invoice_items(resource, old_project, target_project) -> None:
             ),
         )
 
-        if target_invoice.state not in models.Invoice.States.MUTABLE_STATES:
+        if target_invoice.state not in models.Invoice.MUTABLE_STATES:
             raise MoveResourceException(
                 "Resource moving is not possible, "
                 "because invoice items moving is not possible."
@@ -99,7 +99,7 @@ def _has_mutable_invoice_for_period(customer, year: int, month: int) -> bool:
         year=year,
         month=month,
     ).first()
-    return bool(invoice) and invoice.state in models.Invoice.States.MUTABLE_STATES
+    return bool(invoice) and invoice.state in models.Invoice.MUTABLE_STATES
 
 
 def _allocation_items(component):
@@ -400,7 +400,7 @@ def _list_terminated_resource_invoice_items(
 ):
     return models.InvoiceItem.objects.filter(
         resource_id__in=terminated_resource_ids,
-        invoice__state__in=models.Invoice.States.MUTABLE_STATES,
+        invoice__state__in=models.Invoice.MUTABLE_STATES,
         invoice__year=year,
         invoice__month=month,
     ).select_related("invoice", "resource")

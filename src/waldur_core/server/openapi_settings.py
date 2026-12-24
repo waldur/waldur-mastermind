@@ -170,7 +170,7 @@ SPECTACULAR_SETTINGS = {
         # Site agent delivery health: what an agent did not carry out for a
         # resource, and why an agent cannot be relied on to recover it.
         "DeliveryProblemEnum": SiteAgentDeliveryProblems.choices,
-        "AgentHealthProblemEnum": AgentHealthProblems.CHOICES,
+        "AgentHealthProblemEnum": AgentHealthProblems,
         # Infosystems: the kind of an environment, a template's state, and
         # the role of a component, shared by components and template ones.
         "EnvironmentKindEnum": infosystem_enums.EnvironmentKinds,
@@ -217,7 +217,7 @@ SPECTACULAR_SETTINGS = {
         "FindingSeverityEnum": FindingSeverities,
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
-        "LevelEnum": LogLevel.CHOICES,
+        "LevelEnum": LogLevel,
         # A per-recipient notification record's outcome.
         "NotificationDeliveryStatusEnum": (
             "waldur_core.logging.models.NotificationDelivery.Status"
@@ -282,12 +282,12 @@ SPECTACULAR_SETTINGS = {
         # Template checks and a call's scenarios run in the background alike.
         "CheckRunStatusEnum": CheckRunStatuses.choices,
         # trigger_status.gate would otherwise be a bare GateEnum in the SDK.
-        "PolicyGateEnum": PolicyGates.CHOICES,
+        "PolicyGateEnum": PolicyGates,
         # Where a payment of earlier invoices goes: the project credit's setting
         # and the pay_earlier_invoices action share one choice set.
-        "CompensateInEnum": CompensateIn.CHOICES,
+        "CompensateInEnum": CompensateIn,
         # A ledger row's channel; would otherwise be a generic ChannelEnum.
-        "CreditTransactionChannelEnum": CreditTransactionChannel.CHOICES,
+        "CreditTransactionChannelEnum": CreditTransactionChannel,
         # Shared by the Constance setting and the credentials response, so the
         # SDK gets one named type instead of a generic MethodEnum.
         "MatrixExternalLoginMethodEnum": MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
@@ -321,7 +321,7 @@ SPECTACULAR_SETTINGS = {
         ),
         "RoleType": TYPE_MAP.keys(),
         "InvitationState": InvitationState.values,
-        "BillingUnit": Units.CHOICES,
+        "BillingUnit": Units,
         # Plan-level billing mode; "BillingModeEnum" is taken by switch_billing_mode
         "PlanBillingMode": BillingModes.choices,
         "BillingModeEnum": SwitchBillingModes.choices,
@@ -381,7 +381,7 @@ SPECTACULAR_SETTINGS = {
         # account-setting one a stable name of its own.
         "AccountSettingSource": AccountSettingSources.choices,
         "OnboardingVerificationStatus": VerificationStatus.VALUES,
-        "AgentServiceState": AgentServiceState.VALUES,
+        "AgentServiceState": AgentServiceState.labels,
         # Rename Rancher role enum to avoid conflict with permissions RoleEnum
         "RancherNodeRoleEnum": ROLE_CHOICES,
         # Matching algorithm choices

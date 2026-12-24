@@ -3,6 +3,8 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from types import FunctionType
 
+from django.db.models import TextChoices
+
 
 @dataclass
 class PolicyAction:
@@ -14,31 +16,27 @@ class PolicyAction:
     ignored_fields: Collection[str] | None = None
 
 
-class PolicyGates:
+class PolicyGates(TextChoices):
     """Which check decided an estimated-cost policy's evaluation."""
 
     # Not triggered.
-    COST_BELOW_LIMIT = "cost_below_limit"
+    COST_BELOW_LIMIT = "cost_below_limit", "Cost below limit"
     # Triggered.
-    COST_OVER_LIMIT = "cost_over_limit"
-    NO_CREDIT = "no_credit"
-    CREDIT_IGNORED = "credit_ignored"
+    COST_OVER_LIMIT = "cost_over_limit", "Cost over limit"
+    NO_CREDIT = "no_credit", "No credit"
+    CREDIT_IGNORED = "credit_ignored", "Credit ignored"
     # No longer produced: they came from the credit-balance gate that #784
     # removed. Kept in CHOICES so that the generated clients still accept them
     # until they stop handling them, and old events still carry them.
-    HELD_BY_PROJECT_CREDIT = "held_by_project_credit"
-    HELD_BY_CUSTOMER_CREDIT = "held_by_customer_credit"
-    CREDIT_EXHAUSTED = "credit_exhausted"
-
-    CHOICES = (
-        (COST_BELOW_LIMIT, "Cost below limit"),
-        (COST_OVER_LIMIT, "Cost over limit"),
-        (NO_CREDIT, "No credit"),
-        (CREDIT_IGNORED, "Credit ignored"),
-        (HELD_BY_PROJECT_CREDIT, "Held by project credit (no longer produced)"),
-        (HELD_BY_CUSTOMER_CREDIT, "Held by organization credit (no longer produced)"),
-        (CREDIT_EXHAUSTED, "Credit exhausted (no longer produced)"),
+    HELD_BY_PROJECT_CREDIT = (
+        "held_by_project_credit",
+        "Held by project credit (no longer produced)",
     )
+    HELD_BY_CUSTOMER_CREDIT = (
+        "held_by_customer_credit",
+        "Held by organization credit (no longer produced)",
+    )
+    CREDIT_EXHAUSTED = "credit_exhausted", "Credit exhausted (no longer produced)"
 
 
 class EvaluationTriggers:

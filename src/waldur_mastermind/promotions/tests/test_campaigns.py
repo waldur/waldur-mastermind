@@ -30,7 +30,7 @@ class CreateCampaignTest(test.APITestCase):
             "name": "test",
             "start_date": datetime.date.today(),
             "end_date": datetime.date.today() + datetime.timedelta(days=30),
-            "discount_type": models.DiscountType.DISCOUNT,
+            "discount_type": models.DiscountTypes.DISCOUNT,
             "discount": "10",
             "service_provider": marketplace_factories.ServiceProviderFactory.get_url(
                 self.fixture.service_provider

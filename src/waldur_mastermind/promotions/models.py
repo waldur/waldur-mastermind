@@ -16,32 +16,23 @@ from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 
+class DiscountTypes(django_models.TextChoices):
+    DISCOUNT = "discount", "Discount"
+    SPECIAL_PRICE = "special_price", "Special price"
+
+
 class DiscountType(django_models.CharField):
-    DISCOUNT = "discount"
-    SPECIAL_PRICE = "special_price"
-
-    CHOICES = (
-        (DISCOUNT, "Discount"),
-        (SPECIAL_PRICE, "Special price"),
-    )
-
     def __init__(self, *args, **kwargs):
         kwargs["max_length"] = 30
-        kwargs["choices"] = self.CHOICES
+        kwargs["choices"] = DiscountTypes.choices
         super().__init__(*args, **kwargs)
 
 
 class Campaign(UuidMixin, DescribableMixin, NameMixin):
-    class States:
-        DRAFT = 1
-        ACTIVE = 2
-        TERMINATED = 3
-
-        CHOICES = (
-            (DRAFT, "Draft"),
-            (ACTIVE, "Active"),
-            (TERMINATED, "Terminated"),
-        )
+    class States(django_models.IntegerChoices):
+        DRAFT = 1, "Draft"
+        ACTIVE = 2, "Active"
+        TERMINATED = 3, "Terminated"
 
     start_date = django_models.DateField(
         help_text="Starting from this date, the campaign is active.",
@@ -69,7 +60,7 @@ class Campaign(UuidMixin, DescribableMixin, NameMixin):
         "(0 for indefinitely until active)",
     )
     auto_apply = django_models.BooleanField(default=True, blank=True)
-    state = FSMIntegerField(default=States.DRAFT, choices=States.CHOICES)
+    state = FSMIntegerField(default=States.DRAFT, choices=States.choices)
     service_provider = django_models.ForeignKey(
         catalog_models.ServiceProvider, on_delete=django_models.CASCADE
     )
@@ -101,7 +92,7 @@ class Campaign(UuidMixin, DescribableMixin, NameMixin):
         pass
 
     def get_discount_price(self, unit_price):
-        if self.discount_type == DiscountType.DISCOUNT:
+        if self.discount_type == DiscountTypes.DISCOUNT:
             return unit_price * (100 - self.discount) / 100
         else:
             return self.discount

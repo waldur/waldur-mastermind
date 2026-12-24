@@ -302,7 +302,7 @@ class PolicyTriggerStatusSerializer(serializers.Serializer):
     """Whether an estimated-cost policy fires right now, and why."""
 
     gate = serializers.ChoiceField(
-        choices=PolicyGates.CHOICES,
+        choices=PolicyGates.choices,
         help_text=(
             "Which check decided. Not firing: cost_below_limit (current_cost is at or below limit_cost). Firing: cost_over_limit (current_cost, the cost after credit, is over the limit); no_credit (current_cost is over the limit and no credit applies); credit_ignored (current_cost is over the limit and the policy does not take credit into account). The credit left is not compared with the limit. held_by_project_credit, held_by_customer_credit and credit_exhausted are no longer returned; they remain in the enum for clients that still handle them. Clients word the explanation themselves from this value and those figures."
         ),

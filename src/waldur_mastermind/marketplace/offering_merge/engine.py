@@ -28,7 +28,7 @@ allocation of LIMIT components is read from ``InvoiceItem.plan_component``.
 Invoice snapshots (``InvoiceItem.details`` and ``InvoiceItem.plan_component``)
 of the moved resources are rewritten per ``OfferingMerge.invoice_policy``:
 ``open_month`` touches only items on invoices that can still change
-(``Invoice.States.MUTABLE_STATES``, the check ``move_resource`` uses), and
+(``Invoice.MUTABLE_STATES``, the check ``move_resource`` uses), and
 ``all_months`` every item. A snapshot key is rewritten only if the document
 already has it and its value names something the merge maps:
 
@@ -196,7 +196,7 @@ def _invoice_models():
 
 
 def _mutable_invoice_states():
-    return _invoice_models()[0].States.MUTABLE_STATES
+    return _invoice_models()[0].MUTABLE_STATES
 
 
 def _invoice_items_in_scope(resource_ids, policy):

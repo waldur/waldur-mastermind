@@ -1064,7 +1064,7 @@ def _close_current_month(customer):
         customer=customer,
         year=current.year,
         month=current.month,
-        state__in=invoice_models.Invoice.States.MUTABLE_STATES,
+        state__in=invoice_models.Invoice.MUTABLE_STATES,
     ).first()
     if invoice:
         _close(customer, invoice)

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from waldur_core.core.models import User
 
 
-_STATES = [value for value, _ in Invoice.States.CHOICES]
+_STATES = Invoice.States.values
 _CENT = Decimal("0.01")
 
 

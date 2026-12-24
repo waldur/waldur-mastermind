@@ -448,7 +448,7 @@ def delete_old_screenshots():
     cutoff = timezone.now() - datetime.timedelta(days=days)
     reports = (
         models.FeedbackReport.objects.filter(
-            state__in=models.FeedbackReport.States.CLOSED, closed_at__lt=cutoff
+            state__in=models.FeedbackReport.CLOSED_STATES, closed_at__lt=cutoff
         )
         .exclude(screenshot="")
         .exclude(screenshot__isnull=True)

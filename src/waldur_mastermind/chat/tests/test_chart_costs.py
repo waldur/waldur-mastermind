@@ -26,6 +26,7 @@ from waldur_mastermind.chat.tools.tool_sets import (
     get_tool_set_for_user,
 )
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_mastermind.invoices.enums import PaymentTypes
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 
 
@@ -205,7 +206,7 @@ class ChartCostsTest(TestCase):
     def test_fixed_price_organization_gets_no_chart(self):
         invoices_factories.PaymentProfileFactory(
             organization=self.customer,
-            payment_type=invoice_models.PaymentType.FIXED_PRICE,
+            payment_type=PaymentTypes.FIXED_PRICE,
             is_active=True,
         )
 

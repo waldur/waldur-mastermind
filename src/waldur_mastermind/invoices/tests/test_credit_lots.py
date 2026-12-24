@@ -30,7 +30,7 @@ Kinds = models.CreditLot.Kinds
 
 def balances(credit):
     """Remaining amount per lot kind, with every kind present."""
-    result = {kind: Decimal("0") for kind, _ in Kinds.CHOICES}
+    result = {kind: Decimal("0") for kind in Kinds.values}
     for lot in models.CreditLot.objects.filter(credit=credit):
         result[lot.kind] += lot.remaining
     return result

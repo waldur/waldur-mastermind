@@ -358,7 +358,7 @@ class Command(BaseCommand):
             invoice.month,
             invoice.state,
         )
-        if invoice.state in invoice_models.Invoice.States.MUTABLE_STATES:
+        if invoice.state in invoice_models.Invoice.MUTABLE_STATES:
             # Ordinary billing already handles mutable invoices on ComponentUsage
             # save; nothing for this tool to do.
             logger.debug("%s: invoice is mutable, ordinary billing handles it", label)

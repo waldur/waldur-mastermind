@@ -39,7 +39,7 @@ class AgentServiceFilter(django_filters.FilterSet):
     )
     mode = django_filters.CharFilter(field_name="mode", lookup_expr="exact")
     state = django_filters.MultipleChoiceFilter(
-        choices=AgentServiceState.CHOICES, distinct=False
+        choices=AgentServiceState.choices, distinct=False
     )
     stale = django_filters.BooleanFilter(
         method="filter_stale", label="Inactive for more than 24 hours"

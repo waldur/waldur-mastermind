@@ -64,20 +64,13 @@ class RemoteSynchronisation(
         # Reverse relations, which ty does not infer.
         remotelocalcategory_set: RelatedManager["RemoteLocalCategory"]
 
-    class States:
-        SCHEDULED = "Scheduled"
-        PROCESSING = "Processing"
-        OK = "OK"
-        ERRED = "Erred"
+    class States(models.TextChoices):
+        SCHEDULED = "Scheduled", "Scheduled"
+        PROCESSING = "Processing", "Processing"
+        OK = "OK", "OK"
+        ERRED = "Erred", "Erred"
 
-        CHOICES = (
-            (SCHEDULED, SCHEDULED),
-            (PROCESSING, PROCESSING),
-            (OK, OK),
-            (ERRED, ERRED),
-        )
-
-    state = FSMField(choices=States.CHOICES, default=States.SCHEDULED, editable=False)
+    state = FSMField(choices=States.choices, default=States.SCHEDULED, editable=False)
 
     api_url = models.URLField()
     token = models.CharField(max_length=255)

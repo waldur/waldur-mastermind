@@ -37,7 +37,7 @@ SILENT_AFTER = datetime.timedelta(hours=1)
 AGENT_OUTDATED = AgentHealthProblems.OUTDATED
 AGENT_SILENT = AgentHealthProblems.SILENT
 AGENT_UNKNOWN_VERSION = AgentHealthProblems.UNKNOWN_VERSION
-AGENT_PROBLEM_CHOICES = AgentHealthProblems.CHOICES
+AGENT_PROBLEM_CHOICES = AgentHealthProblems.choices
 
 ResourceStates = resources_models.Resource.States
 

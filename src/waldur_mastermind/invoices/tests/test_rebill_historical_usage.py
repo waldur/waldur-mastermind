@@ -195,7 +195,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
         invoice = invoice_models.Invoice.objects.get(
             customer=self.fixture.customer, year=2024, month=7
         )
-        self.assertIn(invoice.state, invoice_models.Invoice.States.MUTABLE_STATES)
+        self.assertIn(invoice.state, invoice_models.Invoice.MUTABLE_STATES)
 
         call_command(
             "rebill_historical_usage",
@@ -205,7 +205,7 @@ class RebillHistoricalUsageTest(test.APITestCase):
         )
 
         invoice.refresh_from_db()
-        self.assertIn(invoice.state, invoice_models.Invoice.States.MUTABLE_STATES)
+        self.assertIn(invoice.state, invoice_models.Invoice.MUTABLE_STATES)
 
     def test_canceled_invoice_is_left_alone(self):
         invoice = self._create_stale_usage(2023, 12, old_amount=5, new_amount=8)

@@ -18,14 +18,9 @@ if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
 
 
-class PriceSources:
-    SELL = "sell"
-    BUY = "buy"
-
-    CHOICES = (
-        (SELL, _("Sell price")),
-        (BUY, _("Buy price")),
-    )
+class PriceSources(models.TextChoices):
+    SELL = "sell", _("Sell price")
+    BUY = "buy", _("Buy price")
 
 
 class ArrowSettings(core_models.UuidMixin, TimeStampedModel):
@@ -77,7 +72,7 @@ class ArrowSettings(core_models.UuidMixin, TimeStampedModel):
     )
     invoice_price_source = models.CharField(
         max_length=10,
-        choices=PriceSources.CHOICES,
+        choices=PriceSources.choices,
         default=PriceSources.SELL,
         help_text=_("Which price to use for invoice items: sell or buy"),
     )
@@ -199,18 +194,11 @@ class ArrowBillingSync(core_models.UuidMixin, TimeStampedModel):
         # Reverse relations, which ty does not infer.
         items: RelatedManager["ArrowBillingSyncItem"]
 
-    class States:
-        PENDING = 1
-        SYNCED = 2
-        VALIDATED = 3
-        RECONCILED = 4
-
-        CHOICES = (
-            (PENDING, _("Pending")),
-            (SYNCED, _("Synced")),
-            (VALIDATED, _("Validated")),
-            (RECONCILED, _("Reconciled")),
-        )
+    class States(models.IntegerChoices):
+        PENDING = 1, _("Pending")
+        SYNCED = 2, _("Synced")
+        VALIDATED = 3, _("Validated")
+        RECONCILED = 4, _("Reconciled")
 
     class Meta:
         app_label = "waldur_arrow"
@@ -238,7 +226,7 @@ class ArrowBillingSync(core_models.UuidMixin, TimeStampedModel):
     )
     state = FSMIntegerField(
         default=States.PENDING,
-        choices=States.CHOICES,
+        choices=States.choices,
         help_text=_("Waldur sync state"),
     )
     buy_total = models.DecimalField(
@@ -590,16 +578,10 @@ class ArrowConsumptionRecord(core_models.UuidMixin, TimeStampedModel):
 class ArrowBillingChangesJob(core_models.UuidMixin, TimeStampedModel):
     """A Billing changes run started from the API; the caller polls it."""
 
-    class States:
-        RUNNING = "running"
-        DONE = "done"
-        FAILED = "failed"
-
-        CHOICES = (
-            (RUNNING, "Running"),
-            (DONE, "Done"),
-            (FAILED, "Failed"),
-        )
+    class States(models.TextChoices):
+        RUNNING = "running", "Running"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
 
     action = models.CharField(max_length=32)
     year = models.PositiveSmallIntegerField()
@@ -607,7 +589,7 @@ class ArrowBillingChangesJob(core_models.UuidMixin, TimeStampedModel):
     resource_uuid = models.CharField(max_length=32, blank=True)
     dry_run = models.BooleanField(default=True)
     state = models.CharField(
-        max_length=16, choices=States.CHOICES, default=States.RUNNING
+        max_length=16, choices=States.choices, default=States.RUNNING
     )
     report = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
     error = models.TextField(blank=True)

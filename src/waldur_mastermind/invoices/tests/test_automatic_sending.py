@@ -13,6 +13,7 @@ from waldur_core.logging.models import NotificationDelivery
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models, tasks
+from waldur_mastermind.invoices.enums import PaymentTypes
 from waldur_mastermind.invoices.tests import factories
 
 INVOICE_SETTINGS = {
@@ -171,7 +172,7 @@ class AutomaticSendingTest(TestCase):
     def test_fixed_price_customer_is_skipped(self):
         factories.PaymentProfileFactory(
             organization=self.customer,
-            payment_type=models.PaymentType.FIXED_PRICE,
+            payment_type=PaymentTypes.FIXED_PRICE,
             is_active=True,
         )
         with freeze_time("2020-01-10"):

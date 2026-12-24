@@ -126,7 +126,7 @@ class AgentServiceSerializer(serializers.HyperlinkedModelSerializer):
         }
 
     @extend_schema_field(
-        serializers.ChoiceField(choices=enums.AgentServiceState.VALUES)
+        serializers.ChoiceField(choices=enums.AgentServiceState.labels)
     )
     def get_state(self, service: models.AgentService) -> str:
         return service.get_state_display()
@@ -779,7 +779,7 @@ class SiteAgentLogCreateSerializer(serializers.Serializer):
         ),
     )
     timestamp = serializers.FloatField()
-    level = serializers.ChoiceField(choices=enums.LogLevel.CHOICES)
+    level = serializers.ChoiceField(choices=enums.LogLevel.choices)
     message = serializers.CharField()
     module = serializers.CharField(max_length=255)
 

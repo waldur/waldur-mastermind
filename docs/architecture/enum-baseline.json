@@ -174,53 +174,6 @@
     "src/waldur_lexis/models.py": [
       "LexisLink.States"
     ],
-    "src/waldur_mastermind/common/enums.py": [
-      "Units"
-    ],
-    "src/waldur_mastermind/feedback/models.py": [
-      "FeedbackAudienceRule.UserKinds",
-      "FeedbackReport.Sentiments",
-      "FeedbackReport.States",
-      "FeedbackRequest.States"
-    ],
-    "src/waldur_mastermind/invoices/enums.py": [
-      "CompensateIn",
-      "CreditTransactionChannel"
-    ],
-    "src/waldur_mastermind/invoices/models.py": [
-      "BaseCredit.MinimalConsumptionLogic",
-      "CreditLot.Kinds",
-      "CreditTransaction.Types",
-      "Invoice.States",
-      "PaymentType"
-    ],
-    "src/waldur_mastermind/marketplace_remote/models.py": [
-      "RemoteSynchronisation.States"
-    ],
-    "src/waldur_mastermind/marketplace_script/models.py": [
-      "DryRun.States"
-    ],
-    "src/waldur_mastermind/marketplace_site_agent/enums.py": [
-      "AgentHealthProblems",
-      "AgentServiceState",
-      "LogLevel"
-    ],
-    "src/waldur_mastermind/notifications/models.py": [
-      "AdminAnnouncement.Type",
-      "BroadcastMessage.States"
-    ],
-    "src/waldur_mastermind/policy/structures.py": [
-      "PolicyGates"
-    ],
-    "src/waldur_mastermind/promotions/models.py": [
-      "Campaign.States",
-      "DiscountType"
-    ],
-    "src/waldur_mastermind/waldur_arrow/models.py": [
-      "ArrowBillingChangesJob.States",
-      "ArrowBillingSync.States",
-      "PriceSources"
-    ],
     "src/waldur_openportal/models.py": [
       "MembershipControlChoices",
       "RemoteProjectState"

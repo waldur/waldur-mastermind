@@ -13,18 +13,11 @@ class DryRun(
     core_models.ErrorMessageMixin,
     TimeStampedModel,
 ):
-    class States:
-        PENDING = 1
-        EXECUTING = 2
-        DONE = 3
-        ERRED = 4
-
-        CHOICES = (
-            (PENDING, "pending"),
-            (EXECUTING, "executing"),
-            (DONE, "done"),
-            (ERRED, "erred"),
-        )
+    class States(models.IntegerChoices):
+        PENDING = 1, "pending"
+        EXECUTING = 2, "executing"
+        DONE = 3, "done"
+        ERRED = 4, "erred"
 
     order = models.ForeignKey(
         on_delete=models.SET_NULL,
@@ -39,7 +32,7 @@ class DryRun(
         on_delete=models.SET_NULL, null=True, to=catalog_models.Offering
     )
     order_type = models.CharField(max_length=255)
-    state = FSMIntegerField(default=States.PENDING, choices=States.CHOICES)
+    state = FSMIntegerField(default=States.PENDING, choices=States.choices)
     output = models.TextField(blank=True)
 
     class Meta:
