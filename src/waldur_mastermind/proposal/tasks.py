@@ -372,9 +372,11 @@ def _report_as_written(instance) -> str:
     conditions, comment and answers. Who wrote it is left out: the endpoint
     names them only where the call reveals its evaluators."""
     paragraphs = []
-    for item in StepContributionWithAnswersSerializer(
+    items = StepContributionWithAnswersSerializer(
         step_inputs.report_contributions(instance), many=True
-    ).data:
+    ).data
+    picked_for = {i["requested_offering_uuid"] for i in items if i["is_picked"]}
+    for item in items:
         lines = []
         if item["conditions"]:
             lines.append(_("Conditions: %s") % item["conditions"])
@@ -386,11 +388,13 @@ def _report_as_written(instance) -> str:
                     f"{answer['question_description']}: {answer['answer_display']}"
                 )
         if lines:
-            if item["is_additional"]:
-                # Not the assessment that counts for its offering.
-                lines.insert(
-                    0, _("Additional assessment of %s:") % item["offering_name"]
-                )
+            offering = item["offering_name"]
+            if item["is_picked"]:
+                lines.insert(0, _("The assessment that stands for %s:") % offering)
+            elif item["is_additional"]:
+                lines.insert(0, _("Additional assessment of %s:") % offering)
+            elif item["requested_offering_uuid"] in picked_for:
+                lines.insert(0, _("Assessment of %s, another was picked:") % offering)
             paragraphs.append("\n".join(lines))
     return "\n\n".join(paragraphs)
 
@@ -3335,6 +3339,10 @@ def _change_request_audiences(change_request, event):
                     [contribution.requested_offering.offering_id]
                 )
             )
+        if contribution.is_additional:
+            # Nor may its author write it with a conflict of interest: the
+            # call's managers reopen it to take it out.
+            ids -= contributions.conflicted_contributor_ids(proposal)
         return [
             (
                 User.objects.filter(id__in=ids - set(team_ids)),

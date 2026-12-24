@@ -413,6 +413,7 @@
 ## Proposal
 
 - proposal_applicant_responded
+- proposal_assessment_picked
 - proposal_automatic_decision_deferred
 - proposal_award_changed
 - proposal_budget_overridden

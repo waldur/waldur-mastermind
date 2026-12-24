@@ -619,11 +619,35 @@ On a step assessed per requested offering, each offering has one contribution
 of its own, filled by its team. An offering may hold further assessments, one
 per person, marked `is_additional`. They are shown and exported beside the
 offering's own, under the name of whoever wrote them where the viewer may know
-it, and belong to their author alone. They do not count towards the step: its
+it, and belong to their author alone. They arrive by import
+(`import_structure` reads `is_additional` on a contribution, together with its
+offering and contributor), or, on a step with `allows_additional_assessments`
+(off by default), from any member of the offering's team while the step is
+active and its deadline has not passed, unless the offering's own contribution
+was withdrawn (`add_assessment`; the author takes an open one back with
+`decline_contribution`). An open additional assessment does not hold the step,
+unless it was reopened to be revised. The additional assessments of someone
+found to have a conflict of interest, or who joins the applicant team, are
+withdrawn from the active steps, submitted ones too, and from a completed step
+once it is active again. Where one of them, or one its author takes back, stood
+in for an offering whose own contribution was withdrawn, that own contribution
+is open again: the step does not complete with the offering unassessed. The
+applicant cannot add anyone on a requested offering's team to the proposal's
+team once it is submitted; the call's managers can.
+
+One submitted assessment of an offering stands on its own. Of several, whoever
+completes the step picks the one that stands (`pick_assessment`): a call
+manager for any offering, an offering manager for their own, and any other
+completer unless they are on the team of a rival offering. The step's
 outcome, the contributions it requires, recommended amounts and conditions come
-from the offering's own contribution. Additional assessments arrive by import
-only; `import_structure` reads `is_additional` on a contribution, together with
-its offering and contributor.
+from the assessment that stands; the others stay on record. Until each such
+offering has its pick, the step does not complete, on its contributions either;
+it can still be declined. Submitting another assessment of the offering, or
+reopening the picked one, clears the pick while the step is active. A step
+already completed when it was imported keeps its outcome without a pick. Each
+pick is logged as `proposal_assessment_picked`, with who made it and when. Each
+contribution says whether it stands (`stands`), so that a team that may not
+read the one picked still learns that its own was not.
 
 A call copies the holders of the proposal roles in `Call.applicant_cc_roles`
 (for example `PROPOSAL.MANAGER`, the principal investigator, and

@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import json
 import os
@@ -8734,7 +8735,38 @@ class StepContributionSerializer(serializers.Serializer):
     is_additional = serializers.BooleanField(
         help_text=(
             "Whether this is a further assessment of an offering whose own "
-            "slot holds another: shown with its author, it decides nothing."
+            "slot holds another: shown with its author, it decides nothing "
+            "unless it is picked."
+        )
+    )
+    is_picked = serializers.BooleanField(
+        help_text=(
+            "Whether this one of its offering's several assessments was "
+            "picked as the one that stands."
+        )
+    )
+    picked_at = serializers.DateTimeField(allow_null=True)
+    picked_by_full_name = serializers.SerializerMethodField(
+        help_text="Who picked it, for whoever may pick; null for anyone else."
+    )
+    stands = serializers.SerializerMethodField(
+        help_text=(
+            "Whether its verdict is its offering's: of several assessments, "
+            "the one picked, else the offering's own, or the only other "
+            "submitted once that one is out of the work. True for a "
+            "contribution of a person."
+        )
+    )
+    can_pick = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the caller may pick this assessment as the one that "
+            "stands for its offering, which has several submitted."
+        )
+    )
+    can_add_assessment = serializers.SerializerMethodField(
+        help_text=(
+            "On an offering's own slot: whether the caller may add an "
+            "assessment of their own beside it."
         )
     )
     requested_offering_uuid = serializers.SerializerMethodField()
@@ -8871,6 +8903,12 @@ class StepContributionSerializer(serializers.Serializer):
     def _access(self):
         request = self.context.get("request")
         return contributions.access_for(request) if request else None
+
+    @functools.cached_property
+    def _readerless_access(self):
+        """For a mail, say, which has no request: one for the whole list, so
+        that the assessments of a step are asked for once."""
+        return contributions.Access(None, staff=False)
 
     def _anonymize(self, obj):
         access = self._access()
@@ -9010,6 +9048,30 @@ class StepContributionSerializer(serializers.Serializer):
         return ContributionDelegationCandidateSerializer(
             contributions.delegation_candidates(obj), many=True
         ).data
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_stands(self, obj):
+        access = self._access() or self._readerless_access
+        return access.stands(obj)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_pick(self, obj):
+        access = self._access()
+        return bool(access) and contributions.may_pick(access.user, obj, access)
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_picked_by_full_name(self, obj):
+        access = self._access()
+        if obj.picked_by is None or not access or not access.picks_for(obj):
+            return None
+        return obj.picked_by.full_name or obj.picked_by.username
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_add_assessment(self, obj):
+        access = self._access()
+        return bool(access) and contributions.may_add_assessment(
+            access.user, obj, access
+        )
 
     @extend_schema_field(serializers.BooleanField())
     def get_can_accept(self, obj):
@@ -9206,6 +9268,18 @@ class AcceptStepContributionSerializer(serializers.Serializer):
     )
 
 
+class AddAssessmentSerializer(serializers.Serializer):
+    contribution_uuid = serializers.UUIDField(
+        help_text="The offering's own contribution, beside which it is added."
+    )
+
+
+class PickAssessmentSerializer(serializers.Serializer):
+    contribution_uuid = serializers.UUIDField(
+        help_text="The submitted assessment that is to stand for its offering."
+    )
+
+
 class SubmitStepContributionResponseSerializer(serializers.Serializer):
     detail = serializers.CharField()
     contribution = StepContributionSerializer()
@@ -9233,6 +9307,20 @@ class OfferingAssessmentSerializer(serializers.Serializer):
             "Whether this is a further assessment of an offering whose own "
             "slot holds another."
         )
+    )
+    is_picked = serializers.BooleanField(
+        help_text=(
+            "Whether this one of its offering's several assessments was "
+            "picked as the one that stands."
+        )
+    )
+    stands = serializers.BooleanField(
+        source="is_standing",
+        help_text=(
+            "Whether its verdict is its offering's: of several assessments, "
+            "the one picked, else the offering's own, or the only other "
+            "submitted once that one is out of the work."
+        ),
     )
     contributor_full_name = serializers.SerializerMethodField(
         help_text=(
@@ -14310,6 +14398,7 @@ class CallWorkflowStepSerializer(
             "allows_change_requests",
             "allows_conditional_acceptance",
             "collects_recommended_amounts",
+            "allows_additional_assessments",
             "transition_mode",
             "run_condition",
             "run_condition_step_name",
@@ -14687,6 +14776,9 @@ class CallWorkflowStepSerializer(
         )
         candidate.collects_recommended_amounts = self._current(
             attrs, "collects_recommended_amounts", False
+        )
+        candidate.allows_additional_assessments = self._current(
+            attrs, "allows_additional_assessments", False
         )
         candidate.round_scoped = self._current(attrs, "round_scoped", False)
         candidate.completes_on_contributions = self._current(
@@ -18628,6 +18720,12 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
         help_text=(
             "Whether the offering's team records the amounts it recommends "
             "with its assessment."
+        )
+    )
+    allows_additional_assessments = serializers.BooleanField(
+        help_text=(
+            "Whether members of the offering's team may add assessments of "
+            "their own beside the offering's."
         )
     )
     completer = serializers.CharField(allow_null=True)

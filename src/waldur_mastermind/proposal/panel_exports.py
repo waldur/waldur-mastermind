@@ -401,10 +401,15 @@ EVALUATION_COLUMNS: list[Column[EvaluationRow]] = [
     ),
     Column("Contributor", lambda row: row.viewer.contributor(row.contribution)),
     Column("Lead", lambda row: _("Yes") if row.contribution.is_lead else ""),
-    # A further assessment of an offering, beside the one that decides.
+    # A further assessment of an offering, beside its own.
     Column(
         "Additional assessment",
         lambda row: _("Yes") if row.contribution.is_additional else "",
+    ),
+    # Among several submitted assessments of an offering, the one that stands.
+    Column(
+        "Picked",
+        lambda row: _("Yes") if row.contribution.is_picked else "",
     ),
     Column(
         "Status",
@@ -1009,14 +1014,23 @@ def _offering_cells(schema: PanelSheetSchema, viewer, instances) -> list:
             key=lambda c: (c.is_additional, c.created, c.pk),
         )
         outcomes = [
-            outcome_label(contribution.outcome)
+            # One taken out of the work gives no verdict.
+            (
+                contribution.status not in StepContributionStatuses.CLOSED
+                and outcome_label(contribution.outcome)
+            )
             or CONTRIBUTION_STATUS_LABELS.get(contribution.status, contribution.status)
             for contribution in assessments
+        ]
+        outcomes = [
+            # Of several, the one that stands.
+            _("%(outcome)s (picked)") % {"outcome": outcome} if c.is_picked else outcome
+            for outcome, c in zip(outcomes, assessments)
         ]
         conditions = [
             f"{outcome}: {c.conditions}" if len(assessments) > 1 else c.conditions
             for outcome, c in zip(outcomes, assessments)
-            if c.conditions
+            if c.conditions and c.status not in StepContributionStatuses.CLOSED
         ]
         cells.extend(["; ".join(outcomes), "; ".join(conditions)])
     return cells

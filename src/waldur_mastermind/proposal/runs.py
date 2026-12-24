@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace.resources import services as resources_servic
 from waldur_mastermind.proposal import (
     activity,
     change_requests,
+    contributions,
     dry_run_context,
     models,
 )
@@ -221,16 +222,17 @@ def assessed_offering_ids(run):
     someone acting on the offering as its provider (``get_connected_offerings``),
     and no rejected one. A slot a
     call manager filled in the team's place speaks for the consumer, not the
-    provider, and does not count, nor does an additional assessment. Only
+    provider, and does not count, nor does one of several assessments that
+    does not stand (``contributions.standing_q``). Only
     these offerings' resources take the granted changes."""
-    contributions = models.StepContribution.objects.filter(
+    submitted = models.StepContribution.objects.filter(
+        contributions.standing_q(),
         proposal_step__run=run,
         status=StepContributionStatuses.SUBMITTED,
         requested_offering__isnull=False,
-        is_additional=False,
     ).select_related("requested_offering", "contributor")
     accepted, rejected = set(), set()
-    for contribution in contributions:
+    for contribution in submitted:
         # The filter leaves out contributions without one.
         offering_id = cast(
             models.RequestedOffering, contribution.requested_offering

@@ -924,6 +924,7 @@ STEP_KINDS = [
             "per_requested_offering",
             "allows_conditional_acceptance",
             "collects_recommended_amounts",
+            "allows_additional_assessments",
             "contributors_lead_only",
             "delegable_to",
             "min_contributions",

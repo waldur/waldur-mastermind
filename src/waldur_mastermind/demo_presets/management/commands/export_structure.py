@@ -3212,6 +3212,7 @@ class Command(BaseCommand):
             "proposal_step__call_step",
             "requested_offering",
             "contributor",
+            "picked_by",
             "review",
             "assignment_item",
         ).order_by("created", "id"):
@@ -3229,6 +3230,11 @@ class Command(BaseCommand):
                     if contribution.contributor
                     else None,
                     "is_additional": contribution.is_additional,
+                    "is_picked": contribution.is_picked,
+                    "picked_by_uuid": contribution.picked_by.uuid.hex
+                    if contribution.picked_by
+                    else None,
+                    "picked_at": _iso(contribution.picked_at),
                     "is_lead": contribution.is_lead,
                     "status": contribution.status,
                     "outcome": contribution.outcome,

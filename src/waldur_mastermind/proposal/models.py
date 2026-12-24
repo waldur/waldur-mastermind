@@ -2364,6 +2364,15 @@ class CallWorkflowStep(
             "proposal requests of the offering, in the units of the request."
         ),
     )
+    allows_additional_assessments = models.BooleanField(
+        default=False,
+        help_text=(
+            "Per-offering assessment: while the step is active, any member "
+            "of an offering's team may add an assessment of their own beside "
+            "the offering's. Once an offering has several submitted, whoever "
+            "completes the step picks the one that stands."
+        ),
+    )
     allows_change_requests = models.BooleanField(
         default=False,
         help_text=(
@@ -3831,6 +3840,15 @@ class CallWorkflowStep(
                     "collects_recommended_amounts": (
                         "Recommended amounts are recorded per requested "
                         "offering, by its team: set per_requested_offering."
+                    )
+                }
+            )
+        if self.allows_additional_assessments and not self.per_requested_offering:
+            raise DjangoValidationError(
+                {
+                    "allows_additional_assessments": (
+                        "Additional assessments are of a requested offering: "
+                        "set per_requested_offering."
                     )
                 }
             )
@@ -9462,6 +9480,7 @@ class StepContribution(
         change_requests: RelatedManager["ProposalChangeRequest"]
         # Set for OfferingAssessmentSerializer, for who reads the row.
         shows_contributor: bool
+        is_standing: bool
         shows_recommended_limits: bool
 
     proposal_step = models.ForeignKey(
@@ -9483,9 +9502,28 @@ class StepContribution(
             "Per-offering slot: a further assessment of an offering whose own "
             "slot holds another. It is its contributor's rather than the "
             "offering team's, and is kept and shown without deciding "
-            "anything: the step's outcome, gates and recommended amounts "
-            "read the offering's own slot."
+            "anything unless it is picked: the step's outcome, gates and "
+            "recommended amounts read the assessment that stands."
         ),
+    )
+    is_picked = models.BooleanField(
+        default=False,
+        help_text=(
+            "Per-offering slot: picked, among several submitted assessments "
+            "of its offering, as the one that stands. With none picked, the "
+            "offering's own slot stands."
+        ),
+    )
+    picked_by = models.ForeignKey["core_models.User | None"](
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Who picked the assessment.",
+    )
+    picked_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the assessment was picked."
     )
     contributor = models.ForeignKey["core_models.User | None"](
         settings.AUTH_USER_MODEL,
@@ -9627,6 +9665,11 @@ class StepContribution(
                 fields=["proposal_step", "requested_offering", "contributor"],
                 condition=Q(is_additional=True),
                 name="proposal_unique_additional_assessment_per_person",
+            ),
+            models.UniqueConstraint(
+                fields=["proposal_step", "requested_offering"],
+                condition=Q(is_picked=True),
+                name="proposal_unique_picked_assessment",
             ),
             models.UniqueConstraint(
                 fields=["proposal_step", "contributor"],
