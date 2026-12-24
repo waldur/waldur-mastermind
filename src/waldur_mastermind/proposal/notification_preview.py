@@ -35,6 +35,7 @@ from waldur_mastermind.proposal import (
     tasks,
 )
 from waldur_mastermind.proposal.enums import (
+    ROLE_NAMING_RECIPIENTS,
     DeadlineRules,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
@@ -152,7 +153,7 @@ def _step_event_mail(run, call_step, trigger, recipient, days_before):
     outcome = _example_outcome(copy_step, trigger)
     if trigger == NotificationRuleTriggers.DEADLINE_APPROACHING and days_before is None:
         days_before = 3
-    evaluators = recipient in NotificationRuleRecipients.NAMING_PROPOSAL_ROLE or (
+    evaluators = recipient in ROLE_NAMING_RECIPIENTS or (
         recipient == NotificationRuleRecipients.RESPONSIBLE_ROLE
         and copy_step.completer == ResponsibleRoles.PROPOSAL_ROLE
     )

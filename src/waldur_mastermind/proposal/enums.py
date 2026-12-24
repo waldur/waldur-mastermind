@@ -155,51 +155,26 @@ class PickApprovalStates(models.TextChoices):
     REJECTED = "rejected", "Rejected"
 
 
-class NotificationRuleTriggers:
+class NotificationRuleTriggers(models.TextChoices):
     """Workflow events a call's notification rule can react to."""
 
-    STEP_STARTED = "step_started"
-    STEP_COMPLETED = "step_completed"
-    STEP_REJECTED = "step_rejected"
-    STEP_EXPIRED = "step_expired"
-    DEADLINE_APPROACHING = "deadline_approaching"
+    STEP_STARTED = "step_started", "Step started"
+    STEP_COMPLETED = "step_completed", "Step completed"
+    STEP_REJECTED = "step_rejected", "Step rejected"
+    STEP_EXPIRED = "step_expired", "Step expired"
+    DEADLINE_APPROACHING = "deadline_approaching", "Deadline approaching"
     # The step's actor sent the proposal back to the applicant for changes.
-    CHANGES_REQUESTED = "changes_requested"
+    CHANGES_REQUESTED = "changes_requested", "Changes requested from the applicant"
     # The applicant submitted the changes asked of them.
-    CHANGES_SUBMITTED = "changes_submitted"
+    CHANGES_SUBMITTED = "changes_submitted", "Changes submitted by the applicant"
     # A submitted contribution to the step was reopened for its contributor.
-    CONTRIBUTION_REOPENED = "contribution_reopened"
+    CONTRIBUTION_REOPENED = "contribution_reopened", "Contribution reopened"
     # One contribution to the step was submitted: a review, a rapporteur's
     # report, one offering's assessment. The mail never names who.
-    CONTRIBUTION_SUBMITTED = "contribution_submitted"
+    CONTRIBUTION_SUBMITTED = "contribution_submitted", "Contribution submitted"
     # A contributor declined their contribution to the step, which now needs
     # someone else. The mail never names who.
-    CONTRIBUTION_DECLINED = "contribution_declined"
-
-    # Events that may happen on a step any number of times: each one is
-    # announced, rather than the first alone.
-    REPEATABLE = frozenset(
-        {
-            CHANGES_REQUESTED,
-            CHANGES_SUBMITTED,
-            CONTRIBUTION_REOPENED,
-            CONTRIBUTION_SUBMITTED,
-            CONTRIBUTION_DECLINED,
-        }
-    )
-
-    CHOICES = (
-        (STEP_STARTED, "Step started"),
-        (STEP_COMPLETED, "Step completed"),
-        (STEP_REJECTED, "Step rejected"),
-        (STEP_EXPIRED, "Step expired"),
-        (DEADLINE_APPROACHING, "Deadline approaching"),
-        (CHANGES_REQUESTED, "Changes requested from the applicant"),
-        (CHANGES_SUBMITTED, "Changes submitted by the applicant"),
-        (CONTRIBUTION_REOPENED, "Contribution reopened"),
-        (CONTRIBUTION_SUBMITTED, "Contribution submitted"),
-        (CONTRIBUTION_DECLINED, "Contribution declined"),
-    )
+    CONTRIBUTION_DECLINED = "contribution_declined", "Contribution declined"
 
 
 class ChangeRequestResolutions(models.TextChoices):
@@ -264,47 +239,43 @@ class ManagerMessageRecipients(models.TextChoices):
     )
 
 
-class NotificationRuleRecipients:
+class NotificationRuleRecipients(models.TextChoices):
     """Who a call's notification rule addresses. Resolved per proposal at send time."""
 
-    APPLICANT = "applicant"
-    RESPONSIBLE_ROLE = "responsible_role"
-    ASSIGNED_REVIEWERS = "assigned_reviewers"
-    CALL_MANAGERS = "call_managers"
-    ALL_POOL_REVIEWERS = "all_pool_reviewers"
-    PANEL_CHAIR = "panel_chair"
+    APPLICANT = "applicant", "Applicant"
+    RESPONSIBLE_ROLE = "responsible_role", "Responsible role"
+    ASSIGNED_REVIEWERS = "assigned_reviewers", "Assigned reviewers"
+    CALL_MANAGERS = "call_managers", "Call managers"
+    ALL_POOL_REVIEWERS = "all_pool_reviewers", "All pool reviewers"
+    PANEL_CHAIR = "panel_chair", "Panel chair and vice-chair"
     # The holders of the evaluator role the rule names (proposal_role).
-    PROPOSAL_ROLE = "proposal_role"
+    PROPOSAL_ROLE = "proposal_role", "Holders of an evaluator role"
     # The lead of the evaluator role the rule names (proposal_role).
-    PROPOSAL_ROLE_LEAD = "proposal_role_lead"
-    # Recipients naming an evaluator role.
-    NAMING_PROPOSAL_ROLE = (PROPOSAL_ROLE, PROPOSAL_ROLE_LEAD)
+    PROPOSAL_ROLE_LEAD = "proposal_role_lead", "Lead of an evaluator role"
     # The managers of the offerings the proposal involves: requested before
     # the allocation decision, awarded once it is approved.
-    OFFERING_TEAMS = "offering_teams"
-    # Recipients addressing those who contribute to a step, rather than those
-    # who complete it, oversee it or applied.
-    CONTRIBUTOR_AUDIENCES = frozenset(
-        {
-            ASSIGNED_REVIEWERS,
-            ALL_POOL_REVIEWERS,
-            PROPOSAL_ROLE,
-            PROPOSAL_ROLE_LEAD,
-            OFFERING_TEAMS,
-        }
-    )
+    OFFERING_TEAMS = "offering_teams", "Teams of the proposal's offerings"
 
-    CHOICES = (
-        (APPLICANT, "Applicant"),
-        (RESPONSIBLE_ROLE, "Responsible role"),
-        (ASSIGNED_REVIEWERS, "Assigned reviewers"),
-        (CALL_MANAGERS, "Call managers"),
-        (ALL_POOL_REVIEWERS, "All pool reviewers"),
-        (PANEL_CHAIR, "Panel chair and vice-chair"),
-        (PROPOSAL_ROLE, "Holders of an evaluator role"),
-        (PROPOSAL_ROLE_LEAD, "Lead of an evaluator role"),
-        (OFFERING_TEAMS, "Teams of the proposal's offerings"),
-    )
+
+# Recipients naming an evaluator role.
+ROLE_NAMING_RECIPIENTS = frozenset(
+    {
+        NotificationRuleRecipients.PROPOSAL_ROLE,
+        NotificationRuleRecipients.PROPOSAL_ROLE_LEAD,
+    }
+)
+
+# Recipients addressing those who contribute to a step, rather than those who
+# complete it, oversee it or applied.
+CONTRIBUTOR_RECIPIENTS = frozenset(
+    {
+        NotificationRuleRecipients.ASSIGNED_REVIEWERS,
+        NotificationRuleRecipients.ALL_POOL_REVIEWERS,
+        NotificationRuleRecipients.PROPOSAL_ROLE,
+        NotificationRuleRecipients.PROPOSAL_ROLE_LEAD,
+        NotificationRuleRecipients.OFFERING_TEAMS,
+    }
+)
 
 
 class TransitionModes(models.TextChoices):

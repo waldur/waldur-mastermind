@@ -40,7 +40,7 @@ _LABELS = {
     "phase": dict(WorkflowPhases.choices),
     "completer": dict(ResponsibleRoles.choices),
     "contributors": dict(ContributorSources.choices),
-    "trigger": dict(NotificationRuleTriggers.CHOICES),
+    "trigger": dict(NotificationRuleTriggers.choices),
     "outcome": dict(WorkflowStepOutcomes.choices),
 }
 
