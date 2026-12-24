@@ -699,6 +699,7 @@
 - event_consumer_registered_with_broad_credential
 - event_consumer_resync_requested
 - event_consumer_webhook_updated
+- feedback_report_backend_id_set
 - feedback_report_created
 - feedback_report_deleted
 - feedback_reports_exported

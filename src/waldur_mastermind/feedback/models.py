@@ -219,8 +219,11 @@ class FeedbackAudienceRule(core_models.UserDetailsMatchMixin, core_models.UuidMi
         return f"{self.collector or self.survey} / rule {self.pk}"
 
 
-class FeedbackReport(core_models.UuidMixin, TimeStampedModel):
-    """Feedback one user sent from a page through a collector."""
+class FeedbackReport(core_models.UuidMixin, core_models.BackendMixin, TimeStampedModel):
+    """Feedback one user sent from a page through a collector.
+
+    backend_id holds the id of the ticket a vendor opened for the report.
+    """
 
     class Sentiments:
         POSITIVE = "positive"

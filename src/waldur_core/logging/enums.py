@@ -575,6 +575,7 @@ class EventType(StrEnum):
     FEEDBACK_REPORT_CREATED = "feedback_report_created"
     FEEDBACK_REPORT_DELETED = "feedback_report_deleted"
     FEEDBACK_REPORTS_EXPORTED = "feedback_reports_exported"
+    FEEDBACK_REPORT_BACKEND_ID_SET = "feedback_report_backend_id_set"
     ONBOARDING_VERIFICATION_DELETED = "onboarding_verification_deleted"
     ONBOARDING_VERIFICATION_DELETED_BY_TASK = "onboarding_verification_deleted_by_task"
     PAT_CREATED = "pat_created"
@@ -1326,6 +1327,7 @@ EVENT_GROUP_MAPPING = {
         EventType.FEEDBACK_REPORT_CREATED,
         EventType.FEEDBACK_REPORT_DELETED,
         EventType.FEEDBACK_REPORTS_EXPORTED,
+        EventType.FEEDBACK_REPORT_BACKEND_ID_SET,
     ],
     EventGroup.TERMS_OF_SERVICE: [
         EventType.TERMS_OF_SERVICE_CONSENT_GRANTED,

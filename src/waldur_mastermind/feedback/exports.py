@@ -69,6 +69,8 @@ SHAREABLE_FILTERS = {
     "created_before",
     "has_screenshot",
     "screenshot_shareable",
+    "backend_id",
+    "has_backend_id",
     "o",
 }
 WITHHELD = "[withheld]"
@@ -81,6 +83,11 @@ def get_fields(options):
     """The exported fields, in order, with what each one holds."""
     fields = [
         ("uuid", "Report UUID: the reference for questions about the report."),
+        (
+            "backend_id",
+            "Id of the vendor's ticket for the report, if one is recorded. "
+            "Fill in tickets.csv to send new ones back.",
+        ),
         (
             "created",
             "When the report was sent, in UTC"
@@ -312,6 +319,7 @@ class Exporter:
         selector = as_text((context.get("element") or {}).get("selector"))
         values = {
             "uuid": report.uuid.hex,
+            "backend_id": report.backend_id,
             "created": self.format_time(report.created),
             "sentiment": report.sentiment,
             "comment": clean(report.comment),
@@ -391,18 +399,30 @@ class Exporter:
                 rows.append(self.get_row(report, path))
             archive.writestr("reports.json", to_json(rows))
             archive.writestr("reports.csv", self.to_csv(rows))
+            archive.writestr("tickets.csv", self.to_tickets_csv(rows))
             archive.writestr(
                 "manifest.json", to_json(self.get_manifest(rows, screenshot_count))
             )
         return len(rows)
 
     def to_csv(self, rows):
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow([name for name, _ in self.fields])
-        for row in rows:
-            writer.writerow([csv_value(value) for value in row.values()])
-        return output.getvalue()
+        return write_csv([name for name, _ in self.fields], rows)
+
+    def to_tickets_csv(self, rows):
+        """For the vendor to fill in and send back; staff import it as is."""
+        return write_csv(
+            ["uuid", "backend_id"],
+            [{"uuid": row["uuid"], "backend_id": row["backend_id"]} for row in rows],
+        )
+
+
+def write_csv(header, rows):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow([csv_value(value) for value in row.values()])
+    return output.getvalue()
 
 
 def to_json(value):
@@ -422,6 +442,13 @@ def csv_value(value):
     # show the text as typed instead of running it.
     if value.startswith(FORMULA_PREFIXES):
         return f"'{value}"
+    return value
+
+
+def uncsv_value(value):
+    """Undo the apostrophe csv_value puts before a formula."""
+    if value.startswith("'") and value[1:].startswith(FORMULA_PREFIXES):
+        return value[1:]
     return value
 
 

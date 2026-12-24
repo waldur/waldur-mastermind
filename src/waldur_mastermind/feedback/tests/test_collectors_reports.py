@@ -752,6 +752,230 @@ class ReportDeleteTest(test.APITestCase):
         self.assertEqual([item["uuid"] for item in response.data], [duplicate.uuid.hex])
 
 
+class BackendIdTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.author = self.fixture.admin
+        self.report = factories.FeedbackReportFactory(user=self.author)
+
+    def set_backend_id(self, user, backend_id, report=None):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            factories.FeedbackReportFactory.get_url(
+                report or self.report, "set_backend_id"
+            ),
+            {"backend_id": backend_id},
+            format="json",
+        )
+
+    def import_ids(self, user, rows, **options):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            factories.FeedbackReportFactory.get_list_url("import_backend_ids"),
+            {"rows": rows, **options},
+            format="json",
+        )
+
+    def events(self):
+        return logging_models.Event.objects.filter(
+            event_type=EventType.FEEDBACK_REPORT_BACKEND_ID_SET
+        ).order_by("id")
+
+    def list_uuids(self, params, user=None):
+        self.client.force_authenticate(user or self.fixture.staff)
+        response = self.client.get(
+            factories.FeedbackReportFactory.get_list_url(), params
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [item["uuid"] for item in response.data]
+
+    def test_staff_sets_and_clears_the_id_and_each_change_is_logged(self):
+        response = self.set_backend_id(self.fixture.staff, "VEND-1")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["backend_id"], "VEND-1")
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.backend_id, "VEND-1")
+
+        self.set_backend_id(self.fixture.staff, "VEND-1")
+        self.set_backend_id(self.fixture.staff, "")
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.backend_id, "")
+
+        contexts = [event.context for event in self.events()]
+        self.assertEqual(
+            [(c["old_backend_id"], c["new_backend_id"]) for c in contexts],
+            [("", "VEND-1"), ("VEND-1", "")],
+        )
+        self.assertEqual(contexts[0]["report_uuid"], self.report.uuid.hex)
+        self.assertEqual(contexts[0]["user_uuid"], self.fixture.staff.uuid.hex)
+
+    def test_support_and_author_may_not_set_the_id(self):
+        for user in (self.fixture.global_support, self.author):
+            response = self.set_backend_id(user, "VEND-1")
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.backend_id, "")
+
+    def test_triage_does_not_change_the_id(self):
+        self.client.force_authenticate(self.fixture.staff)
+        self.client.patch(
+            factories.FeedbackReportFactory.get_url(self.report),
+            {"backend_id": "VEND-1", "state": Report.States.TRIAGED},
+            format="json",
+        )
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.backend_id, "")
+
+    def test_support_sees_the_id_and_the_author_does_not(self):
+        self.report.backend_id = "VEND-1"
+        self.report.save()
+        url = factories.FeedbackReportFactory.get_url(self.report)
+        self.client.force_authenticate(self.fixture.global_support)
+        self.assertEqual(self.client.get(url).data["backend_id"], "VEND-1")
+        self.client.force_authenticate(self.author)
+        self.assertNotIn("backend_id", self.client.get(url).data)
+
+    def make_import_reports(self):
+        fresh = factories.FeedbackReportFactory(user=self.author)
+        same = factories.FeedbackReportFactory(user=self.author, backend_id="V-2")
+        other = factories.FeedbackReportFactory(user=self.author, backend_id="OLD")
+        clash = factories.FeedbackReportFactory(user=self.author)
+        rows = [
+            {"uuid": fresh.uuid.hex, "backend_id": "V-1"},
+            {"uuid": same.uuid.hex, "backend_id": "V-2"},
+            {"uuid": other.uuid.hex, "backend_id": "V-3"},
+            {"uuid": "0" * 32, "backend_id": "V-4"},
+            # The same id again, and a row the vendor left blank.
+            {"uuid": fresh.uuid.hex, "backend_id": "V-1"},
+            {"uuid": same.uuid.hex, "backend_id": ""},
+            {"uuid": "not-a-uuid", "backend_id": "V-5"},
+            "V-7",
+            {"uuid": clash.uuid.hex, "backend_id": "V-8"},
+            {"uuid": clash.uuid.hex, "backend_id": "V-9"},
+        ]
+        return (fresh, same, other, clash), rows
+
+    def backend_ids(self, reports):
+        return [Report.objects.get(pk=report.pk).backend_id for report in reports]
+
+    def test_dry_run_gives_every_row_a_status_and_changes_nothing(self):
+        reports, rows = self.make_import_reports()
+        response = self.import_ids(self.fixture.staff, rows, dry_run=True)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [row["status"] for row in response.data["rows"]],
+            ["set", "unchanged", "conflict", "unknown", "unchanged", "unchanged"]
+            + ["invalid"] * 4,
+        )
+        self.assertEqual(
+            [row["index"] for row in response.data["rows"]], list(range(len(rows)))
+        )
+        self.assertFalse(any(row["applied"] for row in response.data["rows"]))
+        self.assertEqual(response.data["rows"][2]["current_backend_id"], "OLD")
+        self.assertEqual(response.data["rows"][5]["current_backend_id"], "V-2")
+        for index in (8, 9):
+            self.assertIn("Rows 8, 9", response.data["rows"][index]["error"])
+        self.assertEqual(
+            response.data["counts"],
+            {"set": 1, "unchanged": 3, "conflict": 1, "unknown": 1, "invalid": 4},
+        )
+        self.assertTrue(response.data["dry_run"])
+        self.assertEqual(self.backend_ids(reports), ["", "V-2", "OLD", ""])
+        self.assertFalse(self.events().exists())
+
+    def test_import_applies_set_rows_and_leaves_conflicts(self):
+        reports, rows = self.make_import_reports()
+        response = self.import_ids(self.fixture.staff, rows)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [row["applied"] for row in response.data["rows"]],
+            [True] + [False] * 9,
+        )
+        self.assertEqual(self.backend_ids(reports), ["V-1", "V-2", "OLD", ""])
+        self.assertEqual(
+            [event.context["new_backend_id"] for event in self.events()], ["V-1"]
+        )
+
+    def test_import_with_overwrite_replaces_conflicts(self):
+        reports, rows = self.make_import_reports()
+        response = self.import_ids(self.fixture.staff, rows, overwrite=True)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["rows"][2]["status"], "conflict")
+        self.assertTrue(response.data["rows"][2]["applied"])
+        self.assertEqual(self.backend_ids(reports), ["V-1", "V-2", "V-3", ""])
+        self.assertEqual(
+            [
+                (event.context["old_backend_id"], event.context["new_backend_id"])
+                for event in self.events()
+            ],
+            [("", "V-1"), ("OLD", "V-3")],
+        )
+
+    def test_import_is_all_or_nothing(self):
+        reports, rows = self.make_import_reports()
+        with mock.patch.object(
+            utils.event_logger, "emit", side_effect=[None, RuntimeError]
+        ):
+            with self.assertRaises(RuntimeError):
+                self.import_ids(self.fixture.staff, rows, overwrite=True)
+        self.assertEqual(self.backend_ids(reports), ["", "V-2", "OLD", ""])
+
+    def test_ids_come_back_from_tickets_csv_without_the_formula_guard(self):
+        self.report.backend_id = "-4711"
+        self.report.save()
+        fresh = factories.FeedbackReportFactory(user=self.author)
+        response = self.import_ids(
+            self.fixture.staff,
+            [
+                {"uuid": self.report.uuid.hex, "backend_id": "'-4711"},
+                {"uuid": fresh.uuid.hex, "backend_id": "'+SUP-1"},
+            ],
+        )
+        self.assertEqual(
+            [row["status"] for row in response.data["rows"]], ["unchanged", "set"]
+        )
+        self.assertEqual(self.backend_ids([self.report, fresh]), ["-4711", "+SUP-1"])
+
+    def test_support_and_author_may_not_import(self):
+        rows = [{"uuid": self.report.uuid.hex, "backend_id": "V-1"}]
+        for user in (self.fixture.global_support, self.author):
+            response = self.import_ids(user, rows)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.backend_ids([self.report]), [""])
+
+    def test_import_needs_rows_within_the_cap(self):
+        row = {"uuid": self.report.uuid.hex, "backend_id": "V-1"}
+        for rows in ([], [row] * (utils.BACKEND_ID_IMPORT_MAX_ROWS + 1)):
+            response = self.import_ids(self.fixture.staff, rows)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_staff_filter_and_sort_by_the_id(self):
+        first = factories.FeedbackReportFactory(user=self.author, backend_id="B-1")
+        second = factories.FeedbackReportFactory(user=self.author, backend_id="A-1")
+        self.assertEqual(self.list_uuids({"backend_id": "B-1"}), [first.uuid.hex])
+        self.assertEqual(self.list_uuids({"backend_id": "B"}), [])
+        self.assertEqual(
+            sorted(self.list_uuids({"has_backend_id": True})),
+            sorted([first.uuid.hex, second.uuid.hex]),
+        )
+        self.assertEqual(
+            self.list_uuids({"has_backend_id": False}), [self.report.uuid.hex]
+        )
+        self.assertEqual(
+            self.list_uuids({"o": "backend_id"}),
+            [self.report.uuid.hex, second.uuid.hex, first.uuid.hex],
+        )
+
+    def test_authors_cannot_probe_the_id_by_filtering(self):
+        factories.FeedbackReportFactory(user=self.author, backend_id="B-1")
+        self.assertEqual(
+            len(self.list_uuids({"backend_id": "B-1"}, user=self.author)), 2
+        )
+        self.assertEqual(
+            len(self.list_uuids({"has_backend_id": True}, user=self.author)), 2
+        )
+
+
 class AudienceMigrationTest(test.APITestCase):
     """The data migration asks exactly the users the old audiences asked."""
 
