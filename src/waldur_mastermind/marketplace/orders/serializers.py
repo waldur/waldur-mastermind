@@ -21,7 +21,6 @@ from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.enums import (
     OrderFlowChoices,
     OrderStates,
-    OrderStatesType,
     OrderTypes,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
@@ -132,7 +131,8 @@ class BaseOrderSerializer(BaseItemSerializer):
         ),
     )
 
-    def get_state(self, obj) -> OrderStatesType:
+    @extend_schema_field(serializers.ChoiceField(choices=OrderStates.labels))
+    def get_state(self, obj) -> str:
         return obj.get_state_display()
 
     def validate_callback_url(self, value):

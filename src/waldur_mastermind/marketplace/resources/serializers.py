@@ -74,12 +74,10 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     OfferingStates,
     OfferingUserStates,
-    OfferingUserStatesType,
     OrderStates,
     OrderTypes,
     RenewalTerms,
     ResourceStates,
-    ResourceStatesType,
     UsageLimitRestrictions,
 )
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
@@ -1464,8 +1462,9 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         self.context[cache_key] = hidden
         return hidden
 
-    def get_state(self, resource: resources_models.Resource) -> ResourceStatesType:
-        return cast(ResourceStatesType, resource.get_state_display())
+    @extend_schema_field(serializers.ChoiceField(choices=ResourceStates.labels))
+    def get_state(self, resource: resources_models.Resource) -> str:
+        return resource.get_state_display()
 
     @extend_schema_field(serializers.ChoiceField(choices=OfferingStates.labels))
     def get_offering_state(self, resource: resources_models.Resource):
@@ -2926,6 +2925,6 @@ class ProjectUserSerializer(serializers.ModelSerializer):
     @extend_schema_field(
         serializers.ChoiceField(choices=OfferingUserStates.labels, allow_null=True)
     )
-    def get_offering_user_state(self, user: User) -> OfferingUserStatesType | None:
+    def get_offering_user_state(self, user: User) -> str | None:
         offering_user = self._get_offering_user(user)
         return offering_user.get_state_display() if offering_user else None
