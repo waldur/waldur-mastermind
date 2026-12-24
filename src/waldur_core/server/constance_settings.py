@@ -345,6 +345,8 @@ CONSTANCE_CONFIG_CHOICES = {
     "OPERATOR_REPORT_DAY_OF_WEEK": OPERATOR_REPORT_DAY_OF_WEEK_CHOICES,
 }
 
+# Settings that are not in a typed group yet. Do not add to it: declare a new setting
+# in settings_groups.py of the app that owns it (docs/constance-settings.md).
 CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
     "SITE_NAME": ("Waldur", "Human-friendly name of the Waldur deployment."),
     "SITE_DESCRIPTION": (
@@ -2211,32 +2213,6 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
         "to grants used from then on; one already in use keeps the window its "
         "first use set.",
     ),
-    # Personal Access Tokens
-    "PAT_ENABLED": (
-        False,
-        "Give personal access tokens to every user. While off, only users "
-        "with the per-user personal access tokens flag can create and use "
-        "them.",
-    ),
-    "PAT_MAX_LIFETIME_DAYS": (
-        365,
-        "Maximum PAT lifetime in days.",
-    ),
-    "PAT_MAX_TOKENS_PER_USER": (
-        20,
-        "Maximum number of active PATs per user.",
-    ),
-    "PAT_MAX_ACL_ENTRIES": (
-        20,
-        "Maximum number of network ACL entries per personal access token.",
-    ),
-    "PAT_MAX_AUDIT_EVENTS_PER_HOUR": (
-        50,
-        "Maximum audit events a single personal access token may generate per "
-        "hour, counted separately for source-address changes and for "
-        "rejections. Bounds the event table against a caller who holds one "
-        "valid token and rotates source addresses.",
-    ),
     # MCP server
     "MCP_ENABLED": (
         False,
@@ -2261,6 +2237,8 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
     ),
 }
 
+# Sections of the settings, in the order they are shown. An empty one is filled by the
+# typed groups that name it as their fieldset.
 CONSTANCE_CONFIG_FIELDSETS = {
     "Branding": (
         "SITE_NAME",
@@ -2748,13 +2726,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "MATRIX_LIVEKIT_URL",
         "MATRIX_LIVEKIT_PUBLIC_URL",
     ),
-    "Personal Access Tokens": (
-        "PAT_ENABLED",
-        "PAT_MAX_LIFETIME_DAYS",
-        "PAT_MAX_TOKENS_PER_USER",
-        "PAT_MAX_ACL_ENTRIES",
-        "PAT_MAX_AUDIT_EVENTS_PER_HOUR",
-    ),
+    "Personal Access Tokens": (),
     "MCP server": ("MCP_ENABLED", "MCP_RESOURCE_URLS"),
     "Site Agent Logs": ("SITE_AGENT_LOG_MAX_ROWS_PER_IDENTITY",),
     "Feedback": ("FEEDBACK_SCREENSHOT_RETENTION_DAYS",),
@@ -2875,8 +2847,6 @@ PUBLIC_CONSTANCE_SETTINGS = (
     "ENABLED_REPORTING_SCREENS",
     # The API token page offers only the lifetimes within the limit.
     "API_TOKEN_MAX_LIFETIME_MINUTES",
-    # Personal Access Tokens
-    "PAT_ENABLED",
     "MCP_ENABLED",
     "MCP_RESOURCE_URLS",
     "ONLY_ONE_PROJECT_MANAGER",

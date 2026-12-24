@@ -2,11 +2,11 @@ import json
 import logging
 
 import sentry_sdk
+from django.conf import settings
 from django.test import SimpleTestCase
 from sentry_sdk.transport import Transport
 
 from waldur_core.logging import sentry
-from waldur_core.server.constance_settings import CONSTANCE_CONFIG
 
 
 class _Capture(Transport):
@@ -269,7 +269,7 @@ class EventScrubberTest(SimpleTestCase):
         # without a change here.
         denylist = set(sentry.event_scrubber().denylist)
 
-        for key, options in CONSTANCE_CONFIG.items():
+        for key, options in settings.CONSTANCE_CONFIG.items():
             if len(options) > 2 and options[2] == "secret_field":
                 self.assertIn(key.lower(), denylist, key)
         self.assertNotIn("matrix_homeserver_url", denylist)

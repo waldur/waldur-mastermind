@@ -52,6 +52,7 @@ from urllib3 import exceptions
 from waldur_core.configuration import config
 from waldur_core.core import hooks as core_hooks
 from waldur_core.core.clean_html import clean_rendered_html
+from waldur_core.core.settings_groups import PatSettings
 
 if TYPE_CHECKING:
     from django.template.backends.django import Template as DjangoTemplate
@@ -1388,7 +1389,7 @@ def can_use_personal_access_tokens(user) -> bool:
     PAT_ENABLED gives them to every user; while it is off, only users with the
     can_use_personal_access_tokens flag have them. Staff are not special-cased.
     """
-    return bool(config.PAT_ENABLED or user.can_use_personal_access_tokens)
+    return PatSettings.load().enabled or user.can_use_personal_access_tokens
 
 
 def normalize_ip_address(value: str | None) -> str | None:

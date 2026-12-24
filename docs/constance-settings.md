@@ -2,11 +2,50 @@
 
 Waldur keeps the settings administrators change at runtime in its own settings store, `waldur_core.configuration`: changes made in the UI, the API or the Django admin take effect without restarting the application. A setting that was never changed has no stored row and reads as its default. The store replaced django-constance and keeps its setting definitions, so the names below still carry the `CONSTANCE_` prefix.
 
-Code reads a setting through `from waldur_core.configuration import config` (`config.SITE_NAME`) and tests change one with `waldur_core.configuration.testing.override_config`.
+Code reads a setting through its typed group (`PatSettings.load().enabled`), or through `from waldur_core.configuration import config` (`config.SITE_NAME`) while it has none. Tests change one with `waldur_core.configuration.testing.override_config`.
+
+## Typed groups
+
+New settings are declared in a **settings group**: a frozen dataclass in `settings_groups.py` of the app that owns them. The settings in `constance_settings.py` move to groups app by app; a test refuses new ones there.
+
+```python
+@dataclass(frozen=True)
+class PatSettings(
+    SettingsGroup,
+    slug="personal-access-tokens",
+    fieldset="Personal Access Tokens",
+    prefix="PAT_",
+):
+    enabled: bool = setting(default=False, public=True, help_text="...")
+    max_lifetime_days: int = setting(default=365, help_text="...")
+```
+
+- The key of a setting is the prefix and the field name in upper case: `PAT_MAX_LIFETIME_DAYS`.
+- `secret=True` encrypts the stored value and hides it in API responses and in the group's `repr()`. `public=True` serves the setting to everyone in `/api/configuration/`. `choices` makes a string a selection from a list.
+- `fieldset` is the title of the settings section. Several groups may share one. HomePort looks sections up by title, so do not change it.
+- A group belongs to the lowest layer that reads it, or `tach` rejects the import.
+- An extension returns its groups from `WaldurExtension.settings_groups()`. Groups of `waldur_core` apps are listed in `base_settings.py`.
+- `settings_groups.py` is imported while Django settings load, so it must not import models.
+
+`base_settings.py` builds `CONSTANCE_CONFIG`, its choices, fieldsets and public settings from the groups and from `constance_settings.py`. Startup fails if a key is declared twice or two groups share a slug.
+
+```python
+pat = PatSettings.load()  # all fields, in one query
+pat.max_lifetime_days
+
+# Both fields, or neither if one of them is locked by the deployment
+PatSettings.change(
+    {"enabled": True, "max_lifetime_days": 30}, source=Source.API, user=request.user
+)
+```
+
+`load()` returns a snapshot: call it where the values are needed and do not keep it. Tests still use `override_config(PAT_ENABLED=True)`.
+
+Images, dictionaries, lists and other types that need their own field cannot be declared in a group yet; they and the settings not converted so far are described below.
 
 ## Configuration Structure
 
-Settings are defined in `src/waldur_core/server/constance_settings.py` within the `CONSTANCE_CONFIG` dictionary.
+Settings that are not in a group are defined in `src/waldur_core/server/constance_settings.py` within the `CONSTANCE_CONFIG` dictionary.
 
 Each setting is a **3-element tuple** of basic metadata, and a separate `CONSTANCE_CONFIG_CHOICES` dictionary holds enum options:
 
