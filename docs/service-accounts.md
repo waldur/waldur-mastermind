@@ -337,6 +337,7 @@ They belong to the `projects` and `customers` event groups.
 | `service_account_created` | The account is created. |
 | `service_account_updated` | Its username, email, description, preferred identifier or state changes. |
 | `service_account_deleted` | It is closed, which is what deleting it through the API does, or its row is deleted while still open. |
+| `service_account_api_key_rotated` | Its API key is rotated. A rotation that fails writes no event. |
 
 A save that changes none of these fields writes no event, and removing the row
 of a closed account does not repeat the deletion event. The API key never

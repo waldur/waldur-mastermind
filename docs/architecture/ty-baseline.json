@@ -9443,14 +9443,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_mastermind/marketplace/accounts/handlers.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 28,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/marketplace/accounts/models.py": [
       {
         "rule": "missing-attribute",
@@ -9559,27 +9551,9 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-argument-type",
-        "startColumn": 63,
-        "endColumn": 66,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 63,
-        "endColumn": 66,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-union-attribute",
         "startColumn": 15,
         "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 63,
-        "endColumn": 66,
         "lineCount": 1
       },
       {
@@ -9592,18 +9566,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 28,
         "endColumn": 54,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 63,
-        "endColumn": 66,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 63,
-        "endColumn": 66,
         "lineCount": 1
       }
     ],
@@ -9719,18 +9681,6 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-argument-type",
-        "startColumn": 81,
-        "endColumn": 84,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 24,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-attribute",
         "startColumn": 46,
         "endColumn": 58,
@@ -9749,12 +9699,6 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-argument-type",
-        "startColumn": 81,
-        "endColumn": 84,
-        "lineCount": 1
-      },
-      {
         "rule": "missing-attribute",
         "startColumn": 46,
         "endColumn": 58,
@@ -9764,12 +9708,6 @@
         "rule": "invalid-argument-type",
         "startColumn": 30,
         "endColumn": 37,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 81,
-        "endColumn": 84,
         "lineCount": 1
       },
       {

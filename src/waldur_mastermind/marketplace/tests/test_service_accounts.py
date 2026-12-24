@@ -2,7 +2,7 @@ import json
 
 import httpx
 import respx
-from ddt import data, ddt
+from ddt import data, ddt, unpack
 from rest_framework import status, test
 
 from waldur_core.core.pagination import RESULT_COUNT_HEADER
@@ -1138,6 +1138,7 @@ class ServiceAccountEventTest(BaseServiceAccountTest):
     def _get_events(self):
         return Event.objects.filter(
             event_type__in=[
+                EventType.SERVICE_ACCOUNT_API_KEY_ROTATED,
                 EventType.SERVICE_ACCOUNT_CREATED,
                 EventType.SERVICE_ACCOUNT_UPDATED,
                 EventType.SERVICE_ACCOUNT_DELETED,
@@ -1317,8 +1318,74 @@ class ServiceAccountEventTest(BaseServiceAccountTest):
             self.assertNotIn(api_key, event.message)
             self.assertNotIn(api_key, json.dumps(event.context))
 
+    def _rotate_api_key(self, kind, account, backend_response):
+        respx.put(f"{SERVICE_ACCOUNT_URL}/{account.username}/rotate-api-key").mock(
+            return_value=backend_response
+        )
+        url = self._get_factory(kind).get_url(account)
+        return self.client.post(f"{url}rotate_api_key/")
+
+    @data("project", "customer")
+    def test_api_key_rotation_is_logged(self, kind):
+        account = self._create_account(kind)
+        api_key = "new-rotated-key-123"
+
+        response = self._rotate_api_key(
+            kind,
+            account,
+            httpx.Response(
+                200,
+                json={
+                    "apiKey": {
+                        "apiKey": api_key,
+                        "expiresAt": "2025-05-28T12:00:00Z",
+                    }
+                },
+            ),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["token"], api_key)
+        self._assert_logged(
+            EventType.SERVICE_ACCOUNT_API_KEY_ROTATED,
+            "API key of service account waldur has been rotated.",
+            account,
+            self._get_scope(kind),
+        )
+        event = self._get_events().get()
+        self.assertEqual(event.context["user_uuid"], self.fixture.staff.uuid.hex)
+        self.assertNotIn(api_key, event.message)
+        self.assertNotIn(api_key, json.dumps(event.context))
+
+    @data("project", "customer")
+    def test_refused_api_key_rotation_is_not_logged(self, kind):
+        account = self._create_account(kind)
+
+        response = self._rotate_api_key(
+            kind, account, httpx.Response(500, json={"error": "Backend error"})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self._get_events().exists())
+
+    @data(
+        ("project", {}),
+        ("customer", {}),
+        ("project", {"apiKey": None}),
+        ("customer", {"apiKey": {"apiKey": None, "expiresAt": None}}),
+    )
+    @unpack
+    def test_api_key_rotation_without_a_new_key_is_not_logged(self, kind, answer):
+        account = self._create_account(kind)
+
+        response = self._rotate_api_key(kind, account, httpx.Response(200, json=answer))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self._get_events().exists())
+
     def test_events_are_listed_for_customers_and_projects(self):
         for event_type in (
+            EventType.SERVICE_ACCOUNT_API_KEY_ROTATED,
             EventType.SERVICE_ACCOUNT_CREATED,
             EventType.SERVICE_ACCOUNT_UPDATED,
             EventType.SERVICE_ACCOUNT_DELETED,

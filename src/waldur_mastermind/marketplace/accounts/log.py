@@ -21,3 +21,19 @@ def log_offering_user_initial_password_revealed(
         event_context={"offering_user": offering_user},
         scopes=[offering_user.offering, offering_user.offering.customer],
     )
+
+
+def log_service_account_api_key_rotated(
+    service_account: models.ProjectServiceAccount | models.CustomerServiceAccount,
+):
+    """Audit a rotation the backend has carried out.
+
+    The user who asked for it is in the context every event inherits from its
+    request. The new key must stay out of the event.
+    """
+    event_logger.emit(
+        "API key of service account {service_account_username} has been rotated.",
+        event_type=EventType.SERVICE_ACCOUNT_API_KEY_ROTATED,
+        event_context={"service_account": service_account},
+        scopes=[service_account, service_account.scope],
+    )

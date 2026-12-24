@@ -93,7 +93,7 @@
       },
       "info": {
         "read_model_imports": 476,
-        "public_imports": 543
+        "public_imports": 540
       }
     },
     "M6": {
@@ -176,7 +176,7 @@
       "target": "0",
       "ratchet": {
         "files_with_type_errors": {
-          "value": 46,
+          "value": 45,
           "better": "lower"
         }
       },
