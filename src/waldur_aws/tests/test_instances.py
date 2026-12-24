@@ -43,6 +43,19 @@ class InstanceCreateTest(test.APITestCase):
         self.assertEqual(instance.key_name, ssh_key.name)
         self.assertEqual(instance.key_fingerprint, ssh_key.fingerprint_md5)
 
+    @mock.patch("waldur_aws.executors.InstanceCreateExecutor.execute")
+    def test_long_ssh_key_name_is_cut(self, executor_mock):
+        ssh_key = SshPublicKeyFactory(user=self.fixture.owner, name="k" * 150)
+        self.client.force_authenticate(self.fixture.owner)
+        payload = self._get_valid_payload()
+        payload["ssh_public_key"] = SshPublicKeyFactory.get_url(ssh_key)
+
+        response = self.client.post(self.url, payload)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        instance = Instance.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(instance.key_name, "k" * 50)
+
     @data("member", "customer_support", "global_support")
     @mock.patch("waldur_aws.executors.InstanceCreateExecutor.execute")
     def test_who_only_sees_the_project_cannot_create_an_instance(

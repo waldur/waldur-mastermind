@@ -79,8 +79,11 @@ class DigitalOceanBackend(ServiceBackend):
             ssh_key = SshPublicKey.objects.get(uuid=ssh_key_uuid)
             backend_ssh_key = self.get_or_create_ssh_key(ssh_key)
 
-            droplet.key_name = ssh_key.name
+            # Saved before the droplet starts: an error here must not leave
+            # a running droplet without a backend_id.
+            droplet.key_name = ssh_key.name[: droplet.KEY_NAME_MAX_LENGTH]
             droplet.key_fingerprint = ssh_key.fingerprint_md5
+            droplet.save(update_fields=["key_name", "key_fingerprint"])
 
         backend_droplet = digitalocean.Droplet(
             token=self.manager.token,
@@ -93,10 +96,9 @@ class DigitalOceanBackend(ServiceBackend):
         )
         backend_droplet.create()
 
-        action_id = backend_droplet.action_ids[-1]
         droplet.backend_id = backend_droplet.id
-        droplet.save()
-        return action_id
+        droplet.save(update_fields=["backend_id"])
+        return backend_droplet.action_ids[-1]
 
     @digitalocean_error_handler
     def destroy(self, droplet):

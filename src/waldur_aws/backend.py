@@ -440,7 +440,7 @@ class AWSBackend(ServiceBackend):
 
             # Saved before the machine starts: an error here must not leave
             # a running machine without a backend_id.
-            instance.key_name = ssh_key.name
+            instance.key_name = ssh_key.name[: instance.KEY_NAME_MAX_LENGTH]
             instance.key_fingerprint = ssh_key.fingerprint_md5
             instance.save(update_fields=["key_name", "key_fingerprint"])
 

@@ -1769,7 +1769,9 @@ class VirtualMachine(IPCoordinatesMixin, core_models.RuntimeStateMixin, BaseReso
 
     image_name = models.CharField(max_length=150, blank=True)
 
-    key_name = models.CharField(max_length=50, blank=True)
+    # Shorter than SshPublicKey.name: cut the name before storing it here.
+    KEY_NAME_MAX_LENGTH = 50
+    key_name = models.CharField(max_length=KEY_NAME_MAX_LENGTH, blank=True)
     key_fingerprint = models.CharField(max_length=47, blank=True)
 
     user_data = models.TextField(
