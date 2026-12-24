@@ -18,6 +18,7 @@ from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import RestrictedSerializerMixin
+from waldur_core.core.utils import request_object
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
@@ -623,7 +624,7 @@ class ProviderOfferingSoftwareCatalogMixin:
     @action(detail=True, methods=["post"])
     def add_software_catalog(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        data = request.data.copy()
+        data = request_object(request).copy()
         data["offering"] = offering.uuid.hex
         serializer = serializers.OfferingSoftwareCatalogSerializer(
             data=data, context=self.get_serializer_context()
@@ -674,7 +675,7 @@ class ProviderOfferingSoftwareCatalogMixin:
     def update_software_catalog(self, request, uuid=None):
         offering = self.get_object()
         offering_catalog = self._get_offering_catalog(
-            offering, request.data.get("offering_catalog_uuid")
+            offering, request_object(request).get("offering_catalog_uuid")
         )
 
         serializer = serializers.OfferingSoftwareCatalogUpdateSerializer(
@@ -736,7 +737,7 @@ class ProviderOfferingSoftwareCatalogMixin:
     def remove_software_catalog(self, request, uuid=None):
         offering = self.get_object()
         offering_catalog = self._get_offering_catalog(
-            offering, request.data.get("offering_catalog_uuid")
+            offering, request_object(request).get("offering_catalog_uuid")
         )
 
         try:

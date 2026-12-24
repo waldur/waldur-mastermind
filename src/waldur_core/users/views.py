@@ -23,6 +23,7 @@ from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.models import User
 from waldur_core.core.permissions import ActionsPermission, has_staff_access
+from waldur_core.core.utils import request_object
 from waldur_core.core.views import (
     ActionsViewSet,
     ReadOnlyActionsViewSet,
@@ -290,7 +291,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
     )
     @action(detail=False, methods=["post"], permission_classes=[])
     def approve(self, request):
-        token = request.data.get("token")
+        token = request_object(request).get("token")
         if not token:
             raise ValidationError("token is required parameter")
 
@@ -320,7 +321,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
     )
     @action(detail=False, methods=["post"], permission_classes=[])
     def reject(self, request):
-        token = request.data.get("token")
+        token = request_object(request).get("token")
         if not token:
             raise ValidationError("token is required parameter")
         user, invitation = parse_invitation_token(token)

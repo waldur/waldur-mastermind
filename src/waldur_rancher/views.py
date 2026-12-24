@@ -27,6 +27,7 @@ from waldur_core.core import views as core_views
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.permissions import ActionsPermission, has_staff_access
 from waldur_core.core.serializers import DetailSerializer
+from waldur_core.core.utils import request_object
 from waldur_core.structure import exceptions as structure_exceptions
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
@@ -609,7 +610,10 @@ class YamlMixin(_ViewSetHost):
             yaml = getattr(backend, self.get_yaml_method)(workload)
             return response.Response({"yaml": yaml}, status=status.HTTP_200_OK)
         else:
-            yaml = request.data["yaml"]
+            data = request_object(request)
+            if "yaml" not in data:
+                raise ValidationError({"yaml": [_("This field is required.")]})
+            yaml = data["yaml"]
             try:
                 getattr(backend, self.put_yaml_method)(workload, yaml)
             except RancherException as e:

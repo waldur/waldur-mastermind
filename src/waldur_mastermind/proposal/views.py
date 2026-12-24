@@ -21,7 +21,7 @@ from django.db.models import (
     Subquery,
 )
 from django.db.models.functions import Coalesce
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone as timezone
@@ -4148,8 +4148,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             count = request.query_params.get("count", "1")
 
             if repeat in ["true", "True"] and int(count) > 1:
-                cutoff_time_str = request.data.get("cutoff_time")
-                start_time_str = request.data.get("start_time")
+                data = core_utils.request_object(request).copy()
+                cutoff_time_str = data.get("cutoff_time")
+                start_time_str = data.get("start_time")
                 if not cutoff_time_str or not start_time_str:
                     raise exceptions.ValidationError(
                         {"cutoff_time": _("Repeated rounds need a cut-off.")}
@@ -4159,7 +4160,6 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 start_time = datetime.strptime(start_time_str, "%Y-%m-%dT%H:%M")
 
                 duration = cutoff_time - start_time
-                data = request.data.copy()
                 all_created_data = []
 
                 for i in range(int(count)):
@@ -11147,7 +11147,9 @@ class ProposalViewSet(
         # The step acted on is the one the request names: several may be
         # active at once. Its call step validates the outcome against the
         # step's outcome set.
-        named_step = self._named_step(proposal, request.data.get("step_uuid"))
+        named_step = self._named_step(
+            proposal, core_utils.request_object(request).get("step_uuid")
+        )
         if named_step is not None and named_step.call_step.round_scoped:
             raise exceptions.ValidationError(
                 {
@@ -12127,10 +12129,11 @@ class ProposalViewSet(
     def detach_documents(self, request, uuid=None):
         proposal = cast(models.Proposal, self.get_object())
         # Handle both JSON (list) and form data (QueryDict with getlist)
-        if hasattr(request.data, "getlist"):
-            documents = request.data.getlist("documents", [])
+        data = core_utils.request_object(request)
+        if isinstance(data, QueryDict):
+            documents = data.getlist("documents", [])
         else:
-            documents = request.data.get("documents", [])
+            documents = data.get("documents", [])
         with transaction.atomic():
             # Submitting takes the same lock and counts the documents under
             # it, so a detach cannot leave a submitted proposal below the
@@ -13000,7 +13003,9 @@ class ProposalViewSet(
         try:
             return self.get_object()
         except Http404:
-            contribution_uuid = request.data.get("contribution_uuid")
+            contribution_uuid = core_utils.request_object(request).get(
+                "contribution_uuid"
+            )
             try:
                 contribution = (
                     models.StepContribution.objects.filter(
@@ -15459,7 +15464,8 @@ class ReviewerProfileViewSet(ActionsViewSet):
                 _("You can only import publications to your own profile.")
             )
 
-        source = request.data.get("source", "orcid")
+        data = core_utils.request_object(request)
+        source = data.get("source", "orcid")
 
         if source == "orcid":
             if not profile.orcid_id:
@@ -15471,7 +15477,7 @@ class ReviewerProfileViewSet(ActionsViewSet):
             return response.Response({"imported_count": result.get("created", 0)})
 
         elif source == "doi":
-            doi = request.data.get("doi")
+            doi = data.get("doi")
             if not doi:
                 raise exceptions.ValidationError({"doi": _("DOI is required.")})
 
@@ -16773,7 +16779,7 @@ class ReviewerSuggestionViewSet(ReadOnlyActionsViewSet):
                 _("Only pending suggestions can be rejected.")
             )
 
-        reason = request.data.get("reason", "")
+        reason = core_utils.request_object(request).get("reason", "")
         suggestion.status = ReviewerSuggestionStatuses.REJECTED
         suggestion.reviewed_by = user
         suggestion.reviewed_at = timezone.now()
@@ -16926,7 +16932,9 @@ class PublicReviewerInvitationViewSet(InvitationAcceptanceMixin, viewsets.ViewSe
         self._link_profile(invitation, profile, request.user)
 
         # Process optional self-declared conflicts
-        declared_conflicts = request.data.get("declared_conflicts", [])
+        declared_conflicts = core_utils.request_object(request).get(
+            "declared_conflicts", []
+        )
         created_conflicts = self._process_self_declared_conflicts(
             declared_conflicts, invitation
         )

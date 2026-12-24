@@ -44,6 +44,7 @@ from django.urls import resolve
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 from django.utils.html import escape
+from django.utils.translation import gettext_lazy
 from rest_framework.fields import BooleanField
 from rest_framework.serializers import ValidationError
 from rest_framework.settings import api_settings
@@ -146,6 +147,18 @@ def query_param_is_true(request, name):
     """True when the query parameter is one of the values DRF's BooleanField
     reads as true ("true", "1", "yes", "on", ...), in any letter case."""
     return str(request.query_params.get(name, "")).lower() in BooleanField.TRUE_VALUES
+
+
+def request_object(request) -> dict:
+    """The body of ``request``, for code that reads it before a serializer does.
+
+    Valid JSON need not be an object: a list, a string, a number or null would
+    fail on ``.get()`` or ``[...]`` and answer 500. Form data passes, as a
+    QueryDict is a dict.
+    """
+    if not isinstance(request.data, dict):
+        raise ValidationError(gettext_lazy("Expected an object."))
+    return request.data
 
 
 def month_start(date):

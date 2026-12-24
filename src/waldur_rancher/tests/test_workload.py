@@ -3,6 +3,7 @@ from unittest import mock
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import NonObjectBodyMixin
 from waldur_rancher import models
 
 from . import factories, fixtures
@@ -12,7 +13,7 @@ def detail_url(obj, view_name):
     return "http://testserver" + reverse(view_name, kwargs={"uuid": obj.uuid.hex})
 
 
-class WorkloadUpdateTest(test.APITestCase):
+class WorkloadUpdateTest(NonObjectBodyMixin, test.APITestCase):
     """A workload stays in the cluster, Rancher project and namespace it runs in."""
 
     def setUp(self):
@@ -74,6 +75,18 @@ class WorkloadUpdateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assert_in_place()
         self.assertEqual(self.workload.scale, 2)
+
+    @mock.patch("waldur_rancher.backend.RancherBackend.client")
+    def test_yaml_needs_an_object_with_the_yaml(self, client):
+        # The mixin serves the same action for ingresses, services and HPAs.
+        url = self.url + "yaml/"
+        self.assert_non_object_body_refused(url, "put")
+
+        response = self.send_json(url, {}, "put")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("yaml", response.data)
+        client.put_workload_yaml.assert_not_called()
 
     @mock.patch("waldur_rancher.backend.RancherBackend.client")
     def test_redeploy_after_an_attempted_move_acts_on_its_own_project(self, client):

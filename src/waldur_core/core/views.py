@@ -152,6 +152,7 @@ from waldur_core.core.utils import (
     get_ip_address,
     get_rate_limit_address,
     network_acl_widens,
+    request_object,
 )
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
@@ -1093,7 +1094,7 @@ def override_db_settings(request):
         return Response(values)
 
     # Parse bracket notation keys for nested dict fields (e.g., multilingual images)
-    data = _parse_bracket_notation(request.data)
+    data = _parse_bracket_notation(request_object(request))
 
     serializer = ConstanceSettingsSerializer(data=data)
     serializer.is_valid(raise_exception=True)
@@ -1914,7 +1915,7 @@ class QueryViewSet(generics.GenericAPIView):
     )
     def post(self, request, *args, **kwargs):
         data = []
-        query = request.data.get("query")
+        query = request_object(request).get("query")
         if not query:
             return Response(
                 {"error": "Query parameter is required"},
@@ -2364,7 +2365,7 @@ class ActionMethodMixin:
             parent_obj_name = None
 
             if method == "POST":
-                data = self.request.data.copy()
+                data = request_object(self.request).copy()
                 serializer_class = self.get_serializer_class()
                 model = self.get_serializer_class().Meta.model
                 parent_model = obj.__class__

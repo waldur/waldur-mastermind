@@ -1109,11 +1109,10 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def update_attributes(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        if not isinstance(request.data, dict):
-            raise rf_exceptions.ValidationError("Dictionary is expected.")
-        offering_checks.clean_attributes(request.data, offering.category)
+        attributes = core_utils.request_object(request)
+        offering_checks.clean_attributes(attributes, offering.category)
         catalog_services.update_offering_attributes(
-            offering=offering, attributes=request.data, user=request.user
+            offering=offering, attributes=attributes, user=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
@@ -1898,7 +1897,7 @@ class BaseProviderOfferingViewSet(
     def update_offering_component(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
 
-        component_to_update_uuid = request.data.get("uuid")
+        component_to_update_uuid = core_utils.request_object(request).get("uuid")
         if not component_to_update_uuid:
             return Response(
                 {"details": _("UUID for offering component was not provided.")},
@@ -1946,7 +1945,7 @@ class BaseProviderOfferingViewSet(
     def remove_offering_component(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
 
-        component_to_remove_uuid = request.data.get("uuid")
+        component_to_remove_uuid = core_utils.request_object(request).get("uuid")
         if not component_to_remove_uuid:
             return Response(
                 {
@@ -2491,7 +2490,10 @@ class BaseProviderOfferingViewSet(
             )
         except catalog_models.OfferingUserAttributeConfig.DoesNotExist:
             # Create new config
-            data = {**request.data, "offering": str(offering.uuid)}
+            data = {
+                **core_utils.request_object(request),
+                "offering": str(offering.uuid),
+            }
             serializer = catalog_serializers.OfferingUserAttributeConfigSerializer(
                 data=data,
                 context=self.get_serializer_context(),
@@ -3824,11 +3826,10 @@ class OfferingReleaseViewSet(core_views.ActionsViewSet):
         # Only the offering is resolved before the check: the rest of the
         # validation would tell anyone which releases another provider's
         # offering has.
-        if not isinstance(request.data, dict):
-            raise ValidationError(_("Expected an object."))
+        data = core_utils.request_object(request)
         field = view.get_serializer().fields["offering"]
         try:
-            offering = field.to_internal_value(request.data.get("offering"))
+            offering = field.to_internal_value(data.get("offering"))
         except ValidationError as e:
             raise ValidationError({"offering": e.detail})
         if has_permission(
