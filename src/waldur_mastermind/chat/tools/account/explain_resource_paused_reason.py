@@ -7,8 +7,9 @@ the order Homeport explains them on the resource page:
      spend), SlurmPeriodicUsagePolicy (usage% over (1+grace_ratio)*100), or
      any other, named by its type.
   2. The usage limit (``Resource.usage_limit_restriction``).
-  3. Project end-date / grace-period expiry (included as compounding context
-     even when 1 or 2 is the primary cause).
+  3. An end date that has passed: the project's, or the resource's own. The
+     project's is included as compounding context even when 1 or 2 is the
+     primary cause.
   4. Staff, or nobody on record.
 
 Unlike Homeport, a policy is passed over while the grace period holds the
@@ -31,6 +32,8 @@ from __future__ import annotations
 from datetime import UTC
 from decimal import Decimal, InvalidOperation
 
+from django.utils import timezone
+
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     consumer_resources,
@@ -42,6 +45,7 @@ from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.output_schemas import BOOLEAN, STRING, nullable, obj
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import InvoiceItem
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import ResourceStates, UsageLimitRestrictions
 from waldur_mastermind.marketplace.resources.services import (
     STAFF_ATTRIBUTION_SOURCE,
@@ -56,6 +60,9 @@ POLICY_NAMES = {
     "CustomerEstimatedCostPolicy": "organization cost policy",
     "CustomerComponentUsagePolicy": "organization usage policy",
 }
+
+# Causes that explain a pause by an end date.
+END_DATE_CAUSES = ("project_grace_period", "resource_end_date", "end_date_moved")
 
 
 def _project_grace_context(project) -> dict | None:
@@ -74,6 +81,65 @@ def _project_grace_context(project) -> dict | None:
     }
 
 
+def _passed_end_dates(resource) -> tuple[bool, bool]:
+    """Whether the resource's own end date, and its project's, hold it paused.
+
+    Each counts from the day after it, or from the day itself without a grace
+    period (``marketplace/resources/utils.py::is_held_by_project_grace``). An
+    expired project holds its resources whatever grace their offering sets.
+    """
+    today = timezone.localdate()
+
+    def has_passed(end_date, effective_end) -> bool:
+        return bool(end_date and (end_date < today or effective_end <= today))
+
+    project = resource.project
+    return (
+        has_passed(resource.end_date, resource.resource_effective_end()),
+        has_passed(project.end_date, resource.project_effective_end())
+        or bool(project.is_expired),
+    )
+
+
+def _end_date_summary(resource, by_resource: bool, by_project: bool) -> str:
+    """Why an end date holds ``resource`` paused, and what lifts the pause."""
+    project = resource.project
+    own = f"its own end date ({resource.end_date}) has been reached"
+    projects = (
+        f"the end date of project '{project.name}' ({project.end_date}) has been "
+        "reached"
+    )
+    if by_resource and by_project:
+        reason = f"{own}, and {projects}"
+        remedy = "Extending both end dates lifts"
+    elif by_resource:
+        reason = own
+        remedy = "Extending the resource's end date lifts"
+    elif by_project:
+        reason = projects
+        remedy = "Extending the project end date lifts"
+    else:
+        reason = "of an end date that no longer applies"
+        remedy = ""
+    if resource.state in (ResourceStates.TERMINATING, ResourceStates.TERMINATED):
+        # Nothing lifts the pause of these.
+        return (
+            f"{resource.name} was paused because {reason}. It is "
+            f"{ResourceStates(resource.state).label.lower()}, so the pause stays."
+        )
+    if not remedy:
+        return (
+            f"{resource.name} was paused because {reason}. The pause should lift "
+            "automatically, unless a usage limit or a policy still requires it."
+        )
+    return (
+        f"{resource.name} is paused because {reason}. With any grace period, its "
+        f"termination date is {resource.effective_end_date}. {remedy} this pause, "
+        "unless a usage limit or a policy still requires the resource to stay "
+        "paused."
+    )
+
+
 # attribution and the limit_cost/grace_ratio values are copied as stored
 # in Resource.attributes, so they are left open.
 OUTPUT_SCHEMA = obj(
@@ -86,7 +152,8 @@ OUTPUT_SCHEMA = obj(
                 "downscaled": BOOLEAN,
                 "restrict_member_access": BOOLEAN,
                 "state": STRING,
-            }
+            },
+            optional={"end_date": STRING, "effective_end_date": STRING},
         ),
         "project": obj(
             {"name": STRING, "uuid": STRING},
@@ -103,6 +170,8 @@ OUTPUT_SCHEMA = obj(
                 "not_paused",
                 "project_end_date",
                 "project_grace_period",
+                "resource_end_date",
+                "end_date_moved",
                 "cost_policy",
                 "slurm_grace",
                 "policy",
@@ -139,7 +208,8 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 "Authoritative tool for any question about a resource's "
                 "paused state — reports the primary cause (cost policy "
                 "fired, SLURM grace ratio exceeded, another policy, usage "
-                "limit reached, project grace period, manual pause, or "
+                "limit reached, end date of the project or of the resource "
+                "passed, manual pause, or "
                 "'not paused') along with supporting numbers (limit cost "
                 "vs spend; usage % vs grace limit) and the project's "
                 "end-date / grace-period context. ALWAYS use this for "
@@ -280,6 +350,15 @@ class ExplainResourcePausedReasonTool(BaseTool):
 
         limit_holds = resource.usage_limit_restriction == UsageLimitRestrictions.PAUSED
 
+        # An end date that is reached during somebody else's pause holds it too,
+        # without the marker.
+        by_resource_end, by_project_end = (
+            _passed_end_dates(resource)
+            if resource.paused_by_grace_period
+            or LifecyclePluginOptions.of(resource.offering).supports_pausing
+            else (False, False)
+        )
+
         if attribution and klass and not resource.paused_by_grace_period:
             if klass == "ProjectEstimatedCostPolicy":
                 primary_cause = "cost_policy"
@@ -321,7 +400,12 @@ class ExplainResourcePausedReasonTool(BaseTool):
         elif resource.paused_by_grace_period:
             # Set only by the grace-period lifecycle; any policy entry is left
             # over from a policy that handed its pause over.
-            primary_cause = "project_grace_period"
+            if by_project_end:
+                primary_cause = "project_grace_period"
+            elif by_resource_end:
+                primary_cause = "resource_end_date"
+            else:
+                primary_cause = "end_date_moved"
 
         resumes_at = None
         if primary_cause == "usage_limit" and resource.usage_limit_resumes_at:
@@ -361,13 +445,8 @@ class ExplainResourcePausedReasonTool(BaseTool):
                     f" The limit resets at {resumes_at:%Y-%m-%d %H:%M} UTC; the "
                     "pause lifts then, unless something else still requires it."
                 )
-        elif primary_cause == "project_grace_period":
-            summary = (
-                f"{resource.name} is paused because project '{project.name}' "
-                "is in its grace period after its end date. Extending the "
-                "project end date lifts this pause, unless a usage limit or a "
-                "policy still requires the resource to stay paused."
-            )
+        elif primary_cause in END_DATE_CAUSES:
+            summary = _end_date_summary(resource, by_resource_end, by_project_end)
         elif set_by_staff:
             summary = f"{resource.name} was paused manually by staff{timestamp_part}."
         elif primary_cause == "manual":
@@ -383,19 +462,31 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 " The usage limit is also recorded as holding this pause, so the "
                 "resource may stay paused after the policy lets go."
             )
-        elif limit_holds and resource.paused_by_grace_period:
-            summary += (
-                " The end date of the resource or its project also holds this pause."
-            )
         elif limit_holds and set_by_staff:
             summary += f" Staff also paused it{timestamp_part}."
 
-        if grace_context:
+        if primary_cause not in END_DATE_CAUSES:
+            if by_resource_end:
+                summary += (
+                    f" The resource's end date ({resource.end_date}) has been "
+                    "reached and also holds this pause."
+                )
+            if by_project_end:
+                summary += (
+                    f" The project's end date ({project.end_date}) has been "
+                    "reached and also holds this pause."
+                )
+
+        # Skipped where the project's date is named above: its own grace length
+        # can differ from the one the offering gives this resource.
+        if (
+            grace_context
+            and not by_project_end
+            and primary_cause not in END_DATE_CAUSES
+        ):
             if grace_context["is_in_grace_period"]:
                 summary += (
-                    f" Project '{project.name}' is "
-                    + ("" if primary_cause == "project_grace_period" else "also ")
-                    + "in grace period "
+                    f" Project '{project.name}' is also in grace period "
                     f"(end_date {grace_context['end_date']}, "
                     f"effective_end_date {grace_context['effective_end_date']})."
                 )
@@ -415,6 +506,14 @@ class ExplainResourcePausedReasonTool(BaseTool):
                     "downscaled": resource.downscaled,
                     "restrict_member_access": resource.restrict_member_access,
                     "state": state_labels.get(resource.state, resource.state),
+                    **(
+                        {
+                            "end_date": resource.end_date.isoformat(),
+                            "effective_end_date": str(resource.effective_end_date),
+                        }
+                        if resource.end_date
+                        else {}
+                    ),
                 },
                 "project": {
                     "name": project.name,

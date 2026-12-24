@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
+from django.utils import timezone
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProjectRole
@@ -18,7 +19,9 @@ from waldur_mastermind.chat.tools.account.explain_resource_paused_reason import 
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.tests import factories as invoices_factories
+from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import services as resources_services
+from waldur_mastermind.marketplace.resources.utils import pause_for_grace
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.policy.resource_flags import save_flag_changes
 from waldur_mastermind.policy.tests import factories as policy_factories
@@ -176,7 +179,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
         self.assertEqual(result["data"]["primary_cause"], "project_grace_period")
         assert_matches_output_schema(self.tool, result)
-        self.assertIn("grace period", result["summary"])
+        self.assertIn("the end date of project", result["summary"])
 
     def test_manual_pause_no_attribution(self):
         resource = self._make_resource(
@@ -299,8 +302,10 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         self.assertEqual(self._explain(resource)["data"]["primary_cause"], "manual")
 
     def test_usage_limit_comes_before_the_grace_period_and_staff(self):
+        self.fixture.project.end_date = timezone.localdate() - timedelta(days=1)
+        self.fixture.project.save()
         for entry, by_grace_period, also in (
-            ({"source": "grace_period"}, True, "end date of the resource"),
+            ({"source": "grace_period"}, True, "The project's end date"),
             ({"source": "staff"}, False, "Staff also paused it"),
         ):
             with self.subTest(entry=entry):
@@ -334,6 +339,128 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         )
         self.assertEqual(result["data"]["primary_cause"], "usage_limit")
         self.assertIsNone(result["data"]["policy_details"])
+
+    def _pause_by_end_dates(self, resource_end=None, project_end=None, grace=None):
+        """A resource the grace period paused, with end dates in days from today."""
+        today = timezone.localdate()
+        project = self.fixture.project
+        if project_end is not None:
+            project.end_date = today + timedelta(days=project_end)
+            project.save()
+        resource = self._make_resource(name="Ending VM", paused=False)
+        resource.offering.plugin_options = {
+            "supports_pausing": True,
+            **({} if grace is None else {"grace_period_days": grace}),
+        }
+        resource.offering.save()
+        if resource_end is not None:
+            resource.end_date = today + timedelta(days=resource_end)
+            resource.save()
+        self.assertTrue(pause_for_grace(resource))
+        return resource
+
+    def test_pause_by_the_resources_own_end_date(self):
+        # In its grace window, past it, and a hard stop on the day itself.
+        for resource_end, grace in ((-2, 30), (-40, 30), (0, None)):
+            for project_end in (None, 100):
+                with self.subTest(end=resource_end, project_end=project_end):
+                    resource = self._pause_by_end_dates(
+                        resource_end, project_end, grace
+                    )
+                    result = self._explain(resource)
+                    self.assertEqual(
+                        result["data"]["primary_cause"], "resource_end_date"
+                    )
+                    self.assertIn(resource.end_date.isoformat(), result["summary"])
+                    self.assertIn(
+                        resource.effective_end_date.isoformat(), result["summary"]
+                    )
+                    self.assertIn("Extending the resource", result["summary"])
+                    self.assertEqual(
+                        result["data"]["resource"]["end_date"],
+                        resource.end_date.isoformat(),
+                    )
+                    self.assertNotIn("project", result["summary"])
+
+    def test_pause_by_the_project_end_date(self):
+        resource = self._pause_by_end_dates(resource_end=100, project_end=-2, grace=30)
+        result = self._explain(resource)
+        self.assertEqual(result["data"]["primary_cause"], "project_grace_period")
+        self.assertIn("Extending the project end date", result["summary"])
+        # The offering's grace length decides, not the project's own (none here).
+        self.assertIn(resource.effective_end_date.isoformat(), result["summary"])
+        self.assertNotIn("compounds", result["summary"])
+
+    def test_pause_by_both_end_dates_needs_both_extended(self):
+        resource = self._pause_by_end_dates(resource_end=-1, project_end=-2, grace=30)
+        result = self._explain(resource)
+        self.assertEqual(result["data"]["primary_cause"], "project_grace_period")
+        self.assertIn("Extending both end dates", result["summary"])
+
+    def test_pause_by_an_end_date_that_has_moved_since(self):
+        resource = self._pause_by_end_dates(resource_end=-2, grace=30)
+        type(resource).objects.filter(pk=resource.pk).update(end_date=None)
+        result = self._explain(resource)
+        self.assertEqual(result["data"]["primary_cause"], "end_date_moved")
+        self.assertIn("no longer", result["summary"])
+        self.assertNotIn("Extending", result["summary"])
+
+    def test_a_terminated_resource_gets_no_advice(self):
+        for end_date in (None, timezone.localdate() - timedelta(days=2)):
+            for state in (ResourceStates.TERMINATING, ResourceStates.TERMINATED):
+                with self.subTest(end_date=end_date, state=state):
+                    resource = self._pause_by_end_dates(resource_end=-2, grace=30)
+                    type(resource).objects.filter(pk=resource.pk).update(
+                        end_date=end_date, state=state
+                    )
+                    summary = self._explain(resource)["summary"]
+                    self.assertIn("so the pause stays", summary)
+                    self.assertNotIn("Extending", summary)
+                    self.assertNotIn("lift", summary)
+
+    def test_an_end_date_reached_during_another_pause_is_named(self):
+        policy_entry = _attribution_blob(
+            "SlurmPeriodicUsagePolicy",
+            "93000000000000000000000000000009",
+            self.fixture.project.name,
+            limit_cost="0",
+        )
+        self.fixture.project.end_date = timezone.localdate() - timedelta(days=2)
+        self.fixture.project.grace_period_days = 5
+        self.fixture.project.save()
+        for entry, restriction, cause in (
+            ({"source": "usage_limit"}, "paused", "usage_limit"),
+            (policy_entry, "", "slurm_grace"),
+        ):
+            with self.subTest(cause=cause):
+                resource = self._make_resource(
+                    paused=True,
+                    usage_limit_restriction=restriction,
+                    end_date=timezone.localdate() - timedelta(days=1),
+                    attributes={"_policy_attribution": {"paused": entry}},
+                )
+                resource.offering.plugin_options = {
+                    "supports_pausing": True,
+                    "grace_period_days": 30,
+                }
+                resource.offering.save()
+                self.assertFalse(pause_for_grace(resource))
+                result = self._explain(resource)
+                self.assertEqual(result["data"]["primary_cause"], cause)
+                self.assertIn("The resource's end date", result["summary"])
+                self.assertIn("The project's end date", result["summary"])
+                # The project's own clock is not this resource's.
+                self.assertNotIn("effective_end_date", result["summary"])
+
+    def test_usage_limit_pause_names_the_end_date_that_holds_it_too(self):
+        resource = self._pause_by_end_dates(resource_end=-2, project_end=100, grace=30)
+        type(resource).objects.filter(pk=resource.pk).update(
+            usage_limit_restriction="paused"
+        )
+        result = self._explain(resource)
+        self.assertEqual(result["data"]["primary_cause"], "usage_limit")
+        self.assertIn("The resource's end date", result["summary"])
+        self.assertNotIn("project", result["summary"])
 
     def test_organization_cost_policy_pause(self):
         policy = policy_factories.CustomerEstimatedCostPolicyFactory(
