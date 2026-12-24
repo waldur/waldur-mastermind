@@ -14,7 +14,11 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests.factories import OfferingFactory
-from waldur_mastermind.marketplace_openstack import utils
+from waldur_mastermind.marketplace_openstack import (
+    STORAGE_MODE_DYNAMIC,
+    STORAGE_MODE_FIXED,
+    utils,
+)
 from waldur_mastermind.marketplace_openstack.tests.mocks import (
     MOCK_FLAVOR,
     MOCK_IMAGE,
@@ -92,7 +96,8 @@ class ImportAsMarketplaceResourceTest(BaseOpenStackTest):
 
         self.import_tenant(tenant)
 
-        self.mock_get_limits.assert_called_once_with(tenant, False)
+        # The offering does not set storage_mode, whose default is fixed.
+        self.mock_get_limits.assert_called_once_with(tenant, True)
 
         self.assertTrue(
             marketplace_models.Resource.objects.filter(scope=tenant).exists()
@@ -443,6 +448,21 @@ class TenantImportTest(test.APITestCase):
         self.assertEqual(resource.offering, self.offering)
         self.assertEqual(response.data["uuid"], resource.uuid.hex)
 
+    @data({}, {"storage_mode": STORAGE_MODE_FIXED})
+    def test_tenant_gets_storage_limit_in_fixed_mode_which_is_the_default(
+        self, plugin_options
+    ):
+        self.assertEqual(
+            self.import_limits(plugin_options),
+            {"ram": 1024, "cores": 2, "storage": 10 * 1024},
+        )
+
+    def test_tenant_gets_volume_type_limits_in_dynamic_mode(self):
+        self.assertEqual(
+            self.import_limits({"storage_mode": STORAGE_MODE_DYNAMIC}),
+            {"ram": 1024, "cores": 2, **MOCK_LIMITS._info},
+        )
+
     @patch("waldur_core.logging.event_logger.emit")
     def test_event_is_emitted(self, logger_mock: mock.Mock):
         self.import_tenant()
@@ -516,6 +536,15 @@ class TenantImportTest(test.APITestCase):
             response.status_code, status.HTTP_400_BAD_REQUEST, response.data
         )
         self.assertIn("Tenant lookup failed", str(response.data))
+
+    def import_limits(self, plugin_options):
+        self.offering.plugin_options = plugin_options
+        self.offering.save(update_fields=["plugin_options"])
+        response = self.import_tenant()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        return marketplace_models.Resource.objects.get(
+            uuid=response.data["uuid"]
+        ).limits
 
     def import_tenant(self, user="staff", additional_details=None):
         self.client.force_authenticate(getattr(self.fixture, user))

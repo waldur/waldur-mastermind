@@ -1533,7 +1533,7 @@ def create_marketplace_resource(
         return resource
 
     backend = instance.get_backend()
-    storage_mode = offering.plugin_options.get("storage_mode")
+    storage_mode = OpenStackPluginOptions.of(offering).storage_mode
     limits = backend.get_tenant_limits(instance, storage_mode == STORAGE_MODE_FIXED)
     resource = resources_services.create_resource(limits=limits, **common_kwargs)
     import_resource_metadata(resource)
