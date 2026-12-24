@@ -166,6 +166,8 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
     duplicate_of_uuid = core_filters.RelatedUUIDInFilter(
         view_name="feedbackreport-detail", field_name="duplicate_of__uuid"
     )
+    backend_id = django_filters.CharFilter()
+    has_backend_id = django_filters.BooleanFilter(method="filter_has_backend_id")
 
     o = FeedbackReportOrderingFilter(
         fields=(
@@ -178,6 +180,7 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
             ("context__route_name", "route_name"),
             ("backend_version", "backend_version"),
             ("closed_at", "closed_at"),
+            ("backend_id", "backend_id"),
         )
     )
 
@@ -192,9 +195,11 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
         "duplicate_of_uuid",
         "backend_version",
         "screenshot_shareable",
+        "backend_id",
+        "has_backend_id",
     )
     # Nor sort by them: the order would reveal them.
-    STAFF_ONLY_ORDERING = ("assignee_full_name", "backend_version")
+    STAFF_ONLY_ORDERING = ("assignee_full_name", "backend_version", "backend_id")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -230,6 +235,11 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
     def filter_has_screenshot(self, queryset, name, value):
         empty = Q(screenshot="") | Q(screenshot__isnull=True)
         return queryset.exclude(empty) if value else queryset.filter(empty)
+
+    def filter_has_backend_id(self, queryset, name, value):
+        return (
+            queryset.exclude(backend_id="") if value else queryset.filter(backend_id="")
+        )
 
 
 # Fill the inbox dropdowns whose values staff cannot guess.

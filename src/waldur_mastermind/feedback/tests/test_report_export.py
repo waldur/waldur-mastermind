@@ -100,7 +100,10 @@ class ExportAccessTest(ExportTest):
     def test_staff_get_reports_as_json_and_csv_with_a_manifest(self):
         item = report()
         files = self.unpack(self.export())
-        self.assertEqual(set(files), {"reports.json", "reports.csv", "manifest.json"})
+        self.assertEqual(
+            set(files),
+            {"reports.json", "reports.csv", "tickets.csv", "manifest.json"},
+        )
         rows = json.loads(files["reports.json"])
         self.assertEqual([row["uuid"] for row in rows], [item.uuid.hex])
         table = list(csv.DictReader(io.StringIO(files["reports.csv"].decode())))
@@ -257,6 +260,40 @@ class ExportAnonymisationTest(ExportTest):
         self.assertNotIn("organizations", row)
         self.assertEqual(row["internal_note"], "Called [user] about it.")
         self.assertEqual(row["assignee"], self.fixture.staff.full_name)
+
+
+class ExportTicketsTest(ExportTest):
+    def test_every_report_carries_its_vendor_ticket(self):
+        known = report(backend_id="VEND-7")
+        fresh = report()
+        files = self.unpack(self.export(uuids=[known.uuid.hex, fresh.uuid.hex]))
+        expected = {known.uuid.hex: "VEND-7", fresh.uuid.hex: ""}
+        rows = json.loads(files["reports.json"])
+        self.assertEqual({row["uuid"]: row["backend_id"] for row in rows}, expected)
+        table = csv.DictReader(io.StringIO(files["reports.csv"].decode()))
+        self.assertEqual({row["uuid"]: row["backend_id"] for row in table}, expected)
+        self.assertIn("backend_id", json.loads(files["manifest.json"])["fields"])
+
+    def test_tickets_csv_lists_every_report_for_the_vendor_to_fill_in(self):
+        known = report(backend_id="VEND-7")
+        fresh = report()
+        files = self.unpack(self.export(uuids=[known.uuid.hex, fresh.uuid.hex]))
+        table = list(csv.reader(io.StringIO(files["tickets.csv"].decode())))
+        self.assertEqual(table[0], ["uuid", "backend_id"])
+        self.assertEqual(
+            sorted(table[1:]),
+            sorted([[known.uuid.hex, "VEND-7"], [fresh.uuid.hex, ""]]),
+        )
+
+    def test_csv_guard_is_undone_on_import(self):
+        for value in ("-4711", "=1+1", "VEND-7", "'quoted"):
+            self.assertEqual(exports.uncsv_value(exports.csv_value(value)), value)
+
+    def test_filter_by_vendor_ticket_is_in_the_manifest(self):
+        report(backend_id="VEND-7")
+        files = self.unpack(self.export("has_backend_id=true&backend_id=VEND-7"))
+        selection = json.loads(files["manifest.json"])["selection"]
+        self.assertIn("VEND-7", json.dumps(selection))
 
 
 class ExportScreenshotTest(ExportTest):

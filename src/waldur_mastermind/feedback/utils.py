@@ -1,4 +1,5 @@
 import collections
+import dataclasses
 import datetime
 import uuid
 
@@ -17,7 +18,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
 
-from . import audience, models
+from . import audience, enums, models
 
 # Answers belong to the questions they were given to; changing the
 # questionnaire under them would orphan or misread them.
@@ -358,6 +359,85 @@ def delete_reports(reports, user):
         scopes=[user],
     )
     return len(report_uuids)
+
+
+BACKEND_ID_IMPORT_MAX_ROWS = 500
+
+
+@dataclasses.dataclass
+class BackendIdRow:
+    index: int
+    uuid: str = ""
+    backend_id: str = ""
+    error: str = ""
+    current_backend_id: str = ""
+    status: str = ""
+    applied: bool = False
+
+
+def set_backend_id(report, backend_id, user):
+    """Store the vendor's ticket id on a locked report and log the change."""
+    old_backend_id = report.backend_id
+    if old_backend_id == backend_id:
+        return False
+    report.backend_id = backend_id
+    report.save(update_fields=["backend_id", "modified"])
+    event_logger.emit(
+        "User {user_username} has changed the vendor ticket of feedback report "
+        "{report_uuid} from '{old_backend_id}' to '{new_backend_id}'.",
+        event_type=EventType.FEEDBACK_REPORT_BACKEND_ID_SET,
+        event_context={
+            "user": user,
+            "report_uuid": report.uuid.hex,
+            "old_backend_id": old_backend_id,
+            "new_backend_id": backend_id,
+        },
+        scopes=[user],
+    )
+    return True
+
+
+@transaction.atomic
+def import_backend_ids(rows, user, dry_run=False, overwrite=False):
+    """Give each row a status and, unless it is a dry run, apply it.
+
+    A row is applied when its status is set, or conflict with overwrite.
+    A blank id leaves the report as it is.
+    """
+    statuses = enums.BackendIdImportStatuses
+    valid = [row for row in rows if not row.error]
+    reports = models.FeedbackReport.objects.filter(uuid__in=[row.uuid for row in valid])
+    if not dry_run:
+        reports = reports.select_for_update().order_by("pk")
+    reports = {report.uuid.hex: report for report in reports}
+    original = {key: report.backend_id for key, report in reports.items()}
+    # Ids as the rows so far leave them, so a repeated row is unchanged even
+    # in a dry run.
+    planned = dict(original)
+    for row in rows:
+        report = reports.get(row.uuid)
+        if row.error:
+            row.status = statuses.INVALID
+            continue
+        if report is None:
+            row.status = statuses.UNKNOWN
+            continue
+        row.current_backend_id = original[row.uuid]
+        current = planned[row.uuid]
+        if not row.backend_id or current == row.backend_id:
+            row.status = statuses.UNCHANGED
+            continue
+        if current:
+            row.status = statuses.CONFLICT
+            if not overwrite:
+                continue
+        else:
+            row.status = statuses.SET
+        planned[row.uuid] = row.backend_id
+        if not dry_run:
+            row.applied = True
+            set_backend_id(report, row.backend_id, user)
+    return rows
 
 
 def delete_old_screenshots():

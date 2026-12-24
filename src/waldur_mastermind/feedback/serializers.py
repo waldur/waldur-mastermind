@@ -25,7 +25,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.serializers import ProjectMetadataAnswerSerializer
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 
-from . import audience, exports, models
+from . import audience, enums, exports, models, utils
 from .questions import (
     SurveyQuestionSetField,
     create_question_set,
@@ -628,8 +628,15 @@ class FeedbackReportStaffSerializer(FeedbackReportSerializer):
             "duplicate_of",
             "issue_uuid",
             "issue_key",
+            "backend_id",
         )
-        read_only_fields = ("uuid", "created", "closed_at", "backend_version")
+        read_only_fields = (
+            "uuid",
+            "created",
+            "closed_at",
+            "backend_version",
+            "backend_id",
+        )
 
 
 class FeedbackReportTriageSerializer(FeedbackReportStaffSerializer):
@@ -727,3 +734,103 @@ class FeedbackReportExportSerializer(serializers.Serializer):
         help_text="Triage fields to add to the state and tags.",
     )
     sentry_event_id = serializers.BooleanField(default=False)
+
+
+class FeedbackReportBackendIdSerializer(serializers.Serializer):
+    backend_id = serializers.CharField(
+        max_length=255,
+        allow_blank=True,
+        help_text="The vendor's ticket id; blank clears it.",
+    )
+
+
+class FeedbackReportBackendIdRowSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    backend_id = serializers.CharField(
+        max_length=255,
+        allow_blank=True,
+        help_text="Blank leaves the report as it is.",
+    )
+
+    def validate_backend_id(self, value):
+        # The row may come from the tickets.csv of an export.
+        return exports.uncsv_value(value)
+
+
+@extend_schema_field(FeedbackReportBackendIdRowSerializer(many=True))
+class FeedbackReportBackendIdRowsField(serializers.ListField):
+    """Rows are checked one by one, so a bad row doesn't refuse the rest."""
+
+    child = serializers.JSONField()
+
+
+def row_error(errors):
+    return "; ".join(
+        f"{field}: {' '.join(str(message) for message in messages)}"
+        for field, messages in errors.items()
+    )
+
+
+class FeedbackReportBackendIdImportSerializer(serializers.Serializer):
+    rows = FeedbackReportBackendIdRowsField(
+        allow_empty=False, max_length=utils.BACKEND_ID_IMPORT_MAX_ROWS
+    )
+    dry_run = serializers.BooleanField(default=False)
+    overwrite = serializers.BooleanField(
+        default=False,
+        help_text="Replace a different id a report already has.",
+    )
+
+    def validate_rows(self, rows):
+        entries = []
+        by_uuid = {}
+        for index, raw in enumerate(rows):
+            row = FeedbackReportBackendIdRowSerializer(
+                data=raw if isinstance(raw, dict) else {}
+            )
+            if not isinstance(raw, dict):
+                entry = utils.BackendIdRow(index, error="Expected an object.")
+            elif not row.is_valid():
+                entry = utils.BackendIdRow(
+                    index,
+                    uuid=str(raw.get("uuid") or ""),
+                    backend_id=str(raw.get("backend_id") or ""),
+                    error=row_error(row.errors),
+                )
+            else:
+                report_uuid = row.validated_data["uuid"]
+                entry = utils.BackendIdRow(
+                    index,
+                    uuid=report_uuid.hex,
+                    backend_id=row.validated_data["backend_id"],
+                )
+                by_uuid.setdefault(report_uuid, []).append(entry)
+            entries.append(entry)
+        # Which of the ids was meant is unknown, so none of them is taken.
+        # A blank row leaves the report alone and contradicts nothing.
+        for repeats in by_uuid.values():
+            if len({entry.backend_id for entry in repeats} - {""}) > 1:
+                indexes = ", ".join(str(entry.index) for entry in repeats)
+                for entry in repeats:
+                    entry.error = f"Rows {indexes} give this report different ids."
+        return entries
+
+
+class FeedbackReportBackendIdImportRowResultSerializer(serializers.Serializer):
+    index = serializers.IntegerField(help_text="The row's position, from 0.")
+    uuid = serializers.CharField()
+    backend_id = serializers.CharField()
+    current_backend_id = serializers.CharField(
+        help_text="The report's id before the import."
+    )
+    status = serializers.ChoiceField(choices=enums.BackendIdImportStatuses.choices)
+    applied = serializers.BooleanField()
+    error = serializers.CharField()
+
+
+class FeedbackReportBackendIdImportResultSerializer(serializers.Serializer):
+    dry_run = serializers.BooleanField()
+    rows = FeedbackReportBackendIdImportRowResultSerializer(many=True)
+    counts = serializers.DictField(
+        child=serializers.IntegerField(), help_text="Number of rows per status."
+    )

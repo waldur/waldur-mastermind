@@ -28,7 +28,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import permissions as structure_permissions
 
-from . import audience, exports, filters, models, serializers, tasks, utils
+from . import audience, enums, exports, filters, models, serializers, tasks, utils
 
 
 @access.describes(access.owned("The caller's own feedback request."), needs_object=True)
@@ -495,6 +495,69 @@ class FeedbackReportViewSet(FacetsMixin, ActionsViewSet):
         )
 
     bulk_delete_permissions = [structure_permissions.is_staff]
+
+    @extend_schema(
+        description="Set the id of the ticket a vendor opened for the report. "
+        "A blank id clears it.",
+        request=serializers.FeedbackReportBackendIdSerializer,
+        responses={status.HTTP_200_OK: serializers.FeedbackReportStaffSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    @transaction.atomic
+    def set_backend_id(self, request, uuid=None):
+        serializer = serializers.FeedbackReportBackendIdSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        report = models.FeedbackReport.objects.select_for_update().get(
+            pk=self.get_object().pk
+        )
+        utils.set_backend_id(
+            report, serializer.validated_data["backend_id"], request.user
+        )
+        return Response(
+            serializers.FeedbackReportStaffSerializer(
+                report, context=self.get_serializer_context()
+            ).data
+        )
+
+    set_backend_id_permissions = [structure_permissions.is_staff]
+
+    @extend_schema(
+        description="Set vendor ticket ids from a list of rows. Each row gets "
+        "a status: set, unchanged, conflict (the report has a different id), "
+        "unknown (no such report) or invalid. A dry run changes nothing; "
+        "otherwise set rows, and conflict rows with overwrite, are applied "
+        "together.",
+        request=serializers.FeedbackReportBackendIdImportSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.FeedbackReportBackendIdImportResultSerializer
+        },
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def import_backend_ids(self, request):
+        serializer = serializers.FeedbackReportBackendIdImportSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        dry_run = serializer.validated_data["dry_run"]
+        rows = utils.import_backend_ids(
+            serializer.validated_data["rows"],
+            request.user,
+            dry_run=dry_run,
+            overwrite=serializer.validated_data["overwrite"],
+        )
+        counts = dict.fromkeys(enums.BackendIdImportStatuses.values, 0)
+        for row in rows:
+            counts[row.status] += 1
+        result = {
+            "dry_run": dry_run,
+            "rows": [asdict(row) for row in rows],
+            "counts": counts,
+        }
+        return Response(
+            serializers.FeedbackReportBackendIdImportResultSerializer(result).data
+        )
+
+    import_backend_ids_permissions = [structure_permissions.is_staff]
     facets_permissions = [structure_permissions.is_staff_or_support]
 
     @extend_schema(
