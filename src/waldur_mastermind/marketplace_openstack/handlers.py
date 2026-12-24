@@ -526,8 +526,12 @@ def synchronize_limits_when_storage_mode_is_switched(
         utils.import_usage(resource)
 
         serialized_resource = core_utils.serialize_instance(resource)
+        # Bound now: the callbacks run after the loop, when the variable names
+        # the last resource.
         transaction.on_commit(
-            lambda: tasks.push_tenant_limits.delay(serialized_resource)
+            lambda serialized=serialized_resource: tasks.push_tenant_limits.delay(
+                serialized
+            )
         )
 
 
