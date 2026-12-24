@@ -5,6 +5,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
 from waldur_core.core import access, auth_utils, contributions
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_core.logging import enums as logging_enums
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
@@ -12,7 +13,6 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_COMPATIBLE_OFFERING_TYPES,
 )
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.site_agent import agent_configuration, queries
 from waldur_mastermind.marketplace_site_agent import (
     config_drift,

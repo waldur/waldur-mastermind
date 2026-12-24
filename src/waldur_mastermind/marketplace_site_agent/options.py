@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_core.core.typed_options import option
+from waldur_mastermind.marketplace.plugin_options import PluginOptions
 
 
 @dataclass(frozen=True)

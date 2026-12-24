@@ -25,10 +25,8 @@ from django.db import models
 from waldur_core.core import encryption
 from waldur_core.core.encryption import is_credential_key
 from waldur_core.core.fields import EncryptedJSONField
-from waldur_mastermind.marketplace.plugin_options import (
-    PluginOptions,
-    is_field_redacted_in_repr,
-)
+from waldur_core.core.typed_options import is_field_redacted_in_repr
+from waldur_mastermind.marketplace.plugin_options import PluginOptions
 
 # Credential keys that the shared ``is_credential_key`` rule does not match.
 # ``argocd_k8s_kubeconfig`` is a Rancher option, but it is classified by name (not

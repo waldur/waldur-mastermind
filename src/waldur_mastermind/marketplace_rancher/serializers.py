@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from waldur_core.core import contributions
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_openstack import models as openstack_models
 from waldur_rancher import models as rancher_models

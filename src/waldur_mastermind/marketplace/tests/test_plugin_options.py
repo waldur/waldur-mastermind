@@ -8,6 +8,7 @@ from typing import Literal
 from django.db import models
 from django.test import SimpleTestCase
 
+from waldur_core.core.typed_options import option, serializer_from_options
 from waldur_firecrest.options import FirecrestPluginOptions
 from waldur_firecrest.serializers import FirecrestPluginOptionsSerializer
 from waldur_lexis.options import HeappePluginOptions, HeappeSecretOptions
@@ -52,11 +53,7 @@ from waldur_mastermind.marketplace.enums import (
     ReleaseUpgradePolicies,
     S3BrowserFlavors,
 )
-from waldur_mastermind.marketplace.plugin_options import (
-    PluginOptions,
-    option,
-    serializer_from_options,
-)
+from waldur_mastermind.marketplace.plugin_options import PluginOptions
 from waldur_mastermind.marketplace.posix.options import (
     GLAuthPluginOptions,
     GLAuthSecretOptions,

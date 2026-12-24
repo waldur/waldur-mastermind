@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 from django.db import models
 
-from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_core.core.typed_options import option
+from waldur_mastermind.marketplace.plugin_options import PluginOptions
 from waldur_mastermind.marketplace.secret_options import SecretOptions
 
 

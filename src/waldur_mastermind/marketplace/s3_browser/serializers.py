@@ -1,8 +1,8 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_mastermind.marketplace.enums import S3BrowserFlavors, S3VersioningStatuses
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 
 from .options import S3BrowserPluginOptions
 

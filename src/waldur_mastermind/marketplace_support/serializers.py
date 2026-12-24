@@ -5,7 +5,7 @@ from django.contrib.contenttypes.models import ContentType
 from rest_framework import serializers
 
 from waldur_core.core import contributions
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
+from waldur_core.core.typed_options import serializer_from_options
 from waldur_mastermind.support import models as support_models
 
 from .options import SupportPluginOptions, SupportSecretOptions

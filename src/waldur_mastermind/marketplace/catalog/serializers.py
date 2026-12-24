@@ -43,6 +43,7 @@ from waldur_core.core.models import (
     DESCRIPTION_LENGTH,
 )
 from waldur_core.core.permissions import has_staff_access
+from waldur_core.core.typed_options import option_drf_kwargs, serializer_from_options
 from waldur_core.media.validators import ImageValidator
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum
@@ -140,10 +141,6 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     SwitchBillingModes,
     normalize_offering_type,
-)
-from waldur_mastermind.marketplace.plugin_options import (
-    option_drf_kwargs,
-    serializer_from_options,
 )
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401

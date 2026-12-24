@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core import validators as core_validators
+from waldur_core.core.typed_options import option
 from waldur_mastermind.marketplace.enums import (
     RESOURCE_SLUG_MAX_LENGTH,
     AccountScopes,
@@ -20,7 +21,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
     UsernameGenerationPolicy,
 )
-from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_mastermind.marketplace.plugin_options import PluginOptions
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 
 
