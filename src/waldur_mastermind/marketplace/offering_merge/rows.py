@@ -171,7 +171,8 @@ def _component_names(ids) -> dict[Any, str]:
 def _plan_component_names(ids) -> dict[Any, str]:
     return {
         plan_component.pk: (
-            f"{plan_component.component.type} ({plan_component.plan.name})"
+            f"{plan_component.component.type if plan_component.component else ''}"
+            f" ({plan_component.plan.name})"
         )
         for plan_component in catalog_models.PlanComponent._base_manager.filter(
             pk__in=ids

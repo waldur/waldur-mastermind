@@ -1,3 +1,5 @@
+from typing import cast
+
 from cryptography.fernet import InvalidToken
 from django.db import IntegrityError
 from django.db.models import Prefetch
@@ -11,6 +13,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.fields import empty
 from rest_framework.response import Response
+from rest_framework.serializers import Serializer
 
 from waldur_core.core import access, encryption, reauthentication
 from waldur_core.core import views as core_views
@@ -35,6 +38,7 @@ from . import (
     credentials,
     filters,
     log,
+    managers,
     models,
     serializers,
     service,
@@ -117,7 +121,7 @@ def check_api_key_assignee(request, view, api_key=None):
 
 # Scoped to the key itself: ActionsPermission and any_permission hand the
 # object only to checks that carry sources.
-check_api_key_assignee.sources = ["*"]
+check_api_key_assignee.sources = ["*"]  # ty: ignore[missing-attribute]
 
 
 def _format_api_key_scopes(scopes: tuple[str, ...]) -> str:
@@ -187,7 +191,7 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
         "unless asked for them by state."
     )
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = cast(managers.ResourceApiKeyQuerySet, super().get_queryset())
         if self.action in ("list", "retrieve"):
             # The daily usage the keys' limit status reads, in one query for
             # the page: only the rows their own limits reach back to.
@@ -228,7 +232,7 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
         responses={status.HTTP_201_CREATED: serializers.ResourceApiKeyStatusSerializer},
     )
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+        serializer = cast(Serializer, self.get_serializer(data=request.data))
         # The permission is checked on the resource alone before the rest is
         # validated: those errors would otherwise tell anyone whether a user
         # belongs to a resource's project, or which components it has.
@@ -497,7 +501,9 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
     def usage_totals(self, request):
         self._require_scope(request, self.USAGE_TOTALS_SCOPES)
         period = models.ResourceApiKey.current_period()
-        queryset = self.filter_queryset(self.get_queryset()).filter(usage_period=period)
+        queryset = cast(
+            managers.ResourceApiKeyQuerySet, self.filter_queryset(self.get_queryset())
+        ).filter(usage_period=period)
         return Response(
             serializers.ResourceApiKeyUsageTotalsSerializer(
                 {

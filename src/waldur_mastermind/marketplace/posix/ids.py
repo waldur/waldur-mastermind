@@ -21,6 +21,7 @@ there is no legacy fallback.
 """
 
 import logging
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -137,7 +138,11 @@ def validate_pool(pool: posix_models.PosixIdPool) -> None:
     # The group range holds GIDs too, so it must not overlap the pool's own GID
     # range: a project group and a user's primary GID would share a number.
     if GID in managed and GROUP_GID in managed:
-        if pool.min_group_gid <= pool.max_gid and pool.max_group_gid >= pool.min_gid:
+        min_gid, max_gid, min_group_gid, max_group_gid = cast(
+            "tuple[int, int, int, int]",
+            (pool.min_gid, pool.max_gid, pool.min_group_gid, pool.max_group_gid),
+        )
+        if min_group_gid <= max_gid and max_group_gid >= min_gid:
             raise ValidationError(
                 _(
                     "Group GID range [%(min)s-%(max)s] overlaps the pool's GID "
@@ -237,15 +242,15 @@ def range_label(range_name: str) -> str:
 def describe_holder(identity) -> str:
     """Who holds an identity's value, for a message an operator reads."""
     if identity.user_id:
-        return _("the account of user %(user)s") % {"user": identity.user.username}
+        return str(_("the account of user %(user)s") % {"user": identity.user.username})
     consumer = identity.consumer
     if isinstance(consumer, posix_models.ServiceProviderProjectGroup):
-        return _("project group %(name)s") % {"name": consumer.name}
+        return str(_("project group %(name)s") % {"name": consumer.name})
     if isinstance(consumer, accounts_models.RobotAccount):
-        return _("robot account %(name)s") % {"name": consumer.username}
+        return str(_("robot account %(name)s") % {"name": consumer.username})
     if consumer is None:
-        return _("a deleted consumer")
-    return _("another group")
+        return str(_("a deleted consumer"))
+    return str(_("another group"))
 
 
 def describe_values(identities, namespace: str, limit: int = 3) -> str:
@@ -574,7 +579,7 @@ def set_project_group_gid(
     """
     pool = provider_pool(group.service_provider)
     range_name = group_range(pool)
-    if range_name is None:
+    if pool is None or range_name is None:
         raise ValidationError(
             _("The service provider has no POSIX ID pool with a GID range.")
         )

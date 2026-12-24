@@ -22,7 +22,7 @@ import json
 import math
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import jsonschema
 import reversion
@@ -468,7 +468,9 @@ def _schema_errors(schema: dict[str, Any], data: dict[str, Any]) -> dict[str, li
         elif error.validator == "additionalProperties" and isinstance(
             error.instance, dict
         ):
-            allowed = set(error.schema.get("properties", {}))
+            # Only an object schema has additionalProperties.
+            schema_object = cast("dict[str, Any]", error.schema)
+            allowed = set(schema_object.get("properties", {}))
             for name in error.instance:
                 if name not in allowed:
                     field = f"{base}.{name}" if base else name
@@ -487,11 +489,11 @@ def _schema_error_text(error: jsonschema.ValidationError) -> str:
         expected = error.validator_value
         if isinstance(expected, list):
             expected = " or ".join(str(item) for item in expected)
-        return _("Expected %(type)s.") % {"type": expected}
+        return str(_("Expected %(type)s.") % {"type": expected})
     if error.validator in ("anyOf", "oneOf", "allOf"):
-        return _("Does not match any allowed form of this setting.")
+        return str(_("Does not match any allowed form of this setting."))
     if error.validator in ("enum", "const"):
-        return _("Not an allowed value.")
+        return str(_("Not an allowed value."))
     if error.validator in (
         "minimum",
         "maximum",
@@ -502,11 +504,14 @@ def _schema_error_text(error: jsonschema.ValidationError) -> str:
         "minItems",
         "maxItems",
     ):
-        return _("Out of the allowed range (%(rule)s %(limit)s).") % {
-            "rule": error.validator,
-            "limit": error.validator_value,
-        }
-    return _("Invalid value.")
+        return str(
+            _("Out of the allowed range (%(rule)s %(limit)s).")
+            % {
+                "rule": error.validator,
+                "limit": error.validator_value,
+            }
+        )
+    return str(_("Invalid value."))
 
 
 def _check_shared_data(
@@ -1191,11 +1196,12 @@ def _plugins_in_use(*configurations: dict[str, Any]) -> list[dict[str, Any]]:
     With no backend named the generator writes SLURM for every role, so it is
     SLURM's settings that are read. A custom backend has no catalogue entry.
     """
-    names = {
-        configuration.get(field)
+    names: set[str] = {
+        name
         for configuration in configurations
         for field in ROLE_FIELDS
-    } - {None, ""}
+        if (name := configuration.get(field))
+    }
     if not names:
         names = {SLURM_BACKEND}
     return [plugin for name in sorted(names) if (plugin := get_plugin(name))]

@@ -1,4 +1,5 @@
 import datetime
+from typing import TYPE_CHECKING, cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import (
@@ -21,6 +22,7 @@ from drf_spectacular.utils import (
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import (
     mixins,
+    serializers,
     status,
 )
 from rest_framework import viewsets as rf_viewsets
@@ -605,7 +607,14 @@ def _resolve_period_offset(request) -> int:
         raise rf_exceptions.ValidationError({"period_offset": _("Must be an integer.")})
 
 
-class OfferingUsageMixin:
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _ViewSetHost = rf_viewsets.GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class OfferingUsageMixin(_ViewSetHost):
     """Shared logic for customer/project per-offering usage ViewSets.
 
     Subclasses provide:
@@ -833,14 +842,14 @@ class MarketplaceAPIViewSet(rf_viewsets.ViewSet):
             # only on resources of its own offerings, dry runs included. The
             # lookups are narrowed first, so that another provider's resource
             # reads as missing rather than being validated and described.
-            data_serializer.fields[
-                "resource"
-            ].queryset = resources_models.Resource.objects.filter(
+            cast(
+                serializers.RelatedField, data_serializer.fields["resource"]
+            ).queryset = resources_models.Resource.objects.filter(
                 offering__customer=customer
             )
-            data_serializer.fields[
-                "plan_period"
-            ].queryset = resources_models.ResourcePlanPeriod.objects.filter(
+            cast(
+                serializers.RelatedField, data_serializer.fields["plan_period"]
+            ).queryset = resources_models.ResourcePlanPeriod.objects.filter(
                 resource__offering__customer=customer
             )
             data_serializer.is_valid(raise_exception=True)

@@ -1,5 +1,5 @@
 import logging
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 
 import reversion
 from cryptography.fernet import InvalidToken
@@ -24,6 +24,7 @@ from rest_framework import (
     generics,
     status,
     views,
+    viewsets,
 )
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -81,6 +82,7 @@ from waldur_mastermind.marketplace.catalog import serializers as catalog_seriali
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
+from waldur_mastermind.marketplace.catalog.views import BaseProviderOfferingViewSet
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OrderTypes,
@@ -119,8 +121,14 @@ from waldur_mastermind.marketplace.usage import services as usage_services
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import get_model_serializer
 
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _ViewSetHost = viewsets.GenericViewSet
+else:
+    _ViewSetHost = object
 
-class ConnectedOfferingDetailsMixin:
+
+class ConnectedOfferingDetailsMixin(_ViewSetHost):
     """Mixin to provide offering details action for connected resources."""
 
     @extend_schema(
@@ -169,7 +177,7 @@ CONNECTED_RESOURCE_ACCESS = access.custom(
 )
 
 
-class ConnectedResourceDetailsMixin:
+class ConnectedResourceDetailsMixin(_ViewSetHost):
     """Mixin to provide resource details action for connected resources."""
 
     def get_connected_resource(self, connected_object) -> resources_models.Resource:
@@ -894,7 +902,10 @@ class BaseResourceViewSet(
     @action(detail=True, methods=["post"])
     def update_options(self, request, uuid=None):
         resource = cast(resources_models.Resource, self.get_object())
-        serializer = self.get_serializer(data=request.data, instance=resource)
+        serializer = cast(
+            resources_serializers.ResourceOptionsSerializer,
+            self.get_serializer(data=request.data, instance=resource),
+        )
         serializer.is_valid(raise_exception=True)
         order = resources_services.update_resource_options(
             resource=resource,
@@ -1058,7 +1069,8 @@ def reveal_option_secret(view, request, by_customer):
 class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     # Conceal resources whose offering opted into subnet-based concealment from
     # callers outside the resource's access subnets (consumer API only).
-    filter_backends = BaseResourceViewSet.filter_backends + (
+    filter_backends = (
+        *BaseResourceViewSet.filter_backends,
         resources_filters.ResourceAccessSubnetConcealmentFilterBackend,
     )
     # Resources of projects an app grants read-only access to (a call manager
@@ -1248,7 +1260,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                 | Q(email__icontains=search_string)
                 | Q(username__icontains=search_string)
             ).distinct()
-        page = self.paginate_queryset(users)
+        page = cast("list[User]", self.paginate_queryset(users))
         context = {**self.get_serializer_context(), "resource": resource}
 
         # Bulk-load every role grant for the page's users in two queries
@@ -1620,7 +1632,9 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         # caller may not see is reported as missing rather than as forbidden.
         target_resources = {
             resource.uuid: resource
-            for resource in self.filter_queryset(self.get_queryset())
+            for resource in cast(
+                ResourceQuerySet, self.filter_queryset(self.get_queryset())
+            )
             .filter(uuid__in=[target["resource_uuid"] for target in targets])
             .prefetch_related(None)
         }
@@ -1853,7 +1867,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @access.shows(ResourceQuerySet.PROVIDER_VISIBILITY)
     def get_queryset(self):
         # Avoid N+1 queries when serializing offering fields (image, thumbnail, etc.)
-        queryset = self.queryset.filter_for_service_provider(self.request.user)
+        queryset = cast(
+            ResourceQuerySet, super().get_queryset()
+        ).filter_for_service_provider(self.request.user)
         return resources_serializers.ResourceSerializer.eager_load(queryset)
 
     def get_user_roles_queryset(self, scope, user=None):
@@ -2098,7 +2114,10 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @action(detail=True, methods=["post"])
     def update_options_direct(self, request, uuid=None):
         resource = cast(resources_models.Resource, self.get_object())
-        serializer = self.get_serializer(data=request.data, instance=resource)
+        serializer = cast(
+            resources_serializers.ResourceOptionsSerializer,
+            self.get_serializer(data=request.data, instance=resource),
+        )
         serializer.is_valid(raise_exception=True)
         resources_services.write_resource_options(
             resource=resource,
@@ -2770,7 +2789,7 @@ class ResourceOfferingsViewSet(ListAPIView):
     def get_queryset(self):
         user = self.request.user
         category = self.get_category()
-        qs = cast(ResourceQuerySet, resources_models.Resource.objects.all())
+        qs = resources_models.Resource.objects.all()
         offerings = (
             qs.filter_for_service_consumer(user)
             .filter(offering__category=category)
@@ -3285,7 +3304,14 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
     ) = [core_validators.StateValidator(ReviewStates.PENDING, state_enum=ReviewStates)]
 
 
-class ProviderOfferingResourcesMixin:
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _ProviderOfferingViewSetHost = BaseProviderOfferingViewSet
+else:
+    _ProviderOfferingViewSetHost = object
+
+
+class ProviderOfferingResourcesMixin(_ProviderOfferingViewSetHost):
     """Resources of a provider offering: import from the backend and user access.
 
     Its actions are served under /api/marketplace-provider-offerings/: the
@@ -3293,6 +3319,10 @@ class ProviderOfferingResourcesMixin:
     it into ProviderOfferingViewSet, so the offering is looked up, and its
     visibility applied, as for every other action there.
     """
+
+    if TYPE_CHECKING:
+        # Buffered by UserSerializer while it renders a list.
+        _data_access_log_entries: list
 
     access_declarations = {
         "user_has_resource_access": [OFFERING_SEEN_ACCESS],
@@ -3585,7 +3615,7 @@ class ProviderOfferingResourcesMixin:
         serializer = serializer_class(
             instance=customer_queryset, many=True, context=self.get_serializer_context()
         )
-        page = self.paginate_queryset(serializer.data)
+        page = self.paginate_queryset(cast("list[Any]", serializer.data))
         return self.get_paginated_response(page)
 
     customers_permissions = [
@@ -3898,7 +3928,7 @@ class RelatedCustomersViewSet(ListAPIView):
         if not is_uuid_like(customer_uuid):
             raise rf_exceptions.ValidationError("Customer UUID is invalid.")
         qs = filter_queryset_for_user(
-            structure_models.Customer.objects.all(), self.request.user
+            structure_models.Customer.objects.all(), cast(User, self.request.user)
         )
         return get_object_or_404(qs, uuid=customer_uuid)
 

@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING, cast
+
 import django_filters
 from django.db.models import (
     Q,
@@ -37,6 +39,9 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.filters import (
     filter_resources_by_network,
 )
+
+if TYPE_CHECKING:
+    from rest_framework.request import Request
 
 
 def filter_orders_by_resource_visibility(orders, request):
@@ -214,12 +219,14 @@ class OrderFilter(
 
     def filter_can_approve_as_consumer(self, queryset, name, value):
         if value:
-            return filter_orders_awaiting_consumer_approval(queryset, self.request.user)
+            user = cast("Request", self.request).user
+            return filter_orders_awaiting_consumer_approval(queryset, user)
         return queryset.filter(state=OrderStates.PENDING_CONSUMER)
 
     def filter_can_approve_as_provider(self, queryset, name, value):
         if value:
-            return filter_orders_awaiting_provider_approval(queryset, self.request.user)
+            user = cast("Request", self.request).user
+            return filter_orders_awaiting_provider_approval(queryset, user)
         return queryset.filter(state=OrderStates.PENDING_PROVIDER)
 
     def filter_was_auto_approved(self, queryset, name, value):

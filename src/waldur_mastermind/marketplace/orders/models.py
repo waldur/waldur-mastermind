@@ -289,10 +289,13 @@ class Order(
     def init_cost(self):
         super().init_cost()
         if self.plan:
+            # Set above for an order with a plan. The plan's prices are decimals,
+            # though annotated as numbers for the schema.
+            cost = cast(Decimal, self.cost)
             if self.type == OrderTypes.CREATE:
-                self.cost += self.plan.non_prepaid_init_price
+                self.cost = cost + cast(Decimal, self.plan.non_prepaid_init_price)
             elif self.type == OrderTypes.UPDATE:
-                self.cost += self.plan.switch_price
+                self.cost = cost + cast(Decimal, self.plan.switch_price)
         # Snapshot now, over the same window as `cost` above, rather than
         # leaving old_cost_estimate to recompute it on every future read (see
         # that property's docstring for why that drifted).
@@ -435,8 +438,10 @@ class Order(
 
     @property
     def fixed_price(self) -> float:
+        # Without a plan this raises AttributeError, and the serializers leave
+        # the price out.
         if self.type == OrderTypes.CREATE:
-            return self.plan.fixed_price
+            return cast(Plan, self.plan).fixed_price
         return 0
 
     def _compute_old_cost_estimate(self) -> Decimal:
@@ -487,10 +492,11 @@ class Order(
 
     @property
     def activation_price(self) -> float:
+        # Without a plan, as in fixed_price.
         if self.type == OrderTypes.CREATE:
-            return self.plan.non_prepaid_init_price
+            return cast(Plan, self.plan).non_prepaid_init_price
         elif self.type == OrderTypes.UPDATE:
-            return self.plan.switch_price
+            return cast(Plan, self.plan).switch_price
         return 0
 
     @classmethod

@@ -7,7 +7,8 @@ different types of software catalogs (EESSI, Spack, conda-forge, etc.).
 
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -31,11 +32,11 @@ class PackageData:
     name: str
     description: str = ""
     homepage: str = ""
-    categories: list[str] = None
-    licenses: list[str] = None
-    maintainers: list[str] = None
+    categories: list[str] = field(default_factory=list)
+    licenses: list[str] = field(default_factory=list)
+    maintainers: list[str] = field(default_factory=list)
     is_extension: bool = False
-    parent_software_names: list[str] = None
+    parent_software_names: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         if self.categories is None:
@@ -55,8 +56,8 @@ class VersionData:
     version: str
     module_version: str = ""
     release_date: date | None = None
-    dependencies: list[str] = None
-    metadata: dict[str, Any] = None
+    dependencies: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.dependencies is None:
@@ -161,8 +162,8 @@ class TargetData:
     target_name: str
     target_subtype: str = ""
     location: str = ""
-    metadata: dict[str, Any] = None
-    gpu_architectures: list[str] = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    gpu_architectures: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         if self.metadata is None:
@@ -183,8 +184,8 @@ class CatalogData:
     catalog_type: str
     source_url: str = ""
     description: str = ""
-    metadata: dict[str, Any] = None
-    packages: dict[str, "PackageWithVersions"] = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    packages: dict[str, "PackageWithVersions"] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.metadata is None:
@@ -198,7 +199,7 @@ class PackageWithVersions:
     """Package data with its versions and targets."""
 
     package_data: PackageData
-    versions: dict[str, "VersionWithTargets"] = None
+    versions: dict[str, "VersionWithTargets"] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.versions is None:
@@ -210,7 +211,7 @@ class VersionWithTargets:
     """Version data with its targets."""
 
     version_data: VersionData
-    targets: list[TargetData] = None
+    targets: list[TargetData] = field(default_factory=list)
 
     def __post_init__(self):
         if self.targets is None:
@@ -492,7 +493,7 @@ class BaseCatalogLoader(ABC):
         update_existing: bool,
         total_main: int,
         sync: bool = False,
-    ) -> dict[str, any]:
+    ) -> dict[str, Any]:
         """Process main packages in optimized batches."""
         stats = {
             "packages_created": 0,
@@ -543,7 +544,7 @@ class BaseCatalogLoader(ABC):
         main_batch: list,
         update_existing: bool,
         sync: bool = False,
-    ) -> dict[str, any]:
+    ) -> dict[str, Any]:
         """Process a batch of main packages efficiently."""
         stats = {
             "packages_created": 0,
@@ -675,7 +676,7 @@ class BaseCatalogLoader(ABC):
         parent_packages: dict[str, SoftwarePackage],
         update_existing: bool,
         sync: bool = False,
-        top_level_names: set[str] = frozenset(),
+        top_level_names: AbstractSet[str] = frozenset(),
     ) -> dict[str, int]:
         """Process a batch of extension packages efficiently.
 

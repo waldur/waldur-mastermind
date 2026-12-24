@@ -1,4 +1,5 @@
 import logging
+from typing import Any, cast
 
 import reversion
 from django import forms
@@ -51,6 +52,7 @@ from waldur_core.core import views as core_views
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
+from waldur_core.core.models import User
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.media import utils as media_utils
 from waldur_core.permissions import models as permission_models
@@ -330,7 +332,8 @@ class ServiceProviderOfferingsViewSet(
         # provider-side sources of that question are the customer and its
         # service provider.
         return (
-            self.queryset.filter(
+            cast(OfferingQuerySet, super().get_queryset())
+            .filter(
                 customer=self.get_service_provider().customer,
                 billable=True,
                 shared=True,
@@ -931,7 +934,7 @@ class BaseProviderOfferingViewSet(
         offering = catalog_services.change_offering_state(
             offering=offering,
             action=action,
-            actor=self.request.user,
+            actor=cast(User, self.request.user),
             paused_reason=paused_reason,
         )
         return Response(
@@ -1390,7 +1393,10 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def update_integration(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        serializer = self.get_serializer(offering, data=request.data)
+        serializer = cast(
+            catalog_serializers.OfferingIntegrationUpdateSerializer,
+            self.get_serializer(offering, data=request.data),
+        )
         serializer.is_valid(raise_exception=True)
         catalog_services.update_offering_integration(
             offering=offering,
@@ -1857,10 +1863,13 @@ class BaseProviderOfferingViewSet(
             # Catalog entries for a cloud's tenants, not offerings of their own.
             .exclude_aggregates()
         )
-        customer_ids = self.paginate_queryset(
-            qs.order_by("customer__name")
-            .values_list("customer_id", flat=True)
-            .distinct()
+        customer_ids = cast(
+            "list[int]",
+            self.paginate_queryset(
+                qs.order_by("customer__name")
+                .values_list("customer_id", flat=True)
+                .distinct()
+            ),
         )
         customers = {
             customer.id: customer
@@ -2018,8 +2027,9 @@ class BaseProviderOfferingViewSet(
     def create_offering_component(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
         component_data = request.data
-        serializer: catalog_serializers.OfferingComponentSerializer = (
-            self.get_serializer(data=component_data)
+        serializer = cast(
+            catalog_serializers.OfferingComponentSerializer,
+            self.get_serializer(data=component_data),
         )
         serializer.is_valid(raise_exception=True)
         catalog_services.create_offering_component(
@@ -2368,7 +2378,7 @@ class BaseProviderOfferingViewSet(
         request=catalog_serializers.OfferingImportParametersSerializer,
         responses=catalog_serializers.OfferingImportResponseSerializer,
     )
-    def check_import_offering_permissions(request, view, obj=None):
+    def check_import_offering_permissions(request: Request, view, obj=None):
         """Check if user has permission to create offerings via import."""
         serializer = catalog_serializers.OfferingImportParametersSerializer(
             data=request.data
@@ -2379,12 +2389,7 @@ class BaseProviderOfferingViewSet(
         # Determine target customer
         customer = params.get("customer")
         if not customer:
-            try:
-                customer = request.user.customer_permissions.first().customer
-            except (AttributeError, IndexError):
-                raise rf_exceptions.ValidationError(
-                    "No target customer specified or found"
-                )
+            raise rf_exceptions.ValidationError("No target customer specified or found")
 
         # Check if user has permission to create offerings for this customer
         if not has_permission(request, PermissionEnum.CREATE_OFFERING, customer):
@@ -2577,14 +2582,16 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     @access.shows(OfferingQuerySet.ORDERING_AVAILABILITY)
     def get_queryset(self):
         user = self.request.user
-        queryset = self.queryset.filter_by_ordering_availability_for_user(
-            user
-        ).select_related(
-            # get_filtered_plans reads offering.parent; the details serializer
-            # walks customer and category, and account_settings the provider.
-            "parent",
-            "customer__serviceprovider",
-            "category",
+        queryset = (
+            cast(OfferingQuerySet, super().get_queryset())
+            .filter_by_ordering_availability_for_user(user)
+            .select_related(
+                # get_filtered_plans reads offering.parent; the details serializer
+                # walks customer and category, and account_settings the provider.
+                "parent",
+                "customer__serviceprovider",
+                "category",
+            )
         )
         if self.action == "list":
             queryset = with_offering_list_hints(queryset)
@@ -2711,7 +2718,7 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
         )
 
     def get_serializer_context(self):
-        context = super().get_serializer_context()
+        context = cast("dict[str, Any]", super().get_serializer_context())
         # The serializer names an offering the role is available on; only one
         # the caller sees may be named.
         context["visible_offering_ids"] = visible_offering_ids(self.request.user)
@@ -3169,7 +3176,7 @@ class PlanComponentViewSet(PublicViewsetMixin, rf_viewsets.ReadOnlyModelViewSet)
         queryset = super().get_queryset()
         user = self.request.user
 
-        if not user.is_anonymous and (user.is_staff or user.is_support):
+        if isinstance(user, User) and (user.is_staff or user.is_support):
             return queryset
 
         # Consumers see what they may order; providers, their own offerings
@@ -3376,7 +3383,7 @@ class OfferingFileViewSet(core_views.ActionsViewSet):
             "the request."
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         serializer = view.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = request.user
@@ -3711,14 +3718,15 @@ class ProviderOfferingToSManagementViewset(core_views.ActionsViewSet):
     )
     def get_queryset(self):
         """Filter queryset based on user permissions."""
+        queryset = super().get_queryset()
         user = self.request.user
         if user.is_staff or user.is_support:
-            return self.queryset
+            return queryset
         consented_offerings = catalog_models.UserOfferingConsent.objects.filter(
             user=user, revocation_date__isnull=True
         ).values_list("offering_id", flat=True)
         customers = get_connected_customers(user)
-        return self.queryset.filter(
+        return queryset.filter(
             Q(offering__customer__in=customers)
             | Q(offering__id__in=consented_offerings)
             | Q(is_active=True, offering__shared=True)
@@ -3730,7 +3738,7 @@ class ProviderOfferingToSManagementViewset(core_views.ActionsViewSet):
             "offering named in the request or on its organization."
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         serializer = view.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         offering = serializer.validated_data.get("offering")
@@ -3822,7 +3830,7 @@ class OfferingReleaseViewSet(core_views.ActionsViewSet):
             "offering named in the request or on its organization."
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         # Only the offering is resolved before the check: the rest of the
         # validation would tell anyone which releases another provider's
         # offering has.
@@ -3891,10 +3899,14 @@ class UserOfferingConsentViewSet(core_views.ActionsViewSet):
     @access.shows("The caller's own consents. Staff and support see all.")
     def get_queryset(self):
         """Filter queryset based on user permissions."""
-        queryset = self.queryset.select_related(
-            "user",
-            "offering",
-            "offering__user_attribute_config",
+        queryset = (
+            super()
+            .get_queryset()
+            .select_related(
+                "user",
+                "offering",
+                "offering__user_attribute_config",
+            )
         )
         user = self.request.user
         if user.is_staff or user.is_support:

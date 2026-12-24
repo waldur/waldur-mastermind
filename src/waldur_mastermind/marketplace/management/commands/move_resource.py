@@ -50,4 +50,4 @@ class Command(BaseCommand):
                 self.style.SUCCESS("Resource has been moved to another project.")
             )
         except MoveResourceException as e:
-            self.stdout.write(self.style.ERROR(e))
+            self.stdout.write(self.style.ERROR(str(e)))

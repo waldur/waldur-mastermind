@@ -1,7 +1,8 @@
 from collections.abc import Mapping
 from decimal import Decimal
+from typing import cast
 
-from django.db.models import Count
+from django.db.models import Count, Field
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -30,6 +31,10 @@ from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import key_models, key_spending_limits, models
 from .options import ApiKeysPluginOptions
+
+
+def _model_field(name: str) -> Field:
+    return cast(Field, models.ResourceApiKey._meta.get_field(name))
 
 
 def format_estimated_cost(cost: Decimal) -> str:
@@ -138,12 +143,12 @@ class ResourceApiKeyStatusSerializer(serializers.ModelSerializer):
     paused_by_limit = serializers.BooleanField(
         allow_null=True,
         read_only=True,
-        help_text=models.ResourceApiKey._meta.get_field("paused_by_limit").help_text,
+        help_text=_model_field("paused_by_limit").help_text,
     )
     limit_resumes_at = serializers.DateTimeField(
         allow_null=True,
         read_only=True,
-        help_text=models.ResourceApiKey._meta.get_field("limit_resumes_at").help_text,
+        help_text=_model_field("limit_resumes_at").help_text,
     )
 
     class Meta:
@@ -238,7 +243,7 @@ class ResourceApiKeySettingsSerializer(serializers.Serializer):
     description = serializers.CharField(
         required=False,
         allow_blank=True,
-        max_length=models.ResourceApiKey._meta.get_field("description").max_length,
+        max_length=_model_field("description").max_length,
         help_text="A note telling the key apart from the resource's other keys, "
         "such as the environment that uses it. No command to the site agent "
         "carries it, so changing it alone issues none and needs no "
@@ -392,10 +397,10 @@ class ResourceApiKeyUpdateSerializer(ResourceApiKeySettingsSerializer):
         return super().to_internal_value(data)
 
     def get_resource(self, attrs):
-        return self.instance.resource
+        return cast(models.ResourceApiKey, self.instance).resource
 
     def get_kept_models(self):
-        return self.instance.allowed_models
+        return cast(models.ResourceApiKey, self.instance).allowed_models
 
 
 class ResourceApiKeyUsageSerializer(serializers.Serializer):
@@ -412,7 +417,8 @@ class ResourceApiKeyUsageSerializer(serializers.Serializer):
     daily_usages = ComponentDailyUsageItemSerializer(
         many=True,
         required=False,
-        max_length=MAX_DAILY_USAGE_ITEMS,
+        # many=True hands it to the ListSerializer.
+        max_length=MAX_DAILY_USAGE_ITEMS,  # ty: ignore[unknown-argument]
         help_text="The key's usage per UTC date and component type; a date "
         "reported again replaces its amount. The month's usage of a component "
         "with daily amounts is their sum. Needed for limits other than month and "

@@ -1,5 +1,6 @@
 import logging
 import traceback
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -32,7 +33,9 @@ from rest_framework import permissions as rf_permissions
 from rest_framework import viewsets as rf_viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.viewsets import GenericViewSet
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.mixins import ReviewerChecklistMixin, UserChecklistMixin
@@ -497,7 +500,7 @@ class OfferingUsersViewSet(
         serializer = posix_serializers.UserPosixIdentitySerializer(rows, many=True)
         return Response(serializer.data)
 
-    def _offering_user_or_service_provider_permission(request, view, obj=None):
+    def _offering_user_or_service_provider_permission(request: Request, view, obj=None):
         """
         Allow access to:
         1. The offering user themselves (user == obj.user)
@@ -570,7 +573,7 @@ class OfferingUsersViewSet(
         access.permission(PermissionEnum.DELETE_OFFERING_USER, ["offering.customer"]),
         needs_object=True,
     )
-    def can_delete_offering_user(request, view, obj=None):
+    def can_delete_offering_user(request: Request, view, obj=None):
         if obj is not None and not has_permission(
             request, PermissionEnum.DELETE_OFFERING_USER, obj.offering.customer
         ):
@@ -617,7 +620,7 @@ class OfferingUsersViewSet(
         return self._optimize_for_serialization(queryset)
 
     def get_serializer_context(self):
-        context = super().get_serializer_context()
+        context = cast("dict[str, Any]", super().get_serializer_context())
         context["_sees_account_warnings"] = self._account_warning_visibility
         return context
 
@@ -627,7 +630,10 @@ class OfferingUsersViewSet(
         return {}
 
     def paginate_queryset(self, queryset):
-        page = super().paginate_queryset(queryset)
+        page = cast(
+            "list[accounts_models.OfferingUser] | None",
+            super().paginate_queryset(queryset),
+        )
         requested = self.request.query_params.getlist("field")
         # A client that names its fields without warnings (the site agent's
         # syncs, say) does not pay for them.
@@ -1067,7 +1073,7 @@ class OfferingUsersViewSet(
         ),
         needs_object=True,
     )
-    def _can_reveal_initial_password(request, view, obj=None):
+    def _can_reveal_initial_password(request: Request, view, obj=None):
         if not obj:
             return
         # A personal access token is a script's credential, not trusted with a
@@ -1305,7 +1311,7 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
         # The annotation groups, and QuerySet.ordered is False for a grouped
         # query however Meta.ordering is set -- so the ordering has to be said
         # again here or the paginated endpoint yields inconsistent pages.
-        .order_by(*accounts_models.ServiceProviderAccount._meta.ordering)
+        .order_by(*(accounts_models.ServiceProviderAccount._meta.ordering or ()))
     )
     serializer_class = accounts_serializers.ServiceProviderAccountSerializer
     lookup_field = "uuid"
@@ -1680,7 +1686,7 @@ class ProjectServiceAccountViewSet(BaseServiceAccountViewSet):
             PermissionEnum.MANAGE_SERVICE_ACCOUNT, ["project", "project.customer"]
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         serializer = view.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         project = serializer.validated_data.get("project")
@@ -1779,7 +1785,7 @@ class CustomerServiceAccountViewSet(BaseServiceAccountViewSet):
     @access.describes(
         access.permission(PermissionEnum.MANAGE_SERVICE_ACCOUNT, ["customer"])
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         serializer = view.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         customer = serializer.validated_data.get("customer")
@@ -2139,7 +2145,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
             PermissionEnum.MANAGE_COURSE_ACCOUNT, ["project", "project.customer"]
         )
     )
-    def check_create_permissions(request, view, obj=None):
+    def check_create_permissions(request: Request, view, obj=None):
         # For browsable API to show the form, we need to allow the permission check
         # without parsing request.data. The actual data validation will happen
         # during perform_create.
@@ -2320,7 +2326,14 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
     )
 
 
-class ProviderOfferingAccountsMixin:
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _ViewSetHost = GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class ProviderOfferingAccountsMixin(_ViewSetHost):
     """Offering users and service accounts of a provider offering.
 
     Its actions are served under /api/marketplace-provider-offerings/: the
@@ -2488,7 +2501,7 @@ class ProviderOfferingAccountsMixin:
         return self.get_paginated_response(serializer.data)
 
 
-class ServiceProviderAccountsMixin:
+class ServiceProviderAccountsMixin(_ViewSetHost):
     """Account options, offering usernames and robot accounts of a service provider.
 
     Its actions are served under /api/marketplace-service-providers/: the
@@ -2860,7 +2873,10 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
             )
 
         # Apply pagination to the QuerySet BEFORE processing
-        paginated_offerings = self.paginate_queryset(base_queryset)
+        # Rows carry annotations.
+        paginated_offerings = cast(
+            "list[Any] | None", self.paginate_queryset(base_queryset)
+        )
         if paginated_offerings is None:
             # No pagination requested, return empty response
             return self.get_paginated_response([])
@@ -3040,7 +3056,7 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
         )
 
         # Apply pagination to the QuerySet
-        page = self.paginate_queryset(checklists_queryset)
+        page = cast("list[Any] | None", self.paginate_queryset(checklists_queryset))
         if page is not None:
             # Transform paginated checklists to expected format
             summary_data = [
@@ -3123,9 +3139,14 @@ class ServiceProviderProjectServiceAccountsViewSet(
         resources = resources_queries.get_service_provider_resources(service_provider)
         project_ids = resources.values_list("project_id", flat=True)
 
-        return self.queryset.filter(
-            project_id__in=project_ids,
-        ).exclude(username=None)
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                project_id__in=project_ids,
+            )
+            .exclude(username=None)
+        )
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -3186,9 +3207,14 @@ class ServiceProviderCourseAccountsViewSet(
         resources = resources_queries.get_service_provider_resources(service_provider)
         project_ids = resources.values_list("project_id", flat=True)
 
-        return self.queryset.filter(
-            project_id__in=project_ids,
-        ).exclude(user=None)
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                project_id__in=project_ids,
+            )
+            .exclude(user=None)
+        )
 
     def get_serializer_context(self):
         context = super().get_serializer_context()

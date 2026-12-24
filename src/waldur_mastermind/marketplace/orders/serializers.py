@@ -1,3 +1,5 @@
+from typing import cast
+
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.drainage import set_override
 from drf_spectacular.utils import extend_schema_field
@@ -171,13 +173,14 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         protected_fields = ()
 
     def validate_attributes(self, attributes):
-        offering_checks.clean_attributes(attributes, self.instance.offering.category)
+        order = cast(orders_models.Order, self.instance)
+        offering_checks.clean_attributes(attributes, order.offering.category)
         return attributes
 
     def validate(self, attrs):
         # Checked against the order as it was placed; update() writes it.
         self.checked_edit = order_checks.clean_pending_order_edit(
-            order=self.instance,
+            order=cast(orders_models.Order, self.instance),
             actor=orders_services.OrderActor.from_request(self.context["request"]),
             edit=attrs,
         )
@@ -1055,7 +1058,8 @@ class OrderFlowRuleSerializer(serializers.Serializer):
 
 class OrderFlowStepSerializer(serializers.Serializer):
     key = serializers.ChoiceField(choices=list(OrderFlowChoices.STEPS))
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     actor = serializers.ChoiceField(choices=list(OrderFlowChoices.ACTORS))
     status = serializers.ChoiceField(choices=["runs", "skipped", "conditional"])
     summary = serializers.CharField()
@@ -1090,7 +1094,8 @@ class OrderFlowTerminalSerializer(serializers.Serializer):
 
 class OrderFlowOrderKindSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
     supported = serializers.BooleanField()
     reason = serializers.CharField(allow_blank=True)
     sources = OrderFlowSourceSerializer(many=True)
@@ -1104,12 +1109,14 @@ class OrderFlowOrdererSerializer(serializers.Serializer):
         ]
     )
     role = serializers.CharField(allow_null=True)
-    label = serializers.CharField(allow_blank=True)
+    # A field named like an attribute of the base class.
+    label = serializers.CharField(allow_blank=True)  # ty: ignore[invalid-assignment]
 
 
 class OrderFlowActorSerializer(serializers.Serializer):
     key = serializers.ChoiceField(choices=list(OrderFlowChoices.ACTORS))
-    label = serializers.CharField()
+    # A field named like an attribute of the base class.
+    label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
 class OrderFlowOfferingSerializer(serializers.Serializer):

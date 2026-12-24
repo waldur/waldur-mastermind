@@ -1,7 +1,11 @@
+from typing import TYPE_CHECKING, cast
+
 from django.contrib import admin, messages
+from django.contrib.admin.options import BaseModelAdmin, InlineModelAdmin
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.forms.models import ModelForm
+from django.db.models import QuerySet
+from django.forms.models import ModelChoiceField, ModelForm
 from django.urls import resolve, reverse
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -51,11 +55,9 @@ class AttributeAdmin(admin.ModelAdmin):
     list_filter = ("section",)
     ordering = ("section", "title")
 
+    @admin.display(description=_("Category"), ordering="section__category__title")
     def get_category(self, obj):
         return obj.section.category
-
-    get_category.short_description = _("Category")
-    get_category.admin_order_field = "section__category__title"
 
 
 class AttributeInline(admin.TabularInline):
@@ -208,7 +210,15 @@ class ResourceEndpointsOrganizationGroupsInline(admin.StackedInline):
     extra = 1
 
 
-class ConnectedResourceMixin:
+if TYPE_CHECKING:
+    # What the mixins below are mixed into.
+    _AdminHost = BaseModelAdmin
+    _InlineHost = InlineModelAdmin
+else:
+    _AdminHost = _InlineHost = object
+
+
+class ConnectedResourceMixin(_AdminHost):
     """
     Protects object from modification if there are connected resources.
     """
@@ -218,7 +228,7 @@ class ConnectedResourceMixin:
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
         if obj and obj.has_connected_resources:
-            return fields + self.protected_fields
+            return (*fields, *self.protected_fields)
         else:
             return fields
 
@@ -230,7 +240,7 @@ class ConnectedResourceMixin:
         return True
 
 
-class ParentInlineMixin:
+class ParentInlineMixin(_InlineHost):
     """Mixin to get parent object from request in Django admin inline views."""
 
     def get_parent_object_from_request(self, request):
@@ -317,14 +327,13 @@ class PlanAdmin(ConnectedResourceMixin, VersionAdmin, admin.ModelAdmin):
         "billing_mode",
     ) + readonly_fields
 
+    @admin.display(description="Scope")
     def scope_link(self, obj):
         return get_admin_link_for_scope(obj.scope)
 
     def offering_uuid(self, obj):
         if obj:
             return obj.offering.uuid.hex
-
-    scope_link.short_description = "Scope"
 
 
 class OfferingComponentInline(admin.StackedInline):
@@ -466,6 +475,7 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
     # admin's list (see "Composition" in docs/guides/modularization.md).
     actions = ["activate"]
 
+    @admin.action(description=_("Activate offerings"))
     def activate(self, request, queryset):
         valid_states = [
             OfferingStates.DRAFT,
@@ -503,11 +513,10 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
                 messages.WARNING,
             )
 
-    activate.short_description = _("Activate offerings")
-
 
 class OfferingUserAdmin(admin.ModelAdmin):
-    list_display = admin.ModelAdmin.list_display + (
+    list_display = (
+        "__str__",
         "offering",
         "user",
         "username",
@@ -562,7 +571,8 @@ class ResourceForm(ModelForm):
         super().__init__(*args, **kwargs)
         if self.instance and hasattr(self.instance, "offering"):
             # Filter marketplace resource plans by offering
-            self.fields["plan"].queryset = self.fields["plan"].queryset.filter(
+            plan_field = cast(ModelChoiceField, self.fields["plan"])
+            plan_field.queryset = cast(QuerySet, plan_field.queryset).filter(
                 offering=self.instance.offering
             )
 
@@ -650,26 +660,23 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
     def category(self, obj):
         return obj.offering.category
 
+    @admin.display(description="Scope")
     def scope_link(self, obj):
         return get_admin_link_for_scope(obj.scope)
 
-    scope_link.short_description = "Scope"
-
+    @admin.display(description="Project")
     def project_link(self, obj):
         return get_admin_link_for_scope(obj.project)
 
-    project_link.short_description = "Project"
-
+    @admin.display(description="Offering")
     def offering_link(self, obj):
         return get_admin_link_for_scope(obj.offering)
 
-    offering_link.short_description = "Offering"
-
+    @admin.display(description="Plan")
     def plan_link(self, obj):
         return get_admin_link_for_scope(obj.plan)
 
-    plan_link.short_description = "Plan"
-
+    @admin.display(description="Creation order")
     def order_link(self, obj: models.Resource):
         if not obj.id:
             return ""
@@ -679,19 +686,13 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
         else:
             return ""
 
-    order_link.short_description = "Creation order"
-
+    @admin.display(description="Attributes")
     def formatted_attributes(self, obj):
         return format_json_field(obj.attributes)
 
-    formatted_attributes.allow_tags = True
-    formatted_attributes.short_description = "Attributes"
-
+    @admin.display(description="Limits")
     def formatted_limits(self, obj):
         return format_json_field(obj.limits)
-
-    formatted_limits.allow_tags = True
-    formatted_limits.short_description = "Limits"
 
     class TerminateResources(ExecutorAdminAction):
         executor = executors.TerminateResourceExecutor
@@ -708,6 +709,7 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
 
     terminate_resources = TerminateResources()
 
+    @admin.action(description=_("Hard delete selected terminated resources"))
     @transaction.atomic
     def hard_delete_terminated(self, request, queryset):
         terminated = queryset.filter(state=ResourceStates.TERMINATED)
@@ -726,10 +728,6 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
             count,
         )
         self.message_user(request, message % {"count": count}, messages.SUCCESS)
-
-    hard_delete_terminated.short_description = _(
-        "Hard delete selected terminated resources"
-    )
 
     # Apps above the marketplace add their own actions and list-page buttons
     # to the registered admin's lists (see "Composition" in
@@ -791,10 +789,9 @@ class ComponentUsagePollRecordAdmin(admin.ModelAdmin):
         "billing_period",
     )
 
+    @admin.display(description="Component")
     def component_type(self, obj):
         return obj.component.type
-
-    component_type.short_description = "Component"
 
     def has_add_permission(self, request):
         return False

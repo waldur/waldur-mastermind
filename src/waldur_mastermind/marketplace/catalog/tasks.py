@@ -1,5 +1,7 @@
 import logging
 from datetime import timedelta
+from decimal import Decimal
+from typing import Any, cast
 
 from celery import shared_task
 from django.contrib.contenttypes.models import ContentType
@@ -35,7 +37,7 @@ def copy_future_price_to_current_price():
     for component in catalog_models.PlanComponent.objects.exclude(
         future_price=F("price")
     ).exclude(future_price__isnull=True):
-        component.price = component.future_price
+        component.price = cast(Decimal, component.future_price)
         component.save(update_fields=["price"])
 
 
@@ -289,7 +291,7 @@ def revoke_outdated_consents():
         return
 
     # Add consents by offering for better logging
-    consents_by_offering = {}
+    consents_by_offering: dict[int, dict[str, Any]] = {}
     for consent, tos in consents_to_revoke:
         if tos.offering.id not in consents_by_offering:
             consents_by_offering[tos.offering.id] = {

@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -69,7 +69,8 @@ logger = logging.getLogger(__name__)
 
 
 def import_resource_metadata(resource: resources_models.Resource):
-    instance = resource.scope
+    # Called for a resource with a scope.
+    instance = cast(Any, resource.scope)
     fields = {"action", "action_details", "state", "runtime_state"}
 
     for field in fields:
@@ -1636,8 +1637,9 @@ def notification_about_project_ending(end_date):
         users = set(project_users) | set(owners)
 
         on_project_date, groups = _resource_termination_groups(project)
-        project.resources_on_project_date = on_project_date
-        project.termination_groups = groups
+        # For the notification's template.
+        project.resources_on_project_date = on_project_date  # ty: ignore[missing-attribute]
+        project.termination_groups = groups  # ty: ignore[missing-attribute]
 
         for user in users:
             projects_by_recipient[user].append(project)

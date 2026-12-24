@@ -257,7 +257,7 @@ def from_offering(offering: models.Offering) -> dict:
     return {
         "uuid": offering.uuid.hex,
         "name": offering.name,
-        "customer_uuid": offering.customer.uuid.hex,
+        "customer_uuid": offering.customer.uuid.hex if offering.customer else None,
         **_site(offering),
         "plans": [
             {

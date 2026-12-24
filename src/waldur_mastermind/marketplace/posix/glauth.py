@@ -2,6 +2,7 @@ import hashlib
 import logging
 from collections import defaultdict
 from string import Template
+from typing import Any, cast
 
 import tomli_w
 from django.contrib.contenttypes.models import ContentType
@@ -662,7 +663,7 @@ def get_offering_user_posix_groups(offering_user, viewer=None):
         group_identities = group_identities.filter(pool=resolved_pool)
     group_pools = {identity.object_id: identity.pool for identity in group_identities}
 
-    rows = []
+    rows: list[dict[str, Any]] = []
     for group in groups:
         gid = (group.backend_metadata or {}).get("gid")
         if gid is None:
@@ -726,7 +727,8 @@ def _offering_user_provider_group_rows(
     for group in groups:
         if offering_user.username not in details[group.pk]["members"]:
             continue
-        project = group.project
+        # Set: the groups were looked up by it.
+        project = cast(structure_models.Project, group.project)
         rows.append(
             {
                 "kind": "provider_project_group",
@@ -1257,6 +1259,9 @@ def _provider_project_groups_for_offering(
                 offering.uuid.hex,
             )
             continue
+        # Both set: the groups were looked up by them.
+        gid = cast(int, group.gid)
+        project = cast(structure_models.Project, group.project)
         allowed = set(details[group.pk]["members"])
         members = [
             ou
@@ -1264,17 +1269,17 @@ def _provider_project_groups_for_offering(
             if ou.username in allowed
         ]
         for ou in members:
-            membership[ou.user_id].add(int(group.gid))
+            membership[ou.user_id].add(int(gid))
         groups.append(
             {
-                "gid": int(group.gid),
+                "gid": int(gid),
                 "name": group.name,
                 "kind": "provider_project",
                 "scope": {
                     "type": "project",
-                    "uuid": group.project.uuid.hex,
-                    "name": group.project.name,
-                    "slug": group.project.slug or "",
+                    "uuid": project.uuid.hex,
+                    "name": project.name,
+                    "slug": project.slug or "",
                     "resource_uuid": None,
                 },
                 "role": None,

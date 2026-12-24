@@ -4,7 +4,7 @@ import uuid as uuid_lib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from operator import attrgetter
-from typing import Literal
+from typing import Any, cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -53,6 +53,7 @@ from waldur_mastermind.marketplace.enums import (
     OfferingUserStates,
     OfferingUserStatesType,
     RobotAccountStates,
+    RobotAccountStatesType,
     ServiceAccountState,
     ServiceAccountStatesType,
 )
@@ -660,7 +661,7 @@ class OfferingUserSerializer(
     def get_state(
         self, offering_user: accounts_models.OfferingUser
     ) -> OfferingUserStatesType:
-        return offering_user.get_state_display()
+        return cast(OfferingUserStatesType, offering_user.get_state_display())
 
     @extend_schema_field(
         serializers.ListField(
@@ -776,7 +777,8 @@ class OfferingUserSerializer(
                 if uuid_provided and not url_provided:
                     # Get the field instance to resolve the UUID to the actual object
                     uuid_field_instance = self.fields[uuid_field]
-                    url_field_instance = self.fields[url_field]
+                    # A hyperlinked field, by the naming of the two.
+                    url_field_instance = cast(Any, self.fields[url_field])
                     try:
                         # Resolve the UUID to the actual object
                         obj = uuid_field_instance.to_internal_value(data[uuid_field])
@@ -1164,7 +1166,7 @@ class OfferingUserUpdateRestrictionSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         request = self.context["request"]
-        offering_user = self.instance
+        offering_user = cast(accounts_models.OfferingUser, self.instance)
         offering = offering_user.offering
         if not has_permission_on_any_source(
             request,
@@ -1195,7 +1197,7 @@ class OfferingUserUpdateRuntimeStateSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         request = self.context["request"]
-        offering_user = self.instance
+        offering_user = cast(accounts_models.OfferingUser, self.instance)
         offering = offering_user.offering
         if not has_permission_on_any_source(
             request,
@@ -1226,7 +1228,7 @@ class OfferingUserStateTransitionSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         request = self.context["request"]
-        offering_user = self.instance
+        offering_user = cast(accounts_models.OfferingUser, self.instance)
         offering = offering_user.offering
 
         if not has_permission_on_any_source(
@@ -1466,15 +1468,8 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
     @extend_schema_field(serializers.ChoiceField(choices=RobotAccountStates.labels))
     def get_state(
         self, robot_account: accounts_models.RobotAccount
-    ) -> Literal[
-        "Requested",
-        "Creating",
-        "OK",
-        "Requested deletion",
-        "Deleted",
-        "Error",
-    ]:
-        return robot_account.get_state_display()
+    ) -> RobotAccountStatesType:
+        return cast(RobotAccountStatesType, robot_account.get_state_display())
 
     class Meta:
         model = accounts_models.RobotAccount
@@ -1592,7 +1587,7 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
                 people.extend(validated_data["users"])
             if responsible_user:
                 people.append(responsible_user)
-            if current_responsible_id:
+            if self.instance and current_responsible_id:
                 people.append(self.instance.responsible_user)
             consented_ids = accounts_utils.active_offering_consent_user_ids(
                 people, offering
@@ -2197,7 +2192,7 @@ class UserChecklistCompletionSerializer(
 
     def validate(self, attrs):
         request = self.context["request"]
-        offering_user = self.instance
+        offering_user = cast(accounts_models.OfferingUser, self.instance)
         offering = offering_user.offering
 
         if not has_permission(

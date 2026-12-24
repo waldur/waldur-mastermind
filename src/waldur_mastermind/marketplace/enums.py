@@ -236,6 +236,16 @@ class RobotAccountStates(models.IntegerChoices):
     ERROR = 6, "Error"
 
 
+RobotAccountStatesType = Literal[
+    "Requested",
+    "Creating",
+    "OK",
+    "Requested deletion",
+    "Deleted",
+    "Error",
+]
+
+
 class AccountScopes(models.TextChoices):
     """Where a user's login/POSIX account is held.
 

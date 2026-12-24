@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -49,6 +49,10 @@ class BaseAccount(
     is the scope FK — and, on OfferingUser, the per-service facts (terms-of-service
     consent, checklists, restriction) that are deliberately not shared.
     """
+
+    if TYPE_CHECKING:
+        # Each subclass tracks its own fields.
+        tracker: FieldInstanceTracker
 
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     username = models.CharField(max_length=100, blank=True, null=True)
@@ -528,6 +532,8 @@ class OfferingUser(BaseAccount):
 
     def _refuse_delegated_write(self):
         parent = self.service_provider_account
+        if parent is None:
+            return
         diverged = [
             field
             for field in ("username", "backend_metadata")

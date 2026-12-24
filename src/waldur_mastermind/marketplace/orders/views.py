@@ -1,5 +1,5 @@
 import logging
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from django.db.models import (
     Q,
@@ -17,6 +17,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import (
     status,
 )
+from rest_framework import viewsets as rf_viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -89,9 +90,11 @@ class OfferingTypeValidator:
     def __call__(self, order: orders_models.Order):
         if order.offering.type not in self.valid_types:
             raise rf_exceptions.MethodNotAllowed(
-                _(
-                    "The order's offering with %s type does not support this action"
-                    % order.offering.type
+                str(
+                    _(
+                        "The order's offering with %s type does not support this action"
+                        % order.offering.type
+                    )
                 )
             )
 
@@ -99,7 +102,12 @@ class OfferingTypeValidator:
 def _validate_offering_supports_retry(order: orders_models.Order):
     if not plugins.manager.supports_order_retry(order.offering.type):
         raise rf_exceptions.MethodNotAllowed(
-            _("Retry is not supported for offerings of type %s" % order.offering.type)
+            str(
+                _(
+                    "Retry is not supported for offerings of type %s"
+                    % order.offering.type
+                )
+            )
         )
 
 
@@ -187,7 +195,7 @@ class OrderViewSet(
         """
         user = self.request.user
         if user.is_staff or user.is_support:
-            return self.queryset
+            return super().get_queryset()
 
         # Use a subquery to find matching order IDs to avoid
         # SELECT DISTINCT across all select_related columns (Fixes PUHURI-PORTALS-ETK)
@@ -198,7 +206,7 @@ class OrderViewSet(
             self.request,
         )
         order_ids = Subquery(orders.values("id"))
-        return self.queryset.filter(id__in=order_ids)
+        return super().get_queryset().filter(id__in=order_ids)
 
     @extend_schema(
         summary="List current user's unfinished orders",
@@ -233,7 +241,7 @@ class OrderViewSet(
         # also 10, so the page the dashboard renders is unchanged, but the
         # client now learns how many orders there really are instead of
         # presenting the first ten as the whole set.
-        page = self.paginate_queryset(orders)
+        page = cast("list[orders_models.Order]", self.paginate_queryset(orders))
         if request.method == "HEAD":
             # Count-only request (the `_count` companion): the X-Result-Count
             # header is set from the paginator, so skip serialising the page.
@@ -990,7 +998,14 @@ class CustomerOrderAutoApprovalViewSet(core_views.ActionsViewSet):
     ]
 
 
-class ProviderOfferingOrdersMixin:
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _ViewSetHost = rf_viewsets.GenericViewSet
+else:
+    _ViewSetHost = object
+
+
+class ProviderOfferingOrdersMixin(_ViewSetHost):
     """Orders placed for a provider offering.
 
     Its actions are served under /api/marketplace-provider-offerings/: the

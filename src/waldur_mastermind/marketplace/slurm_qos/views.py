@@ -1,8 +1,11 @@
+from typing import TYPE_CHECKING
+
 from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.viewsets import GenericViewSet
 
 from waldur_core.core.utils import request_object
 from waldur_core.permissions.enums import PermissionEnum
@@ -11,8 +14,14 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.slurm_qos import models as slurm_qos_models
 from waldur_mastermind.marketplace.slurm_qos import serializers as slurm_qos_serializers
 
+if TYPE_CHECKING:
+    # What the mixin below is mixed into.
+    _ViewSetHost = GenericViewSet
+else:
+    _ViewSetHost = object
 
-class ProviderOfferingSlurmQosMixin:
+
+class ProviderOfferingSlurmQosMixin(_ViewSetHost):
     """SLURM partitions and QoS of a provider offering.
 
     Its actions are served under /api/marketplace-provider-offerings/: the
@@ -34,10 +43,10 @@ class ProviderOfferingSlurmQosMixin:
         data["offering"] = offering.uuid.hex
         serializer = slurm_qos_serializers.OfferingPartitionSerializer(data=data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        instance = serializer.save()
 
         return Response(
-            {"uuid": serializer.instance.uuid},
+            {"uuid": instance.uuid},
             status=status.HTTP_201_CREATED,
         )
 
@@ -141,9 +150,9 @@ class ProviderOfferingSlurmQosMixin:
         data["offering"] = offering.uuid.hex
         serializer = slurm_qos_serializers.OfferingQoSSerializer(data=data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        instance = serializer.save()
         return Response(
-            {"uuid": serializer.instance.uuid},
+            {"uuid": instance.uuid},
             status=status.HTTP_201_CREATED,
         )
 
