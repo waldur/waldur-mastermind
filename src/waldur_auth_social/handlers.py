@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 from waldur_auth_social.models import IdentityProvider
 from waldur_auth_social.revocation import RevocationReason, forget_oauth_tokens
 from waldur_core.configuration import config
+from waldur_core.core import public_settings_cache
 from waldur_core.core.utils import format_homeport_link
 
 
@@ -61,3 +62,8 @@ def forget_oauth_tokens_on_deactivation(sender, instance, **kwargs):
 def forget_oauth_tokens_on_deletion(sender, instance, **kwargs):
     """Revoke them before the row goes; the cascade would only delete them."""
     forget_oauth_tokens(instance, RevocationReason.DELETED)
+
+
+def drop_public_settings_cache(sender, **kwargs):
+    """The default provider is part of the public configuration."""
+    public_settings_cache.drop()

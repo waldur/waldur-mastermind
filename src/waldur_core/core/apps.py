@@ -15,6 +15,7 @@ class CoreConfig(AppConfig):
         from rest_framework.authtoken.models import Token
 
         import waldur_core.core.openapi_extensions  # noqa
+        from waldur_core.configuration.models import Setting
         from waldur_core.core import (
             checks,  # noqa
             db_template_cache,
@@ -144,6 +145,11 @@ class CoreConfig(AppConfig):
                 sender=self.get_model("Feature"),
                 dispatch_uid="waldur_core.logging.availability.invalidate_cache_on_commit",
             )
+            signal.connect(
+                handlers.drop_public_settings_cache,
+                sender=self.get_model("Feature"),
+                dispatch_uid="waldur_core.core.handlers.drop_public_settings_cache",
+            )
 
         from axes.signals import user_locked_out
 
@@ -155,6 +161,11 @@ class CoreConfig(AppConfig):
         setting_updated.connect(
             handlers.setting_updated,
             dispatch_uid="waldur_core.core.handlers.setting_updated",
+        )
+        signals.post_delete.connect(
+            handlers.drop_public_settings_cache,
+            sender=Setting,
+            dispatch_uid="waldur_core.core.handlers.drop_public_settings_cache_on_setting_delete",
         )
 
         for index, model in enumerate(StateMixin.get_all_models()):

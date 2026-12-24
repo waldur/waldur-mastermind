@@ -23,6 +23,12 @@ class AuthSocialConfig(AppConfig):
             sender=User,
             dispatch_uid="waldur_auth_social.handlers.forget_oauth_tokens_on_deletion",
         )
+        for signal in (signals.post_save, signals.post_delete):
+            signal.connect(
+                handlers.drop_public_settings_cache,
+                sender=self.get_model("IdentityProvider"),
+                dispatch_uid="waldur_auth_social.handlers.drop_public_settings_cache",
+            )
 
         auth_hooks.register_logout_hook(handlers.forget_oauth_tokens_on_logout)
         auth_hooks.register_oidc_logout_url_provider(handlers.get_oidc_logout_url)

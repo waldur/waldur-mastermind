@@ -15,6 +15,7 @@ from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.models import Source
 from waldur_core.core import hooks as core_hooks
+from waldur_core.core import public_settings_cache
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.fields import DATING_EMAIL
@@ -688,7 +689,7 @@ def setting_updated(
     the values or the username: those include e-mail addresses and URLs, and
     the log is not a copy of the configuration.
     """
-    cache.delete("API_CONFIGURATION")
+    public_settings_cache.drop()
     if not changed:
         return
     try:
@@ -711,6 +712,11 @@ def setting_updated(
         )
 
     transaction.on_commit(log_change)
+
+
+def drop_public_settings_cache(sender, **kwargs):
+    """Settings and feature flags are part of the public configuration."""
+    public_settings_cache.drop()
 
 
 ADMIN_ACTION_EVENTS = {

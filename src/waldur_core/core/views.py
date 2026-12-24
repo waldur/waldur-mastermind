@@ -55,6 +55,7 @@ from waldur_core.core import (
     password_attempts,
     pdf,
     permissions,
+    public_settings_cache,
     reauthentication,
 )
 from waldur_core.core import (
@@ -896,7 +897,7 @@ def get_constance_plugin_settings(all_constance_values, plugin, fields):
 
 
 def get_public_settings(request=None):
-    cached_settings = cache.get("API_CONFIGURATION")
+    cached_settings, cache_token = public_settings_cache.load()
     if cached_settings:
         return cached_settings
     public_settings: dict[str, Any] = {}
@@ -982,9 +983,7 @@ def get_public_settings(request=None):
             "PROVIDER_ROUTING_ENABLED",
         ],
     )
-    cache.set(
-        "API_CONFIGURATION", public_settings, None
-    )  # Cache invalidation is handled explicitly
+    public_settings_cache.store(public_settings, cache_token)
     return public_settings
 
 
@@ -1099,7 +1098,6 @@ def override_db_settings(request):
     serializer = ConstanceSettingsSerializer(data=data)
     serializer.is_valid(raise_exception=True)
     serializer.save(source=Source.API, user=request.user)
-    cache.delete("API_CONFIGURATION")
     return Response(status=status.HTTP_200_OK)
 
 
@@ -1161,8 +1159,6 @@ def feature_values(request):
                     defaults=dict(value=feature_value),
                 )
                 updated += 1
-    if updated:
-        cache.delete("API_CONFIGURATION")
     return Response(data=f"{updated} features are updated.", status=status.HTTP_200_OK)
 
 

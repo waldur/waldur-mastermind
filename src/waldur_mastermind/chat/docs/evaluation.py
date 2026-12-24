@@ -230,7 +230,7 @@ def switched(switches: dict[str, bool]) -> Generator[None]:
             if value is None:
                 Feature.objects.filter(key=key).delete()
             else:
-                Feature.objects.filter(key=key).update(value=value)
+                Feature.objects.update_or_create(key=key, defaults={"value": value})
         _invalidate()
 
 
