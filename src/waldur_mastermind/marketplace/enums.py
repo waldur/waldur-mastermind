@@ -236,16 +236,6 @@ class RobotAccountStates(models.IntegerChoices):
     ERROR = 6, "Error"
 
 
-RobotAccountStatesType = Literal[
-    "Requested",
-    "Creating",
-    "OK",
-    "Requested deletion",
-    "Deleted",
-    "Error",
-]
-
-
 class AccountScopes(models.TextChoices):
     """Where a user's login/POSIX account is held.
 
@@ -310,20 +300,6 @@ DELETION_FLOW_OFFERING_USER_STATES = frozenset(
         OfferingUserStates.DELETED,
     }
 )
-
-
-OfferingUserStatesType = Literal[
-    "Requested",
-    "Creating",
-    "Pending account linking",
-    "Pending additional validation",
-    "OK",
-    "Requested deletion",
-    "Deleting",
-    "Deleted",
-    "Error creating",
-    "Error deleting",
-]
 
 
 class OfferingUserRuntimeStates(models.TextChoices):
@@ -400,19 +376,6 @@ APPROVED_ORDER_STATES = frozenset(
 )
 
 
-OrderStatesType = Literal[
-    "pending-consumer",
-    "pending-provider",
-    "pending-project",
-    "pending-start-date",
-    "executing",
-    "done",
-    "erred",
-    "canceled",
-    "rejected",
-]
-
-
 class ResourceStates(models.IntegerChoices):
     CREATING = 1, "Creating"
     OK = 2, "OK"
@@ -420,16 +383,6 @@ class ResourceStates(models.IntegerChoices):
     UPDATING = 4, "Updating"
     TERMINATING = 5, "Terminating"
     TERMINATED = 6, "Terminated"
-
-
-ResourceStatesType = Literal[
-    "Creating",
-    "OK",
-    "Erred",
-    "Updating",
-    "Terminating",
-    "Terminated",
-]
 
 
 class MaintenanceState(models.IntegerChoices):
@@ -521,13 +474,6 @@ API_KEY_ACTIONS_WITH_SETTINGS = frozenset(
         ResourceApiKeyActions.RESUME,
     }
 )
-
-
-ServiceAccountStatesType = Literal[
-    "OK",
-    "Closed",
-    "Erred",
-]
 
 
 class CourseAccountState(models.IntegerChoices):

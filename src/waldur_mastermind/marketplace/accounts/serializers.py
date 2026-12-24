@@ -51,11 +51,8 @@ from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserRuntimeStates,
     OfferingUserStates,
-    OfferingUserStatesType,
     RobotAccountStates,
-    RobotAccountStatesType,
     ServiceAccountState,
-    ServiceAccountStatesType,
 )
 
 
@@ -658,10 +655,8 @@ class OfferingUserSerializer(
         )
 
     @extend_schema_field(serializers.ChoiceField(choices=OfferingUserStates.labels))
-    def get_state(
-        self, offering_user: accounts_models.OfferingUser
-    ) -> OfferingUserStatesType:
-        return cast(OfferingUserStatesType, offering_user.get_state_display())
+    def get_state(self, offering_user: accounts_models.OfferingUser) -> str:
+        return offering_user.get_state_display()
 
     @extend_schema_field(
         serializers.ListField(
@@ -1312,9 +1307,7 @@ class BaseServiceAccountSerializer(
         ]
 
     @extend_schema_field(serializers.ChoiceField(choices=ServiceAccountState.labels))
-    def get_state(
-        self, service_account: accounts_models.BaseServiceAccount
-    ) -> ServiceAccountStatesType:
+    def get_state(self, service_account: accounts_models.BaseServiceAccount) -> str:
         return service_account.get_state_display()
 
 
@@ -1466,10 +1459,8 @@ class RobotAccountSerializer(BaseServiceAccountSerializer):
     state = serializers.SerializerMethodField()
 
     @extend_schema_field(serializers.ChoiceField(choices=RobotAccountStates.labels))
-    def get_state(
-        self, robot_account: accounts_models.RobotAccount
-    ) -> RobotAccountStatesType:
-        return cast(RobotAccountStatesType, robot_account.get_state_display())
+    def get_state(self, robot_account: accounts_models.RobotAccount) -> str:
+        return robot_account.get_state_display()
 
     class Meta:
         model = accounts_models.RobotAccount

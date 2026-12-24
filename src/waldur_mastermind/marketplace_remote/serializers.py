@@ -1,4 +1,5 @@
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
@@ -6,10 +7,8 @@ from waldur_core.core.typed_options import serializer_from_options
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
-    OrderStatesType,
     RemoteResourceSyncStatus,
     ResourceStates,
-    ResourceStatesType,
 )
 from waldur_mastermind.marketplace_remote import models
 
@@ -275,7 +274,8 @@ class RemoteResourceSyncStatusSerializer(serializers.Serializer):
         read_only=True, allow_null=True, help_text="Last sync timestamp"
     )
 
-    def get_local_state(self, obj) -> ResourceStatesType:
+    @extend_schema_field(serializers.ChoiceField(choices=ResourceStates.labels))
+    def get_local_state(self, obj) -> str:
         return obj.get("local_state")
 
 
@@ -295,7 +295,8 @@ class RemoteResourceOrderSerializer(serializers.Serializer):
         help_text="Sync status: in_sync, out_of_sync, sync_failed",
     )
 
-    def get_local_state(self, obj) -> OrderStatesType:
+    @extend_schema_field(serializers.ChoiceField(choices=OrderStates.labels))
+    def get_local_state(self, obj) -> str:
         return obj.get("local_state")
 
 
