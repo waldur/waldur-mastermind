@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -697,7 +697,11 @@ class ScopedServiceAccount(BaseServiceAccount):
 
     email = models.EmailField(max_length=320, default="", blank=True)
     preferred_identifier = models.CharField(max_length=32, blank=True)
-    scope: Any
+
+    @property
+    def scope(self) -> structure_models.Project | structure_models.Customer | None:
+        """The project or the customer the account belongs to."""
+        raise NotImplementedError
 
     def __str__(self):
         return f"Service account {self.username} for {self.scope}"
@@ -732,6 +736,10 @@ class ProjectServiceAccount(ScopedServiceAccount):
     def __str__(self):
         return f"Project service account {self.username} for {self.project}"
 
+    @property
+    def scope(self) -> structure_models.Project | None:
+        return self.project
+
 
 class CustomerServiceAccount(ScopedServiceAccount):
     """
@@ -761,6 +769,10 @@ class CustomerServiceAccount(ScopedServiceAccount):
 
     def __str__(self):
         return f"Customer service account {self.username} for {self.customer}"
+
+    @property
+    def scope(self) -> structure_models.Customer | None:
+        return self.customer
 
 
 class RobotAccount(

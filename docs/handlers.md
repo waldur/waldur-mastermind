@@ -528,8 +528,10 @@ td:nth-child(4) {
 | `log_resource_limit_change_request_events` | `Django Signal (post_save)` | `marketplace.ResourceLimitChangeRequest` | Log events when resource limit change request is created or reviewed. |
 | `log_resource_robot_account_created_or_updated` | `Django Signal (post_save)` | `marketplace.RobotAccount` | Log resource robot account creation and updates. |
 | `log_resource_robot_account_deleted` | `Django Signal (post_delete)` | `marketplace.RobotAccount` | Log resource robot account deletion. |
-| `log_service_account_created_or_updated` | `Django Signal (post_save)` | `ScopedServiceAccount` | Log service account creation and updates. |
-| `log_service_account_deleted` | `Django Signal (post_delete)` | `ScopedServiceAccount` | Log service account deletion. |
+| `log_service_account_created_or_updated` | `Django Signal (post_save)` | `marketplace.ProjectServiceAccount` | Log service account creation, updates and closing. |
+| `log_service_account_created_or_updated` | `Django Signal (post_save)` | `marketplace.CustomerServiceAccount` | Log service account creation, updates and closing. |
+| `log_service_account_deleted` | `Django Signal (post_delete)` | `marketplace.ProjectServiceAccount` | Log deletion of a service account that was not closed before. |
+| `log_service_account_deleted` | `Django Signal (post_delete)` | `marketplace.CustomerServiceAccount` | Log deletion of a service account that was not closed before. |
 | `log_terms_of_service_consent_granted` | `Django Signal (post_save)` | `marketplace.UserOfferingConsent` | Log when a user grants consent to Terms of Service. |
 | `log_terms_of_service_consent_revoked` | `Django Signal (post_save)` | `marketplace.UserOfferingConsent` | Log when a user revokes consent to Terms of Service. |
 | `manage_maintenance_admin_announcements` | `Django Signal (post_save)` | `marketplace.MaintenanceAnnouncement` | Manage AdminAnnouncement lifecycle based on MaintenanceAnnouncement state changes. |
@@ -830,7 +832,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 746
+Total unique handlers found: 748
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -838,7 +840,7 @@ Total unique handlers found: 746
 - **waldur_core**: 333 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 345 handlers
+- **waldur_mastermind**: 347 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 20 handlers
 - **waldur_openstack_replication**: 1 handlers
