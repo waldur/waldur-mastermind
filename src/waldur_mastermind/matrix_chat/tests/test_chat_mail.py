@@ -66,6 +66,12 @@ def at(hour, minute=0):
     return NOW.replace(hour=hour, minute=minute)
 
 
+def user_of_link(link: re.Match[str] | None) -> User | None:
+    """Whom the token in a matched unsubscribe link names."""
+    token = unsubscribe.read_token(link.group(1)) if link else None
+    return token.user if token else None
+
+
 @freeze_time(NOW)
 @override_config(
     MATRIX_ENABLED=True,
@@ -1081,7 +1087,7 @@ class ChatMailTest(TestCase):
         match = UNSUBSCRIBE_LINK_RE.search(message.body)
         self.assertIsNotNone(match, message.body)
         self.assertIn(f"Unsubscribe from chat email: {match.group(0)}", message.body)
-        self.assertEqual(unsubscribe.load(match.group(1)), self.bob)
+        self.assertEqual(user_of_link(match), self.bob)
         html = message.alternatives[0][0]
         self.assertIn(f'href="{match.group(0)}"', html)
 
@@ -1158,7 +1164,7 @@ class ChatMailTest(TestCase):
             headers["List-Unsubscribe"],
         )
         self.assertIsNotNone(match, headers["List-Unsubscribe"])
-        self.assertEqual(unsubscribe.load(match.group(1)), self.bob)
+        self.assertEqual(user_of_link(match), self.bob)
         # The same token as the footer link's.
         self.assertEqual(
             UNSUBSCRIBE_LINK_RE.search(mail.outbox[0].body).group(1), match.group(1)
@@ -1189,7 +1195,7 @@ class ChatMailTest(TestCase):
         self.assertNotIn("List-Unsubscribe-Post", message.extra_headers)
         # The footer link works without a public API address.
         self.assertEqual(
-            unsubscribe.load(UNSUBSCRIBE_LINK_RE.search(message.body).group(1)), carol
+            user_of_link(UNSUBSCRIBE_LINK_RE.search(str(message.body))), carol
         )
 
     def test_claim_compares_last_mail_time_in_its_own_where(self):

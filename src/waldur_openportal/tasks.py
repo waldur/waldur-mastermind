@@ -24,7 +24,7 @@ from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
 
-from . import backend, config, exceptions, models, remote_project_service, utils
+from . import config, exceptions, models, remote_project_service, utils
 from .board import OpenPortalBoard, _trim_job
 
 logger = logging.getLogger(__name__)
@@ -182,28 +182,6 @@ def get_structure_remote_allocations(structure):
         )
     else:
         return []
-
-
-@shared_task(name="waldur_openportal.add_allocated_project")
-def add_allocated_project(serialized_allocation):
-    """
-    Add the allocated project to the OpenPortal backend
-    """
-    logger.info(f"task.add_allocated_project: {serialized_allocation}")
-
-    if isinstance(serialized_allocation, models.Allocation):
-        allocation = serialized_allocation
-    else:
-        allocation = core_utils.deserialize_instance(serialized_allocation)
-
-        if not isinstance(allocation, models.Allocation):
-            logger.debug(
-                f"Skipping allocation {allocation} - not an openportal.Allocation instance"
-            )
-            return
-
-    openportal_backend: backend.OpenPortalBackend = allocation.get_backend()
-    openportal_backend.add_allocated_project(allocation)
 
 
 @shared_task(name="waldur_openportal.update_user")

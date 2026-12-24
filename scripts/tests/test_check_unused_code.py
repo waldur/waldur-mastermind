@@ -292,6 +292,9 @@ def test_a_shared_name_only_tests_use():
         {
             "src/app/__init__.py": "def __getattr__(name):\n    return getattr(a, name)",
         },
+        # Imported under another name, here or in a test.
+        {"src/app/d.py": "from app.a import run as run_a\nrun_a()"},
+        {TEST: "from app.a import run as run_a\nrun_a()"},
         # Named by its import path.
         {"src/app/settings.py": "HANDLER = 'app.a.run'\nHANDLER"},
         # Found by a decorator, or by a task name that is computed.

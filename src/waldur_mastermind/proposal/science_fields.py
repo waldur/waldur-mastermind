@@ -54,10 +54,6 @@ def primary_sub_domain(proposal):
     return field.sub_domain if field else None
 
 
-def total(proposal):
-    return sum(row.share for row in rows(proposal))
-
-
 def signature(entries):
     """``[(sub_domain id, share), ...]`` in order, for rows or for validated
     ``{"sub_domain", "share"}`` entries alike: what tells a changed list from a

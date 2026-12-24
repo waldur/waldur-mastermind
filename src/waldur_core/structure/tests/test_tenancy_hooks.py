@@ -356,9 +356,6 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 )
             )
             self.assertEqual(
-                structure_utils.get_components_usage_data_from_resources(fake_qs), []
-            )
-            self.assertEqual(
                 structure_hooks.resolve_access_subnet_offerings(None, object(), []),
                 [],
             )

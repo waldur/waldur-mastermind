@@ -17,7 +17,7 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import NAME_LENGTH
 from waldur_core.structure.backend import ServiceBackend
-from waldur_mastermind.marketplace import billing_mode, offering_merge, plugins
+from waldur_mastermind.marketplace import billing_mode, offering_merge
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
@@ -112,16 +112,6 @@ def get_category_and_name_for_offering_type(offering_type, tenant):
         category = get_offering_category_for_volume()
         name = get_offering_name_for_volume(tenant)
         return category, name
-
-
-def create_offering_components(offering):
-    fixed_components = plugins.manager.get_components(OPENSTACK_TENANT_OFFERING)
-
-    for component_data in fixed_components:
-        catalog_services.create_mirrored_component(
-            offering=offering,
-            fields=dict(billed_per_plan=True, **component_data._asdict()),
-        )
 
 
 def import_volume_metadata(resource: resources_models.Resource):

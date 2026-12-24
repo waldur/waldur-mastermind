@@ -207,6 +207,8 @@ class Corpus:
     # Regular expressions of the names the code builds at run time.
     built_names: set[str] = field(default_factory=set)
     collecting: set[str] = field(default_factory=set)
+    # "module.name" of what is imported under another name.
+    renamed: set[str] = field(default_factory=set)
     bases: dict[str, set[str]] = field(
         default_factory=lambda: collections.defaultdict(set)
     )
@@ -218,6 +220,7 @@ class Corpus:
             uses=self.uses + other.uses,
             dotted=self.dotted | other.dotted,
             strings=self.strings + other.strings,
+            renamed=self.renamed | other.renamed,
         )
 
     def is_collected(self, name: str) -> bool:
@@ -332,6 +335,15 @@ def built_names(nodes: list[ast.AST]) -> Iterator[str]:
                 yield pattern
 
 
+def renamed_imports(nodes: list[ast.AST]) -> Iterator[str]:
+    """``b.c`` for ``from a.b import c as d``."""
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.asname and alias.asname != alias.name:
+                    yield f"{node.module.rpartition('.')[2]}.{alias.name}"
+
+
 def collecting_classes(nodes: list[ast.AST]) -> Iterator[str]:
     for node in nodes:
         if isinstance(node, ast.Call):
@@ -395,6 +407,7 @@ def build_corpus(files: Iterable[tuple[str, str]]) -> Corpus:
         corpus.dotted.update(s for s in module.strings if "." in s)
         corpus.built_names.update(built_names(nodes))
         corpus.collecting.update(collecting_classes(nodes))
+        corpus.renamed.update(renamed_imports(nodes))
         for node in nodes:
             if isinstance(node, ast.ClassDef):
                 corpus.bases[node.name].update(last_name(b) for b in node.bases)
@@ -544,6 +557,9 @@ def shares_name_in(
                     or built.fullmatch(node.name)
                     or (task and corpus.strings[task] > 1)
                     or f"{module.dotted}.{node.name}" in corpus.dotted
+                    # ty does not follow an import that renames.
+                    or f"{module.dotted.rpartition('.')[2]}.{node.name}"
+                    in corpus.renamed
                 ):
                     continue
                 if isinstance(node, ast.ClassDef):
@@ -675,7 +691,9 @@ def find_unused(
     ]
     if references:
         reported = {d.key for d in found}
-        found.extend(find_hidden_by_name(corpus, built, reported, references))
+        # A test may be what renames, and it would break without the definition.
+        with_tests = dataclasses.replace(corpus, renamed=everything.renamed)
+        found.extend(find_hidden_by_name(with_tests, built, reported, references))
     return sorted(
         (d for d in found if d.kind != "method" or not is_override(d)),
         key=lambda d: (d.path, d.line),

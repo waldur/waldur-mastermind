@@ -34,23 +34,8 @@
     "src/waldur_mastermind/proposal/workflow_description.py::RULE_DRIVEN_TASKS": "Compared with the code by a test, so that every mail is described.",
     "src/waldur_vmware/backend.py::VMwareBackend.release_sessions": "Ends the cached sessions at a known point in tests."
   },
-  "baseline": [
-    "src/waldur_auth_saml2/tasks.py::sync_providers",
-    "src/waldur_core/core/utils.py::flatten",
-    "src/waldur_mastermind/marketplace/api_keys/service.py::retry",
-    "src/waldur_mastermind/marketplace_openstack/utils.py::create_offering_components",
-    "src/waldur_mastermind/support/backend/smax_utils.py::Category",
-    "src/waldur_mastermind/support/tasks.py::create_confirmation_comment",
-    "src/waldur_mastermind/support/tasks.py::create_issue",
-    "src/waldur_openportal/tasks.py::add_allocated_project",
-    "src/waldur_sram/rules.py::reconcile",
-    "src/waldur_vmware/exceptions.py::BadRequest"
-  ],
+  "baseline": [],
   "tests_only": [
-    "src/waldur_core/structure/utils.py::get_components_usage_data_from_resources",
-    "src/waldur_core/users/scim/server/filters.py::parse",
-    "src/waldur_mastermind/matrix_chat/unsubscribe.py::load",
-    "src/waldur_mastermind/proposal/science_fields.py::total",
     "src/waldur_openportal/tasks.py::sync_board"
   ]
 }

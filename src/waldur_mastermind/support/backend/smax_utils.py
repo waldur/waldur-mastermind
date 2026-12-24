@@ -99,12 +99,6 @@ class Comment:
     is_system: bool = False
 
 
-@dataclass
-class Category:
-    name: str
-    id: str | None = None
-
-
 class SmaxBackend:
     def __init__(self, settings_override=None):
         self._settings_override = settings_override or {}
