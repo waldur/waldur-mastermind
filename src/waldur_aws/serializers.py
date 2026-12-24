@@ -127,7 +127,9 @@ class AwsInstanceSerializer(structure_serializers.VirtualMachineSerializer):
         validated_data["size_backend_id"] = size.backend_id
 
         if ssh_key is not None:
-            validated_data["key_name"] = ssh_key.name
+            validated_data["key_name"] = ssh_key.name[
+                : models.Instance.KEY_NAME_MAX_LENGTH
+            ]
             validated_data["key_fingerprint"] = ssh_key.fingerprint_md5
 
         instance = super().create(validated_data)

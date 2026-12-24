@@ -50,6 +50,16 @@ class InstanceCreateTest(TestCase):
             self.manager.create_node.call_args.kwargs["ex_keyname"], self.ssh_key.name
         )
 
+    def test_long_ssh_key_name_is_cut(self):
+        ssh_key = SshPublicKeyFactory(user=self.fixture.owner, name="k" * 150)
+
+        self.create_instance(ssh_key_uuid=ssh_key.uuid.hex)
+
+        self.instance.refresh_from_db()
+        self.assertEqual(self.instance.backend_id, "i-1234567890")
+        self.assertEqual(self.instance.key_name, "k" * 50)
+        self.assertEqual(self.instance.key_fingerprint, ssh_key.fingerprint_md5)
+
     def test_backend_id_is_stored_without_ssh_key(self):
         self.create_instance()
 
