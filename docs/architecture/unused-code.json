@@ -2,7 +2,6 @@
   "allowed": {
     "src/waldur_core/core/database_routers.py::ReadOnlyReplicaRouter": "Named in DATABASE_ROUTERS by waldur-helm when a read replica is configured.",
     "src/waldur_core/core/facets.py::FacetsMixin.check_facet_fields": "Run by a test over every view with facets.",
-    "src/waldur_core/core/filter_contributions.py::with_context": "For filters an app contributes, see docs/guides/filter-contributions.md.",
     "src/waldur_core/logging/log.py::RequireEvent": "Named in the logging configuration of a deployment, see docs/core-concepts/logging.md.",
     "src/waldur_core/logging/log.py::RequireNotEvent": "Named in the logging configuration of a deployment, see docs/core-concepts/logging.md.",
     "src/waldur_core/logging/log.py::TCPEventHandler": "Named in the logging configuration of a deployment, see docs/core-concepts/logging.md.",

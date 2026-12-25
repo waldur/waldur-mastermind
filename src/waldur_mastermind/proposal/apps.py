@@ -528,6 +528,9 @@ class ProposalConfig(AppConfig):
         from waldur_mastermind.marketplace.orders import (
             api_extensions as orders_api_extensions,
         )
+        from waldur_mastermind.marketplace.resources import (
+            api_extensions as resources_api_extensions,
+        )
         from waldur_mastermind.proposal import filters as proposal_filters
         from waldur_mastermind.proposal import serializers as proposal_serializers
         from waldur_mastermind.proposal import (
@@ -550,6 +553,14 @@ class ProposalConfig(AppConfig):
         filter_contributions.register(
             orders_api_extensions.OrderFilter,
             proposal_filters.ORDER_AWARD_FILTER,
+        )
+        # The resources a provider delivers for awards.
+        filter_contributions.register(
+            resources_api_extensions.ResourceFilter,
+            proposal_filters.RESOURCE_AWARD_FILTERS,
+        )
+        contributions.register(
+            resources_api_extensions.ResourceSerializer, order_link.RESOURCE_AWARD
         )
         contributions.register(
             structure_serializers.CustomerSerializer,
