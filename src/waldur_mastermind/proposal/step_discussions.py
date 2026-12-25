@@ -14,7 +14,9 @@ panels do not read each other's deliberations.
   room the first time and returns the same discussion afterwards.
 - It closes when its step ends (``close_ended``, ``close_finished_round``,
   ``close_proposal``): who took part is kept on the record, and the room's
-  history is exported before the room is archived.
+  history is exported before the room is archived. An allocation decision
+  held for the round's publication ends its step then, not before: a
+  discussion closing would tell its participants that the decision is made.
 
 While Matrix chat is disabled nothing opens and nothing is synced or closed on
 the homeserver; the records stay readable, and close without touching a room.
@@ -1211,12 +1213,14 @@ def find(proposal_step=None, round_step=None, panel=None):
 
 def is_running(proposal_step=None, round_step=None, panel=None) -> bool:
     """Whether the step is being worked on: the proposal's step active, or
-    the round step opened with a proposal of the panel at it."""
+    its decision held for the round's publication, or the round step opened
+    with a proposal of the panel at it."""
     if proposal_step is not None:
+        proposal = proposal_step.proposal
         # A proposal rejected or withdrawn leaves its steps where they stood.
-        return (
+        return proposal.state not in ENDED_PROPOSAL_STATES and (
             proposal_step.status == WorkflowStepInstanceStatuses.ACTIVE
-            and proposal_step.proposal.state not in ENDED_PROPOSAL_STATES
+            or (proposal_step.is_allocation_decision and proposal.decision_held)
         )
     if round_step is None or not round_step.is_open:
         return False
@@ -1526,6 +1530,16 @@ def close_ended(instance):
         close_finished_round(instance.proposal.round_id, instance.call_step_id)
 
 
+def close_released(proposal):
+    """Close the discussion of a decision that was held, once the round's
+    results are published. One taken back runs on, and so does its
+    discussion."""
+    for instance in proposal.workflow_step_instances.filter(
+        is_allocation_decision=True
+    ).select_related("call_step"):
+        close_ended(instance)
+
+
 def close_step_discussions(call_step):
     """Close the open discussions of a call step whose discussion was
     switched off, as when the step ends: who took part is kept, and the
@@ -1560,16 +1574,23 @@ def _still_running_in_round():
 
 def stale_ids():
     """The open discussions whose step no longer runs: a proposal's step no
-    longer active, or its proposal rejected or withdrawn; a round step none
-    of whose proposals of the panel under evaluation is at it or still to
-    reach it; a step whose discussion was switched off. Their closing
-    follows those events, so these are the ones an event was missed for."""
+    longer active, other than by a decision still held, or its proposal
+    rejected or withdrawn; a round step none of whose proposals of the panel
+    under evaluation is at it or still to reach it; a step whose discussion
+    was switched off. Their closing follows those events, so these are the
+    ones an event was missed for."""
     return (
         _open_discussions()
         .filter(
             Q(
                 Q(proposal_step__isnull=False),
-                ~Q(proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE)
+                (
+                    ~Q(proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE)
+                    & ~Q(
+                        proposal_step__is_allocation_decision=True,
+                        proposal_step__proposal__decision_held=True,
+                    )
+                )
                 | Q(proposal_step__proposal__state__in=ENDED_PROPOSAL_STATES)
                 | Q(proposal_step__call_step__has_discussion=False),
             )
@@ -2086,7 +2107,11 @@ def startable_for(user, request=None):
 
     open_discussions = models.StepDiscussion.objects.filter(closed_at__isnull=True)
     instances = list(
-        my_tasks.step_candidates(standing, [WorkflowStepInstanceStatuses.ACTIVE])
+        my_tasks.step_candidates(
+            standing,
+            [WorkflowStepInstanceStatuses.ACTIVE],
+            also=Q(is_allocation_decision=True, proposal__decision_held=True),
+        )
         .filter(call_step__has_discussion=True, call_step__round_scoped=False)
         .exclude(proposal__state__in=ENDED_PROPOSAL_STATES)
         .exclude(Exists(open_discussions.filter(proposal_step_id=OuterRef("pk"))))

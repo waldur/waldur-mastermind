@@ -1156,6 +1156,17 @@ def follow_step_for_discussions(sender, instance, created=False, **kwargs):
     if not instance.call_step.has_discussion:
         return
     if instance.status != enums.WorkflowStepInstanceStatuses.ACTIVE:
+        # A decision about to be held ends its step at the round's publication
+        # (follow_proposal_for_discussions). Whoever decides holds the
+        # proposal's lock, which publishing takes first: the round read here
+        # is as the decision finds it.
+        if (
+            instance.is_allocation_decision
+            and models.Round.objects.select_related("call")
+            .get(pk=instance.proposal.round_id)
+            .withholds_results
+        ):
+            return
         step_discussions.close_ended(instance)
     elif instance.run_id is None and instance.call_step.round_scoped:
         step_discussions.resync_round_step(
@@ -1164,10 +1175,10 @@ def follow_step_for_discussions(sender, instance, created=False, **kwargs):
 
 
 def follow_proposal_for_discussions(sender, instance, created=False, **kwargs):
-    """A proposal rejected or withdrawn closes its discussions; one moved to
-    another panel changes who is in them, and the round discussions of the
-    panel it joins cover it from then on (as those of its old panel still
-    do)."""
+    """A proposal rejected or withdrawn closes its discussions, and one whose
+    held decision is released the decision's; one moved to another panel
+    changes who is in them, and the round discussions of the panel it joins
+    cover it from then on (as those of its old panel still do)."""
     if created:
         step_discussions.cover_proposal(instance)
         return
@@ -1177,7 +1188,10 @@ def follow_proposal_for_discussions(sender, instance, created=False, **kwargs):
         and instance.state in step_discussions.ENDED_PROPOSAL_STATES
     ):
         step_discussions.close_proposal(instance)
-    elif tracker.has_changed("panel_id"):
+        return
+    if tracker.has_changed("decision_held") and not instance.decision_held:
+        step_discussions.close_released(instance)
+    if tracker.has_changed("panel_id"):
         step_discussions.cover_proposal(instance)
         step_discussions.resync_proposal(instance)
 

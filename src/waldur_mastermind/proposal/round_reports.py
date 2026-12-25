@@ -15,7 +15,7 @@ in here when a proposal reaches a round step already opened.
 """
 
 from django.db import transaction
-from django.db.models import Count, F, Q
+from django.db.models import Case, Count, F, Q, Value, When
 
 from waldur_core.core.models import User
 from waldur_mastermind.proposal import (
@@ -248,12 +248,15 @@ def announce_reports(round_step, reports):
 UNDER_EVALUATION = (ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW)
 
 
-def round_steps_by_round(call, round_ids):
+def round_steps_by_round(call, round_ids, user):
     """Per round of ``call`` in ``round_ids``, per enabled step of the call:
     its due date in the round, how many of the round's proposals stand
     before it, at it, and parked on it once completed; and for a round step
     its opening and its reports. A fixed number of queries per call, so a
-    list of rounds does not run them per round."""
+    list of rounds does not run them per round.
+
+    A proposal whose decision is held is done with its steps; to a ``user``
+    who may not learn of it, it still stands at the decision."""
     steps = list(
         models.CallWorkflowStep.objects.filter(call=call, is_enabled=True).order_by(
             "order", "id"
@@ -268,11 +271,27 @@ def round_steps_by_round(call, round_ids):
     instances = models.ProposalWorkflowStepInstance.objects.filter(
         proposal__round_id__in=round_ids,
         proposal__state__in=UNDER_EVALUATION,
-        proposal__decision_held=False,
     )
+    hidden = proposal_permissions.proposals_with_held_decisions_hidden_from(user)
+    shown_status = F("status")
+    if hidden is None:
+        instances = instances.filter(proposal__decision_held=False)
+    else:
+        instances = instances.filter(
+            Q(proposal__decision_held=False) | Q(proposal__in=hidden)
+        )
+        shown_status = Case(
+            When(
+                is_allocation_decision=True,
+                proposal__decision_held=True,
+                then=Value(WorkflowStepInstanceStatuses.ACTIVE),
+            ),
+            default=F("status"),
+        )
     counts = {
-        (row["proposal__round_id"], row["call_step_id"], row["status"]): row["n"]
-        for row in instances.values("proposal__round_id", "call_step_id", "status")
+        (row["proposal__round_id"], row["call_step_id"], row["shown_status"]): row["n"]
+        for row in instances.annotate(shown_status=shown_status)
+        .values("proposal__round_id", "call_step_id", "shown_status")
         .annotate(n=Count("id"))
         .order_by()
     }
@@ -294,6 +313,7 @@ def round_steps_by_round(call, round_ids):
         for row in instances.filter(
             status=WorkflowStepInstanceStatuses.COMPLETED,
             call_step__transition_mode=TransitionModes.MANUAL,
+            proposal__decision_held=False,
             proposal__state=ProposalStates.IN_REVIEW,
             proposal__current_step__status=WorkflowStepInstanceStatuses.COMPLETED,
             proposal__current_step__stage=F("stage"),
@@ -348,5 +368,5 @@ def round_steps_by_round(call, round_ids):
     return result
 
 
-def round_steps_of(call_round):
-    return round_steps_by_round(call_round.call, [call_round.pk])[call_round.pk]
+def round_steps_of(call_round, user):
+    return round_steps_by_round(call_round.call, [call_round.pk], user)[call_round.pk]

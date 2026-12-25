@@ -1525,6 +1525,20 @@ def proposals_with_held_decisions_hidden_from(user):
     )
 
 
+def held_decision_steps_hidden_from(user):
+    """The step instances of the held decisions ``user`` may not learn of
+    (``user_can_view_held_decision``), as a condition on
+    ``ProposalWorkflowStepInstance``. ``None`` when nothing is hidden."""
+    hidden = proposals_with_held_decisions_hidden_from(user)
+    if hidden is None:
+        return None
+    return Q(
+        is_allocation_decision=True,
+        proposal__decision_held=True,
+        proposal__in=hidden,
+    )
+
+
 def call_team_ids(user):
     """Ids of the calls whose team ``user`` is on, in a way that lets them
     read the whole of the call's feed: its settings and documents, who was
