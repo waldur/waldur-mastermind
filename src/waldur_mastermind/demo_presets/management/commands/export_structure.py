@@ -1536,8 +1536,12 @@ class Command(BaseCommand):
                     if order.old_plan
                     else None,
                     "old_plan_name": order.old_plan.name if order.old_plan else None,
-                    "created_by_uuid": order.created_by.uuid.hex,
-                    "created_by_username": order.created_by.username,
+                    "created_by_uuid": order.created_by.uuid.hex
+                    if order.created_by
+                    else None,
+                    "created_by_username": order.created_by.username
+                    if order.created_by
+                    else None,
                     "consumer_reviewed_by_uuid": order.consumer_reviewed_by.uuid.hex
                     if order.consumer_reviewed_by
                     else None,

@@ -6594,12 +6594,11 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     not uuid
                     or not project_uuid
                     or not resource_uuid
-                    or not created_by_uuid
                     or not offering_uuid
                 ):
                     self.stdout.write(
                         self.style.WARNING(
-                            "Skipping order without UUID, project_uuid, resource_uuid, created_by_uuid, or offering_uuid"
+                            "Skipping order without UUID, project_uuid, resource_uuid, or offering_uuid"
                         )
                     )
                     self.stats["orders"]["errors"] += 1
@@ -6638,16 +6637,18 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     self.stats["orders"]["errors"] += 1
                     continue
 
-                # Find created_by user
-                created_by = user_map.get(self._normalize_uuid(created_by_uuid))
-                if not created_by:
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"Skipping order {uuid}: user {created_by_uuid} not found"
+                # Find created_by user (empty once the user is deleted)
+                created_by = None
+                if created_by_uuid:
+                    created_by = user_map.get(self._normalize_uuid(created_by_uuid))
+                    if not created_by:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"Skipping order {uuid}: user {created_by_uuid} not found"
+                            )
                         )
-                    )
-                    self.stats["orders"]["errors"] += 1
-                    continue
+                        self.stats["orders"]["errors"] += 1
+                        continue
 
                 # Find plan (optional)
                 plan = None
