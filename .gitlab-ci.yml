@@ -1453,10 +1453,12 @@ Upload configuration guide:
 
 
 
-Upload HomePort enums:
+# The enums and descriptions HomePort keeps a copy of, generated here and
+# committed there by "Upload HomePort enums".
+Generate HomePort enums:
   stage: postdeploy
   interruptible: true
-  rules:
+  rules: &homeport_enums_rules
     # SDK release jobs require explicit opt-in via BUILD_SDK on the schedule
     - if: '$CI_PIPELINE_SOURCE == "schedule" && $BUILD_SDK != "true" && $BUILD_SDK != "yes"'
       when: never
@@ -1465,37 +1467,49 @@ Upload HomePort enums:
   variables:
     DJANGO_SETTINGS_MODULE: waldur_core.server.doc_settings
   script:
-    # 1. Install dependencies in the main project
     - pip install uv
     - uv sync --group dev
+    # Laid out as in the HomePort repository, so the upload copies them over it.
+    - mkdir -p homeport-enums/src/permissions homeport-enums/src/features homeport-enums/src/administration/roles
+    - uv run waldur print_permission_enums > homeport-enums/src/permissions/enums.ts
+    - uv run waldur print_events_enums > homeport-enums/src/EventsEnums.ts
+    - uv run waldur print_features_enums > homeport-enums/src/FeaturesEnums.ts
+    - uv run waldur print_features_description > homeport-enums/src/features/FeaturesDescription.ts
+    - uv run waldur print_settings_description > homeport-enums/src/SettingsDescription.ts
+    - uv run waldur print_permissions_description > homeport-enums/src/administration/roles/PermissionOptions.tsx
+  artifacts:
+    paths:
+      - homeport-enums/
+    expire_in: 1 week
+  before_script: []
 
-    # 2. Generate ALL required files from the main project context and store them in /tmp
-    # This is the most robust approach, as we are in the correct directory with the virtual env.
-    - echo "Generating enums and descriptions..."
-    - uv run waldur print_permission_enums > /tmp/permission_enums.ts
-    - uv run waldur print_events_enums > /tmp/EventsEnums.ts
-    - uv run waldur print_features_enums > /tmp/FeaturesEnums.ts
-    - uv run waldur print_features_description > /tmp/FeaturesDescription.ts
-    - uv run waldur print_settings_description > /tmp/SettingsDescription.ts
-    - uv run waldur print_permissions_description > /tmp/PermissionOptions.tsx
-
-    # 3. Clone the HomePort repository and move the generated files into it
+# The descriptions are interface texts: HomePort's template.json and en-GB.json
+# are generated from them, and its CI fails while they are stale. They are
+# regenerated in the same commit, which takes Node and HomePort's own packages.
+# See #1927.
+Upload HomePort enums:
+  stage: postdeploy
+  interruptible: true
+  rules: *homeport_enums_rules
+  image: registry.hpc.ut.ee/mirror/library/node:22
+  needs:
+    - job: Generate HomePort enums
+      artifacts: true
+  variables:
+    GIT_STRATEGY: none
+    # The extraction needs the packages, not their build steps.
+    YARN_ENABLE_SCRIPTS: "false"
+  script:
     - cd /tmp/
     - git clone --depth 1 --branch develop "https://gitlab-ci-token:$GITLAB_TOKEN@$CI_SERVER_HOST/waldur/waldur-homeport.git"
     - cd waldur-homeport
     - git config --global user.name "$GITLAB_USER_NAME"
     - git config --global user.email "$GITLAB_USER_EMAIL"
-
-    # 4. Move the pre-generated files to their final destinations
-    - mv /tmp/permission_enums.ts src/permissions/enums.ts
-    - mv /tmp/EventsEnums.ts src/EventsEnums.ts
-    - mv /tmp/FeaturesEnums.ts src/FeaturesEnums.ts
-    - mv /tmp/FeaturesDescription.ts src/features/FeaturesDescription.ts
-    - mv /tmp/SettingsDescription.ts src/SettingsDescription.ts
-    - mv /tmp/PermissionOptions.tsx src/administration/roles/PermissionOptions.tsx
-
-    # 5. Commit and push the changes
-    - git add src/
+    - cp -R "$CI_PROJECT_DIR/homeport-enums/src/." src/
+    - corepack enable
+    - yarn install --immutable
+    - yarn i18n:extract
+    - git add src/ template.json locales/en-GB.json
     - git commit -m "Update enums and descriptions from Waldur Mastermind" || exit 0
     - git branch new-enums
     - git push --set-upstream origin new-enums:develop
