@@ -2,6 +2,8 @@ import django_filters
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
+from django.utils.translation import gettext_lazy as _
+from rest_framework.exceptions import ValidationError
 from rest_framework.filters import BaseFilterBackend
 
 from waldur_core.core import access
@@ -87,9 +89,15 @@ class BaseInvitationFilter(django_filters.FilterSet):
         ]
 
     def filter_by_scope_type(self, queryset, name, value):
-        if value in TYPE_MAP:
-            ctype = ContentType.objects.get_by_natural_key(*TYPE_MAP[value])
-            return queryset.filter(content_type=ctype)
+        if value not in TYPE_MAP:
+            raise ValidationError(
+                {
+                    "scope_type": _("Unknown scope type. Use one of: %s.")
+                    % ", ".join(TYPE_MAP)
+                }
+            )
+        ctype = ContentType.objects.get_by_natural_key(*TYPE_MAP[value])
+        return queryset.filter(content_type=ctype)
 
 
 class GroupInvitationFilterBackend(BaseFilterBackend):

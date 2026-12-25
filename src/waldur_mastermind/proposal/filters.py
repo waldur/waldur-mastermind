@@ -761,9 +761,8 @@ class ReviewFilter(django_filters.FilterSet):
     state = django_filters.MultipleChoiceFilter(
         choices=models.Review.States.choices, distinct=False
     )
-    due_within_days = django_filters.NumberFilter(
+    due_within_days = core_filters.DaysAheadFilter(
         method="filter_due_within_days",
-        min_value=0,
         label="Due within days",
         help_text=(
             "Only reviews in progress whose deadline is at most this many days "

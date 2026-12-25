@@ -1,5 +1,6 @@
-from django_filters import CharFilter, OrderingFilter
+from django_filters import OrderingFilter
 
+from waldur_core.core import filters as core_filters
 from waldur_core.structure import filters as structure_filters
 
 from . import models
@@ -32,7 +33,7 @@ class RegionFilter(structure_filters.BaseServicePropertyFilter):
 
 
 class DropletFilter(structure_filters.BaseResourceFilter):
-    external_ip = CharFilter(field_name="ip_address")
+    external_ip = core_filters.IPAddressFilter(field_name="ip_address")
 
     class Meta(structure_filters.BaseResourceFilter.Meta):
         model = models.Droplet

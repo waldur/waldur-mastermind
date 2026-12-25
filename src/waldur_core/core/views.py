@@ -12,6 +12,7 @@ import requests
 import reversion
 from axes.handlers.proxy import AxesProxyHandler
 from celery import current_app
+from dateutil.parser import parse as parse_datetime
 from django.apps import apps
 from django.conf import settings
 from django.contrib import auth
@@ -1319,6 +1320,18 @@ class HistoryViewSetMixin(_ViewSetHost):
             .order_by("-revision__date_created")
         )
 
+    @staticmethod
+    def _parse_timestamp(name, value):
+        """The moment a query parameter names, in the current time zone if it
+        does not name one."""
+        try:
+            moment = parse_datetime(value)
+            if timezone.is_naive(moment):
+                moment = timezone.make_aware(moment)
+        except (ValueError, TypeError, OverflowError):
+            raise ValidationError({name: "Invalid timestamp format."})
+        return moment
+
     @extend_schema(
         summary="Get version history",
         description="Returns the version history for this object. Only accessible by staff and support users.",
@@ -1345,28 +1358,17 @@ class HistoryViewSetMixin(_ViewSetHost):
     )
     def history(self, request, uuid=None):
         """Return version history for an object."""
-        from dateutil.parser import parse as parse_datetime
-
         obj = self.get_object()
         versions = self._get_versions_queryset(obj)
 
         # Apply date filters
-        created_before = request.query_params.get("created_before")
-        created_after = request.query_params.get("created_after")
-
-        if created_before:
-            try:
-                created_before_dt = parse_datetime(created_before)
-                versions = versions.filter(revision__date_created__lt=created_before_dt)
-            except (ValueError, TypeError):
-                raise ValidationError({"created_before": "Invalid timestamp format."})
-
-        if created_after:
-            try:
-                created_after_dt = parse_datetime(created_after)
-                versions = versions.filter(revision__date_created__gt=created_after_dt)
-            except (ValueError, TypeError):
-                raise ValidationError({"created_after": "Invalid timestamp format."})
+        for name, lookup in (("created_before", "lt"), ("created_after", "gt")):
+            value = request.query_params.get(name)
+            if value:
+                moment = self._parse_timestamp(name, value)
+                versions = versions.filter(
+                    **{f"revision__date_created__{lookup}": moment}
+                )
 
         page = self.paginate_queryset(versions)
         serializer_class = self._get_history_serializer_class()
@@ -1403,18 +1405,13 @@ class HistoryViewSetMixin(_ViewSetHost):
     )
     def history_at(self, request, uuid=None):
         """Return object state at a specific timestamp."""
-        from dateutil.parser import parse as parse_datetime
-
         obj = self.get_object()
         timestamp_str = request.query_params.get("timestamp")
 
         if not timestamp_str:
             raise ValidationError({"timestamp": "This parameter is required."})
 
-        try:
-            timestamp = parse_datetime(timestamp_str)
-        except (ValueError, TypeError):
-            raise ValidationError({"timestamp": "Invalid timestamp format."})
+        timestamp = self._parse_timestamp("timestamp", timestamp_str)
 
         versions = self._get_versions_queryset(obj)
         version = versions.filter(revision__date_created__lte=timestamp).first()

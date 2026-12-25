@@ -2215,10 +2215,17 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
         end_date = request.query_params.get("end_date")
         accessor_type = request.query_params.get("accessor_type")
 
-        if start_date:
-            queryset = queryset.filter(timestamp__date__gte=start_date)
-        if end_date:
-            queryset = queryset.filter(timestamp__date__lte=end_date)
+        for name, value, lookup in (
+            ("start_date", start_date, "timestamp__date__gte"),
+            ("end_date", end_date, "timestamp__date__lte"),
+        ):
+            if not value:
+                continue
+            try:
+                day = rf_serializers.DateField().run_validation(value)
+            except ValidationError as e:
+                raise ValidationError({name: e.detail})
+            queryset = queryset.filter(**{lookup: day})
         if accessor_type:
             queryset = queryset.filter(accessor_type=accessor_type)
 

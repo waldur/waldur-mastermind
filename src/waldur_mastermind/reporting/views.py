@@ -13,7 +13,7 @@ from typing import Any
 from dateutil.relativedelta import relativedelta
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
-from django.db.models import CharField, Count, F, Field, Func, Max, Q
+from django.db.models import BigIntegerField, CharField, Count, F, Field, Func, Max, Q
 from django.db.models.aggregates import Sum
 from django.db.models.functions import Coalesce, Lower, Trim, TruncDate, TruncMonth
 from django.utils import timezone
@@ -178,6 +178,10 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             limit = int(request.query_params.get("limit", 5))
         except ValueError:
             limit = 5
+        if not 0 <= limit <= BigIntegerField.MAX_BIGINT:
+            raise rf_exceptions.ValidationError(
+                {"limit": "Value must be a non-negative 64-bit integer."}
+            )
         result = (
             self.get_active_resources()
             .values(
@@ -881,7 +885,10 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             last_minutes = int(request.query_params.get("last_minutes", 60))
         except ValueError:
             raise rf_exceptions.ValidationError("last_minutes must be an integer.")
-        cutoff = timezone.now() - datetime.timedelta(minutes=last_minutes)
+        try:
+            cutoff = timezone.now() - datetime.timedelta(minutes=last_minutes)
+        except OverflowError:
+            raise rf_exceptions.ValidationError("last_minutes is out of range.")
 
         # Get completed orders in the time window
         completed_orders = orders_models.Order.objects.filter(
@@ -1534,9 +1541,10 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         if billing_period:
             try:
                 year, month = map(int, billing_period.split("-"))
+                datetime.date(year, 1, 1)
                 target_year = year
                 target_month = month
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, OverflowError):
                 raise rf_exceptions.ValidationError(
                     "billing_period must be in YYYY-MM format"
                 )

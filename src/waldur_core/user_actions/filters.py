@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import django_filters
 from django.utils import timezone
 
@@ -16,7 +18,7 @@ class UserActionFilter(django_filters.FilterSet):
     is_silenced = django_filters.BooleanFilter()
     include_silenced = django_filters.BooleanFilter(method="filter_include_silenced")
     overdue = django_filters.BooleanFilter(method="filter_overdue")
-    due_within_days = django_filters.NumberFilter(method="filter_due_within_days")
+    due_within_days = core_filters.DaysAheadFilter(method="filter_due_within_days")
     created_after = django_filters.DateTimeFilter(
         field_name="created", lookup_expr="gte"
     )
@@ -67,10 +69,8 @@ class UserActionFilter(django_filters.FilterSet):
 
     def filter_due_within_days(self, queryset, name, value):
         """Filter for actions due within specified number of days"""
-        from datetime import timedelta
-
         if value is not None:
-            due_threshold = timezone.now() + timedelta(days=value)
+            due_threshold = timezone.now() + timedelta(days=int(value))
             queryset = queryset.filter(
                 due_date__lte=due_threshold, due_date__isnull=False
             )
