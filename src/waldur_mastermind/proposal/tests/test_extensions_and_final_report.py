@@ -18,7 +18,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import OfferingRole, ProjectRole
+from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.models import ProjectEndDateChangeRequest
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -28,6 +28,7 @@ from waldur_mastermind.proposal import (
     change_requests,
     contributions,
     models,
+    order_link,
     round_lifecycle,
     runs,
     tasks,
@@ -348,6 +349,189 @@ class ProviderViewOfPostAwardWorkTest(PostAwardBase):
         self.assertIn(other.uuid.hex, uuids)
         self.assertIn(limit_change.uuid.hex, uuids)
         self.assertNotIn(awarded.uuid.hex, uuids)
+
+
+class ProviderAwardedResourcesTest(PostAwardBase):
+    """The resources a provider delivers for awards, with the award and the
+    post-award work open on it."""
+
+    RESOURCES_URL = "http://testserver" + reverse("marketplace-provider-resource-list")
+    CONSUMER_URL = "http://testserver" + reverse("marketplace-resource-list")
+    ORDERS_URL = "http://testserver" + reverse("marketplace-order-list")
+
+    def _list(self, user, url=None, **params):
+        self.client.force_authenticate(user)
+        response = self.client.get(url or self.RESOURCES_URL, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.json()
+
+    def _uuids(self, **params):
+        return [row["uuid"] for row in self._list(self.provider, **params)]
+
+    def _set_order_state(self, state):
+        marketplace_models.Order.objects.filter(resource=self.resource).update(
+            state=state
+        )
+
+    def test_the_award_is_shown_to_the_provider(self):
+        (row,) = self._list(self.provider, from_award="true")
+
+        self.assertEqual(row["uuid"], self.resource.uuid.hex)
+        award = row["award"]
+        self.assertEqual(award["proposal_uuid"], self.proposal.uuid.hex)
+        self.assertEqual(award["call_uuid"], self.call.uuid.hex)
+        self.assertEqual(award["round_name"], self.proposal.round.name)
+        self.assertEqual(award["awarded_limits"], self._awarded().limits)
+        self.assertEqual(
+            award["requested_offering_uuid"], self.requested_offering.uuid.hex
+        )
+        self.assertTrue(award["can_read"])
+        self.assertIsNone(award["open_run_phase"])
+
+    def test_the_award_is_not_shown_to_the_resources_users(self):
+        ProjectRole.ADMIN.add_permission(PermissionEnum.LIST_RESOURCES)
+        (row,) = self._list(self.member, url=self.CONSUMER_URL)
+
+        self.assertEqual(row["uuid"], self.resource.uuid.hex)
+        self.assertIsNone(row["award"])
+
+    def test_a_moved_items_request_stays_with_the_offering_asked(self):
+        """The call manager may award another offering than the one asked for:
+        its provider does not learn what was asked of the other."""
+        awarded = self._awarded()
+        self.assertIsNotNone(awarded.requested_resource)
+        (row,) = self._list(self.provider, from_award="true")
+        self.assertEqual(
+            row["award"]["requested_limits"], awarded.requested_resource.limits
+        )
+
+        type(awarded.requested_resource).objects.filter(
+            pk=awarded.requested_resource.pk
+        ).update(requested_offering=self.other_requested_offering)
+
+        (row,) = self._list(self.provider, from_award="true")
+        self.assertEqual(row["award"]["awarded_limits"], awarded.limits)
+        self.assertIsNone(row["award"]["requested_limits"])
+        staff = structure_factories.UserFactory(is_staff=True)
+        (order,) = self._list(staff, url=self.ORDERS_URL, from_award="true")
+        self.assertIsNone(order["award"]["requested_limits"])
+
+    def test_the_resources_users_cannot_ask_for_the_award_by_filter(self):
+        """What the row does not say, the filters do not tell either."""
+        ProjectRole.ADMIN.add_permission(PermissionEnum.LIST_RESOURCES)
+        for params in (
+            {"from_award": "true"},
+            {"award_call_uuid": self.call.uuid.hex},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(
+                    self._list(self.member, url=self.CONSUMER_URL, **params), []
+                )
+        (row,) = self._list(self.member, url=self.CONSUMER_URL, from_award="false")
+        self.assertEqual(row["uuid"], self.resource.uuid.hex)
+
+    def test_an_open_run_is_named_by_its_phase(self):
+        run = self._request_extension()
+        (row,) = self._list(self.provider, from_award="true")
+        self.assertEqual(row["award"]["open_run_phase"], WorkflowPhases.EXTENSION)
+
+        run.state = ProposalRunStates.WITHDRAWN
+        run.save()
+        ProposalRun.objects.create(proposal=self.proposal, phase=WorkflowPhases.CLOSING)
+        (row,) = self._list(self.provider, from_award="true")
+        self.assertEqual(row["award"]["open_run_phase"], WorkflowPhases.CLOSING)
+
+    def test_the_providers_owner_is_told_of_an_open_run_but_not_shown_it(self):
+        """What the run says is read by the offering's managers
+        (``user_can_view_runs``)."""
+        run = self._request_extension()
+        owner = structure_factories.UserFactory()
+        self.offering.customer.add_user(owner, CustomerRole.OWNER)
+
+        (row,) = self._list(owner, from_award="true")
+
+        self.assertEqual(row["award"]["open_run_phase"], WorkflowPhases.EXTENSION)
+        self.assertFalse(row["award"]["can_read"])
+        self.assertIn(
+            self.client.get(self._run_url(run)).status_code,
+            (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
+        )
+
+    def test_open_runs_cost_no_query_per_proposal(self):
+        run = self._request_extension()
+        user = structure_factories.UserFactory()
+        self.offering.customer.add_user(user, CustomerRole.OWNER)
+        awards = {
+            self.resource.pk: {"proposal_uuid": self.proposal.uuid.hex},
+            0: {"proposal_uuid": factories.ProposalFactory().uuid.hex},
+        }
+        with self.assertNumQueries(1):
+            phases = order_link.open_run_phases(awards)
+        self.assertEqual(phases, {self.proposal.uuid.hex: run.phase})
+
+    def test_other_resources_carry_no_award(self):
+        other = marketplace_factories.ResourceFactory(offering=self.offering)
+
+        self.assertEqual(self._uuids(from_award="true"), [self.resource.uuid.hex])
+        (row,) = self._list(self.provider, from_award="false")
+        self.assertEqual(row["uuid"], other.uuid.hex)
+        self.assertIsNone(row["award"])
+
+    def test_only_approved_orders_deliver(self):
+        for state, delivered in (
+            (OrderStates.PENDING_CONSUMER, False),
+            (OrderStates.PENDING_PROVIDER, False),
+            (OrderStates.REJECTED, False),
+            (OrderStates.CANCELED, False),
+            (OrderStates.PENDING_PROJECT, True),
+            (OrderStates.EXECUTING, True),
+            (OrderStates.ERRED, True),
+            (OrderStates.DONE, True),
+        ):
+            with self.subTest(state=state):
+                self._set_order_state(state)
+                self.assertEqual(bool(self._uuids(from_award="true")), delivered)
+
+    def test_a_refused_later_order_changes_nothing(self):
+        marketplace_factories.OrderFactory(
+            offering=self.offering,
+            resource=self.resource,
+            type=OrderTypes.UPDATE,
+            state=OrderStates.REJECTED,
+        )
+        self.assertEqual(self._uuids(from_award="true"), [self.resource.uuid.hex])
+
+    def test_an_award_without_an_order_is_delivered(self):
+        marketplace_models.Order.objects.filter(resource=self.resource).delete()
+        self.assertEqual(self._uuids(from_award="true"), [self.resource.uuid.hex])
+
+    def test_filter_by_call(self):
+        self.assertEqual(
+            self._uuids(award_call_uuid=self.call.uuid.hex), [self.resource.uuid.hex]
+        )
+        self.assertEqual(
+            self._uuids(award_call_uuid=factories.CallFactory().uuid.hex), []
+        )
+
+    def test_filter_by_effective_end(self):
+        end = self.project.end_date
+        before = end - datetime.timedelta(days=1)
+        # The project's end counts for a resource without one of its own.
+        self.resource.end_date = None
+        self.resource.save()
+        self.assertEqual(self._uuids(effective_end_date_before=before.isoformat()), [])
+        self.assertEqual(
+            self._uuids(effective_end_date_before=end.isoformat()),
+            [self.resource.uuid.hex],
+        )
+        # The grace period moves it, as it moves the date the row shows.
+        self.project.grace_period_days = 10
+        self.project.save()
+        self.assertEqual(self._uuids(effective_end_date_before=end.isoformat()), [])
+
+        self.project.end_date = None
+        self.project.save()
+        self.assertEqual(self._uuids(effective_end_date_before="2099-01-01"), [])
 
 
 class PathTest(PostAwardBase):

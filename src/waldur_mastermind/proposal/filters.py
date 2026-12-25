@@ -14,7 +14,9 @@ from waldur_core.core.models import User
 from waldur_core.logging import models as logging_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole
-from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal.enums import (
     POST_AWARD_PHASES,
     CallStates,
@@ -1769,6 +1771,76 @@ ORDER_AWARD_FILTER = filter_contributions.FilterContribution(
         "from_award": django_filters.BooleanFilter(
             method=_filter_orders_from_award,
             label="Placed by a proposal's award",
+        ),
+    },
+)
+
+
+def _provided_to(user):
+    """The resources whose award ``user`` is shown (``order_link``'s
+    ``load_resource_awards``): those they see on the provider's side. The
+    award filters match no other, so a resource's own users cannot learn by
+    filtering what the row withholds."""
+    resources = resources_models.Resource.objects.all()
+    if user is None or not user.is_authenticated:
+        return resources.none()
+    return resources.filter_for_service_provider(user)
+
+
+def _filter_resources_from_award(queryset, name, value, ctx):
+    """Resources delivered for an awarded proposal (or every other resource):
+    those an award item points at, once the provider has approved their
+    create order. An order still to be approved is on the provider's order
+    list, and a refused one provisioned nothing. An award brought in without
+    an order, by an import, counts as approved."""
+    not_approved = Exists(
+        orders_models.Order.objects.filter(
+            resource_id=OuterRef("pk"),
+            type=OrderTypes.CREATE,
+            state__in=(
+                OrderStates.PENDING_CONSUMER,
+                OrderStates.PENDING_PROVIDER,
+                OrderStates.REJECTED,
+                OrderStates.CANCELED,
+            ),
+        )
+    )
+    delivered = (
+        Q(Exists(models.AwardedResource.objects.filter(resource_id=OuterRef("pk"))))
+        & ~not_approved
+        & Q(pk__in=_provided_to(ctx.user).values("pk"))
+    )
+    return queryset.filter(delivered if value else ~delivered)
+
+
+def _filter_resources_by_award_call(queryset, name, value, ctx):
+    return queryset.filter(
+        Exists(
+            models.AwardedResource.objects.filter(
+                resource_id=OuterRef("pk"), proposal__round__call__uuid=value
+            )
+        ),
+        pk__in=_provided_to(ctx.user).values("pk"),
+    )
+
+
+RESOURCE_AWARD_FILTERS = filter_contributions.FilterContribution(
+    key="proposal.resource_award",
+    filters={
+        "from_award": django_filters.BooleanFilter(
+            method=filter_contributions.with_context(_filter_resources_from_award),
+            label="Delivered for a proposal's award",
+            help_text=(
+                "Resources an awarded proposal is given, once their order is "
+                "approved: those waiting for approval and those refused are "
+                "left out. Matches only what the caller sees as its provider."
+            ),
+        ),
+        "award_call_uuid": core_filters.RelatedUUIDFilter(
+            view_name="proposal-public-call-detail",
+            method=filter_contributions.with_context(_filter_resources_by_award_call),
+            label="UUID of the call that awarded the resource",
+            help_text="Matches only what the caller sees as its provider.",
         ),
     },
 )
