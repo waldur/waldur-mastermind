@@ -90,6 +90,8 @@ def sample_value(f):
             return None
     if isinstance(f, django_filters.UUIDFilter):
         return uuid.uuid4().hex
+    if isinstance(f, core_filters.IPAddressFilter):
+        return "192.0.2.1"
     if isinstance(f, django_filters.BooleanFilter):
         return "true"
     if isinstance(

@@ -115,6 +115,7 @@ class FloatingIPFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
     free = django_filters.BooleanFilter(
         field_name="port", lookup_expr="isnull", widget=BooleanWidget, label="Is free"
     )
+    address = core_filters.IPAddressFilter(label="Address")
     query = django_filters.CharFilter(
         method="filter_query",
         label="Search by name, address or mapped public IP",
@@ -821,7 +822,7 @@ class InstanceFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
 
     # Through the ports and their floating IPs, which can match twice: an
     # address is unique only within a tenant.
-    external_ip = django_filters.CharFilter(
+    external_ip = core_filters.IPAddressFilter(
         field_name="ports__floating_ips__address", label="External IP", distinct=True
     )
     availability_zone_name = django_filters.CharFilter(

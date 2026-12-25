@@ -356,6 +356,9 @@ class InvoiceViewSet(
             except ValueError:
                 raise exceptions.ValidationError("customers_count is not a number")
 
+        if customers_count < 0:
+            raise exceptions.ValidationError("customers_count should not be negative")
+
         if customers_count > 20:
             raise exceptions.ValidationError(
                 "customers_count should not be greater than 20"

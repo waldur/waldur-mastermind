@@ -1,9 +1,12 @@
 import collections
 import copy
+import datetime
 from types import SimpleNamespace
 
 import django_filters
 from django.db.models import Q
+from django.utils.translation import gettext_lazy as _
+from rest_framework.exceptions import ValidationError
 from rest_framework.filters import BaseFilterBackend
 
 from waldur_core.core import filters as core_filters
@@ -124,7 +127,13 @@ class IssueFilter(django_filters.FilterSet):
         return queryset.open() if value else queryset.closed()
 
     def filter_by_resolution_year_month(self, queryset, name, value):
-        year, month = value.split("-")
+        try:
+            year, month = map(int, value.split("-"))
+            datetime.date(year, 1, 1)
+        except (ValueError, OverflowError):
+            raise ValidationError(
+                {"resolution_year_month": _("Value must be in YYYY-MM format.")}
+            )
         return queryset.filter(resolution_date__year=year, resolution_date__month=month)
 
     def filter_by_full_name(self, queryset, name, value):

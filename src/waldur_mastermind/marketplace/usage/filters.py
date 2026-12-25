@@ -177,7 +177,7 @@ class ComponentUsageFilter(django_filters.FilterSet):
     date_after = django_filters.DateFilter(
         field_name="date__date", lookup_expr="gte", label="Date after or equal to"
     )
-    billing_period_year = django_filters.NumberFilter(
+    billing_period_year = core_filters.YearFilter(
         field_name="billing_period__year", label="Billing period year"
     )
     billing_period_month = django_filters.NumberFilter(
@@ -244,7 +244,7 @@ class ComponentUserUsageFilter(django_filters.FilterSet):
     username = django_filters.CharFilter(
         field_name="username", lookup_expr="icontains", label="Username contains"
     )
-    billing_period_year = django_filters.NumberFilter(
+    billing_period_year = core_filters.YearFilter(
         field_name="component_usage__billing_period__year", label="Billing period year"
     )
     billing_period_month = django_filters.NumberFilter(

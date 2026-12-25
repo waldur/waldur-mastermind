@@ -1,12 +1,17 @@
+import datetime
 from collections.abc import Callable
 from urllib.parse import urlparse
 
 import django_filters
+from django import forms
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Model, Q, QuerySet
 from django.forms.fields import MultipleChoiceField
 from django.urls import resolve
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 from django_filters.constants import EMPTY_VALUES
 from django_filters.filters import MultipleChoiceFilter
 from rest_framework.filters import BaseFilterBackend
@@ -188,10 +193,64 @@ class ModelMultipleChoiceFilter(django_filters.ModelMultipleChoiceFilter):
         self.view_name = view_name
 
 
+class IntegerFilter(django_filters.NumberFilter):
+    """A whole number, for a column that holds one."""
+
+    field_class = forms.IntegerField
+
+
+class YearFilter(django_filters.NumberFilter):
+    """The year of a date. Django builds the first and the last day of the
+    year to compare with, so it has to be one that ``datetime`` can hold."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("min_value", datetime.MINYEAR)
+        kwargs.setdefault("max_value", datetime.MAXYEAR)
+        super().__init__(*args, **kwargs)
+
+
+class IPAddressFilter(django_filters.CharFilter):
+    """An IPv4 or IPv6 address. The database refuses to compare an address
+    with any other text."""
+
+    field_class = forms.GenericIPAddressField
+
+
+def validate_days_ahead(value):
+    try:
+        timezone.now() + datetime.timedelta(days=int(value))
+    except OverflowError:
+        raise DjangoValidationError(_("The number of days is too large."))
+
+
+class DaysAheadFilter(django_filters.NumberFilter):
+    """A number of days from now; the date they lead to has to exist.
+
+    The filter method gets a Decimal, which ``timedelta`` does not take.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("min_value", 0)
+        kwargs.setdefault("validators", [validate_days_ahead])
+        super().__init__(*args, **kwargs)
+
+
+def validate_timestamp(value):
+    try:
+        core_utils.timestamp_to_datetime(value)
+    except (ValueError, OverflowError, OSError):
+        raise DjangoValidationError(_("Enter a valid UNIX timestamp."))
+
+
 class TimestampFilter(django_filters.NumberFilter):
     """
     Filter for dates in timestamp format
     """
+
+    def __init__(self, *args, **kwargs):
+        # Checked by the form, whose errors name the parameter.
+        kwargs.setdefault("validators", [validate_timestamp])
+        super().__init__(*args, **kwargs)
 
     def filter(self, qs, value):
         if value in EMPTY_VALUES:

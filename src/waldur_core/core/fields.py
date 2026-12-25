@@ -1,4 +1,5 @@
 import copy
+import datetime
 import json
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -120,7 +121,7 @@ class TimestampField(serializers.Field):
     def to_internal_value(self, value):
         try:
             return utils.timestamp_to_datetime(value)
-        except ValueError:
+        except (ValueError, OverflowError, OSError):
             raise serializers.ValidationError(
                 _('Value "%s" should be valid UNIX timestamp.') % value
             )
@@ -371,6 +372,8 @@ class YearMonthField(serializers.CharField):
             )
         if not 0 < month < 13:
             raise serializers.ValidationError(_("Month has to be from 1 to 12."))
+        if not datetime.MINYEAR <= year <= datetime.MAXYEAR:
+            raise serializers.ValidationError(_("Year has to be from 1 to 9999."))
         return year, month
 
 

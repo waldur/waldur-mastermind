@@ -54,7 +54,7 @@ class InvoiceItemFilter(django_filters.FilterSet):
     credit_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-credit-detail", field_name="credit__uuid"
     )
-    start_year = django_filters.NumberFilter(
+    start_year = core_filters.YearFilter(
         field_name="start__year", lookup_expr="exact", label="Start year"
     )
     start_month = django_filters.NumberFilter(

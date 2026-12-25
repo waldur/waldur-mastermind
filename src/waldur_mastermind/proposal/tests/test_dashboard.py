@@ -414,6 +414,15 @@ class ReviewDueWithinDaysFilterTest(test.APITestCase):
         response = self.client.get(self.url, {"due_within_days": -1})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_bad_query_value_is_refused(self):
+        for url in (self.url, self.url + "facets/"):
+            for value in ("10000000", "99999999999999999999"):
+                with self.subTest(url=url, value=value):
+                    response = self.client.get(url, {"due_within_days": value})
+
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                    self.assertIn("due_within_days", response.data)
+
     def test_managed_calls_only_matches_the_call_manager_dashboard(self):
         # Staff also see reviews on calls they do not manage. The card counts
         # only managed calls, so the list it opens has to be narrowed the same way.
