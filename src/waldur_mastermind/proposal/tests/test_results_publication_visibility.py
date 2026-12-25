@@ -7,6 +7,7 @@ from unittest import mock
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 
+from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
     contributions,
@@ -179,6 +180,55 @@ class WithRoundTest(ResultsPublicationTestBase):
         self.assertEqual(
             self.released(self.applicant)[0]["text"],
             mail.context["released_reports"][0]["text"],
+        )
+
+    def decision_row(self, user):
+        [row] = [
+            row for row in self.states(user).values() if row["is_allocation_decision"]
+        ]
+        return dict(row)
+
+    def note_decision(self, text):
+        """What complete_step does with the notes given with a decision."""
+        instance = self.allocation_instance(self.proposal)
+        instance.internal_notes = text
+        instance.save(update_fields=["internal_notes"])
+
+    def test_a_held_decision_changes_nothing_for_its_completer(self, *_):
+        """A panel member's whole row stays as it was when the decision is
+        made: they learn of it with everyone else."""
+        models.CallWorkflowStep.objects.filter(
+            call=self.call, is_allocation_decision=True
+        ).update(completer=ResponsibleRoles.PANEL_MEMBER)
+        member = structure_factories.UserFactory()
+        self.call.add_user(member, CallRole.PANEL_MEMBER)
+        self.note_decision("Ask the chair first.")
+
+        undecided = self.decision_row(member)
+        self.assertEqual(undecided["status"], WorkflowStepInstanceStatuses.ACTIVE)
+        self.assertTrue(undecided["is_completer"])
+        self.assertIsNone(undecided["internal_notes"])
+
+        self.decide(self.proposal)
+        self.note_decision("Approved over the panel's ranking.")
+        self.assertTrue(self.proposal.decision_held)
+        self.assertEqual(self.decision_row(member), undecided)
+        self.assertEqual(
+            self.decision_row(self.call_manager)["internal_notes"],
+            "Approved over the panel's ranking.",
+        )
+
+        # Taken back, its notes would still tell what it was.
+        self.reopen(self.proposal)
+        self.assertIsNone(self.decision_row(member)["internal_notes"])
+
+        self.decide(self.proposal)
+        self.publish()
+        published = self.decision_row(member)
+        self.assertEqual(published["status"], WorkflowStepInstanceStatuses.COMPLETED)
+        self.assertFalse(published["is_completer"])
+        self.assertEqual(
+            published["internal_notes"], "Approved over the panel's ranking."
         )
 
     def test_a_reopened_decision_hides_the_steps_again(self, *_):

@@ -1185,8 +1185,13 @@ class LimitsTest(DryRunMixin, test.APITestCase):
         self.assertEqual(codes[2], status.HTTP_429_TOO_MANY_REQUESTS)
 
     def test_a_run_over_its_budget_is_stopped(self):
+        # The run's own clock alone: the database bounds follow the budget, and
+        # on a slow runner they would end the session the next test runs on.
         call = self.import_template("ai_factory_fast_lane")
-        with mock.patch.object(dry_run, "TIMEOUT_SECONDS", 0):
+        with (
+            mock.patch.object(dry_run, "TIMEOUT_SECONDS", 0),
+            mock.patch.object(dry_run, "_lock"),
+        ):
             response = self.dry(
                 call, [{"step": "technical_assessment", "outcome": "feasible"}]
             )
