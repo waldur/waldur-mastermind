@@ -3892,6 +3892,56 @@ Reminds a reviewer that their assignment batch expires soon; the lead time is se
 
 ```
 
+### proposal.award_conditions
+
+Tells the applicant and an awarded offering's contact, together, the conditions the offering was accepted under, once the award is decided and may be known. One mail per offering accepted conditionally; the call's contact is copied.
+
+#### Templates
+
+=== "proposal/award_conditions_subject.txt"
+
+```txt
+
+    {{ proposal_name }}: conditions of the award on {{ offering_name }}
+
+```
+
+=== "proposal/award_conditions_message.txt"
+
+```txt
+
+    Dear {{ proposal_creator_name }},
+
+    Your proposal "{{ proposal_name }}"{% if call_name %} to "{{ call_name }}"{% endif %} was awarded resources on "{{ offering_name }}"{% if provider_name %} of {{ provider_name }}{% endif %} under these conditions:
+
+    {{ conditions }}
+
+    Please settle them with {% if provider_name %}{{ provider_name }}{% else %}the provider{% endif %}{% if contact_emails %}, reached at {{ contact_emails|join:", " }}{% endif %}.{% if contact_emails %} Replying to all recipients of this message reaches them too.{% endif %}
+
+    The proposal:
+    {{ proposal_url }}
+
+    This is an automated message from {{ site_name }}.
+
+```
+
+=== "proposal/award_conditions_message.html"
+
+```txt
+
+    <html>
+    <body>
+        <p>Dear {{ proposal_creator_name }},</p>
+        <p>Your proposal "<strong>{{ proposal_name }}</strong>"{% if call_name %} to "<strong>{{ call_name }}</strong>"{% endif %} was awarded resources on "<strong>{{ offering_name }}</strong>"{% if provider_name %} of {{ provider_name }}{% endif %} under these conditions:</p>
+        <blockquote>{{ conditions|linebreaks }}</blockquote>
+        <p>Please settle them with {% if provider_name %}{{ provider_name }}{% else %}the provider{% endif %}{% if contact_emails %}, reached at {{ contact_emails|join:", " }}{% endif %}.{% if contact_emails %} Replying to all recipients of this message reaches them too.{% endif %}</p>
+        <p>The proposal: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
+        <p><em>This is an automated message from {{ site_name }}.</em></p>
+    </body>
+    </html>
+
+```
+
 ### proposal.award_items_declined
 
 Tells a call's managers and an offering's managers that the applicant accepted the award but declined what it grants on the offering, which is therefore not provisioned.
@@ -6471,7 +6521,7 @@ Sent when a call's workflow notification rule fires: a workflow step started, co
 
 ```txt
 
-    {% if trigger == "deadline_approaching" %}Reminder: {{ step_name }} for "{{ proposal_name }}" is due in {{ days_before }} day{{ days_before|pluralize }}{% elif trigger == "step_started" %}{{ step_name }} has started for "{{ proposal_name }}"{% elif trigger == "step_completed" %}{{ step_name }} completed for "{{ proposal_name }}"{% elif trigger == "step_rejected" %}"{{ proposal_name }}" was rejected at {{ step_name }}{% elif trigger == "step_expired" %}{{ step_name }} for "{{ proposal_name }}" has expired{% elif trigger == "changes_requested" %}Changes requested to "{{ proposal_name }}"{% elif trigger == "changes_submitted" %}Changes submitted to "{{ proposal_name }}"{% elif trigger == "changes_lapsed" %}Changes to "{{ proposal_name }}" were not submitted in time{% elif trigger == "contribution_reopened" %}Your contribution to {{ step_name }} for "{{ proposal_name }}" was reopened{% elif trigger == "contribution_submitted" %}A contribution to {{ step_name }} for "{{ proposal_name }}" was submitted{% elif trigger == "contribution_declined" %}A contribution to {{ step_name }} for "{{ proposal_name }}" was declined{% else %}Update on "{{ proposal_name }}"{% endif %}
+    {% if trigger == "deadline_approaching" %}Reminder: {{ step_name }} for "{{ proposal_name }}" is due in {{ days_before }} day{{ days_before|pluralize }}{% elif trigger == "step_started" %}{{ step_name }} has started for "{{ proposal_name }}"{% elif trigger == "step_completed" %}{{ step_name }} completed for "{{ proposal_name }}"{% elif trigger == "step_rejected" %}"{{ proposal_name }}" was rejected at {{ step_name }}{% elif trigger == "step_expired" %}{{ step_name }} for "{{ proposal_name }}" has expired{% elif trigger == "changes_requested" %}Changes requested to "{{ proposal_name }}"{% elif trigger == "changes_submitted" %}Changes submitted to "{{ proposal_name }}"{% elif trigger == "changes_lapsed" %}Changes to "{{ proposal_name }}" were not submitted in time{% elif trigger == "contribution_reopened" %}Your contribution to {{ step_name }} for "{{ proposal_name }}" was reopened{% elif trigger == "contribution_submitted" %}A contribution to {{ step_name }} for "{{ proposal_name }}" was submitted{% elif trigger == "contribution_declined" %}A contribution to {{ step_name }} for "{{ proposal_name }}" was declined{% elif trigger == "approval_requested" %}{{ step_name }} for "{{ proposal_name }}" awaits your approval{% elif trigger == "approval_due" %}Reminder: your approval of {{ step_name }} for "{{ proposal_name }}" is due in {{ days_before }} day{{ days_before|pluralize }}{% elif trigger == "contribution_approved" %}Your contribution to {{ step_name }} for "{{ proposal_name }}" was approved{% elif trigger == "review_closed" %}{{ step_name }} for "{{ proposal_name }}" was completed without your review{% else %}Update on "{{ proposal_name }}"{% endif %}
 
 ```
 
@@ -6502,6 +6552,10 @@ Sent when a call's workflow notification rule fires: a workflow step started, co
     {{ message }}{% endif %}
     {% elif trigger == "contribution_submitted" %}A contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been submitted.{% if counts %} {{ counts.submitted }} of {{ counts.expected }} submitted so far.{% endif %}
     {% elif trigger == "contribution_declined" %}A contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been declined by its contributor. Someone else may need to take it on.
+    {% elif trigger == "approval_requested" %}The contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been submitted and awaits your approval. Please read it, then approve it or return it with your comments{% if due_at %} by {{ due_at|datetime_tz }}{% endif %}. If you have not submitted your own evaluation yet, submit it first.
+    {% elif trigger == "approval_due" %}Your approval of the contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ due_at|datetime_tz }} — in {{ days_before }} day{{ days_before|pluralize }}. Please approve it or return it with your comments.
+    {% elif trigger == "contribution_approved" %}Your contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been approved by everyone asked to approve it.
+    {% elif trigger == "review_closed" %}The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been completed without your review, so there is nothing left for you to submit. Thank you for your time.
     {% endif %}{% if project_url %}
     The project granted to it is "{{ project_name }}":
     {{ project_url }}
@@ -6559,6 +6613,14 @@ Sent when a call's workflow notification rule fires: a workflow step started, co
             A contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been submitted.{% if counts %} {{ counts.submitted }} of {{ counts.expected }} submitted so far.{% endif %}
         {% elif trigger == "contribution_declined" %}
             A contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been declined by its contributor. Someone else may need to take it on.
+        {% elif trigger == "approval_requested" %}
+            The contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been submitted and awaits your approval. Please read it, then approve it or return it with your comments{% if due_at %} by {{ due_at|datetime_tz }}{% endif %}. If you have not submitted your own evaluation yet, submit it first.
+        {% elif trigger == "approval_due" %}
+            Your approval of the contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ due_at|datetime_tz }} — in {{ days_before }} day{{ days_before|pluralize }}. Please approve it or return it with your comments.
+        {% elif trigger == "contribution_approved" %}
+            Your contribution to the "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been approved by everyone asked to approve it.
+        {% elif trigger == "review_closed" %}
+            The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} has been completed without your review, so there is nothing left for you to submit. Thank you for your time.
         {% endif %}
         </p>
 

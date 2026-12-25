@@ -79,6 +79,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of... |
 | [`UserClaimsValidatorMixin`](#userclaimsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_claims for serializers with a user_claims field |
 | [`UserEmailPatternsValidatorMixin`](#useremailpatternsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_email_patterns for serializers with a... |
+| [`NonObjectBodyMixin`](#nonobjectbodymixin) | `waldur_core.core.tests.helpers` | For the tests of an endpoint that reads the body before a serializer does |
 | [`ExportMixin`](#exportmixin) | `waldur_core.core.tests.test_access` | No description available |
 | [`BackfillMixin`](#backfillmixin) | `waldur_core.core.tests.test_email_changed_at_migration` | No description available |
 | [`ActionMethodMixin`](#actionmethodmixin) | `waldur_core.core.views` | Implements helper methods for viewset when use separate nested endpoints for... |
@@ -235,8 +236,11 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`CallStepsTestMixin`](#callstepstestmixin) | `waldur_mastermind.proposal.tests.test_call_steps` | No description available |
 | [`HeldDecisionMixin`](#helddecisionmixin) | `waldur_mastermind.proposal.tests.test_call_workflow_reads` | A proposal whose approved allocation decision is held for the... |
 | [`EvaluatorDetectionTestMixin`](#evaluatordetectiontestmixin) | `waldur_mastermind.proposal.tests.test_coi_detection` | The physics and chemistry panels; a submitted proposal on each, both from... |
+| [`ApprovalMixin`](#approvalmixin) | `waldur_mastermind.proposal.tests.test_contribution_approvals` | Two experts evaluate, and the first of them writes the report |
+| [`OpenApprovalMixin`](#openapprovalmixin) | `waldur_mastermind.proposal.tests.test_contribution_approvals` | Two experts evaluate, and the first of them writes the report |
 | [`DelegationActionsMixin`](#delegationactionsmixin) | `waldur_mastermind.proposal.tests.test_contribution_delegation` | No description available |
 | [`CalendarMixin`](#calendarmixin) | `waldur_mastermind.proposal.tests.test_dry_run_working_calendar` | No description available |
+| [`TracksMixin`](#tracksmixin) | `waldur_mastermind.proposal.tests.test_evaluation_tracks` | The office picks the track; a technical check runs on every proposal beside... |
 | [`FormIsolationMixin`](#formisolationmixin) | `waldur_mastermind.proposal.tests.test_form_isolation` | No description available |
 | [`ExtendedStepMixin`](#extendedstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | The individual report step due in two days; the call's manager gives one... |
 | [`HeldStepMixin`](#heldstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | A call with a rapporteur role, picked from its panel members in... |
@@ -259,6 +263,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ReopenReviewMixin`](#reopenreviewmixin) | `waldur_mastermind.proposal.tests.test_reopen_review` | No description available |
 | [`ApplicantFormMixin`](#applicantformmixin) | `waldur_mastermind.proposal.tests.test_repeating_group` | No description available |
 | [`RoundsTestMixin`](#roundstestmixin) | `waldur_mastermind.proposal.tests.test_requested_offering_rounds` | A call with an open round and a later one, an accepted offering and a draft... |
+| [`ResubmissionMixin`](#resubmissionmixin) | `waldur_mastermind.proposal.tests.test_resubmissions` | The report starts from the one on the proposal resubmitted; the earlier... |
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |
@@ -1249,6 +1254,14 @@ since it would match every value the claim carries.
 **Description:**
 
 Provides validate_user_email_patterns for serializers with a user_email_patterns field.
+
+### NonObjectBodyMixin
+
+**Module:** `waldur_core.core.tests.helpers`
+
+**Description:**
+
+For the tests of an endpoint that reads the body before a serializer does.
 
 ### ExportMixin
 
@@ -2959,6 +2972,26 @@ from one organisation.
 
 **Base classes:** `PanelsTestMixin`
 
+### ApprovalMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_contribution_approvals`
+
+**Description:**
+
+Two experts evaluate, and the first of them writes the report.
+
+**Base classes:** `CallStepsTestMixin`
+
+### OpenApprovalMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_contribution_approvals`
+
+**Description:**
+
+Two experts evaluate, and the first of them writes the report.
+
+**Base classes:** `ApprovalMixin`
+
 ### DelegationActionsMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_contribution_delegation`
@@ -2972,6 +3005,18 @@ from one organisation.
 **Description:** No description available.
 
 **Base classes:** `DryRunMixin`
+
+### TracksMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_evaluation_tracks`
+
+**Description:**
+
+The office picks the track; a technical check runs on every proposal
+beside the experts' evaluation of the standard ones; a report follows on
+two of the tracks, then the allocation decision.
+
+**Base classes:** `CallStepsTestMixin`
 
 ### FormIsolationMixin
 
@@ -3153,6 +3198,17 @@ the physics panel's chair.
 
 A call with an open round and a later one, an accepted offering and
 a draft proposal in the open round.
+
+### ResubmissionMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_resubmissions`
+
+**Description:**
+
+The report starts from the one on the proposal resubmitted; the
+earlier proposal was rejected with a report in.
+
+**Base classes:** `TracksMixin`
 
 ### DeclineReasonTestMixin
 

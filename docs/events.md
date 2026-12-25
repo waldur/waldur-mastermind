@@ -23,9 +23,11 @@
 
 - auth_logged_in_to_admin_site
 - auth_logged_in_with_oauth
+- auth_logged_in_with_saml2
 - auth_logged_in_with_username
 - auth_logged_in_with_valimo
 - auth_logged_out
+- auth_logged_out_with_saml2
 - auth_login_failed_to_admin_site
 - auth_login_failed_with_oauth
 - auth_login_failed_with_saml2

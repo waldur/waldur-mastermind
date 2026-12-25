@@ -27,6 +27,8 @@ td:nth-child(4) {
 
 | Handler Name | Signal Type | Sender | Description |
 |--------------|-------------|--------|-------------|
+| `drop_public_settings_cache` | `Django Signal (post_save)` | `waldur_auth_social.IdentityProvider` | The default provider is part of the public configuration. |
+| `drop_public_settings_cache` | `Django Signal (post_delete)` | `waldur_auth_social.IdentityProvider` | The default provider is part of the public configuration. |
 | `forget_oauth_tokens_on_deactivation` | `Django Signal (pre_save)` | `core.User` | Revoke the identity provider tokens of a user being deactivated. |
 | `forget_oauth_tokens_on_deletion` | `Django Signal (pre_delete)` | `core.User` | Revoke them before the row goes; the cascade would only delete them. |
 
@@ -147,6 +149,9 @@ td:nth-child(4) {
 | `delete_service_settings_on_scope_delete` | `Django Signal (pre_delete)` | `waldur_vmware.Disk` | If VM that contains service settings were deleted - all settings |
 | `delete_stale_event_subscriptions` | `Django Signal (post_delete)` | `authtoken.Token` | Delete stale event subscriptions for a user when their token is deleted. |
 | `drop_conditions_on_question_delete` | `Django Signal (pre_delete)` | `checklist.Question` | The questions required by the answer to a deleted question become |
+| `drop_public_settings_cache` | `Django Signal (post_save)` | `core.Feature` | Settings and feature flags are part of the public configuration. |
+| `drop_public_settings_cache` | `Django Signal (post_delete)` | `core.Feature` | Settings and feature flags are part of the public configuration. |
+| `drop_public_settings_cache` | `Django Signal (post_delete)` | `configuration.Setting` | Settings and feature flags are part of the public configuration. |
 | `emit_user_lifecycle` | `Django Signal (post_save)` | `core.User` | No description |
 | `emit_user_lifecycle_delete` | `Django Signal (pre_delete)` | `core.User` | No description |
 | `emit_user_profile` | `Django Signal (post_save)` | `core.User` | No description |
@@ -832,12 +837,12 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 748
+Total unique handlers found: 753
 
 - **waldur_auth_saml2**: 1 handlers
-- **waldur_auth_social**: 2 handlers
+- **waldur_auth_social**: 4 handlers
 - **waldur_autoprovisioning**: 1 handlers
-- **waldur_core**: 333 handlers
+- **waldur_core**: 336 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
 - **waldur_mastermind**: 347 handlers
