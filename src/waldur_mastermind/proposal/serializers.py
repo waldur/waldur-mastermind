@@ -17248,7 +17248,12 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
 
     def get_is_completer(self, obj) -> bool:
         request = self.context.get("request")
-        if request is None or obj.status != WorkflowStepInstanceStatuses.ACTIVE:
+        # To whom a held decision is withheld its step reads as active (see
+        # to_representation): a false here would tell them it is made.
+        shown_active = obj.status == WorkflowStepInstanceStatuses.ACTIVE or (
+            obj.is_allocation_decision and self.context.get("decision_withheld")
+        )
+        if request is None or not shown_active:
             return False
         return proposal_permissions.user_completes_step(
             request.user, obj.proposal, obj.call_step
@@ -17322,6 +17327,8 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         # absent) keeps the response shape stable so SDK consumers can type
         # the field as Optional[str] instead of "sometimes present".
         if not self._context_flag("can_view_internal_notes", obj):
+            return None
+        if obj.is_allocation_decision and self.context.get("decision_notes_withheld"):
             return None
         return obj.internal_notes or None
 

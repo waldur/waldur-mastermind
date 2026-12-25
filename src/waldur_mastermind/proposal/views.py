@@ -9939,6 +9939,12 @@ class ProposalViewSet(
             return call_team[instance.pk]
 
         reviewer_only = proposal_permissions.reads_as_reviewer_only(user, proposal)
+        # Only the call managers see a decision before the round's results
+        # are published; the rest of the call team learns it with the
+        # applicant.
+        awaits_publication = (
+            proposal.decision_held or proposal.round.withholds_results
+        ) and not proposal_permissions.user_can_view_held_decision(user, proposal)
         return {
             "request": request,
             # The automatic administrative check results on the eligibility
@@ -9974,15 +9980,11 @@ class ProposalViewSet(
             "can_view_review_content": lambda instance: (
                 can_view_internal_notes(instance) or call.reviews_visible_to_submitters
             ),
-            # Only the call managers see a decision before the round's
-            # results are published; the rest of the call team learns it
-            # with the applicant.
-            "decision_withheld": (
-                proposal.decision_held
-                and not proposal_permissions.user_can_view_held_decision(
-                    request.user, proposal
-                )
-            ),
+            "decision_withheld": proposal.decision_held and awaits_publication,
+            # Its notes are kept back while it is still open too: notes
+            # appearing, or going, would tell that it is made, and those of
+            # a decision taken back what it was.
+            "decision_notes_withheld": awaits_publication,
             # An evaluator passes the step actor gate as part of the call
             # team, but sees an applicant-side completer only as far as
             # the call's applicant visibility config exposes it.
