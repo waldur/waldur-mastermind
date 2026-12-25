@@ -59,44 +59,6 @@
         "lineCount": 1
       }
     ],
-    "src/waldur_openportal/admin.py": [
-      {
-        "rule": "invalid-attribute-access",
-        "startColumn": 40,
-        "endColumn": 57,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 40,
-        "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-attribute-access",
-        "startColumn": 62,
-        "endColumn": 79,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 62,
-        "endColumn": 85,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-attribute-access",
-        "startColumn": 22,
-        "endColumn": 39,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 22,
-        "endColumn": 42,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_openportal/board.py": [
       {
         "rule": "missing-attribute",
