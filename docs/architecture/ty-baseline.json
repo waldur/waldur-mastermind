@@ -1,20 +1,6 @@
 {
   "version": 0,
   "files": {
-    "src/waldur_mastermind/demo_presets/management/commands/export_structure.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 39,
-        "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 43,
-        "endColumn": 68,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/support/backend/atlassian.py": [
       {
         "rule": "missing-union-attribute",

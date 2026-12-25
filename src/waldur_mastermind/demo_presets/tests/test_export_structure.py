@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import tempfile
+import uuid
 from io import StringIO
 
 from django.contrib.contenttypes.models import ContentType
@@ -15,6 +16,7 @@ from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.policy.tests import factories as policy_factories
 from waldur_mastermind.proposal.models import CallWorkflowStep
@@ -1039,6 +1041,38 @@ class ExportStructureCommandTest(TestCase):
         self.assertIsNone(exported_order2["provider_reviewed_at"])
         self.assertEqual(exported_order2["attributes"], {})
         self.assertEqual(exported_order2["limits"], {})
+
+    def test_order_of_a_deleted_user_survives_export_and_import(self):
+        creator = structure_factories.UserFactory()
+        order = marketplace_factories.OrderFactory(created_by=creator)
+        creator.delete()
+        order.refresh_from_db()
+        self.assertIsNone(order.created_by)
+
+        self._call_export_command()
+
+        [exported] = self._load_exported_json()["orders"]
+        self.assertEqual(exported["uuid"], order.uuid.hex)
+        self.assertIsNone(exported["created_by_uuid"])
+        self.assertIsNone(exported["created_by_username"])
+
+        Order.objects.all().delete()
+        call_command("import_structure", "-i", self.output_file_path, stdout=StringIO())
+
+        self.assertIsNone(Order.objects.get(uuid=order.uuid).created_by)
+
+    def test_import_skips_an_order_whose_creator_is_not_found(self):
+        order = marketplace_factories.OrderFactory()
+        self._call_export_command()
+        data = self._load_exported_json()
+        data["orders"][0]["created_by_uuid"] = uuid.uuid4().hex
+        with open(self.output_file_path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        Order.objects.all().delete()
+
+        call_command("import_structure", "-i", self.output_file_path, stdout=StringIO())
+
+        self.assertFalse(Order.objects.filter(uuid=order.uuid).exists())
 
     # Round-trip Test
 
