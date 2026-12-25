@@ -79,6 +79,7 @@ from waldur_mastermind.policy.tests import factories as policy_factories
 from waldur_mastermind.proposal import call_templates, contributions, workflow_service
 from waldur_mastermind.proposal.enums import (
     COIDetectionMethods,
+    COISeverityLevels,
     COIStatuses,
     COITypes,
     ContributorSources,
@@ -5803,6 +5804,63 @@ class ImportStepCriteriaTest(TestCase):
         self.assertEqual(
             self._criteria(), [("Merit", 0, 3), ("Scientific merit", 1, 1)]
         )
+
+
+class ImportConflictOfInterestTest(TestCase):
+    """The importer writes past the model's validation, so what it fills in
+    has to be a value the model knows [#1925]."""
+
+    COI_UUID = "cc200000000000000000000000000001"
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
+        self.call = proposal_factories.CallFactory()
+        self.reviewer = proposal_factories.ReviewerProfileFactory()
+
+    def _run(self, **values):
+        path = os.path.join(self.temp_dir, "test_structure.json")
+        data = {
+            "conflicts_of_interest": [
+                {
+                    "uuid": self.COI_UUID,
+                    "reviewer_uuid": self.reviewer.uuid.hex,
+                    "call_uuid": self.call.uuid.hex,
+                    **values,
+                }
+            ]
+        }
+        with open(path, "w") as f:
+            json.dump(data, f)
+        output = StringIO()
+        call_command("import_structure", input=path, stdout=output)
+        return output.getvalue()
+
+    def test_missing_values_are_filled_in_with_known_ones(self):
+        self._run(coi_type=COITypes.SOC_MEMBER)
+        conflict = ConflictOfInterest.objects.get(uuid=self.COI_UUID)
+        self.assertEqual(conflict.severity, COISeverityLevels.POTENTIAL)
+        self.assertEqual(
+            conflict.detection_method, COIDetectionMethods.MANAGER_IDENTIFIED
+        )
+        self.assertEqual(conflict.status, COIStatuses.PENDING)
+
+    def test_missing_severity_follows_the_rules_of_the_call(self):
+        CallCOIConfiguration.objects.create(
+            call=self.call, recusal_required_types=[COITypes.SOC_MEMBER]
+        )
+        self._run(coi_type=COITypes.SOC_MEMBER)
+        conflict = ConflictOfInterest.objects.get(uuid=self.COI_UUID)
+        self.assertEqual(conflict.severity, COISeverityLevels.REAL)
+
+    def test_a_conflict_without_a_known_type_is_skipped(self):
+        for values in ({}, {"coi_type": "coauthorship"}):
+            with self.subTest(values=values):
+                output = self._run(**values)
+                self.assertIn("unknown coi_type", output)
+                self.assertFalse(
+                    ConflictOfInterest.objects.filter(uuid=self.COI_UUID).exists()
+                )
 
 
 class ImportCallCOIConfigurationTest(TestCase):

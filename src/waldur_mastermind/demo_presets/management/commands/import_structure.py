@@ -166,6 +166,7 @@ from waldur_mastermind.policy.models import (
 from waldur_mastermind.proposal import (
     call_team,
     call_templates,
+    coi_detection,
     contributions,
     notification_rules,
     proposal_roles,
@@ -183,7 +184,9 @@ from waldur_mastermind.proposal.enums import (
     AssignmentSources,
     CallStates,
     ChangeRequestParts,
+    COIDetectionMethods,
     COIStatuses,
+    COITypes,
     ContributorSources,
     ExpertiseProficiencyLevels,
     MatchingAffinityMethods,
@@ -13545,6 +13548,16 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     self.stats["conflicts_of_interest"]["errors"] += 1
                     continue
 
+                coi_type = coi_data.get("coi_type")
+                if coi_type not in COITypes.values:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping COI {uuid}: unknown coi_type {coi_type!r}"
+                        )
+                    )
+                    self.stats["conflicts_of_interest"]["errors"] += 1
+                    continue
+
                 proposal = None
                 proposal_uuid = coi_data.get("proposal_uuid")
                 if proposal_uuid:
@@ -13571,9 +13584,15 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "call": call,
                     "conflicting_user": conflicting_user,
                     "conflicting_organization": conflicting_org,
-                    "coi_type": coi_data.get("coi_type", "coauthorship"),
-                    "severity": coi_data.get("severity", "medium"),
-                    "detection_method": coi_data.get("detection_method", "manual"),
+                    "coi_type": coi_type,
+                    "severity": coi_data.get("severity")
+                    or coi_detection.default_severity(
+                        coi_type,
+                        CallCOIConfiguration.objects.filter(call=call).first(),
+                    ),
+                    "detection_method": coi_data.get(
+                        "detection_method", COIDetectionMethods.MANAGER_IDENTIFIED
+                    ),
                     "evidence_description": coi_data.get("evidence_description", ""),
                     "evidence_data": coi_data.get("evidence_data", {}),
                     "status": coi_data.get("status", COIStatuses.PENDING),
