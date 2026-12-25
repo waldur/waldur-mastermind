@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="proposal",
             name="resubmission_confirmed_by",
-            field=models.ForeignKey(  # ty: ignore[deprecated]
+            field=models.ForeignKey(
                 blank=True,
                 editable=False,
                 null=True,

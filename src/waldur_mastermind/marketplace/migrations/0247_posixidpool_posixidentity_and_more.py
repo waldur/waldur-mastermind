@@ -7,9 +7,12 @@ import model_utils.fields
 from django.db import migrations, models
 
 import waldur_core.core.fields
-
-from ._enable_posix_account_backfill import backfill_enable_posix_account
-from ._posix_pool_backfill import backfill_posix_pools
+from waldur_mastermind.marketplace.migrations._enable_posix_account_backfill import (
+    backfill_enable_posix_account,
+)
+from waldur_mastermind.marketplace.migrations._posix_pool_backfill import (
+    backfill_posix_pools,
+)
 
 
 class Migration(migrations.Migration):

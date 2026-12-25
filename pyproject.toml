@@ -288,6 +288,15 @@ lost-keyword-for-regular-parameter = "ignore"
 # mypy-style `type: ignore` comments from before ty.
 unused-type-ignore-comment = "ignore"
 
+[[tool.ty.overrides]]
+include = ["src/**/migrations/"]
+
+[tool.ty.overrides.rules]
+# Django writes a nullable foreign key to the user with `settings.AUTH_USER_MODEL`,
+# which the stubs type as Any. ty then falls back to the last overload of
+# ForeignKey, the deprecated one. Nobody uses the type of a migration's field.
+deprecated = "ignore"
+
 [dependency-groups]
 dev = [
     "ddt>=1.7.2",

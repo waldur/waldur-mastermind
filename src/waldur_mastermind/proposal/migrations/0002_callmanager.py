@@ -6,6 +6,7 @@ import model_utils.fields
 from django.db import migrations, models
 
 import waldur_core.core.fields
+import waldur_core.media.mixins
 import waldur_core.media.models
 
 

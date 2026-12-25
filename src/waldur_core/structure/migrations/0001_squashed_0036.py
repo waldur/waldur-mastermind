@@ -12,6 +12,7 @@ import waldur_core.core.fields
 import waldur_core.core.models
 import waldur_core.core.validators
 import waldur_core.logging.mixins
+import waldur_core.media.mixins
 import waldur_core.media.models
 import waldur_core.media.validators
 import waldur_core.permissions.mixins

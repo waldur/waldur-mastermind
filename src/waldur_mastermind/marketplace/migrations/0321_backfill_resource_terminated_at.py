@@ -1,6 +1,8 @@
 from django.db import migrations
 
-from ._backfill_resource_terminated_at import backfill_resource_terminated_at
+from waldur_mastermind.marketplace.migrations._backfill_resource_terminated_at import (
+    backfill_resource_terminated_at,
+)
 
 
 class Migration(migrations.Migration):
