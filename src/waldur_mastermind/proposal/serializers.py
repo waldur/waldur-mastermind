@@ -16265,6 +16265,13 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "the step is completed and not yet released."
         )
     )
+    is_completer = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the caller holds the role that completes the step, while "
+            "it is active. False for staff and those overseeing the call who "
+            "do not hold it, though they may complete the step too."
+        )
+    )
     can_suggest_reviewers = serializers.SerializerMethodField(
         help_text=(
             "Whether the caller may suggest a reviewer through the step now: "
@@ -16580,6 +16587,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "input_step_uuids",
             "release_to_applicant",
             "released_at",
+            "is_completer",
             "can_release",
             "starts_from_resubmission",
             "collects_reviewer_suggestions",
@@ -17237,6 +17245,14 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         ):
             return False
         return step_inputs.can_release(request.user, obj)
+
+    def get_is_completer(self, obj) -> bool:
+        request = self.context.get("request")
+        if request is None or obj.status != WorkflowStepInstanceStatuses.ACTIVE:
+            return False
+        return proposal_permissions.user_completes_step(
+            request.user, obj.proposal, obj.call_step
+        )
 
     def get_can_suggest_reviewers(self, obj) -> bool:
         request = self.context.get("request")
