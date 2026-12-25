@@ -38,6 +38,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal.enums import (
     AssignmentItemStatuses,
+    COIStatuses,
     ProposalStates,
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
@@ -922,6 +923,39 @@ class RoundPoolReassignTest(RoundTeamBase):
             [row["pool_entry_uuid"] for row in response.data["suggestions"]],
             [str(self.of_first.uuid)],
         )
+
+    def suggested(self):
+        response = self.client.get(
+            factories.AssignmentItemFactory.get_url(self.item, "suggest_alternatives")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return [row["pool_entry_uuid"] for row in response.data["suggestions"]]
+
+    def test_only_a_standing_conflict_rules_an_alternative_out(self):
+        conflict = factories.ConflictOfInterestFactory(
+            reviewer=self.of_first.reviewer, proposal=self.in_first
+        )
+        for coi_status, expected in (
+            (COIStatuses.PENDING, []),
+            (COIStatuses.RECUSED, []),
+            (COIStatuses.WAIVED, [str(self.of_first.uuid)]),
+            (COIStatuses.DISMISSED, [str(self.of_first.uuid)]),
+        ):
+            with self.subTest(status=coi_status):
+                conflict.status = coi_status
+                conflict.save()
+                self.assertEqual(self.suggested(), expected)
+
+    def test_reviewers_with_a_conflict_do_not_use_up_the_limit(self):
+        # Ten with a conflict on either side of the one without.
+        entries = [self.pool_entry(self.first) for _ in range(21)]
+        free = entries[10]
+        for entry in [self.of_first, *entries]:
+            if entry != free:
+                factories.ConflictOfInterestFactory(
+                    reviewer=entry.reviewer, proposal=self.in_first
+                )
+        self.assertEqual(self.suggested(), [str(free.uuid)])
 
     def test_reassigning_to_another_rounds_reviewer_is_refused(self):
         url = factories.AssignmentItemFactory.get_url(self.item, "reassign")
