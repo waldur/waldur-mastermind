@@ -92,14 +92,7 @@ def _held_from(user):
     one's."""
     if user is None:
         return None
-    hidden = proposal_permissions.proposals_with_held_decisions_hidden_from(user)
-    if hidden is None:
-        return None
-    return Q(
-        is_allocation_decision=True,
-        proposal__decision_held=True,
-        proposal__in=hidden,
-    )
+    return proposal_permissions.held_decision_steps_hidden_from(user)
 
 
 # -- progress ------------------------------------------------------------------

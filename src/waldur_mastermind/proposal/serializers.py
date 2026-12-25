@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
+from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models as django_models
@@ -6111,7 +6112,11 @@ def _load_round_steps(rounds, ctx: field_contributions.RenderContext):
             entry[1].append(call_round.pk)
     result = {}
     for call, round_ids in by_call.values():
-        result.update(round_reports.round_steps_by_round(call, round_ids))
+        result.update(
+            round_reports.round_steps_by_round(
+                call, round_ids, ctx.user or AnonymousUser()
+            )
+        )
     return result
 
 

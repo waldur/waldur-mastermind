@@ -4917,7 +4917,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
         return response.Response(
             serializers.RoundStepSerializer(
-                round_reports.round_steps_of(call_round),
+                round_reports.round_steps_of(call_round, request.user),
                 many=True,
                 context=self.get_serializer_context(),
             ).data,

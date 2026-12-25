@@ -1216,9 +1216,9 @@ class StepWork:
 # =============================================================================
 
 
-def step_candidates(standing, statuses):
+def step_candidates(standing, statuses, also=None):
     """Step instances where the user could hold work: a superset, narrowed
-    by the rules above."""
+    by the rules above. Those of ``statuses``, and those ``also`` matches."""
     user = standing.user
     call_ids = list(standing.call_roles)
     reach = (
@@ -1243,8 +1243,11 @@ def step_candidates(standing, statuses):
                 )
             )
         )
+    wanted = Q(status__in=statuses)
+    if also is not None:
+        wanted |= also
     return (
-        models.ProposalWorkflowStepInstance.objects.filter(status__in=statuses)
+        models.ProposalWorkflowStepInstance.objects.filter(wanted)
         .filter(reach)
         .select_related(
             "call_step",
@@ -1263,10 +1266,34 @@ def _slots_by_instance(instance_ids):
     return slots
 
 
+def _as_before_the_decision(instance, slots):
+    """Read the contributions the held decision of ``instance`` closed as
+    still open: to who may not learn of it, the form they had begun is still
+    theirs to finish. One withdrawn earlier stays withdrawn."""
+    for slot in slots:
+        if (
+            slot.status in (Statuses.WITHDRAWN, Statuses.EXPIRED)
+            and instance.completed_at is not None
+            and slot.modified >= instance.completed_at
+        ):
+            slot.status = Statuses.ACCEPTED
+
+
 def _active_step_tasks(standing):
+    """The work of the steps now running. A decision held for the round's
+    publication is still among them for who may not learn that it is made:
+    their task goes with the publication, as the step's status does. Whoever
+    made it knows, and is done with it."""
+    held = proposal_permissions.held_decision_steps_hidden_from(standing.user)
+    if held is not None:
+        held &= ~Q(completed_by=standing.user)
     # A step run once per round is the round's work, listed per round below.
     instances = list(
-        step_candidates(standing, [WorkflowStepInstanceStatuses.ACTIVE])
+        step_candidates(
+            standing,
+            [WorkflowStepInstanceStatuses.ACTIVE],
+            also=held,
+        )
         .filter(
             # In evaluation, or in an accepted proposal's open post-award run.
             Q(proposal__state__in=OPEN_PROPOSAL_STATES)
@@ -1285,6 +1312,8 @@ def _active_step_tasks(standing):
     slots = _slots_by_instance([i.pk for i in instances])
     tasks = []
     for instance in instances:
+        if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
+            _as_before_the_decision(instance, slots.get(instance.pk, []))
         work = StepWork(standing, instance, slots.get(instance.pk, []))
         tasks.extend(work.tasks())
     return tasks
