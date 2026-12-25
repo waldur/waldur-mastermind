@@ -2034,6 +2034,10 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "proposal_role_detail",
     )
 
+    # What a round's team reads of the call without a role on the call itself:
+    # what it needs to assign evaluators on its round's proposals.
+    ROUND_TEAM_READS = ("proposal_roles", "workflow_steps")
+
     access_declarations = {
         # Checked by ProtectedCallSerializer: validate_manager and create().
         "create": [
@@ -2109,9 +2113,19 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "hold a role on, such as call manager or reviewer."
     )
     def get_queryset(self):
-        queryset = filter_queryset_for_user(
-            super().get_queryset(), self.request.user
-        ).order_by("created")
+        user = self.request.user
+        calls = super().get_queryset()
+        queryset = filter_queryset_for_user(calls, user)
+        if (
+            self.action in self.ROUND_TEAM_READS
+            and self.request.method in rf_permissions.SAFE_METHODS
+        ):
+            queryset = calls.filter(
+                Q(pk__in=queryset.values("pk"))
+                | Q(pk__in=call_team.call_ids(user, RoleEnum.CALL_PANEL_MEMBER))
+                | Q(pk__in=call_team.call_ids(user, RoleEnum.CALL_REVIEWER))
+            )
+        queryset = queryset.order_by("created")
         if self.action in ("list", "retrieve"):
             queryset = models.Call.annotate_has_scored_reviews(queryset)
             queryset = call_team.annotate_team_scope_locked(queryset)

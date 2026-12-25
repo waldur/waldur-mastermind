@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status, test
 
 from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.fixtures import CallRole, ProposalRole
+from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
@@ -23,6 +23,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalRoleEligibility,
     ResponsibleRoles,
     StepKinds,
+    TeamScopes,
 )
 from waldur_mastermind.proposal.tests import factories
 from waldur_mastermind.proposal.tests.test_proposal_roles import (
@@ -73,6 +74,55 @@ class PanelChairCompleterTest(PanelChairMixin, test.APITestCase):
     def setUp(self):
         super().setUp()
         self.reach_assignment_step()
+
+    def is_completer(self, user, step="rapporteur-assignment"):
+        """``is_completer`` of ``step`` as ``user`` reads it."""
+        self.client.force_authenticate(user)
+        response = self.client.get(
+            factories.ProposalFactory.get_url(self.proposal, action="workflow_states")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [state] = [row for row in response.data if row["step"] == step]
+        return state["is_completer"]
+
+    def test_the_step_tells_its_completers(self):
+        self.assertTrue(self.is_completer(self.chair))
+        self.assertTrue(self.is_completer(self.vice_chair))
+        self.assertFalse(self.is_completer(self.panel_3))
+        # They may complete it, but not as the step's completer.
+        self.assertFalse(self.is_completer(self.manager))
+        self.assertFalse(
+            self.is_completer(structure_factories.UserFactory(is_staff=True))
+        )
+
+    def test_a_step_done_has_no_completer(self):
+        self.assign_rapporteurs(by=self.chair)
+        self.complete("done", user=self.chair)
+        self.assertFalse(self.is_completer(self.chair))
+
+    def test_a_chair_on_the_applicant_team_is_not_told_to_complete(self):
+        self.proposal.add_user(self.chair, ProposalRole.MEMBER)
+        self.assertFalse(self.is_completer(self.chair))
+
+    def test_on_a_team_per_round_the_rounds_chairs_complete(self):
+        other_round = factories.RoundFactory(call=self.call)
+        chairs = {
+            self.proposal.round: structure_factories.UserFactory(),
+            other_round: structure_factories.UserFactory(),
+        }
+        models.Call.objects.filter(pk=self.call.pk).update(
+            team_scope=TeamScopes.ROUND, panel_chair=None, panel_vice_chair=None
+        )
+        for member in (self.chair, self.vice_chair):
+            self.call.remove_user(member, CallRole.PANEL_MEMBER)
+        for call_round, chair in chairs.items():
+            call_round.add_user(chair, RoundRole.PANEL_MEMBER)
+            models.Round.objects.filter(pk=call_round.pk).update(panel_chair=chair)
+        # On the panel of both rounds, chairing the other one.
+        self.proposal.round.add_user(chairs[other_round], RoundRole.PANEL_MEMBER)
+        self.proposal.round.refresh_from_db()
+        self.assertTrue(self.is_completer(chairs[self.proposal.round]))
+        self.assertFalse(self.is_completer(chairs[other_round]))
 
     def test_the_chair_assigns_and_completes(self):
         self.assign_rapporteurs(by=self.chair)

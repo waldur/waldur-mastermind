@@ -191,6 +191,51 @@ class RoundScopedTeamTest(RoundTeamBase):
             set(managers.get_connected_calls(self.user, CallRole.PANEL_MEMBER)),
         )
 
+    def read_call(self, user, action=None, call=None):
+        self.client.force_authenticate(user)
+        return self.client.get(
+            factories.CallFactory.get_protected_url(call or self.call, action=action)
+        ).status_code
+
+    def test_a_rounds_team_reads_the_calls_evaluator_roles_and_steps(self):
+        reviewer, outsider = structure_factories.UserFactory.create_batch(2)
+        self.first.add_user(self.user, RoundRole.PANEL_MEMBER)
+        self.first.add_user(reviewer, RoundRole.REVIEWER)
+        other_call = factories.RoundFactory().call
+        for action in ("proposal_roles", "workflow_steps"):
+            with self.subTest(action):
+                self.assertEqual(self.read_call(self.user, action), 200)
+                self.assertEqual(self.read_call(reviewer, action), 200)
+                self.assertEqual(self.read_call(outsider, action), 404)
+                self.assertEqual(self.read_call(self.user, action, other_call), 404)
+        # The call's settings stay with those who hold a role on it.
+        self.assertEqual(self.read_call(self.user), 404)
+        self.assertEqual(self.read_call(self.user, "rounds"), 404)
+
+    def test_a_rounds_team_reads_no_step_field_of_the_call_team(self):
+        self.first.add_user(self.user, RoundRole.PANEL_MEMBER)
+        factories.CallWorkflowStepFactory(
+            call=self.call, status_labels={"applicant": {"active": "Checking"}}
+        )
+        self.client.force_authenticate(self.user)
+        response = self.client.get(
+            factories.CallFactory.get_protected_url(self.call, action="workflow_steps")
+        )
+        self.assertTrue(response.data)
+        for step in response.data:
+            self.assertEqual(step["status_labels"], {})
+            self.assertEqual(step["responsible_users"], [])
+
+    def test_a_rounds_team_changes_neither_roles_nor_steps(self):
+        self.first.add_user(self.user, RoundRole.PANEL_MEMBER)
+        self.client.force_authenticate(self.user)
+        for action in ("proposal_roles", "workflow_steps"):
+            response = self.client.post(
+                factories.CallFactory.get_protected_url(self.call, action=action),
+                {"name": "New"},
+            )
+            self.assertIn(response.status_code, (403, 404), response.data)
+
     def test_the_manager_grants_a_round_role_on_the_round(self):
         response = self.add_user(
             factories.RoundFactory.get_own_url(self.first), RoundRole.PANEL_MEMBER
