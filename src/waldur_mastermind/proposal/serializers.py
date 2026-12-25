@@ -16375,6 +16375,14 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "organizers, and staff."
         )
     )
+    nothing_submitted = serializers.SerializerMethodField(
+        help_text=(
+            "For whoever may complete the active step: it is short of what it "
+            "asks for and nothing has been submitted to it yet, so it can "
+            "only be declined, not even completed with gate_override_reason. "
+            "False for everyone else."
+        )
+    )
     gate_override_reason = serializers.SerializerMethodField(
         help_text=(
             "Why the call's managers completed the step without all of its "
@@ -16408,6 +16416,21 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         ):
             return None
         return workflow_service.overridable_shortfall(obj) or None
+
+    def get_nothing_submitted(self, obj) -> bool:
+        request = self.context.get("request")
+        return (
+            request is not None
+            and obj.status == WorkflowStepInstanceStatuses.ACTIVE
+            and not obj.call_step.round_scoped
+            and (
+                self.get_is_completer(obj)
+                or proposal_permissions.user_may_override_gates(
+                    request.user, obj.proposal
+                )
+            )
+            and workflow_service.lacks_any_work(obj)
+        )
 
     def _reads_override(self) -> bool:
         return bool(self.context.get("reads_as_call_manager"))
@@ -16601,6 +16624,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "administrative_checks",
             "approved_by_step_uuid",
             "override_needed",
+            "nothing_submitted",
             "gate_override_reason",
             "gate_override_detail",
         ]

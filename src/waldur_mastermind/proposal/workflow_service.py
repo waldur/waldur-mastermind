@@ -1136,6 +1136,13 @@ def may_be_overridden(instance) -> bool:
     return contributions.gate_work(instance)[1] > 0
 
 
+def lacks_any_work(instance) -> bool:
+    """Whether the step is short of what it asks for with nothing submitted
+    to it: nobody completes it then, other than by declining, not even with a
+    reason."""
+    return bool(overridable_shortfall(instance)) and not may_be_overridden(instance)
+
+
 def _enforce_override(instance, outcome) -> str:
     """What completing ``instance`` with ``outcome`` overrides; raises when
     there is nothing to go on with. Declining needs no override."""
