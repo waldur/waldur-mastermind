@@ -37,6 +37,60 @@ rules:
             <... request ...>
             ...
 
+  - id: declared-request-serializer-not-run
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `$NAME` declares `$SERIALIZER` as its request in `@extend_schema`, reads the
+      request body and never validates it, so a malformed body fails later with a
+      500 or is stored as it is. Read the values from a serializer:
+      `serializer = $SERIALIZER(data=request.data)`,
+      `serializer.is_valid(raise_exception=True)`, `serializer.validated_data`.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              @extend_schema(..., request=$SERIALIZER, ...)
+              def $NAME(...):
+                ...
+          - pattern: |
+              @$SMOD.extend_schema(..., request=$SERIALIZER, ...)
+              def $NAME(...):
+                ...
+      - metavariable-regex:
+          metavariable: $SERIALIZER
+          regex: "(?s).*[Ss]erializer"
+      - pattern-either:
+          - pattern: |
+              def $NAME(...):
+                ...
+                <... request.data ...>
+                ...
+          - pattern: |
+              def $NAME(...):
+                ...
+                <... self.request.data ...>
+                ...
+          - pattern: |
+              def $NAME(...):
+                ...
+                <... request_object(...) ...>
+                ...
+          - pattern: |
+              def $NAME(...):
+                ...
+                <... $UTILS.request_object(...) ...>
+                ...
+      - pattern-not: |
+          def $NAME(...):
+            ...
+            <... $VALIDATED.is_valid(...) ...>
+            ...
+      - focus-metavariable: $NAME
+
   - id: action-empty-serializer-class
     languages: [python]
     severity: ERROR

@@ -232,7 +232,9 @@ Repository-local Semgrep rules live in `semgrep/` (`locking.yaml`,
   marketplace.
 - DRF/OpenAPI invariants (`@extend_schema(request=None)` on mutating `@action`
   methods that do not use `request` — autofixable via
-  `uv run python scripts/check_action_request_none.py --fix <file>`, no
+  `uv run python scripts/check_action_request_none.py --fix <file>`, a method
+  that declares a serializer in `@extend_schema(request=...)` and reads the
+  body also calls `is_valid()`, no
   `*_serializer_class = EmptySerializer`, `swagger_fake_view` guard before
   Constance `config.*` in `Serializer.get_fields()`).
 - Security invariants (no `.raw()`/`.extra()`/`RawSQL()`, `mark_safe()`,

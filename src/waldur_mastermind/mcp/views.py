@@ -391,6 +391,7 @@ class ConsentView(views.APIView):
             400: serializers.ConsentErrorSerializer,
         },
     )
+    # nosemgrep: semgrep.declared-request-serializer-not-run -- self.parse() runs the declared serializer and answers with an OAuth error [#1913]
     def post(self, request):
         """Record the user's decision and return where to send the browser."""
         # DOT rebuilds its request from this URL, so these would skip validation.

@@ -17035,6 +17035,7 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
         },
     )
     @decorators.action(detail=True, methods=["post"])
+    # nosemgrep: semgrep.declared-request-serializer-not-run -- _process_self_declared_conflicts() runs the declared serializer on the list [#1913]
     def accept(self, request, uuid=None):
         """Accept a pool invitation."""
         invitation = self.get_object()
