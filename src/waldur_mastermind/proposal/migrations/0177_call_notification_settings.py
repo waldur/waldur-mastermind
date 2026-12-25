@@ -64,7 +64,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "updated_by",
-                    models.ForeignKey(  # ty: ignore[deprecated]
+                    models.ForeignKey(
                         blank=True,
                         null=True,
                         on_delete=django.db.models.deletion.SET_NULL,

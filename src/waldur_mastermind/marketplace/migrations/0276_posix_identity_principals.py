@@ -4,7 +4,9 @@ import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
 
-from ._posix_identity_principals import backfill_posix_identity_principals
+from waldur_mastermind.marketplace.migrations._posix_identity_principals import (
+    backfill_posix_identity_principals,
+)
 
 
 class Migration(migrations.Migration):

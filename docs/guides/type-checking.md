@@ -87,6 +87,21 @@ objects = cast("RoundQuerySet", RoundQuerySet.as_manager())
 
 ty does not report a value of the wrong type assigned to a model field.
 
+## Migrations
+
+Migrations are checked like the rest of the source, except for the `deprecated` rule,
+which is off for them in `pyproject.toml`: ty reports it for every nullable foreign key
+to `settings.AUTH_USER_MODEL` that `makemigrations` writes.
+
+A migration imports its helper module by the full path. ty cannot resolve a relative
+import from a file whose name starts with a digit:
+
+```python
+from waldur_core.core.migrations._remove_access_request_notification import (
+    remove_access_request_notification,
+)
+```
+
 ## Mixins
 
 A mixin that calls methods of the class it is added to names that class as its base,

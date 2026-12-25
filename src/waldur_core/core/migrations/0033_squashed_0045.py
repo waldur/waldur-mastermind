@@ -150,7 +150,8 @@ class Migration(migrations.Migration):
             field=models.JSONField(
                 blank=True,
                 default=list,
-                validators=[waldur_core.core.validators.normalize_network_acl],
+                # Django ignores what a validator returns.
+                validators=[waldur_core.core.validators.normalize_network_acl],  # ty: ignore[invalid-argument-type]
             ),
         ),
         migrations.AddField(

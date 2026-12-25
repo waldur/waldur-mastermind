@@ -94,8 +94,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "submitted_by",
-                    # The stubs read the model from a literal; this one is a setting.
-                    models.ForeignKey(  # ty: ignore[deprecated]
+                    models.ForeignKey(
                         blank=True,
                         null=True,
                         on_delete=django.db.models.deletion.SET_NULL,

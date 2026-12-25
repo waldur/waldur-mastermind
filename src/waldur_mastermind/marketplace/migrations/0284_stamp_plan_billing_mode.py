@@ -22,6 +22,8 @@ them under the candidate mode would not give back what they say today.
 Nothing here may change a price.
 """
 
+from typing import Any
+
 from django.db import migrations
 
 from waldur_mastermind.marketplace.enums import (
@@ -53,8 +55,8 @@ def _stamp_preserves_billing(components, mode):
     """
     from waldur_mastermind.marketplace import billing_mode
 
-    stored = _PlanStub(BillingModes.INHERIT)
-    stamped = _PlanStub(mode)
+    stored: Any = _PlanStub(BillingModes.INHERIT)
+    stamped: Any = _PlanStub(mode)
     return all(
         billing_mode.resolve_component(component, stored)
         == billing_mode.resolve_component(component, stamped)

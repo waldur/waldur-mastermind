@@ -30,7 +30,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="stepcontribution",
             name="picked_by",
-            field=models.ForeignKey(  # ty: ignore[deprecated]
+            field=models.ForeignKey(
                 blank=True,
                 help_text="Who picked the assessment.",
                 null=True,
