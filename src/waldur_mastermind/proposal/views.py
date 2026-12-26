@@ -134,6 +134,7 @@ from waldur_mastermind.proposal import (
     panels,
     proposal_pdf,
     proposal_roles,
+    proposal_tracks,
     provider_calls,
     rankings,
     reports,
@@ -19129,6 +19130,22 @@ class ProposalRankingViewSet(ActionsViewSet):
             queryset = queryset.filter(meeting_note__isnull=True)
         return queryset
 
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        if self.action != "list" or self.request.query_params.get("o"):
+            return queryset
+        # Unless asked for another order, the proposals of an evaluation track
+        # with a priority come first; the ranks stay as they were given.
+        return queryset.annotate(
+            track_priority=proposal_tracks.known_priority_expression(
+                models.Round.objects.filter(
+                    pk__in=queryset.order_by().values("round_id")
+                ).values("call_id"),
+                self.request.user,
+                "proposal__",
+            )
+        ).order_by("round", F("track_priority").asc(nulls_last=True), "rank", "id")
+
     @staticmethod
     def _lock_report_draft(note):
         """Lock a round report's row and refuse it once submitted, so a
@@ -19263,6 +19280,7 @@ class ProposalRankingViewSet(ActionsViewSet):
             call_round,
             ranked,
             unranked,
+            request.user,
             reads_scores=lambda proposal: (
                 proposal_permissions.user_can_view_step_scores(
                     request.user, proposal, staff=has_staff_access(request)

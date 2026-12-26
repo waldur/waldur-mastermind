@@ -43,6 +43,7 @@ from waldur_mastermind.proposal import (
     managers,
     models,
     proposal_roles,
+    proposal_tracks,
     round_reports,
     step_scores,
 )
@@ -649,10 +650,16 @@ def _score_cells(call_round, proposals, reads_scores) -> tuple[list, dict]:
 
 
 def export_csv(
-    call_round, rankings, unranked_proposals=(), reads_scores=lambda proposal: False
+    call_round,
+    rankings,
+    unranked_proposals,
+    user,
+    reads_scores=lambda proposal: False,
 ):
-    """The ranking as CSV. The step scores are for reading: an import leaves
-    their columns alone."""
+    """The ranking as CSV: the ranked proposals in the order given, then the
+    others, those on an evaluation track with a priority before the rest where
+    ``user`` may know their track. An import takes the rows in any order. The step scores are for reading: an
+    import leaves their columns alone."""
     unranked_proposals = list(unranked_proposals)
     score_columns, score_cells = _score_cells(
         call_round,
@@ -663,6 +670,7 @@ def export_csv(
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=columns)
     writer.writeheader()
+    rows = []
     for ranking in rankings:
         row = {
             "proposal_uuid": ranking.proposal.uuid.hex,
@@ -678,16 +686,25 @@ def export_csv(
                 column = f"{RECOMMENDED_PREFIX}{offering_uuid}:{component}"
                 if column in columns:
                     row[column] = _format_amount(amount)
-        writer.writerow(row)
+        rows.append((ranking.proposal, row))
     for proposal in unranked_proposals:
-        writer.writerow(
-            {
-                "proposal_uuid": proposal.uuid.hex,
-                "proposal_slug": _csv_safe(proposal.slug),
-                "proposal_name": _csv_safe(proposal.name),
-                **score_cells.get(proposal.pk, {}),
-            }
+        rows.append(
+            (
+                proposal,
+                {
+                    "proposal_uuid": proposal.uuid.hex,
+                    "proposal_slug": _csv_safe(proposal.slug),
+                    "proposal_name": _csv_safe(proposal.name),
+                    **score_cells.get(proposal.pk, {}),
+                },
+            )
         )
+    tracks = proposal_tracks.known_tracks([p.pk for p, _row in rows], user)
+    # Stable: within a priority the order stays.
+    rows.sort(
+        key=lambda item: tracks.get(item[0].pk, {}).get("priority") or float("inf")
+    )
+    writer.writerows(row for _proposal, row in rows)
     return buffer.getvalue()
 
 

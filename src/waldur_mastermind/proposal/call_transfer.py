@@ -51,6 +51,7 @@ from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     budgets,
     enums,
+    evaluation_tracks,
     models,
     notification_overrides,
     proposal_roles,
@@ -2444,7 +2445,11 @@ class _Importer:
             )
 
         for step, context in steps:
+            keys = evaluation_tracks.names(step.evaluation_tracks).keys()
             self._validate(step, context)
+            # clean() gives a track without a key one.
+            if evaluation_tracks.names(step.evaluation_tracks).keys() != keys:
+                step.save(update_fields=["evaluation_tracks"])
         self._set_earlier_reads(call)
         self.mark_imported("workflow_steps", len(steps))
         for name, _ in sorted(self.form_definitions.keys() - self.forms.keys()):

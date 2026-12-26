@@ -77,6 +77,70 @@ class AllocateInSubmissionOrderTest(BudgetTestBase):
                 self.decision(proposal).status, WorkflowStepInstanceStatuses.ACTIVE
             )
 
+    def give_tracks(self, *tracks):
+        step = self.call.workflow_steps.get(key="administrative_check")
+        step.evaluation_tracks = list(tracks)
+        step.save()
+
+    def put_on(self, track, *proposals):
+        models.Proposal.objects.filter(pk__in=[p.pk for p in proposals]).update(
+            evaluation_track=track
+        )
+
+    def test_proposals_of_a_priority_track_are_planned_first(self):
+        self.give_tracks(
+            {"key": "standard", "name": "Standard"},
+            {"key": "second", "name": "Second", "priority": 2},
+            {"key": "eu", "name": "EU funding", "priority": 1},
+        )
+        self.budget(offered_total=100)
+        no_track = self.submitted(30, minutes=5)
+        standard = self.submitted(30, minutes=10)
+        second = self.submitted(30, minutes=20)
+        eu_late = self.submitted(30, minutes=40)
+        eu_early = self.submitted(30, minutes=30)
+        self.put_on("standard", standard)
+        self.put_on("second", second)
+        self.put_on("eu", eu_late, eu_early)
+
+        response = self.allocate()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            self.planned(response),
+            [
+                (eu_early.name, "approved"),
+                (eu_late.name, "approved"),
+                (second.name, "approved"),
+                (no_track.name, "declined"),
+                (standard.name, "declined"),
+            ],
+        )
+        self.assertEqual(
+            [row["evaluation_track_name"] for row in response.data["plan"]],
+            ["EU funding", "EU funding", "Second", None, "Standard"],
+        )
+
+    def test_tracks_without_a_priority_leave_the_submission_order(self):
+        self.give_tracks(
+            {"key": "standard", "name": "Standard"}, {"key": "eu", "name": "EU"}
+        )
+        first = self.submitted(30, minutes=10)
+        second = self.submitted(30, minutes=20)
+        self.put_on("standard", first)
+        self.put_on("eu", second)
+        self.assertEqual(
+            [name for name, _ in self.planned(self.allocate())],
+            [first.name, second.name],
+        )
+
+    def test_the_plan_does_not_name_the_track_of_ones_own_proposal(self):
+        self.give_tracks({"key": "eu", "name": "EU funding", "priority": 1})
+        proposal = self.submitted(30, minutes=10)
+        self.put_on("eu", proposal)
+        proposal.add_user(self.call_manager, ProposalRole.MEMBER)
+        plan, _ = round_lifecycle.plan_submission_order(self.round, self.call_manager)
+        self.assertIsNone(plan[0]["evaluation_track_name"])
+
     def test_applying_decides_in_order(self):
         self.budget(offered_total=100)
         early = self.submitted(60, minutes=10)

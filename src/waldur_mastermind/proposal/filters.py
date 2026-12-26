@@ -32,7 +32,14 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 
-from . import call_team, models, proposal_roles, serializers, step_discussions
+from . import (
+    call_team,
+    models,
+    proposal_roles,
+    proposal_tracks,
+    serializers,
+    step_discussions,
+)
 from . import permissions as proposal_permissions
 from .managers import (
     assignment_batch_status_q,
@@ -228,19 +235,6 @@ def proposals_with_known_panel(queryset, user):
         if visibility.sees(proposal)
     ]
     return queryset.filter(pk__in=known)
-
-
-def proposals_with_known_track(queryset, user):
-    """The proposals whose evaluation track ``user`` may know, as the
-    proposal payload shows it: never those they apply with, nor those they
-    read a provider's part of."""
-    if not user or not user.is_authenticated:
-        return queryset.none()
-    if user.is_staff or user.is_support:
-        return queryset
-    return queryset.filter(
-        pk__in=proposal_permissions.proposals_read_whole(user)
-    ).exclude(pk__in=proposal_roles.applicant_team_proposal_ids(user))
 
 
 def searches_its_own(request) -> bool:
@@ -569,8 +563,8 @@ class ProposalFilter(django_filters.FilterSet):
 
     def filter_evaluation_track(self, queryset, name, value):
         """Proposals on the track, among those whose track the reader is
-        shown (``proposals_with_known_track``)."""
-        return proposals_with_known_track(
+        shown (``proposal_tracks``)."""
+        return proposal_tracks.proposals_with_known_track(
             queryset.filter(evaluation_track=value), self.request.user
         )
 

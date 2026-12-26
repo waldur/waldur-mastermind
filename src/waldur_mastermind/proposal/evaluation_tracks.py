@@ -11,6 +11,10 @@ compared with it. A proposal keeps the key of its track
 pick it is the step's default track -- or, once the call's managers confirmed
 that it resubmits an earlier proposal, the track marked for resubmissions. The
 applicant is not told which track their proposal takes.
+
+A track may have a priority, 1 before 2: in the round's ranking and in the
+allocation in submission order, its proposals come before those of tracks with
+a higher number or none (``proposal_tracks``).
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -21,6 +25,7 @@ from waldur_mastermind.proposal.enums import WorkflowStepInstanceStatuses
 MAX_TRACKS = 20
 MAX_KEY_LENGTH = 64
 MAX_NAME_LENGTH = 255
+MAX_PRIORITY = 1000
 
 # How the step assigning a proposal's track may have ended with it given one.
 ENDED_STATUSES = (
@@ -28,7 +33,7 @@ ENDED_STATUSES = (
     WorkflowStepInstanceStatuses.EXPIRED,
 )
 
-_FIELDS = {"key", "name", "is_default", "for_resubmissions"}
+_FIELDS = {"key", "name", "is_default", "for_resubmissions", "priority"}
 
 
 def _invalid(message):
@@ -38,7 +43,8 @@ def _invalid(message):
 def _clean_track(track, position):
     if not isinstance(track, dict) or not set(track) <= _FIELDS:
         raise _invalid(
-            'An evaluation track is {"key", "name", "is_default", "for_resubmissions"}.'
+            'An evaluation track is {"key", "name", "is_default", '
+            '"for_resubmissions", "priority"}.'
         )
     name = track.get("name")
     if not isinstance(name, str) or not name.strip():
@@ -64,7 +70,21 @@ def _clean_track(track, position):
         marks[mark] = track.get(mark, False)
         if not isinstance(marks[mark], bool):
             raise _invalid(f"{mark} is true or false.")
-    return {"key": key, "name": name, **marks}
+    cleaned = {"key": key, "name": name, **marks}
+    priority = track.get("priority")
+    if priority is not None:
+        # True is an int to Python.
+        if (
+            isinstance(priority, bool)
+            or not isinstance(priority, int)
+            or not 1 <= priority <= MAX_PRIORITY
+        ):
+            raise _invalid(
+                f"The priority of track '{name}' is a whole number from 1 to "
+                f"{MAX_PRIORITY}."
+            )
+        cleaned["priority"] = priority
+    return cleaned
 
 
 def clean(value) -> list:
@@ -101,6 +121,15 @@ def names(tracks) -> dict:
         track["key"]: track.get("name") or track["key"]
         for track in tracks
         if isinstance(track, dict) and isinstance(track.get("key"), str)
+    }
+
+
+def priorities(tracks) -> dict:
+    """The priority of each track that has one, by its key."""
+    return {
+        track["key"]: track["priority"]
+        for track in tracks or []
+        if track.get("priority") is not None
     }
 
 

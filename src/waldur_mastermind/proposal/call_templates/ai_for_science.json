@@ -149,7 +149,8 @@
         {
           "key": "eu_funding_priority",
           "name": "EU funding priority",
-          "is_default": false
+          "is_default": false,
+          "priority": 1
         }
       ]
     },
