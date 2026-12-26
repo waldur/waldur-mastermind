@@ -4,8 +4,10 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from functools import partial
 
 from dateutil.relativedelta import relativedelta
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models import Q
@@ -2215,6 +2217,29 @@ def normalize_option_values(attributes, offering):
     resource allocated from it carry what the order form previewed.
     """
     return orders_services.validate_deferred_order_options(offering, attributes)
+
+
+def drop_offering_details(requests):
+    """Remove what ``requests``, about to move to another call offering, hold
+    for their present one: the purchase order, made out to its provider, and
+    the answers to its questions. Called in a transaction."""
+    rows = list(requests)
+    pks = [row.pk for row in rows]
+    checklist_models.ChecklistCompletion.objects.filter(
+        scope_content_type=ContentType.objects.get_for_model(
+            proposal_models.RequestedResource
+        ),
+        scope_object_id__in=pks,
+    ).delete()
+    proposal_models.RequestedResource.objects.filter(pk__in=pks).update(
+        attachment=None, purchase_order_reference=""
+    )
+    for row in rows:
+        if row.attachment:
+            # Only once committed: a rollback keeps the row and its file.
+            transaction.on_commit(
+                partial(row.attachment.storage.delete, row.attachment.name)
+            )
 
 
 def template_request_values(template):

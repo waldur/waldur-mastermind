@@ -9240,11 +9240,13 @@ class ProposalViewSet(
             update_validators=[validate_proposal_state],
             narrow=self._requested_resources_read,
         )
-        if request.method != "DELETE":
+        if request.method in rf_permissions.SAFE_METHODS:
             result = handler(self, request, uuid, obj_uuid)
         else:
             # Submit checks the template rules under this lock; a removal that
             # skipped it could leave a proposal submitted without its template.
+            # Taken before the request is read, so that an edit does not write
+            # back an offering the request has been moved from meanwhile.
             with transaction.atomic():
                 list(
                     models.Proposal.objects.select_for_update()

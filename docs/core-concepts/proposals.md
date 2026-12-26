@@ -1285,6 +1285,15 @@ request is created or changed:
   and changing them later is refused. The template's offering must be accepted
   by the provider.
 - A template can be requested at most once per proposal.
+- A request made from a template keeps it: another template or offering is refused.
+
+Without templates, a request is moved to another offering of the call by sending a
+different `requested_offering_uuid`. The new offering is held to the rules for a new
+request, and the amounts, sent or already stored, have to suit it. What belonged to the
+previous offering is dropped: its options and purchase order, unless new ones are sent
+along, and the answers to its questions. The same goes for the purchase order and
+answers of draft requests whose template a call manager points at another offering. Once
+a per-offering step has opened its slots, the offerings stay as they are.
 
 `Call.resource_template_selection_mode` sets how many templates a proposal may
 hold:
@@ -1302,8 +1311,9 @@ takes too, so neither can slip in between the other's check and its write.
 on calls with and without templates: a proposal holds at most one request for it.
 
 - A second request is refused, also one made from another template of the same
-  offering, under the same lock on the call row. `can_submit`, the submit action
-  and the submission of requested changes refuse a proposal that holds several.
+  offering or moved there from another offering, under the same lock on the call
+  row. `can_submit`, the submit action and the submission of requested changes
+  refuse a proposal that holds several.
 - The award holds at most one item on the offering: adding a second one, or moving
   one there, is refused.
 - It is set when the offering is added, or later in any state of the offering with
