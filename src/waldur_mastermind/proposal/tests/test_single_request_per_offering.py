@@ -138,16 +138,20 @@ class RequestTest(SingleRequestBase):
         self.assertEqual([r.status_code for r in responses], [201, 400])
         self.assertIn("call_resource_template_uuid", responses[1].data)
 
-    def test_editing_a_request_does_not_move_it(self):
+    def test_a_request_is_not_moved_onto_it(self):
         self.add(self.limited)
         request = self.add(self.other)
 
-        self.client.patch(
+        response = self.client.patch(
             factories.RequestedResourceFactory.get_url(self.proposal, request),
             {"requested_offering_uuid": self.limited.uuid.hex},
             format="json",
         )
 
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            self.limited.offering.name, str(response.data["requested_offering_uuid"])
+        )
         request.refresh_from_db()
         self.assertEqual(request.requested_offering, self.other)
 

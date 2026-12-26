@@ -2104,9 +2104,14 @@ class CallResourceTemplateSerializer(
         # Drafts follow the template they were made from; submitted proposals
         # keep what they were submitted with.
         limits, attributes = utils.template_request_values(template)
-        models.RequestedResource.objects.filter(
+        drafts = models.RequestedResource.objects.filter(
             call_resource_template=template, proposal__state=ProposalStates.DRAFT
-        ).update(
+        )
+        if offering_changes:
+            utils.drop_offering_details(
+                drafts.exclude(requested_offering=template.requested_offering)
+            )
+        drafts.update(
             limits=limits,
             attributes=attributes,
             requested_offering=template.requested_offering,
@@ -3771,7 +3776,14 @@ class RequestedResourceSerializer(
 
     def validate(self, attrs):
         if self.instance:
-            offering = self.instance.requested_offering.offering
+            requested_offering = self._validate_move(attrs)
+            moved = requested_offering != self.instance.requested_offering
+            if moved:
+                # The options were those of the previous offering; stored
+                # amounts have to suit the new one.
+                attrs.setdefault("attributes", {})
+                attrs.setdefault("limits", self.instance.limits)
+            offering = requested_offering.offering
             if "attributes" in attrs:
                 attrs["attributes"] = utils.normalize_option_values(
                     attrs["attributes"], offering
@@ -3788,7 +3800,7 @@ class RequestedResourceSerializer(
             if "attributes" in attrs:
                 _validate_prepaid_duration(
                     attrs["attributes"],
-                    self.instance.requested_offering.offering,
+                    offering,
                     self.instance.proposal.round,
                     requested_duration_cap(self.instance.proposal),
                 )
@@ -3796,8 +3808,8 @@ class RequestedResourceSerializer(
                 self._bound_limits(
                     attrs,
                     self.instance.proposal,
-                    self.instance.requested_offering,
-                    stored=self.instance.limits or {},
+                    requested_offering,
+                    stored=None if moved else self.instance.limits or {},
                 )
             return attrs
 
@@ -3858,38 +3870,9 @@ class RequestedResourceSerializer(
             return attrs
 
         elif requested_offering_uuid:
-            # Once a call has templates, they are the only way to request.
-            if call.resource_templates.exists():
-                raise serializers.ValidationError(
-                    {
-                        "requested_offering_uuid": _(
-                            "This call only accepts its resource templates. "
-                            "Choose one of them instead."
-                        )
-                    }
-                )
-            try:
-                requested_offering = call.requestedoffering_set.get(
-                    uuid=requested_offering_uuid
-                )
-            except models.RequestedOffering.DoesNotExist:
-                raise serializers.ValidationError(
-                    {
-                        "requested_offering_uuid": _(
-                            "Requested offering has not been found."
-                        )
-                    }
-                )
-
-            if requested_offering.state != RequestedOfferingStates.ACCEPTED:
-                raise serializers.ValidationError(
-                    _("Offering has not been confirmed by service provider.")
-                )
-            self._validate_open_to_round(
-                requested_offering, proposal, "requested_offering_uuid"
+            attrs["requested_offering"] = self._requestable_offering(
+                proposal, requested_offering_uuid
             )
-
-            attrs["requested_offering"] = requested_offering
         else:
             raise serializers.ValidationError(
                 _(
@@ -3916,6 +3899,75 @@ class RequestedResourceSerializer(
             return {}
 
         return attributes
+
+    def _validate_move(self, attrs):
+        """The call offering the edited request is for once saved: its own, or
+        the one it is moved to, set on ``attrs``."""
+        request = cast(models.RequestedResource, self.instance)
+        template_uuid = attrs.pop("call_resource_template_uuid", None)
+        if template_uuid is not None and (
+            request.call_resource_template is None
+            or request.call_resource_template.uuid.hex != template_uuid.hex
+        ):
+            raise serializers.ValidationError(
+                {
+                    "call_resource_template_uuid": _(
+                        "The template of a request cannot be changed. Remove "
+                        "the request and choose another template instead."
+                    )
+                }
+            )
+        offering_uuid = attrs.pop("requested_offering_uuid", None)
+        # The form sends the offering on every save.
+        if (
+            offering_uuid is None
+            or request.requested_offering.uuid.hex == offering_uuid.hex
+        ):
+            return request.requested_offering
+        if request.call_resource_template_id:
+            raise serializers.ValidationError(
+                {"requested_offering_uuid": models.TEMPLATE_VALUES_LOCKED_MESSAGE}
+            )
+        if change_requests.has_offering_slots(request.proposal):
+            raise serializers.ValidationError(
+                {"requested_offering_uuid": change_requests.OFFERINGS_FIXED_MESSAGE}
+            )
+        attrs["requested_offering"] = self._requestable_offering(
+            request.proposal, offering_uuid
+        )
+        return attrs["requested_offering"]
+
+    def _requestable_offering(self, proposal, uuid):
+        """The offering of the proposal's call that may be requested directly."""
+        call = proposal.round.call
+        # Once a call has templates, they are the only way to request.
+        if call.resource_templates.exists():
+            raise serializers.ValidationError(
+                {
+                    "requested_offering_uuid": _(
+                        "This call only accepts its resource templates. "
+                        "Choose one of them instead."
+                    )
+                }
+            )
+        try:
+            requested_offering = call.requestedoffering_set.get(uuid=uuid)
+        except models.RequestedOffering.DoesNotExist:
+            raise serializers.ValidationError(
+                {"requested_offering_uuid": _("Requested offering has not been found.")}
+            )
+        if requested_offering.state != RequestedOfferingStates.ACCEPTED:
+            raise serializers.ValidationError(
+                {
+                    "requested_offering_uuid": _(
+                        "Offering has not been confirmed by service provider."
+                    )
+                }
+            )
+        self._validate_open_to_round(
+            requested_offering, proposal, "requested_offering_uuid"
+        )
+        return requested_offering
 
     @staticmethod
     def _validate_open_to_round(requested_offering, proposal, field):
@@ -3992,6 +4044,24 @@ class RequestedResourceSerializer(
                 proposal, validated_data["requested_offering"], template
             )
             return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        requested_offering = validated_data.get("requested_offering")
+        if requested_offering is None:
+            return super().update(instance, validated_data)
+        with transaction.atomic():
+            # The lock a new request is made under. The view holds the
+            # proposal's, taken before it read the request.
+            models.Call.objects.select_for_update(no_key=True).get(
+                pk=requested_offering.call_id
+            )
+            self._check_single_request(instance.proposal, requested_offering, None)
+            utils.drop_offering_details(
+                models.RequestedResource.objects.filter(pk=instance.pk)
+            )
+            instance.attachment = None
+            instance.purchase_order_reference = ""
+            return super().update(instance, validated_data)
 
     @staticmethod
     def _check_single_request(proposal, requested_offering, template):
