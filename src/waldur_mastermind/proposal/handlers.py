@@ -42,10 +42,6 @@ TEAM_FROZEN_MESSAGE = (
     "The proposal team cannot be changed once the proposal is submitted. "
     "Ask a call manager to change it."
 )
-INVITER_NOT_MANAGER_MESSAGE = (
-    "Whoever sent this invitation no longer manages the proposal. Ask its "
-    "proposal manager for a new one."
-)
 ONLY_MANAGERS_MESSAGE = (
     "Only a proposal manager or a call manager may grant or revoke the "
     "proposal manager and proposal administrator roles."
@@ -261,16 +257,7 @@ def guard_proposal_team_change(
             raise ValidationError(EVALUATOR_JOINS_MESSAGE)
 
     # Who may hand out the manager roles is the inviter's authority, checked
-    # when an invitation is created; accepting it does not check it again --
-    # unless it takes the proposal from whoever manages it by now.
-    if (
-        change == RoleChange.ACCEPT
-        and _is_manager_role(role)
-        and not oversees
-        and scope.round.call.single_proposal_manager
-        and not proposal_permissions.is_active_proposal_manager(acting_user, scope)
-    ):
-        raise ValidationError(INVITER_NOT_MANAGER_MESSAGE)
+    # when an invitation is created; accepting it does not check it again.
     if (
         managed_by_managers
         and change != RoleChange.ACCEPT

@@ -163,8 +163,6 @@ While a proposal is under evaluation, a hand-over to somebody at the
 organisation's limit is refused, and once the award is accepted any is. The grant and the hand-over are one
 transaction: refused or failed, neither happens.
 
-An invitation to manage the proposal is refused on acceptance if whoever sent it
-no longer manages the proposal, unless they invited as an overseer of the call.
 The team reads the applicant's name, email and organisation, but none of their
 other personal details, as a teammate may have made them the applicant.
 

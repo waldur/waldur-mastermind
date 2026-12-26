@@ -399,18 +399,39 @@ class InvitationTest(SingleManagerBase):
             users_factories.InvitationBaseFactory.get_url(invitation, "accept")
         )
 
-    def test_one_from_a_former_manager_is_refused(self):
-        invitation = self.invite(self.new.email)
+    def replace_manager(self):
         UserRole.objects.get(scope=self.proposal, user=self.old).revoke()
         current = structure_factories.UserFactory()
         self.proposal.add_user(current, ProposalRole.MANAGER)
+        return current
+
+    def test_one_from_a_former_manager_stays_valid(self):
+        # The inviter's authority is checked once, when they invite.
+        invitation = self.invite(self.new.email)
+        self.replace_manager()
         invitation.state = InvitationState.PENDING
         invitation.save(update_fields=["state"])
 
         response = self.accept(invitation)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(self.managers(), {current.pk})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.managers(), {self.new.pk})
+
+    def test_one_from_a_former_manager_is_revived_by_the_current_one(self):
+        invitation = self.invite(self.new.email)
+        current = self.replace_manager()
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.CANCELED)
+        self.client.force_authenticate(current)
+
+        response = self.client.post(
+            users_factories.InvitationBaseFactory.get_url(invitation, "send")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.accept(invitation)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.managers(), {self.new.pk})
 
     def test_the_applicant_does_not_revive_one_after_submission(self):
         invitation = self.invite(self.new.email)
