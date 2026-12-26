@@ -4,6 +4,7 @@ import logging
 import os
 import secrets
 import uuid
+from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -171,6 +172,22 @@ OFFERING_NOT_IN_ROUND_MESSAGE = _(
 OFFERINGS_NOT_IN_ROUND_MESSAGE = _(
     "The call does not offer these offerings in %(round)s: %(offerings)s. "
     "Remove their requests."
+)
+SINGLE_REQUEST_MESSAGE = _(
+    "This call allows one request for %(offering)s per proposal. Change or "
+    "remove the existing one instead."
+)
+SINGLE_REQUESTS_REPEATED_MESSAGE = _(
+    "This call allows one request per proposal for the following offerings: "
+    "%(offerings)s. Keep one request for each."
+)
+SINGLE_AWARD_MESSAGE = _(
+    "This call allows one item for %(offering)s per proposal. Change or remove "
+    "the existing one instead."
+)
+SINGLE_REQUEST_LOCKED_MESSAGE = _(
+    "Cannot allow only one request for %(offering)s while draft proposals hold "
+    "several. Ask their applicants to keep one, then try again."
 )
 DUPLICATE_RESOURCE_TEMPLATE_MESSAGE = _(
     "A resource template is requested more than once on this proposal. Keep "
@@ -4611,6 +4628,14 @@ class RequestedOffering(
             "A declined item is not provisioned."
         ),
     )
+    single_request_per_proposal = models.BooleanField(
+        default=False,
+        help_text=(
+            "Whether a proposal may hold at most one request for this offering, "
+            "and its award at most one item on it. Cannot be switched on while "
+            "a draft proposal holds several requests for the offering."
+        ),
+    )
     rounds = models.ManyToManyField(
         "Round",
         blank=True,
@@ -4638,6 +4663,39 @@ class RequestedOffering(
         """Whether a proposal has a request on this call offering: its
         request checklist is then fixed, as answers are kept against it."""
         return RequestedResource.objects.filter(requested_offering=self).exists()
+
+    def has_drafts_with_several_requests(self) -> bool:
+        return (
+            Proposal.objects.filter(
+                state=ProposalStates.DRAFT, requestedresource__requested_offering=self
+            )
+            .annotate(request_count=models.Count("requestedresource"))
+            .filter(request_count__gt=1)
+            .exists()
+        )
+
+    def clean(self):
+        super().clean()
+        if (
+            self.pk
+            and self.single_request_per_proposal
+            and not RequestedOffering.objects.filter(
+                pk=self.pk, single_request_per_proposal=True
+            ).exists()
+        ):
+            self.check_can_allow_one_request_only()
+
+    def check_can_allow_one_request_only(self):
+        """Refuse the limit while a draft holds several requests for the
+        offering, as ``Call.check_can_allow_one_request_only`` does. Proposals
+        already submitted keep theirs."""
+        if self.has_drafts_with_several_requests():
+            raise DjangoValidationError(
+                {
+                    "single_request_per_proposal": SINGLE_REQUEST_LOCKED_MESSAGE
+                    % {"offering": self.offering.name}
+                }
+            )
 
     def save(self, *args, **kwargs):
         # Seed from the offering the first time only. The offering flag gates
@@ -5883,6 +5941,38 @@ class Proposal(
             "offerings": ", ".join(closed),
         }
 
+    def repeated_single_requests_error(self) -> str | None:
+        """Why the requests break the call's limit of one request for some
+        offerings, or None.
+
+        Filtered in Python, as ``offerings_missing_purchase_orders`` is, so
+        the viewset's prefetch of the requests is used."""
+        limited = [
+            requested_resource.requested_offering
+            for requested_resource in self.requestedresource_set.all()
+            if requested_resource.requested_offering.single_request_per_proposal
+        ]
+        counts = Counter(requested_offering.pk for requested_offering in limited)
+        repeated = sorted({ro.offering.name for ro in limited if counts[ro.pk] > 1})
+        if not repeated:
+            return None
+        return SINGLE_REQUESTS_REPEATED_MESSAGE % {"offerings": ", ".join(repeated)}
+
+    def changed_single_requests_error(self) -> str | None:
+        """The same for changes to a submitted proposal. A proposal submitted
+        before the limit may hold several requests; once a per-offering step
+        fixed them, the applicant cannot remove one, so nothing is refused."""
+        if self.has_offering_slots():
+            return None
+        return self.repeated_single_requests_error()
+
+    def has_offering_slots(self) -> bool:
+        """Whether a per-offering step has opened its slots: those are keyed
+        by the offerings requested, which then stay as they are."""
+        return StepContribution.objects.filter(
+            proposal_step__proposal=self, requested_offering__isnull=False
+        ).exists()
+
     def call_has_resource_templates(self) -> bool:
         annotated = getattr(self, "_call_has_resource_templates", None)
         if annotated is not None:
@@ -6269,6 +6359,13 @@ class Proposal(
         if template_error:
             return False, template_error
 
+        # Changes to a proposal already decided on may not be refused for
+        # requests it was submitted with before the limit.
+        if self.state == ProposalStates.DRAFT:
+            repeated_error = self.repeated_single_requests_error()
+            if repeated_error:
+                return False, repeated_error
+
         round_error = self.offerings_closed_to_round_error()
         if round_error:
             return False, round_error
@@ -6343,6 +6440,9 @@ class Proposal(
             template_error = self.resource_template_error()
             if template_error:
                 return False, template_error
+            repeated_error = self.changed_single_requests_error()
+            if repeated_error:
+                return False, repeated_error
             missing_amounts = self.offerings_missing_requested_amounts()
             if missing_amounts:
                 return False, _(

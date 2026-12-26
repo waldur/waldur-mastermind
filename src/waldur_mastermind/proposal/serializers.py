@@ -771,6 +771,7 @@ class NestedRequestedOfferingSerializer(serializers.HyperlinkedModelSerializer):
             "components",
             "require_purchase_order",
             "optional_to_accept",
+            "single_request_per_proposal",
             "request_checklist",
             "request_checklist_name",
             "created",
@@ -2088,6 +2089,15 @@ class CallResourceTemplateSerializer(
 
     @transaction.atomic
     def update(self, instance, validated_data):
+        offering_changes = (
+            "requested_offering" in validated_data
+            and validated_data["requested_offering"].pk
+            != instance.requested_offering_id
+        )
+        if offering_changes:
+            # The lock requests are created under, and an offering is limited
+            # to one request under: the drafts are counted below.
+            models.Call.objects.select_for_update(no_key=True).get(pk=instance.call_id)
         template = super().update(instance, validated_data)
         # Drafts follow the template they were made from; submitted proposals
         # keep what they were submitted with.
@@ -2099,6 +2109,23 @@ class CallResourceTemplateSerializer(
             attributes=attributes,
             requested_offering=template.requested_offering,
         )
+        if offering_changes:
+            requested_offering = models.RequestedOffering.objects.get(
+                pk=template.requested_offering_id
+            )
+            if (
+                requested_offering.single_request_per_proposal
+                and requested_offering.has_drafts_with_several_requests()
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "requested_offering": _(
+                            "Draft proposals using this template already request "
+                            "%(offering)s, which a proposal may request once."
+                        )
+                        % {"offering": requested_offering.offering.name}
+                    }
+                )
         return template
 
 
@@ -3223,8 +3250,40 @@ def _load_rules_locked(requested_offerings, ctx: field_contributions.RenderConte
     return dict.fromkeys(budgets.rules_locked_ids(requested_offerings), True)
 
 
+class SingleRequestSwitchMixin(serializers.ModelSerializer):
+    """Switches on ``RequestedOffering.single_request_per_proposal`` only while
+    no draft holds several requests for the offering."""
+
+    def update(self, instance, validated_data):
+        with transaction.atomic():
+            if "single_request_per_proposal" in validated_data:
+                # Same lock RequestedResourceSerializer takes: a request added
+                # concurrently either shows up here or sees the limit.
+                models.Call.objects.select_for_update(no_key=True).get(
+                    pk=instance.call_id
+                )
+                # The whole row is saved: read it again, or a decision the
+                # provider made meanwhile would be written over.
+                models.RequestedOffering.objects.select_for_update(of=("self",)).get(
+                    pk=instance.pk
+                )
+                instance.refresh_from_db()
+                if (
+                    validated_data["single_request_per_proposal"]
+                    and not instance.single_request_per_proposal
+                ):
+                    try:
+                        instance.check_can_allow_one_request_only()
+                    except DjangoValidationError as exc:
+                        raise serializers.ValidationError(
+                            serializers.as_serializer_error(exc)
+                        )
+            return super().update(instance, validated_data)
+
+
 class RequestedOfferingSerializer(
     CallNotArchivedCreateMixin,
+    SingleRequestSwitchMixin,
     core_serializers.AugmentedSerializerMixin,
     NestedRequestedOfferingSerializer,
 ):
@@ -3925,7 +3984,32 @@ class RequestedResourceSerializer(
                         "proposal. Remove the current resource request first."
                     )
                 )
+            self._check_single_request(
+                proposal, validated_data["requested_offering"], template
+            )
             return super().create(validated_data)
+
+    @staticmethod
+    def _check_single_request(proposal, requested_offering, template):
+        """Refuse a request for an offering limited to one per proposal that
+        already has one. Called with the call locked, so the limit is read
+        again: it may have been switched on since the request was validated."""
+        if (
+            models.RequestedOffering.objects.filter(
+                pk=requested_offering.pk, single_request_per_proposal=True
+            ).exists()
+            and proposal.requestedresource_set.filter(
+                requested_offering=requested_offering
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                {
+                    "call_resource_template_uuid"
+                    if template
+                    else "requested_offering_uuid": models.SINGLE_REQUEST_MESSAGE
+                    % {"offering": requested_offering.offering.name}
+                }
+            )
 
 
 class RequestedResourcePurchaseOrderSerializer(serializers.ModelSerializer):
@@ -4091,6 +4175,21 @@ class AwardedResourceSerializer(
                 self.instance is None
                 or self.instance.requested_offering_id != requested_offering.id
             )
+            # The view holds the proposal's lock. Items the award already
+            # repeats, requested before the limit, stay and can be changed.
+            if (
+                moved
+                and requested_offering.single_request_per_proposal
+                and proposal.awarded_resources.filter(
+                    requested_offering=requested_offering
+                ).exists()
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "requested_offering_uuid": models.SINGLE_AWARD_MESSAGE
+                        % {"offering": requested_offering.offering.name}
+                    }
+                )
             attrs["requested_offering"] = requested_offering
         elif self.instance is None:
             raise serializers.ValidationError(
@@ -4634,6 +4733,17 @@ class RequestedOfferingOptionalToAcceptSerializer(serializers.ModelSerializer):
 
     def validate_optional_to_accept(self, value):
         return _validate_optional_to_accept(self.instance, value)
+
+
+class RequestedOfferingSingleRequestSerializer(SingleRequestSwitchMixin):
+    """Whether a proposal may hold at most one request for a call offering,
+    set apart from the rest of the offering so that it can be chosen once the
+    provider has accepted."""
+
+    class Meta:
+        model = models.RequestedOffering
+        fields = ["single_request_per_proposal"]
+        extra_kwargs = {"single_request_per_proposal": {"required": True}}
 
 
 class RequestedOfferingContactEmailSerializer(serializers.ModelSerializer):
@@ -8094,6 +8204,15 @@ class ProposalSerializer(
         else:
             can_submit, error = obj.can_submit()
         code = getattr(error, "code", None)
+        request = self.context.get("request")
+        if (
+            error
+            and code != models.UNANSWERED_COMPLIANCE_CODE
+            and not self._reads_whole(request.user if request else None, obj)
+        ):
+            # The reason may name offerings of other providers, whose requests
+            # a provider is not shown.
+            error = _("The proposal cannot be submitted yet.")
         unanswered = None
         if code == models.UNANSWERED_COMPLIANCE_CODE and self._reads_checklist(obj):
             unanswered = unanswered_compliance_question_data(

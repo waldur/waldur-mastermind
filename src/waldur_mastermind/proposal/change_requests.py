@@ -191,9 +191,7 @@ OFFERINGS_FIXED_MESSAGE = _(
 def has_offering_slots(proposal) -> bool:
     """Whether a per-offering step has opened its slots on ``proposal``:
     those are keyed by the offerings requested, which then stay as they are."""
-    return models.StepContribution.objects.filter(
-        proposal_step__proposal=proposal, requested_offering__isnull=False
-    ).exists()
+    return proposal.has_offering_slots()
 
 
 def close_open_of_contributions(contributions, resolution, user=None):
