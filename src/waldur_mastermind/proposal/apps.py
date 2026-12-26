@@ -22,6 +22,7 @@ class ProposalConfig(AppConfig):
         from waldur_core.logging import utils as logging_utils
         from waldur_core.logging.enums import EventType
         from waldur_core.permissions import signals as permission_signals
+        from waldur_core.permissions.atomic_scopes import register_atomic_role_scope
         from waldur_core.permissions.utils import (
             register_expiration_guard,
             register_role_change_guard,
@@ -50,6 +51,7 @@ class ProposalConfig(AppConfig):
             permissions,
             project_link,
             reviewer_membership,
+            single_manager,
             step_inputs,
             utils,
         )
@@ -185,6 +187,13 @@ class ProposalConfig(AppConfig):
             dispatch_uid="waldur_mastermind.proposal.grant_role_on_acceptance",
         )
 
+        # Before the next one, which locks the proposal: this locks its call
+        # first, and what it refuses must leave nothing behind.
+        register_atomic_role_scope(models.Proposal)
+        permission_signals.role_granted.connect(
+            single_manager.hand_over_on_manager_grant,
+            dispatch_uid="waldur_mastermind.proposal.hand_over_on_manager_grant",
+        )
         permission_signals.role_granted.connect(
             handlers.end_evaluation_on_joining_team,
             dispatch_uid="waldur_mastermind.proposal.end_evaluation_on_joining_team",

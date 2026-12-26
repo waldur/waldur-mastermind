@@ -440,9 +440,11 @@ def filter_applicant_fields_for_reviewer(
 ) -> dict:
     """Mutate the serialized representation to drop applicant fields that
     are not exposed by the call's visibility config when the user is a
-    reviewer-only viewer."""
+    reviewer-only viewer, or that are kept from the applicant's own team."""
     visibility = visibility or ApplicantVisibility(user)
-    concealed = visibility.concealed_attributes(proposal)
+    concealed = visibility.concealed_attributes(
+        proposal
+    ) or visibility.attributes_kept_from_team(proposal)
     for attr in concealed or ():
         for field_name in APPLICANT_FIELD_MAP.get(attr, []):
             data.pop(field_name, None)
@@ -3090,6 +3092,8 @@ class PublicCallSerializer(
             "publish_results",
             # Public so the applicant's form offers one template or several.
             "resource_template_selection_mode",
+            # Public so an applicant knows before inviting another manager.
+            "single_proposal_manager",
             "project_name_template",
         )
         view_name = "proposal-public-call-detail"
@@ -5991,6 +5995,17 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 instance.check_can_allow_one_request_only()
             except DjangoValidationError as exc:
                 raise serializers.ValidationError(serializers.as_serializer_error(exc))
+        if (
+            validated_data.get("single_proposal_manager")
+            and not instance.single_proposal_manager
+        ):
+            # Same lock a manager grant takes: one made concurrently either is
+            # counted here or hands the proposal over.
+            models.Call.objects.select_for_update(no_key=True).get(pk=instance.pk)
+            try:
+                instance.check_can_keep_single_managers()
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(serializers.as_serializer_error(exc))
         has_visibility = "applicant_visibility_config" in validated_data
         visibility_data = validated_data.pop("applicant_visibility_config", None)
         field_config_data = validated_data.pop("proposal_field_config", None)
@@ -7531,6 +7546,14 @@ class ProposalSerializer(
             "decision can no longer be reopened."
         ),
     )
+    call_single_proposal_manager = serializers.BooleanField(
+        source="round.call.single_proposal_manager",
+        read_only=True,
+        help_text=(
+            "Whether giving someone the proposal manager role hands the "
+            "proposal over to them."
+        ),
+    )
     supporting_documentation = ProposalDocumentationSerializer(
         many=True, read_only=True, source="proposaldocumentation_set"
     )
@@ -7812,6 +7835,7 @@ class ProposalSerializer(
             "call_state",
             "call_managing_organisation_uuid",
             "call_adoption_required",
+            "call_single_proposal_manager",
             "oecd_fos_2007_code",
             "oecd_fos_2007_label",
             "science_fields",

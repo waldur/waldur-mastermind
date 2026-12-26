@@ -9597,6 +9597,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "reviewer_identity_visible_to_submitters": call_data.get(
                         "reviewer_identity_visible_to_submitters", False
                     ),
+                    "single_proposal_manager": call_data.get(
+                        "single_proposal_manager", False
+                    ),
                     "reviews_visible_to_submitters": call_data.get(
                         "reviews_visible_to_submitters", True
                     ),

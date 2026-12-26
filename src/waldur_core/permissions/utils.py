@@ -17,6 +17,7 @@ from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.models import User, UserDetailsMatchMixin
 
 from . import enums, global_scope, models, signals
+from .atomic_scopes import role_change_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -1215,24 +1216,25 @@ def add_user(
     if not force:
         check_grant_policy(scope, role)
     content_type = ContentType.objects.get_for_model(scope)
-    permission = models.UserRole.objects.create(
-        user=user,
-        role=role,
-        content_type=content_type,
-        object_id=scope.id,
-        expiration_time=expiration_time,
-        created_by=created_by,
-        source=source,
-        grant_reason=(reason or "") if grant_reason is None else grant_reason,
-    )
-    signals.role_granted.send(
-        sender=models.UserRole,
-        instance=permission,
-        current_user=created_by,
-        reason=reason,
-        acting_user=acting_user,
-        audit_context=audit_context,
-    )
+    with role_change_transaction(scope):
+        permission = models.UserRole.objects.create(
+            user=user,
+            role=role,
+            content_type=content_type,
+            object_id=scope.id,
+            expiration_time=expiration_time,
+            created_by=created_by,
+            source=source,
+            grant_reason=(reason or "") if grant_reason is None else grant_reason,
+        )
+        signals.role_granted.send(
+            sender=models.UserRole,
+            instance=permission,
+            current_user=created_by,
+            reason=reason,
+            acting_user=acting_user,
+            audit_context=audit_context,
+        )
     return permission
 
 

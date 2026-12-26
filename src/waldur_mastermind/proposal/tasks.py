@@ -2931,6 +2931,57 @@ def notify_workflow_step_event(instance_uuid, trigger):
     _send_step_event(instance, trigger, rules)
 
 
+@shared_task(name="waldur_mastermind.proposal.notify_proposal_manager_changed")
+def notify_proposal_manager_changed(proposal_uuid, manager_uuid, previous_uuids):
+    """Tell the new manager and the previous one a proposal was handed over."""
+    proposal = (
+        proposal_models.Proposal.objects.select_related("round__call")
+        .filter(uuid=proposal_uuid)
+        .first()
+    )
+    manager = User.objects.filter(uuid=manager_uuid).first()
+    if proposal is None or manager is None:
+        return
+    previous = list(User.all_objects.filter(uuid__in=previous_uuids).order_by("pk"))
+    deliver_all(proposal_manager_mails(proposal, manager, previous))
+
+
+def proposal_manager_mails(proposal, manager, previous):
+    mails = []
+    for user in [manager, *previous]:
+        if not user.is_active or not user.email or not user.notifications_enabled:
+            continue
+        mails.append(
+            Mail(
+                "proposal_manager_changed",
+                {
+                    "site_name": config.SITE_NAME,
+                    "recipient_name": user.full_name or user.username,
+                    "is_new_manager": user == manager,
+                    "manager_name": manager.full_name or manager.username,
+                    "previous_manager_name": ", ".join(
+                        u.full_name or u.username for u in previous
+                    ),
+                    "proposal_name": proposal.name,
+                    "call_name": proposal.round.call.name,
+                    "proposal_url": core_utils.format_homeport_link(
+                        "proposals/{proposal_uuid}/", proposal_uuid=proposal.uuid.hex
+                    ),
+                },
+                [user],
+                audience=NotificationRuleRecipients.APPLICANT,
+                call=proposal.round.call,
+                log={
+                    "proposal": proposal,
+                    "template": "proposal_manager_changed",
+                    "trigger": "manager_changed",
+                    "audience": NotificationRuleRecipients.APPLICANT.value,
+                },
+            )
+        )
+    return mails
+
+
 @shared_task(name="waldur_mastermind.proposal.notify_proposal_role_changed")
 def notify_proposal_role_changed(assignment_uuid, assigned):
     """Tell the holder an evaluator role on a proposal was given or taken away.

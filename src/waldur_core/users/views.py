@@ -32,7 +32,12 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import TYPE_KEY_BY_CT
 from waldur_core.permissions.models import UserRole
-from waldur_core.permissions.utils import has_user, validate_user_restrictions
+from waldur_core.permissions.utils import (
+    RoleChange,
+    has_user,
+    validate_role_change,
+    validate_user_restrictions,
+)
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
@@ -46,6 +51,7 @@ from waldur_core.users.utils import (
     can_manage_invitation_with,
     get_invitation_duplicates,
     get_invitation_existing_roles,
+    oversees_invitation_scope,
     parse_invitation_token,
     project_invitation_is_held_for_start,
 )
@@ -377,6 +383,19 @@ class InvitationViewSet(viewsets.ModelViewSet):
             InvitationState.EXPIRED,
             InvitationState.CANCELED,
         ]:
+            # Offers the role anew, on the authority of whoever does it.
+            validate_role_change(
+                invitation.scope,
+                invitation.role,
+                request.user,
+                RoleChange.GRANT,
+                email=invitation.email,
+            )
+            if invitation.inviter_oversees_scope:
+                invitation.inviter_oversees_scope = oversees_invitation_scope(
+                    request, invitation.scope
+                )
+                invitation.save(update_fields=["inviter_oversees_scope"])
             invitation.state = InvitationState.PENDING
             invitation.created = timezone.now()
             reset_created = True

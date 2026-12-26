@@ -42,6 +42,10 @@ TEAM_FROZEN_MESSAGE = (
     "The proposal team cannot be changed once the proposal is submitted. "
     "Ask a call manager to change it."
 )
+INVITER_NOT_MANAGER_MESSAGE = (
+    "Whoever sent this invitation no longer manages the proposal. Ask its "
+    "proposal manager for a new one."
+)
 ONLY_MANAGERS_MESSAGE = (
     "Only a proposal manager or a call manager may grant or revoke the "
     "proposal manager and proposal administrator roles."
@@ -210,6 +214,10 @@ def guard_proposal_team_change(
     """
     if not isinstance(scope, models.Proposal):
         return
+    if transaction.get_connection().in_atomic_block:
+        # Held until the change commits: the proposal is not submitted, and
+        # its manager not replaced, between this check and the change.
+        scope = models.Proposal.objects.select_for_update(of=("self",)).get(pk=scope.pk)
     if scope.state == enums.ProposalStates.ACCEPTED:
         raise ValidationError(AWARDED_TEAM_FROZEN_MESSAGE)
     # Unlike other scopes, where staff and organisation owners may, nobody
@@ -253,7 +261,16 @@ def guard_proposal_team_change(
             raise ValidationError(EVALUATOR_JOINS_MESSAGE)
 
     # Who may hand out the manager roles is the inviter's authority, checked
-    # when an invitation is created; accepting it does not check it again.
+    # when an invitation is created; accepting it does not check it again --
+    # unless it takes the proposal from whoever manages it by now.
+    if (
+        change == RoleChange.ACCEPT
+        and _is_manager_role(role)
+        and not oversees
+        and scope.round.call.single_proposal_manager
+        and not proposal_permissions.is_active_proposal_manager(acting_user, scope)
+    ):
+        raise ValidationError(INVITER_NOT_MANAGER_MESSAGE)
     if (
         managed_by_managers
         and change != RoleChange.ACCEPT
@@ -466,8 +483,8 @@ def end_evaluation_on_joining_team(sender, instance, current_user=None, **kwargs
             user, proposal, revoked_by=current_user
         ):
             transaction.on_commit(
-                lambda uuid=assignment.uuid.hex: tasks.notify_proposal_role_changed.delay(
-                    uuid, False
+                lambda uuid=assignment.uuid.hex: (
+                    tasks.notify_proposal_role_changed.delay(uuid, False)
                 )
             )
         models.AssignmentItem.objects.filter(

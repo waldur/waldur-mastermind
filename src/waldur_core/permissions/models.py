@@ -18,6 +18,7 @@ from waldur_core.core.models import DescribableMixin, User, UuidMixin
 from waldur_core.logging.mixins import LoggableMixin
 
 from . import signals
+from .atomic_scopes import role_change_transaction
 from .enums import ROLE_DESCRIPTIONS, ROLE_TEMPLATES
 
 if TYPE_CHECKING:
@@ -297,13 +298,14 @@ class UserRole(TimeStampedModel, ScopeMixin, UuidMixin):
         if grant_reason:
             self.grant_reason = grant_reason
             update_fields.append("grant_reason")
-        self.save(update_fields=update_fields)
-        signals.role_granted.send(
-            sender=self.__class__,
-            instance=self,
-            current_user=current_user,
-            reason=reason,
-        )
+        with role_change_transaction(self.scope):
+            self.save(update_fields=update_fields)
+            signals.role_granted.send(
+                sender=self.__class__,
+                instance=self,
+                current_user=current_user,
+                reason=reason,
+            )
 
     class Meta:
         ordering = ["created", "id"]
