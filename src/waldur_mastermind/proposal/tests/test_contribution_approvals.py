@@ -207,6 +207,13 @@ class ApprovalMixin(CallStepsTestMixin, ApiTestCase):
             None,
         )
 
+    def consensus_row(self, user):
+        self.client.force_authenticate(user)
+        response = self.client.get(
+            factories.ProposalFactory.get_url(self.proposal, "workflow_states")
+        )
+        return next(r for r in response.data if r["step"] == "consensus-report")
+
     def statuses(self):
         return {
             row.approver_id: row.status
@@ -907,22 +914,40 @@ class OverrideTest(ApprovalMixin, test.APITestCase):
         self.reach_consensus()
         self.write()
 
-        def row(user):
-            self.client.force_authenticate(user)
-            response = self.client.get(
-                factories.ProposalFactory.get_url(self.proposal, "workflow_states")
-            )
-            return next(r for r in response.data if r["step"] == "consensus-report")
-
-        self.assertIn("0 of 1", row(self.manager)["override_needed"])
+        self.assertIn("0 of 1", self.consensus_row(self.manager)["override_needed"])
         for user in (self.lead, self.expert, self.fixture.proposal_creator):
-            self.assertIsNone(row(user)["override_needed"])
+            self.assertIsNone(self.consensus_row(user)["override_needed"])
         self.finish(gate_override_reason="The expert is ill.")
         self.assertEqual(
-            row(self.manager)["gate_override_reason"], "The expert is ill."
+            self.consensus_row(self.manager)["gate_override_reason"],
+            "The expert is ill.",
         )
         for user in (self.lead, self.expert, self.fixture.proposal_creator):
-            self.assertNotIn("The expert is ill.", str(row(user)))
+            self.assertNotIn("The expert is ill.", str(self.consensus_row(user)))
+
+    def test_who_is_told_that_nothing_is_submitted(self):
+        self.reach_consensus()
+
+        self.assertTrue(self.consensus_row(self.manager)["nothing_submitted"])
+        self.assertIsNone(self.consensus_row(self.manager)["override_needed"])
+        for user in (self.lead, self.expert, self.fixture.proposal_creator):
+            with self.subTest(user=user.username):
+                self.assertFalse(self.consensus_row(user)["nothing_submitted"])
+        response = self.finish(gate_override_reason="Go on.")
+        self.assertEqual(response.status_code, 400)
+
+        self.write()
+        self.assertFalse(self.consensus_row(self.manager)["nothing_submitted"])
+        self.assertIn("0 of 1", self.consensus_row(self.manager)["override_needed"])
+
+    def test_whoever_completes_the_step_is_told_that_nothing_is_submitted(self):
+        self.consensus.completer = ResponsibleRoles.PROPOSAL_ROLE
+        self.consensus.completer_proposal_role = self.role
+        self.consensus.save()
+        self.reach_consensus()
+        self.assertTrue(self.consensus_row(self.lead)["nothing_submitted"])
+        self.assertIsNone(self.consensus_row(self.lead)["override_needed"])
+        self.assertFalse(self.consensus_row(self.expert)["nothing_submitted"])
 
     def test_for_selected_proposals(self):
         self.submit()
