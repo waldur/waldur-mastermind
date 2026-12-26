@@ -223,6 +223,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`CallNotArchivedCreateMixin`](#callnotarchivedcreatemixin) | `waldur_mastermind.proposal.serializers` | Provide the ``validate_call_not_archived`` hook used by ``ActionMethodMixin |
 | [`PoolRoundSerializerMixin`](#poolroundserializermixin) | `waldur_mastermind.proposal.serializers` | The round of a pool invitation: on a call whose team is per round, every... |
 | [`ReadRestrictedSerializerMixin`](#readrestrictedserializermixin) | `waldur_mastermind.proposal.serializers` | ``field`` narrows what its own list or object returns when read, and nothing... |
+| [`SingleRequestSwitchMixin`](#singlerequestswitchmixin) | `waldur_mastermind.proposal.serializers` | Switches on ``RequestedOffering |
 | [`_RoundStepChoiceMixin`](#_roundstepchoicemixin) | `waldur_mastermind.proposal.serializers` | Names a call step of the round's call by step_uuid or its key |
 | [`TeamMixin`](#teammixin) | `waldur_mastermind.proposal.tests.test_administrative_checks` | No description available |
 | [`UploadClientMixin`](#uploadclientmixin) | `waldur_mastermind.proposal.tests.test_answer_file_upload` | No description available |
@@ -267,6 +268,8 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |
+| [`SingleManagerMixin`](#singlemanagermixin) | `waldur_mastermind.proposal.tests.test_single_proposal_manager` | No description available |
+| [`SingleRequestMixin`](#singlerequestmixin) | `waldur_mastermind.proposal.tests.test_single_request_per_offering` | No description available |
 | [`ExtendedContributionMixin`](#extendedcontributionmixin) | `waldur_mastermind.proposal.tests.test_step_contributions` | Two holders of an evaluator role each assess the proposal in a step with a... |
 | [`StepInputsTestMixin`](#stepinputstestmixin) | `waldur_mastermind.proposal.tests.test_step_inputs` | No description available |
 | [`StepWordingApiMixin`](#stepwordingapimixin) | `waldur_mastermind.proposal.tests.test_step_mail_wording` | No description available |
@@ -2871,6 +2874,17 @@ request's ``field`` names the fields of that answer for.
 
 **Base classes:** `RestrictedSerializerMixin`
 
+### SingleRequestSwitchMixin
+
+**Module:** `waldur_mastermind.proposal.serializers`
+
+**Description:**
+
+Switches on ``RequestedOffering.single_request_per_proposal`` only while
+no draft holds several requests for the offering.
+
+**Base classes:** `ModelSerializer`
+
 ### _RoundStepChoiceMixin
 
 **Module:** `waldur_mastermind.proposal.serializers`
@@ -3225,6 +3239,18 @@ earlier proposal was rejected with a report in.
 ### CallSetupMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_reviewer_registry`
+
+**Description:** No description available.
+
+### SingleManagerMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_single_proposal_manager`
+
+**Description:** No description available.
+
+### SingleRequestMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_single_request_per_offering`
 
 **Description:** No description available.
 

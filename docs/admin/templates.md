@@ -3917,6 +3917,14 @@ This is an automated message from the {{ site_name }}. Please do not reply to th
 
 ```
 
+### proposal_manager_changed_subject.txt (waldur_mastermind.proposal)
+
+```txt
+
+Proposal {{ proposal_name }} was handed over to {% if is_new_manager %}you{% else %}{{ manager_name }}{% endif %}
+
+```
+
 ### expert_assignments_activated_message.html (waldur_mastermind.proposal)
 
 ```html
@@ -4237,6 +4245,29 @@ This is an automated message from {{ site_name }}. Please do not reply to this e
 ```txt
 
 Review assignments for "{{ call_name }}" expired without a response from {{ reviewer_name }}
+
+```
+
+### proposal_manager_changed_message.html (waldur_mastermind.proposal)
+
+```html
+
+<html>
+<head>
+    <meta charset="UTF-8">
+</head>
+<body>
+<p>Dear {{ recipient_name }},</p>
+
+<p>{% if is_new_manager %}You are now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You stay on its team as a proposal administrator.{% endif %}</p>
+
+<p>Open the proposal:</p>
+
+<a href="{{ proposal_url }}">{{ proposal_url }}</a>
+
+<p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
+</body>
+</html>
 
 ```
 
@@ -4652,6 +4683,22 @@ Once the provider has fixed it, order the item again from the proposal's award:
 {{ proposal_url }}
 
 This is an automated message from {{ site_name }}.
+
+```
+
+### proposal_manager_changed_message.txt (waldur_mastermind.proposal)
+
+```txt
+
+Dear {{ recipient_name }},
+
+{% if is_new_manager %}You are now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You stay on its team as a proposal administrator.{% endif %}
+
+Open the proposal:
+
+{{ proposal_url }}
+
+This is an automated message from {{ site_name }}. Please do not reply to this email.
 
 ```
 

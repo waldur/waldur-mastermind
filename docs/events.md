@@ -449,6 +449,7 @@
 - proposal_evaluation_track_changed
 - proposal_evaluator_assigned
 - proposal_evaluator_revoked
+- proposal_manager_changed
 - proposal_notification_sent
 - proposal_panel_changed
 - proposal_rejected_at_round_completion

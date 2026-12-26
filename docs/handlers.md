@@ -497,6 +497,7 @@ td:nth-child(4) {
 | `forward_attachment_to_children` | `Django Signal (post_save)` | `support.Attachment` | Forward new attachments from parent issues to child issues. |
 | `forward_comment_to_children` | `Django Signal (post_save)` | `support.Comment` | Forward new public comments from parent issues to child issues. |
 | `grant_role_on_acceptance` | `Django Signal (post_save)` | `proposal.CallReviewerPool` | An accepted pool entry gives its reviewer the reviewer role on the call, |
+| `hand_over_on_manager_grant` | `Custom Signal (role_granted)` | `—` | A receiver of ``role_granted``. Runs before the other receivers of the |
 | `handle_openstack_tenant_order_creation` | `Django Signal (post_save)` | `marketplace.Order` | No description |
 | `handle_openstack_tenant_order_termination` | `Django Signal (post_save)` | `marketplace.Order` | No description |
 | `handle_user_role_revoked` | `Custom Signal (role_revoked)` | `—` | Handle user role revocation by removing users from robot accounts |
@@ -837,7 +838,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 753
+Total unique handlers found: 754
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 4 handlers
@@ -845,7 +846,7 @@ Total unique handlers found: 753
 - **waldur_core**: 336 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 347 handlers
+- **waldur_mastermind**: 348 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 20 handlers
 - **waldur_openstack_replication**: 1 handlers

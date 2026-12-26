@@ -4836,6 +4836,59 @@ Tells a proposal creator that their draft, still open when its round's cut-off p
 
 ```
 
+### proposal.proposal_manager_changed
+
+Tells the new and the previous manager that a proposal was handed over, on a call that keeps one proposal manager per proposal.
+
+#### Templates
+
+=== "proposal/proposal_manager_changed_subject.txt"
+
+```txt
+
+    Proposal {{ proposal_name }} was handed over to {% if is_new_manager %}you{% else %}{{ manager_name }}{% endif %}
+
+```
+
+=== "proposal/proposal_manager_changed_message.txt"
+
+```txt
+
+    Dear {{ recipient_name }},
+
+    {% if is_new_manager %}You are now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You stay on its team as a proposal administrator.{% endif %}
+
+    Open the proposal:
+
+    {{ proposal_url }}
+
+    This is an automated message from {{ site_name }}. Please do not reply to this email.
+
+```
+
+=== "proposal/proposal_manager_changed_message.html"
+
+```txt
+
+    <html>
+    <head>
+        <meta charset="UTF-8">
+    </head>
+    <body>
+    <p>Dear {{ recipient_name }},</p>
+
+    <p>{% if is_new_manager %}You are now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You stay on its team as a proposal administrator.{% endif %}</p>
+
+    <p>Open the proposal:</p>
+
+    <a href="{{ proposal_url }}">{{ proposal_url }}</a>
+
+    <p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
+    </body>
+    </html>
+
+```
+
 ### proposal.proposal_manager_message
 
 A message a call manager writes to the applicants or the reviewers of selected proposals. Subject and body are the manager's own text. Each reviewer gets a message of their own, linking to their review.
