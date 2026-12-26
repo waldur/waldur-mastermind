@@ -554,6 +554,48 @@ class ConfigureTracksTest(TracksMixin, test.APITestCase):
             response = self.patch(self.check, evaluation_tracks=tracks)
             self.assertEqual(response.status_code, 400, tracks)
 
+    def test_a_track_takes_a_priority(self):
+        plain = [{**track, "for_resubmissions": False} for track in TRACKS]
+        tracks = [*plain[:2], {**plain[2], "priority": 1}]
+        response = self.patch(self.check, evaluation_tracks=tracks)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["evaluation_tracks"], tracks)
+
+        cleared = [*tracks[:2], {**tracks[2], "priority": None}]
+        response = self.patch(self.check, evaluation_tracks=cleared)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["evaluation_tracks"], plain)
+
+    def test_a_priority_is_a_positive_whole_number(self):
+        for priority in (0, -1, 1.5, "1", True, evaluation_tracks.MAX_PRIORITY + 1):
+            tracks = [*TRACKS[:2], {**TRACKS[2], "priority": priority}]
+            response = self.patch(self.check, evaluation_tracks=tracks)
+            self.assertEqual(response.status_code, 400, priority)
+            self.assertIn("evaluation_tracks", response.data)
+
+    def test_copies_and_transfers_keep_the_priority(self):
+        self.check.evaluation_tracks = [*TRACKS[:2], {**TRACKS[2], "priority": 2}]
+        self.check.save()
+        copy = utils.duplicate_call(self.call, "Copy", self.fixture.owner)
+        document, _ = call_transfer.export_call(self.call)
+        imported, _, _ = call_transfer.import_call(
+            document, self.call.manager, self.fixture.owner, name="Imported"
+        )
+        for call in (copy, imported):
+            check = call.workflow_steps.get(key="administrative_check")
+            self.assertEqual(check.evaluation_tracks[2]["priority"], 2)
+
+    def test_an_imported_track_without_a_key_gets_one(self):
+        document, _ = call_transfer.export_call(self.call)
+        for step in document["workflow_steps"]:
+            if step["key"] == "administrative_check":
+                step["evaluation_tracks"].append({"name": "Fast lane", "priority": 1})
+        call, _, _ = call_transfer.import_call(
+            document, self.call.manager, self.fixture.owner, name="Imported"
+        )
+        check = call.workflow_steps.get(key="administrative_check")
+        self.assertEqual(check.evaluation_tracks[-1]["key"], "fast_lane")
+
     def test_only_a_decision_of_the_evaluation_assigns_tracks(self):
         for step in (self.evaluation, self.decision, self.technical):
             # The technical check could, but the call has such a step already.

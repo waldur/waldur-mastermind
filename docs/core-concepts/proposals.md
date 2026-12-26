@@ -896,7 +896,8 @@ and the applicants, as when a governing board adopts the allocation list:
 ### Evaluation tracks
 
 A decision step may give each proposal an evaluation track
-(`CallWorkflowStep.evaluation_tracks`, a list of `{key, name, is_default}`), and
+(`CallWorkflowStep.evaluation_tracks`, a list of
+`{key, name, is_default, for_resubmissions, priority}`), and
 later steps may run on some tracks only:
 
 ```json
@@ -918,6 +919,14 @@ later steps may run on some tracks only:
   on to it. Steps the new track leaves out are skipped, their open reviews
   closed and unanswered review assignments lapsed; it is refused once work on one
   of them was submitted, even if it was reopened since.
+- A track may have a `priority`, a whole number, 1 first. Its proposals come before
+  those of tracks with a higher number or none in the allocation in submission
+  order, so they draw on the budget first, and in the round's ranking and its CSV
+  export. The ranks do not change, an order asked for with `o` is kept, and an
+  import takes the rows in any order. A reader of the ranking who is not shown a
+  proposal's track finds it among those without a priority. The priority is read from
+  the step's current setting, so changing it also reorders proposals already
+  submitted. A proposal not given a track yet has none.
 - A minimum score on the allocation decision is waived when the track skipped
   every evaluation of the whole proposal (`score_gate.waived`).
 - When the reviews were skipped, an evaluator role whose holders come from the

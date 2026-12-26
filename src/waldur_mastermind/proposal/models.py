@@ -2575,9 +2575,11 @@ class CallWorkflowStep(
         help_text=(
             "The evaluation tracks a decision step gives proposals, one each: "
             '[{"key": ..., "name": ..., "is_default": ..., '
-            '"for_resubmissions": ...}]. Later steps run '
-            "on some of them through their run condition. Empty when the step "
-            "assigns no track."
+            '"for_resubmissions": ..., "priority": ...}]. Later steps run '
+            "on some of them through their run condition. The proposals of a "
+            "track with a priority, a whole number, 1 first, come before the "
+            "others in the round's ranking and in the allocation in "
+            "submission order. Empty when the step assigns no track."
         ),
     )
 

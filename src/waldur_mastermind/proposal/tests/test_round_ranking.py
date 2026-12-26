@@ -16,7 +16,13 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.proposal import media_access, models, rankings, workflow_service
+from waldur_mastermind.proposal import (
+    media_access,
+    models,
+    proposal_tracks,
+    rankings,
+    workflow_service,
+)
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS,
     CallStates,
@@ -104,6 +110,149 @@ class RankingTestBase(test.APITestCase):
         response = self.client.get(RANKINGS_URL, {"round_uuid": self.round.uuid.hex})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return response.data
+
+
+class TrackPriorityTest(RankingTestBase):
+    """The proposals of an evaluation track with a priority come first; the
+    ranks stay as they were given."""
+
+    def setUp(self):
+        super().setUp()
+        step = self.call.workflow_steps.get(key="administrative_check")
+        step.evaluation_tracks = [
+            {"key": "standard", "name": "Standard"},
+            {"key": "eu", "name": "EU funding", "priority": 1},
+        ]
+        step.save()
+        self.third = self.make_proposal(name="Third")
+        self.unranked = self.make_proposal(name="A unranked")
+        self.unranked_eu = self.make_proposal(name="B unranked")
+        self.put_on("standard", self.first, self.unranked)
+        self.put_on("eu", self.third, self.unranked_eu)
+        for rank, proposal in enumerate((self.first, self.second, self.third), 1):
+            response = self.rank(proposal, rank)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def put_on(self, track, *proposals):
+        models.Proposal.objects.filter(pk__in=[p.pk for p in proposals]).update(
+            evaluation_track=track
+        )
+
+    def export(self):
+        self.client.force_authenticate(self.call_manager)
+        response = self.client.get(
+            RANKINGS_URL + "export_csv/", {"round_uuid": self.round.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.content.decode()
+
+    def test_the_list_has_them_first_and_keeps_the_ranks(self):
+        rows = self.list_rankings(self.call_manager)
+        self.assertEqual([row["rank"] for row in rows], [3, 1, 2])
+        self.assertEqual(
+            [
+                (row["evaluation_track_name"], row["evaluation_track_priority"])
+                for row in rows
+            ],
+            [("EU funding", 1), ("Standard", None), (None, None)],
+        )
+
+    def test_an_order_asked_for_is_kept(self):
+        self.client.force_authenticate(self.call_manager)
+        response = self.client.get(
+            RANKINGS_URL, {"round_uuid": self.round.uuid.hex, "o": "rank"}
+        )
+        self.assertEqual([row["rank"] for row in response.data], [1, 2, 3])
+
+    def test_without_a_priority_the_list_goes_by_rank(self):
+        step = self.call.workflow_steps.get(key="administrative_check")
+        step.evaluation_tracks = [
+            {"key": "standard", "name": "Standard"},
+            {"key": "eu", "name": "EU funding"},
+        ]
+        step.save()
+        rows = self.list_rankings(self.call_manager)
+        self.assertEqual([row["rank"] for row in rows], [1, 2, 3])
+
+    def test_the_export_has_them_first_ranked_or_not(self):
+        rows = list(csv.DictReader(io.StringIO(self.export())))
+        self.assertEqual(
+            [row["proposal_uuid"] for row in rows],
+            [
+                proposal.uuid.hex
+                for proposal in (
+                    self.third,
+                    self.unranked_eu,
+                    self.first,
+                    self.second,
+                    self.unranked,
+                )
+            ],
+        )
+
+    def test_a_reader_is_given_the_priority_of_tracks_they_may_know_only(self):
+        """An evaluator reading a report's ranking may find proposals there
+        that they do not read otherwise: their place must not tell the track."""
+        other_reader = structure_factories.UserFactory()
+        for user, expected in (
+            (self.call_manager, 1),
+            (self.third.created_by, None),
+            (other_reader, None),
+        ):
+            priority = (
+                models.Proposal.objects.annotate(
+                    priority=proposal_tracks.known_priority_expression(
+                        [self.call.pk], user
+                    )
+                )
+                .values_list("priority", flat=True)
+                .get(pk=self.third.pk)
+            )
+            self.assertEqual(priority, expected)
+            rows = list(
+                csv.DictReader(
+                    io.StringIO(
+                        rankings.export_csv(
+                            self.round,
+                            models.ProposalRanking.objects.order_by("rank"),
+                            [],
+                            user,
+                        )
+                    )
+                )
+            )
+            self.assertEqual(
+                [row["rank"] for row in rows],
+                ["3", "1", "2"] if expected else ["1", "2", "3"],
+            )
+
+    def test_disabling_the_step_keeps_the_priority(self):
+        self.call.workflow_steps.filter(key="administrative_check").update(
+            is_enabled=False
+        )
+        rows = self.list_rankings(self.call_manager)
+        self.assertEqual([row["rank"] for row in rows], [3, 1, 2])
+        self.assertEqual(rows[0]["evaluation_track_name"], "EU funding")
+
+    def test_the_exported_order_does_not_change_the_ranks_on_import(self):
+        content = self.export()
+        response = self.client.post(
+            RANKINGS_URL + "import_csv/",
+            {
+                "round": self.round.uuid.hex,
+                "file": SimpleUploadedFile("ranking.csv", content.encode()),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            list(
+                models.ProposalRanking.objects.order_by("rank").values_list(
+                    "proposal_id", flat=True
+                )
+            ),
+            [self.first.pk, self.second.pk, self.third.pk],
+        )
 
 
 class RankingWriteTest(RankingTestBase):

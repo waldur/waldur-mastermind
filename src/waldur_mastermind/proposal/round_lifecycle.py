@@ -19,6 +19,7 @@ from waldur_mastermind.proposal import (
     budgets,
     models,
     proposal_roles,
+    proposal_tracks,
     tasks,
     utils,
     workflow_service,
@@ -633,7 +634,8 @@ def _why_not_decided_by(user, proposal, instance):
 
 def plan_submission_order(call_round, user, on_depleted=OnDepletedBudget.DECLINE):
     """Plan the allocation decision of every proposal of the round at it, in
-    the order the proposals were submitted.
+    the order the proposals were submitted -- those on an evaluation track
+    with a priority before the others.
 
     Each proposal below its decision's quality threshold is declined. The
     others are approved while their award fits what remains of every pool
@@ -650,10 +652,18 @@ def plan_submission_order(call_round, user, on_depleted=OnDepletedBudget.DECLINE
     before = dict(remaining)
     candidates = (
         models.Proposal.objects.filter(round=call_round, state=ProposalStates.IN_REVIEW)
-        .annotate(at_decision=_at_decision())
+        .annotate(
+            at_decision=_at_decision(),
+            track_priority=proposal_tracks.priority_expression([call_round.call_id]),
+        )
         .filter(at_decision=True)
-        .order_by(F("submitted_at").asc(nulls_last=True), "pk")
+        .order_by(
+            F("track_priority").asc(nulls_last=True),
+            F("submitted_at").asc(nulls_last=True),
+            "pk",
+        )
     )
+    tracks = proposal_tracks.known_tracks([p.pk for p in candidates], user)
     offering_names = {
         ro.pk: ro.offering.name
         for ro in call_round.call.requestedoffering_set.select_related("offering")
@@ -678,6 +688,7 @@ def plan_submission_order(call_round, user, on_depleted=OnDepletedBudget.DECLINE
             "proposal_name": proposal.name,
             "proposal_slug": proposal.slug or "",
             "submitted_at": proposal.submitted_at,
+            "evaluation_track_name": tracks.get(proposal.pk, {}).get("name"),
             "score": gate["score"] if gate else None,
             "threshold": float(gate["threshold"]) if gate else None,
             "award": [

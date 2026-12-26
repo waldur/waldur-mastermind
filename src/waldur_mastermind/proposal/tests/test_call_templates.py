@@ -662,6 +662,8 @@ class CallTemplateImportTest(test.APITestCase):
             [track["key"] for track in tracks],
             ["standard", "resubmission", "eu_funding_priority"],
         )
+        # Projects with confirmed EU funding go first.
+        self.assertEqual([track.get("priority") for track in tracks], [None, None, 1])
         self.assertEqual(evaluation.run_condition["tracks"], ["standard"])
         self.assertEqual(
             consensus.run_condition["tracks"], ["standard", "resubmission"]

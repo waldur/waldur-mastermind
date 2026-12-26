@@ -189,6 +189,7 @@ from . import (
     notification_rules,
     panels,
     proposal_roles,
+    proposal_tracks,
     rankings,
     resubmissions,
     review_scale,
@@ -14618,6 +14619,16 @@ class EvaluationTrackSerializer(serializers.Serializer):
             "confirmed to resubmit an earlier one."
         ),
     )
+    priority = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=evaluation_tracks.MAX_PRIORITY,
+        help_text=(
+            "The track's proposals come before those of a track with a higher "
+            "number or none, in the round's ranking and in the allocation in "
+            "submission order. Left out when the track has none."
+        ),
+    )
 
 
 @extend_schema_field(EvaluationTrackSerializer(many=True))
@@ -18032,6 +18043,19 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
     proposal_panel_name = serializers.ReadOnlyField(
         source="proposal.panel.name", allow_null=True
     )
+    evaluation_track_name = serializers.SerializerMethodField(
+        help_text=(
+            "The proposal's evaluation track. Null without one, and for "
+            "readers who are not shown it on the proposal."
+        )
+    )
+    evaluation_track_priority = serializers.SerializerMethodField(
+        help_text=(
+            "The priority of the proposal's evaluation track: the list has "
+            "its proposals before those with a higher number or none, unless "
+            "ordered otherwise. Null without one, as evaluation_track_name is."
+        )
+    )
     # Validated as a line of an imported ranking is.
     rank = serializers.IntegerField(min_value=1, max_value=rankings.MAX_RANK)
     final_score = serializers.DecimalField(
@@ -18087,6 +18111,8 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
             "proposal_state",
             "proposal_panel_uuid",
             "proposal_panel_name",
+            "evaluation_track_name",
+            "evaluation_track_priority",
             "meeting_note",
             "meeting_note_title",
             "rank",
@@ -18108,6 +18134,29 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_created_by_name(self, obj):
         return obj.created_by.full_name if obj.created_by else None
+
+    def _track(self, obj) -> dict:
+        tracks = field_contributions.RenderContext(self.context).memo(
+            "proposal.known_tracks", dict
+        )
+        if obj.proposal_id not in tracks:
+            batch = getattr(self.parent, "instance", None)
+            ids = {obj.proposal_id}
+            if isinstance(batch, list | tuple):
+                ids |= {ranking.proposal_id for ranking in batch}
+            tracks.update({pk: {} for pk in ids})
+            tracks.update(
+                proposal_tracks.known_tracks(ids, self.context["request"].user)
+            )
+        return tracks[obj.proposal_id]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_evaluation_track_name(self, obj):
+        return self._track(obj).get("name")
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_evaluation_track_priority(self, obj):
+        return self._track(obj).get("priority")
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_locked(self, obj) -> bool:
@@ -19147,6 +19196,14 @@ class AllocationPlanRowSerializer(serializers.Serializer):
     proposal_name = serializers.CharField()
     proposal_slug = serializers.CharField(allow_blank=True)
     submitted_at = serializers.DateTimeField(allow_null=True)
+    evaluation_track_name = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "The proposal's evaluation track; the proposals of one with a "
+            "priority come first. Null without one, or when the caller is not "
+            "shown it."
+        ),
+    )
     score = serializers.FloatField(allow_null=True)
     threshold = serializers.FloatField(allow_null=True)
     award = AllocationPlanAwardSerializer(many=True)
