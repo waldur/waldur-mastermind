@@ -597,6 +597,26 @@ MAIL_TYPES = (
         )
     ),
     MailType(
+        "proposal_manager_changed",
+        "",
+        "Proposal handed over",
+        "applicant",
+        (
+            _SITE,
+            ("recipient_name", "The recipient's name.", "Example applicant"),
+            ("is_new_manager", "Whether the recipient took it over.", True),
+            ("manager_name", "The new manager's name.", "Example applicant"),
+            (
+                "previous_manager_name",
+                "The previous manager's name.",
+                "Example applicant 2",
+            ),
+            _PROPOSAL,
+            _CALL,
+            _PROPOSAL_URL,
+        ),
+    ),
+    MailType(
         "contribution_delegated",
         "",
         "Contribution handed on",
@@ -755,6 +775,7 @@ ALWAYS_SENT_MAIL_TYPES = {
         ("proposal_role_assigned", ""),
         ("proposal_role_revoked", ""),
     ],
+    "manager_changed": [("proposal_manager_changed", "")],
     "contribution_delegated": [("contribution_delegated", "")],
     "change_request": [
         ("workflow_step_event", "applicant"),

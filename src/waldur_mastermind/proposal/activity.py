@@ -64,6 +64,7 @@ APPLICANT_EVENT_TYPES = frozenset(
         EventType.PROPOSAL_REJECTED_AT_ROUND_COMPLETION,
         EventType.PROPOSAL_APPLICANT_RESPONDED,
         EventType.PROPOSAL_EDITED_FOR_APPLICANT,
+        EventType.PROPOSAL_MANAGER_CHANGED,
         # A message the call wrote to them.
         EventType.PROPOSAL_NOTIFICATION_SENT,
         EventType.ROLE_GRANTED,
@@ -426,6 +427,28 @@ def log_submitted(proposal):
         "Proposal {proposal_name} was submitted.",
         EventType.PROPOSAL_SUBMITTED,
         proposal,
+    )
+
+
+def log_manager_changed(proposal, manager, previous_managers, previous_applicant):
+    """Log a hand-over of the proposal to its new manager, who becomes its
+    applicant too. Nobody may have managed it any more: it is then taken over
+    from its applicant."""
+    previous = previous_managers or [previous_applicant]
+    _emit(
+        "Proposal {proposal_name} was handed over from {previous_manager_name} "
+        "to {manager_name}.",
+        EventType.PROPOSAL_MANAGER_CHANGED,
+        proposal,
+        manager_name=manager.full_name or manager.username,
+        manager_uuid=manager.uuid.hex,
+        previous_manager_name=", ".join(
+            (user.full_name or user.username) if user else "a former applicant"
+            for user in previous
+        ),
+        previous_applicant_uuid=(
+            previous_applicant.uuid.hex if previous_applicant else None
+        ),
     )
 
 

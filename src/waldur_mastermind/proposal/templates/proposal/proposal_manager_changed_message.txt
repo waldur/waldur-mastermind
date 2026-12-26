@@ -1,0 +1,9 @@
+Dear {{ recipient_name }},
+
+{% if is_new_manager %}You are now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You stay on its team as a proposal administrator.{% endif %}
+
+Open the proposal:
+
+{{ proposal_url }}
+
+This is an automated message from {{ site_name }}. Please do not reply to this email.

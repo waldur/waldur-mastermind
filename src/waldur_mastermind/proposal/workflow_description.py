@@ -213,6 +213,7 @@ ALWAYS_SENT = (
     ("send_assignment_batch_invitation", "assignment_batch_sent", [REVIEWER]),
     ("send_assignment_expiry_reminders", "assignment_expiring", [REVIEWER]),
     ("notify_proposal_role_changed", "evaluator_role_changed", ["proposal_role"]),
+    ("notify_proposal_manager_changed", "manager_changed", [APPLICANT]),
     (
         "notify_expert_assignments_activated",
         "expert_assignments_activated",

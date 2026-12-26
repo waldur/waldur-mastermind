@@ -16,6 +16,9 @@ from waldur_mastermind.proposal.managers import (
     get_reviewed_proposals,
 )
 
+# What the applicant team reads of each other anyway, on the team list.
+TEAM_ATTRIBUTES = frozenset({"full_name", "username", "email", "organization"})
+
 
 class ApplicantVisibility:
     """Whether one viewer sees proposals solely as an evaluator, and which
@@ -124,3 +127,21 @@ class ApplicantVisibility:
                 set(config_model.get_attribute_names()) - exposed
             )
         return set(self._concealed_by_call[call_id])
+
+    def attributes_kept_from_team(self, proposal) -> set[str]:
+        """The applicant's personal details their team does not read, on a call
+        with one proposal manager per proposal: there somebody else on the team
+        may have made them the applicant."""
+        user = self.user
+        if (
+            not user
+            or user.is_anonymous
+            or user.is_staff
+            or user.is_support
+            or proposal.created_by_id == user.pk
+            or not proposal.round.call.single_proposal_manager
+            or not self._on_applicant_team(proposal)
+        ):
+            return set()
+        names = models.CallApplicantVisibilityConfig.get_attribute_names()
+        return set(names) - TEAM_ATTRIBUTES

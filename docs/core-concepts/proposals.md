@@ -139,6 +139,40 @@ nothing of it.
   offering's technical assessment, and a panel member on the team reads the
   proposal as an applicant.
 
+##### One proposal manager per proposal
+
+`Call.single_proposal_manager`, off by default, keeps one proposal manager on
+every proposal of the call. Granting `PROPOSAL.MANAGER` then hands the proposal
+over, however the role is granted -- directly, by an accepted invitation, by an
+approved request or by restoring a role:
+
+- the new manager becomes the applicant (`created_by`), whom the organisation's
+  limits on active proposals and projects count;
+- a conflict of interest is recorded for the previous applicant, so that they do
+  not rank or evaluate the proposal once off its team either;
+- the previous manager stays on the team as `PROPOSAL.ADMIN`, for at least as
+  long as they were to manage it;
+- other open invitations to the manager role are canceled, as each would hand
+  the proposal over again;
+- both people are mailed (`proposal_manager_changed`), and the
+  `proposal_manager_changed` event names them and the previous applicant.
+
+Who may grant the role, and until when, is as on any proposal: the team rules
+above. The new manager has to meet the call's restrictions on who may apply.
+While a proposal is under evaluation, a hand-over to somebody at the
+organisation's limit is refused, and once the award is accepted any is. The grant and the hand-over are one
+transaction: refused or failed, neither happens.
+
+An invitation to manage the proposal is refused on acceptance if whoever sent it
+no longer manages the proposal, unless they invited as an overseer of the call.
+The team reads the applicant's name, email and organisation, but none of their
+other personal details, as a teammate may have made them the applicant.
+
+The setting cannot be switched on while undecided proposals have several
+managers; the refusal says how many. It is locked on the call row, as a grant is,
+so a grant made at the same moment is either counted or hands over. Proposals
+show it as `call_single_proposal_manager`.
+
 #### Project details the call asks for
 
 Each call has a field configuration (`CallProposalFieldConfig`, exposed as

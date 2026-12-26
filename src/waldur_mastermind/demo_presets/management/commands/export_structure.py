@@ -2200,6 +2200,7 @@ class Command(BaseCommand):
                     "external_url": call.external_url,
                     "reviewer_identity_visible_to_submitters": call.reviewer_identity_visible_to_submitters,
                     "reviews_visible_to_submitters": call.reviews_visible_to_submitters,
+                    "single_proposal_manager": call.single_proposal_manager,
                     "team_scope": call.team_scope,
                     "requires_expert_contract": call.requires_expert_contract,
                     "panel_reads": call.panel_reads,

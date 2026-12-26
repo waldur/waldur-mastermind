@@ -393,6 +393,10 @@ def normalize_allowed_duration_months(value) -> list[int]:
     return sorted(set(value))
 
 
+SINGLE_MANAGER_LOCKED_MESSAGE = _(
+    "Cannot keep one proposal manager per proposal while undecided proposals "
+    "have several (%(count)s). Take the role from the others, then try again."
+)
 RESOURCE_TEMPLATE_SELECTION_LOCKED_MESSAGE = _(
     "Cannot allow only one resource template while draft proposals hold "
     "several resource requests. Ask their applicants to keep one, then try "
@@ -903,6 +907,16 @@ class Call(
             "a draft proposal holds several resource requests."
         ),
     )
+    single_proposal_manager = models.BooleanField(
+        default=False,
+        help_text=(
+            "Whether a proposal has one proposal manager at a time. Giving "
+            "someone else the role then hands the proposal over: they become "
+            "its applicant, and the previous manager stays on the team as a "
+            "proposal administrator. Cannot be switched on while an undecided "
+            "proposal has several managers."
+        ),
+    )
     review_score_min = models.DecimalField(
         max_digits=5,
         decimal_places=2,
@@ -1176,6 +1190,32 @@ class Call(
             and self.resource_templates.exists()
         )
 
+    def check_can_keep_single_managers(self):
+        """Refuse one manager per proposal while an undecided one has several:
+        nothing says which of them is to keep it."""
+        several = (
+            UserRole.objects.filter(
+                content_type=ContentType.objects.get_for_model(Proposal),
+                object_id__in=Proposal.objects.filter(round__call=self)
+                .exclude(state__in=enums.ALLOCATED_PROPOSAL_STATES)
+                .values("pk"),
+                is_active=True,
+                role__name=RoleEnum.PROPOSAL_MANAGER,
+            )
+            .order_by()
+            .values("object_id")
+            .annotate(managers=models.Count("user", distinct=True))
+            .filter(managers__gt=1)
+            .count()
+        )
+        if several:
+            raise DjangoValidationError(
+                {
+                    "single_proposal_manager": SINGLE_MANAGER_LOCKED_MESSAGE
+                    % {"count": several}
+                }
+            )
+
     def has_drafts_with_several_requests(self):
         return (
             Proposal.objects.filter(round__call=self, state=ProposalStates.DRAFT)
@@ -1284,6 +1324,12 @@ class Call(
             == ResourceTemplateSelectionModes.SINGLE
         ):
             self.check_can_allow_one_request_only()
+        if (
+            self.pk
+            and self.tracker.has_changed("single_proposal_manager")
+            and self.single_proposal_manager
+        ):
+            self.check_can_keep_single_managers()
         # The tracker covers every field, so it knows a foreign key by its attname.
         for column in PROPOSALS_LOCKED_MESSAGES:
             conflict = self.proposals_lock_conflict(column, getattr(self, column))

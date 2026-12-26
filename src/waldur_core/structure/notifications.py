@@ -1762,6 +1762,19 @@ class ProposalRoleChangedContext(BaseModel):
     )
 
 
+class ProposalManagerChangedContext(BaseModel):
+    site_name: str = Field(description="Name of the site from settings.")
+    recipient_name: str = Field(description="Full name of the recipient.")
+    is_new_manager: bool = Field(
+        description="Whether the recipient took the proposal over."
+    )
+    manager_name: str = Field(description="Full name of the new manager.")
+    previous_manager_name: str = Field(description="Full name of the previous manager.")
+    proposal_name: str = Field(description="Name of the proposal.")
+    call_name: str = Field(description="Name of the call.")
+    proposal_url: str = Field(description="Link to the proposal.")
+
+
 class ExpertAssignmentsActivatedContext(BaseModel):
     site_name: str = Field(description="Name of the site from settings.")
     expert_name: str = Field(description="Full name of the expert.")
@@ -1818,6 +1831,14 @@ class ProposalSection(NotificationSection):
             "on a proposal."
         ),
         context_model=ProposalRoleChangedContext,
+    )
+    proposal_manager_changed = Notification(
+        key="proposal_manager_changed",
+        description=(
+            "Tells the new and the previous manager that a proposal was handed "
+            "over, on a call that keeps one proposal manager per proposal."
+        ),
+        context_model=ProposalManagerChangedContext,
     )
     expert_assignments_activated = Notification(
         key="expert_assignments_activated",
