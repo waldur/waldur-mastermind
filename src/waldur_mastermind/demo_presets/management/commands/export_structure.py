@@ -2276,6 +2276,7 @@ class Command(BaseCommand):
                     "plan_name": ro.plan.name if ro.plan else None,
                     "state": ro.state,
                     "description": ro.description,
+                    "single_request_per_proposal": ro.single_request_per_proposal,
                     "created_by_uuid": ro.created_by.uuid.hex
                     if ro.created_by
                     else None,

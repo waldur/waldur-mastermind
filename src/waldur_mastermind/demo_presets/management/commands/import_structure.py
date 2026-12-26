@@ -9833,6 +9833,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "created_by": created_by,
                     "approved_by": approved_by,
                     "description": ro_data.get("description", ""),
+                    "single_request_per_proposal": ro_data.get(
+                        "single_request_per_proposal", False
+                    ),
                     # Omitted means "whatever the offering asks for": the model
                     # seeds it from require_purchase_order_upload on create, and
                     # the call manager owns it from then on.

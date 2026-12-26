@@ -407,6 +407,13 @@ def validate_resource_templates_used(proposal):
         raise exceptions.ValidationError(error)
 
 
+def validate_single_requests_not_repeated(proposal):
+    """An offering the call limits to one request per proposal has one."""
+    error = proposal.repeated_single_requests_error()
+    if error:
+        raise exceptions.ValidationError(error)
+
+
 def validate_requested_offerings_open_to_round(proposal):
     """Every requested offering is offered in the proposal's round: the call
     manager may have limited it to other rounds since it was requested."""
@@ -715,6 +722,9 @@ def validate_submitted_changes(proposal, parts, page_errors=None):
         )
     if ChangeRequestParts.RESOURCES in parts:
         validate_resource_templates_used(proposal)
+        repeated_error = proposal.changed_single_requests_error()
+        if repeated_error:
+            raise exceptions.ValidationError(repeated_error)
         validate_requested_amounts_present(proposal)
         validate_required_options_present(proposal)
         validate_request_questions_answered(proposal)
@@ -2211,6 +2221,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "offering_request_checklist",
             "offering_rounds",
             "offering_optional_to_accept",
+            "offering_single_request_per_proposal",
             # Addresses are not exported.
             "offering_contact_email",
             "resource_templates",
@@ -2469,6 +2480,43 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
 
     offering_optional_to_accept_serializer_class = (
         serializers.RequestedOfferingOptionalToAcceptSerializer
+    )
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_offering_single_request_per_proposal",
+        request=serializers.RequestedOfferingSingleRequestSerializer,
+        responses={status.HTTP_200_OK: serializers.RequestedOfferingSerializer},
+        description=(
+            "Choose whether a proposal may hold at most one request for a call "
+            "offering, in any state of the offering. Switching it on is refused "
+            "while a draft proposal holds several; proposals already submitted "
+            "keep theirs."
+        ),
+    )
+    def offering_single_request_per_proposal(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        if call.state == CallStates.ARCHIVED:
+            raise IncorrectStateException(models.CALL_ARCHIVED_MESSAGE)
+        try:
+            requested_offering = call.requestedoffering_set.get(uuid=obj_uuid)
+        except (models.RequestedOffering.DoesNotExist, ValueError):
+            return response.Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = serializers.RequestedOfferingSingleRequestSerializer(
+            requested_offering,
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return response.Response(
+            serializers.RequestedOfferingSerializer(
+                requested_offering, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    offering_single_request_per_proposal_serializer_class = (
+        serializers.RequestedOfferingSingleRequestSerializer
     )
 
     def perform_update(self, serializer):
@@ -8940,6 +8988,7 @@ class ProposalViewSet(
             validate_round_is_open(proposal)
             # A request may have been removed or added since, too.
             validate_resource_templates_used(proposal)
+            validate_single_requests_not_repeated(proposal)
             # And a document detached: counted afresh, below the minimum the
             # submission is refused as the validators would have.
             documents_error = proposal.supporting_documents_error()
@@ -9067,6 +9116,7 @@ class ProposalViewSet(
         validate_project_details_complete,
         validate_supporting_document_pages,
         validate_resource_templates_used,
+        validate_single_requests_not_repeated,
         validate_requested_offerings_open_to_round,
         validate_requested_amounts_present,
         validate_required_options_present,
@@ -14351,7 +14401,8 @@ class ProviderRequestedOfferingViewSet(FacetsMixin, ReadOnlyActionsViewSet):
         requested_offering: models.RequestedOffering = self.get_object()
         requested_offering.state = RequestedOfferingStates.ACCEPTED
         requested_offering.approved_by = self.request.user
-        requested_offering.save()
+        # Only the decision: the call manager may be changing its settings.
+        requested_offering.save(update_fields=["state", "approved_by"])
         tasks.notify_offering_request_decision.delay(requested_offering.uuid)
         return response.Response(
             "The request on offering has been accepted.",
@@ -14378,7 +14429,9 @@ class ProviderRequestedOfferingViewSet(FacetsMixin, ReadOnlyActionsViewSet):
         requested_offering.state = RequestedOfferingStates.CANCELED
         requested_offering.approved_by = self.request.user
         requested_offering.rejection_reason = serializer.validated_data["reason"]
-        requested_offering.save()
+        requested_offering.save(
+            update_fields=["state", "approved_by", "rejection_reason"]
+        )
         tasks.notify_offering_request_decision.delay(requested_offering.uuid)
         return response.Response(
             "The request on offering has been canceled.",

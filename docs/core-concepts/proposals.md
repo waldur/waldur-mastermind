@@ -1266,6 +1266,20 @@ Switching a call to `single` is refused while a draft proposal holds several
 requests. Requests are created under a lock on the call row, which the switch
 takes too, so neither can slip in between the other's check and its write.
 
+`RequestedOffering.single_request_per_proposal` limits one call offering instead,
+on calls with and without templates: a proposal holds at most one request for it.
+
+- A second request is refused, also one made from another template of the same
+  offering, under the same lock on the call row. `can_submit`, the submit action
+  and the submission of requested changes refuse a proposal that holds several.
+- The award holds at most one item on the offering: adding a second one, or moving
+  one there, is refused.
+- It is set when the offering is added, or later in any state of the offering with
+  `POST /api/proposal-protected-calls/{uuid}/offerings/{obj_uuid}/single_request_per_proposal/`.
+  Switching it on is refused while a draft holds several requests for the offering.
+- Proposals submitted before it was switched on keep their requests, which are
+  copied to the award and can be approved.
+
 Saving a template validates its attributes against the offering's options and
 its prepaid duration against the offering's terms. Editing a template updates
 the requests made from it on **draft** proposals; submitted proposals keep the

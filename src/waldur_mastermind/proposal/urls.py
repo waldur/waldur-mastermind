@@ -301,6 +301,13 @@ urlpatterns += [
         name="proposal-call-offering-optional-to-accept",
     ),
     re_path(
+        r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/offerings/(?P<obj_uuid>[a-f0-9]+)/single_request_per_proposal/$",
+        views.ProtectedCallViewSet.as_view(
+            {"post": "offering_single_request_per_proposal"}
+        ),
+        name="proposal-call-offering-single-request-per-proposal",
+    ),
+    re_path(
         r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/offerings/(?P<obj_uuid>[a-f0-9]+)/contact_email/$",
         views.ProtectedCallViewSet.as_view({"post": "offering_contact_email"}),
         name="proposal-call-offering-contact-email",
