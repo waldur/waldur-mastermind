@@ -1,42 +1,6 @@
 {
   "version": 0,
   "files": {
-    "src/waldur_mastermind/support/backend/atlassian.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 33,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 30,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/support/backend/smax.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 74,
-        "endColumn": 86,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_mastermind/support/backend/zammad.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 33,
-        "endColumn": 61,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 32,
-        "endColumn": 60,
-        "lineCount": 1
-      }
-    ],
     "src/waldur_mastermind/support/tasks.py": [
       {
         "rule": "missing-attribute",

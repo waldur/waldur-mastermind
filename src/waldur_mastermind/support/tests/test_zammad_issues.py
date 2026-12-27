@@ -1,9 +1,11 @@
 from typing import Any, cast
 
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.support import models
+from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
 from waldur_mastermind.support.backend.zammad_utils import Issue
 from waldur_mastermind.support.tests import factories, zammad_base
 
@@ -70,3 +72,29 @@ class IssueWebHookTest(zammad_base.BaseTest):
         self.issue.refresh_from_db()
         self.assertEqual(self.issue.status, self.zammad_issue.status)
         self.assertEqual(self.issue.summary, self.zammad_issue.summary)
+
+
+class MissingWaldurUserTest(zammad_base.BaseTest):
+    """The user behind a ticket or a file may be gone, or never have existed."""
+
+    def test_issue_without_caller_and_reporter_is_refused(self):
+        issue = factories.IssueFactory(caller=None, reporter=None)
+
+        with self.assertRaisesMessage(ValidationError, "no caller is specified"):
+            ZammadServiceBackend().create_issue(issue)
+
+        self.mock_zammad().add_issue.assert_not_called()
+
+    def test_attachment_of_an_author_without_waldur_user_is_uploaded(self):
+        self.mock_zammad().add_attachment.return_value.id = "55"
+        attachment = factories.AttachmentFactory(
+            author=factories.SupportUserFactory(user=None, name="Desk agent")
+        )
+
+        ZammadServiceBackend().create_attachment(attachment)
+
+        uploaded = self.mock_zammad().add_attachment.call_args.kwargs
+        self.assertEqual(uploaded["author_name"], "Desk agent")
+        self.assertEqual(uploaded["waldur_user_email"], "")
+        attachment.refresh_from_db()
+        self.assertEqual(attachment.backend_id, "55")

@@ -17,6 +17,7 @@ from waldur_mastermind.support.backend.smax_utils import (
     Comment,
     Issue,
     SmaxBackend,
+    SmaxBackendError,
     User,
 )
 
@@ -100,10 +101,14 @@ class SmaxServiceBackend(SupportBackend):
 
         if issue.reporter:
             support_user = issue.reporter
-        else:
+        elif issue.caller:
             support_user = self.get_or_create_support_user_by_waldur_user(issue.caller)
             issue.reporter = support_user
             issue.save()
+        else:
+            raise SmaxBackendError(
+                "Issue is not created because no caller is specified."
+            )
 
         # A reporter is always connected to a Waldur user.
         waldur_user = cast(WaldurUser, support_user.user)
