@@ -470,6 +470,7 @@ def update_remote_project(request: models.ProjectUpdateRequest):
         if any(getattr(remote_project, key) != value for key, value in payload.items()):
             projects_partial_update.sync(
                 client=client,
+                # waldur_api_client types uuid as UUID, but accepts str at runtime.
                 uuid=cast(uuid.UUID, remote_project.uuid).hex,  # ty: ignore[invalid-argument-type]
                 body=PatchedProjectRequest(**payload),
             )
@@ -506,6 +507,7 @@ def sync_resource_team(resource: resources_models.Resource):
     remote_team = project_team_rows(
         marketplace_resources_team_list.sync(
             client=client,
+            # waldur_api_client types uuid as UUID, but accepts str at runtime.
             uuid=resource.backend_id,  # ty: ignore[invalid-argument-type]
         )
     )
@@ -564,7 +566,9 @@ def create_or_update_project_permission(
 
     permissions = projects_list_users_list.sync(
         client=client,
+        # waldur_api_client types uuid as UUID, but accepts str at runtime.
         uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
+        # waldur_api_client types user as UUID, but accepts str at runtime.
         user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
         # The API also takes the name of a role here.
         role=role_name,  # ty: ignore[invalid-argument-type]
@@ -572,8 +576,10 @@ def create_or_update_project_permission(
     if not permissions:
         return projects_add_user.sync(
             client=client,
+            # waldur_api_client types uuid as UUID, but accepts str at runtime.
             uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
             body=UserRoleCreateRequest(
+                # waldur_api_client types user as UUID, but accepts str at runtime.
                 user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                 role=role_name,
                 expiration_time=expiration_time,
@@ -583,8 +589,10 @@ def create_or_update_project_permission(
     if permission.expiration_time != expiration_time:
         return projects_update_user.sync(
             client=client,
+            # waldur_api_client types uuid as UUID, but accepts str at runtime.
             uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
             body=UserRoleUpdateRequest(
+                # waldur_api_client types user as UUID, but accepts str at runtime.
                 user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                 role=role_name,
                 expiration_time=expiration_time,
@@ -603,7 +611,9 @@ def remove_project_permission(
 
     remote_permissions = projects_list_users_list.sync(
         client=client,
+        # waldur_api_client types uuid as UUID, but accepts str at runtime.
         uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
+        # waldur_api_client types user as UUID, but accepts str at runtime.
         user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
         # The API also takes the name of a role here.
         role=role_name,  # ty: ignore[invalid-argument-type]
@@ -611,8 +621,10 @@ def remove_project_permission(
     if remote_permissions:
         projects_delete_user.sync_detailed(
             client=client,
+            # waldur_api_client types uuid as UUID, but accepts str at runtime.
             uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
             body=UserRoleDeleteRequest(
+                # waldur_api_client types user as UUID, but accepts str at runtime.
                 user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                 role=role_name,
             ),
@@ -933,6 +945,7 @@ def pull_resource_state(local_resource: resources_models.Resource):
     client = get_client_for_offering(local_resource.offering)
     remote_resource = marketplace_resources_retrieve.sync(
         client=client,
+        # waldur_api_client types uuid as UUID, but accepts str at runtime.
         uuid=local_resource.backend_id,  # ty: ignore[invalid-argument-type]
     )
     remote_state = parse_resource_state(
@@ -1077,6 +1090,7 @@ def push_resource_options(local_resource: resources_models.Resource):
         )
         marketplace_resources_update_options.sync(
             client=client,
+            # waldur_api_client types uuid as UUID, but accepts str at runtime.
             uuid=local_resource.backend_id,  # ty: ignore[invalid-argument-type]
             body=ResourceOptionsRequest(options=local_resource.options),
         )

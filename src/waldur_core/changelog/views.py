@@ -204,6 +204,7 @@ def changelog_pending(request):
     return Response(serializer.data)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get changelog for a specific version",
     description="Returns the full changelog for a specific release version.",
@@ -231,6 +232,7 @@ def changelog_detail(request, version):
     return Response(serializer.data)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get changelog delta for a version",
     description="Returns only the incremental changes since the previous version (since_previous entries).",
@@ -258,6 +260,7 @@ def changelog_delta(request, version):
     return Response(serializer.data)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Compare changelog between two versions",
     description="Returns merged delta entries between two arbitrary versions. "
@@ -312,6 +315,7 @@ def changelog_compare(request, from_version, to_version):
     return Response(serializer.data)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="List changelog entries",
     description="Returns a flat, paginated list of changelog entries for all pending versions, "
@@ -493,6 +497,7 @@ def changelog_entries_list(request):
     return Response(serializer.data)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get upgrade report",
     description="Returns a Markdown upgrade report, maintenance announcement text and "
@@ -531,6 +536,7 @@ def changelog_upgrade_report(request):
     return Response(serializer.data)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="List changelog releases",
     description="Returns every release in the changelog index, newest first, each marked "

@@ -1643,6 +1643,7 @@ def readable_by_support(permission_function):
             access.staff_or_support(), *access.describe_check(permission_function)
         )
     ]
+    # Read by access.py off the check itself.
     check.needs_object = access.needs_object(  # ty: ignore[missing-attribute]
         permission_function
     )

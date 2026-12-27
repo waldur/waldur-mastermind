@@ -1,7 +1,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 from django.apps import apps
 from django.core.exceptions import ValidationError
@@ -18,7 +18,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 from netfields import CidrAddressField, NetManager
 
 import waldur_core.media.mixins
@@ -147,7 +146,7 @@ class ServiceProvider(
 
     # A change to the username settings regenerates the usernames of the
     # offerings that inherit them.
-    tracker = cast(FieldInstanceTracker, FieldTracker(fields=["account_options"]))
+    tracker = FieldTracker(fields=["account_options"])
 
     @property
     def account_scope(self) -> str:
@@ -850,20 +849,17 @@ class Offering(
     )
 
     objects: managers.OfferingManager = managers.OfferingManager()
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(
-            fields=[
-                "compliance_checklist",
-                "state",
-                "options",
-                "resource_options",
-                "plugin_options",
-                "secret_options",
-                "name",
-                "profile",
-            ]
-        ),
+    tracker = FieldTracker(
+        fields=[
+            "compliance_checklist",
+            "state",
+            "options",
+            "resource_options",
+            "plugin_options",
+            "secret_options",
+            "name",
+            "profile",
+        ]
     )
 
     class Permissions:
@@ -1189,9 +1185,7 @@ class UserOfferingConsent(TimeStampedModel, core_models.UuidMixin, LoggableMixin
     agreement_date = models.DateTimeField(auto_now_add=True)
     version = models.CharField(max_length=50, blank=True)
     revocation_date = models.DateTimeField(null=True, blank=True)
-    tracker = cast(
-        FieldInstanceTracker, FieldTracker(fields=["revocation_date", "version"])
-    )
+    tracker = FieldTracker(fields=["revocation_date", "version"])
 
     class Meta:
         app_label = "marketplace"
@@ -1239,7 +1233,7 @@ class OfferingTermsOfService(TimeStampedModel, core_models.UuidMixin):
         help_text="Number of days before outdated consents are automatically revoked. Only applies when requires_reconsent=True.",
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Meta:
         app_label = "marketplace"
@@ -1463,7 +1457,7 @@ class OfferingComponent(
         unique_together = ("type", "offering")
         ordering = ["name", "id"]
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     offering = models.ForeignKey(
         on_delete=models.CASCADE, to=Offering, related_name="components"
     )
@@ -1668,7 +1662,7 @@ class Plan(
         structure_models.OrganizationGroup, related_name="plans", blank=True
     )
     objects = managers.PlanManager()
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Meta:
         app_label = "marketplace"
@@ -1889,7 +1883,7 @@ class PlanComponent(LoggableMixin, models.Model):
             "this offering."
         ),
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def get_discount_percent(self, usage) -> Decimal:
         """Evaluate the discount formula for a billed quantity and return a
@@ -2012,7 +2006,7 @@ class AccessSubnetOfferingScope(core_models.UuidMixin, LoggableMixin):
     offering = models.ForeignKey(
         Offering, on_delete=models.CASCADE, related_name="access_subnet_scopes"
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     # The concealment filter reaches the address through this table
     # (access_subnet__inet__net_contains_or_equals), so the netfields lookups
     # must be available from here as well.
@@ -2047,7 +2041,7 @@ class OfferingAccessSubnet(
         Offering, on_delete=models.CASCADE, related_name="default_access_subnets"
     )
     inet = CidrAddressField(null=True, blank=True)
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     # NetManager enables the netfields network lookups (e.g.
     # inet__net_contains_or_equals) used by the consumer-API concealment filter.
     objects = NetManager()

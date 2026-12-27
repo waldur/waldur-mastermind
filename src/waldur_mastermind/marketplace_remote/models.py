@@ -1,10 +1,9 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
 from django_fsm import FSMField
 from model_utils import FieldTracker
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.core.mixins import ReviewMixin
@@ -23,7 +22,7 @@ class ProjectUpdateRequest(core_models.UuidMixin, ReviewMixin):
     offering = models.ForeignKey(
         catalog_models.Offering, on_delete=models.CASCADE, related_name="+"
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     old_name = models.CharField(max_length=PROJECT_NAME_LENGTH, blank=True)
     new_name = models.CharField(max_length=PROJECT_NAME_LENGTH, blank=True)
     old_description = models.CharField(

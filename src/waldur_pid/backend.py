@@ -150,5 +150,5 @@ class DataciteBackend(ServiceBackend):
             instance.error_message = msg
             instance.save()
 
-    def ping(self):
+    def ping(self, raise_exception=False):
         pass

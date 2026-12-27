@@ -1220,6 +1220,7 @@ class UserFeatureStateSerializer(serializers.Serializer):
     key = serializers.CharField()
     scope = serializers.ChoiceField(choices=features.SCOPES)
     enabled = serializers.BooleanField()
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=("global", "rule", "off"),
         help_text="'global': on for everyone. 'rule': on for this user through "

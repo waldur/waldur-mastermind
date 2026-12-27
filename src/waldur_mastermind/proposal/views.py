@@ -7703,7 +7703,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             )
             # Never saved, so that it has neither an address nor dates.
             preview.uuid = None  # ty: ignore[invalid-assignment]
+            # Unsaved preview instance omits timestamps.
             preview.created = None  # ty: ignore[invalid-assignment]
+            # Unsaved preview instance omits timestamps.
             preview.modified = None  # ty: ignore[invalid-assignment]
             preview.preview_results = results
             return response.Response(
@@ -10656,15 +10658,14 @@ class ProposalViewSet(
             contributions=self._read_as_endpoint("contributions"),
             assessments=self._read_as_endpoint("offering_assessments"),
             reports=self._read_as_endpoint("released_reports"),
-            rankings=cast(
-                list,
+            rankings=list(
                 serializers.ProposalRankingSerializer(
                     rankings.readable_rankings(request.user)
                     .filter(proposal=proposal)
                     .order_by("meeting_note_id", "rank"),
                     many=True,
                     context=self.get_serializer_context(),
-                ).data,
+                ).data
             ),
             award=self._read_as_endpoint("awarded_resources"),
         )

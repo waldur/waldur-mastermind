@@ -78,9 +78,11 @@ class DigitalOceanBackend(ServiceBackend):
         backend_size_id=None,
         ssh_key_uuid=None,
     ):
+        ssh_keys = []
         if ssh_key_uuid:
             ssh_key = SshPublicKey.objects.get(uuid=ssh_key_uuid)
             backend_ssh_key = self.get_or_create_ssh_key(ssh_key)
+            ssh_keys = [backend_ssh_key.id]
 
             # Saved before the droplet starts: an error here must not leave
             # a running droplet without a backend_id.
@@ -95,7 +97,7 @@ class DigitalOceanBackend(ServiceBackend):
             region=backend_region_id,
             image=backend_image_id,
             size_slug=backend_size_id,
-            ssh_keys=[backend_ssh_key.id] if ssh_key_uuid else [],
+            ssh_keys=ssh_keys,
         )
         backend_droplet.create()
 

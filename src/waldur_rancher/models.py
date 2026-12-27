@@ -10,7 +10,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.core.models import BackendMixin
@@ -51,7 +50,7 @@ class Cluster(SettingsMixin, BaseResource, core_models.AvailableMixin):
 
     id: int
     tenant_id: int | None
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     tenant = models.ForeignKey(
         to=openstack_models.Tenant,
         on_delete=models.CASCADE,
@@ -164,7 +163,7 @@ class Node(
     labels = models.JSONField(blank=True, default=dict)
     annotations = models.JSONField(blank=True, default=dict)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     cluster_id: int
 

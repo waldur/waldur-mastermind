@@ -21,7 +21,7 @@ import math
 import statistics
 import time
 from collections import defaultdict
-from typing import Any, TypedDict, cast
+from typing import Any, TypedDict
 from urllib.parse import quote, urlparse
 
 import requests
@@ -217,7 +217,7 @@ def job_from_rows(rows: list[dict]) -> dict:
             "end": _epoch(main.get("end_time")),
             "elapsed": accounting.get("ElapsedRaw"),
             "limit": time_limit * 60 if time_limit is not None else None,
-            "totalCpu": sum(cast("list[float]", cpu_times))
+            "totalCpu": sum(value for value in cpu_times if value is not None)
             if all(value is not None for value in cpu_times)
             else None,
         },

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from add_demo_chat_project import add_chat_project
 
@@ -263,7 +264,7 @@ class CreditPresetGenerator:
             "country": "EE",
             "email": "ops@dcs.demo",
         }
-        consumer_customers = []
+        consumer_customers: list[dict[str, Any]] = []
         for spec in CUSTOMER_SPECS:
             consumer_customers.append(
                 {
@@ -444,7 +445,11 @@ class CreditPresetGenerator:
                         "project_uuid": proj_uuid,
                         "customer_uuid": cust["uuid"],
                         "bucket": bucket_label,
-                        "ratio": (self.rng.uniform(lo, hi) if lo is not None else None),
+                        "ratio": (
+                            self.rng.uniform(lo, hi)
+                            if lo is not None and hi is not None
+                            else None
+                        ),
                         "credit_band": band,
                     }
                 )
@@ -533,15 +538,15 @@ class CreditPresetGenerator:
             if cust["_spec"].has_customer_credit
         }
         project_credits: list[dict] = []
-        for spec in self._project_specs:
-            if spec["bucket"] == "no_credit":
-                spec["credit_value"] = 0
+        for pspec in self._project_specs:
+            if pspec["bucket"] == "no_credit":
+                pspec["credit_value"] = 0
                 continue
-            value = self.rng.randint(*spec["credit_band"])
-            spec["credit_value"] = value
+            value = self.rng.randint(*pspec["credit_band"])
+            pspec["credit_value"] = value
             credit = {
                 "uuid": self._next_uuid("project_credit", sub="b"),
-                "project_uuid": spec["project_uuid"],
+                "project_uuid": pspec["project_uuid"],
                 "value": str(value),
                 "end_date": (
                     end_date_curr_year
@@ -551,7 +556,7 @@ class CreditPresetGenerator:
                 "grace_coefficient": "15",
                 "created": f"{today.year}-01-20T00:00:00",
             }
-            if spec["customer_uuid"] in credit_customers:
+            if pspec["customer_uuid"] in credit_customers:
                 project_credits.append(credit)
         self.preset["project_credits"] = project_credits
 
@@ -819,7 +824,7 @@ class CreditPresetGenerator:
                 )
         if not item_counts:
             return
-        target_project_uuid = max(item_counts, key=item_counts.get)
+        target_project_uuid = max(item_counts, key=item_counts.__getitem__)
         target_project_name = next(
             p["name"]
             for p in self.preset["projects"]

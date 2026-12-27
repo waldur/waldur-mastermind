@@ -329,6 +329,7 @@ def _question_set_serializer(**kwargs):
     return SurveyQuestionSerializer(
         many=True,
         allow_empty=False,
+        # ListSerializer accepts max_length when many=True.
         max_length=100,  # ty: ignore[unknown-argument]
         **kwargs,
     )

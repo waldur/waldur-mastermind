@@ -124,6 +124,7 @@ def _patch_save_account_once_the_one_time_key_is_used():
 
     # Patches take any arguments, so that nio checks its own.
     olm_machine.Olm._create_inbound_session = _create_inbound_session  # ty: ignore[invalid-assignment]
+    # Monkey-patch nio Olm.decrypt with a variadic wrapper.
     olm_machine.Olm.decrypt = decrypt  # ty: ignore[invalid-assignment]
 
 

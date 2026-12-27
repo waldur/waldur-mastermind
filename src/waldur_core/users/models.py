@@ -1,5 +1,4 @@
 from datetime import datetime, time
-from typing import cast
 
 from django.conf import settings
 from django.core import validators
@@ -11,7 +10,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
@@ -369,7 +367,7 @@ class PermissionRequest(core_mixins.ReviewMixin, core_models.UuidMixin):
     def _resolve_project_name(self):
         return self.invitation.resolve_project_name(self.created_by)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
 
 # The name of a micro-app is its directory under homeport's apps/ and its path

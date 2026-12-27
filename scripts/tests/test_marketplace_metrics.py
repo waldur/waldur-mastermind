@@ -1,5 +1,6 @@
 """The counters of the marketplace architecture metrics, on small sources and on the real docs."""
 
+import ast
 import json
 import sys
 import textwrap
@@ -533,6 +534,7 @@ def test_complexity_counts_like_ruff():
         """,
     )
     function = module.tree.body[0]
+    assert isinstance(function, ast.FunctionDef)
     assert 1 + metrics._complexity(function.body) == 8
     assert metrics.complexity_hotspots([module], limit=8)
     assert not metrics.complexity_hotspots([module], limit=9)

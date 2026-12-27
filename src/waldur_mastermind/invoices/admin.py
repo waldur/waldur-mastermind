@@ -108,6 +108,7 @@ class InvoiceAdmin(
         self.message_user(request, message)
         return redirect(reverse("admin:invoices_invoice_changelist"))
 
+    # The label of the button; see ExtraActionsMixin.
     update_cache.name = _(  # ty: ignore[missing-attribute]
         "Update current cost for invoices"
     )

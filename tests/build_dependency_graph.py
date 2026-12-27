@@ -113,7 +113,9 @@ def resolve_import_to_app(module_str: str | None, project_apps: set[str]) -> str
     return best_match
 
 
-def should_ignore_import(node: ast.AST, source_lines: list[str], marker: str) -> bool:
+def should_ignore_import(
+    node: ast.Import | ast.ImportFrom, source_lines: list[str], marker: str
+) -> bool:
     """
     Checks if an import node should be ignored based on a comment marker.
 

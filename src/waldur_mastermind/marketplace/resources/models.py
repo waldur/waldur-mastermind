@@ -13,7 +13,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeFramedModel, TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import fields as core_fields
 from waldur_core.core import mixins as core_mixins
@@ -382,7 +381,7 @@ class Resource(
         "For usage-based and limit-based components, it stores the most recent reported amounts or consumed quotas. "
         "Populated by backend synchronization tasks or explicit usage reports.",
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     objects: managers.ResourceManager = managers.ResourceManager()
     # Effective ID is used when resource is provisioned through remote Waldur
     effective_id = models.CharField(max_length=255, blank=True)
@@ -1602,7 +1601,7 @@ class ResourceLimitChangeRequest(
         customer_path = "resource__project__customer"
         project_path = "resource__project"
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     resource = models.ForeignKey(
         Resource,
         on_delete=models.CASCADE,
@@ -1654,7 +1653,7 @@ class ResourceEndDateChangeRequest(
         customer_path = "resource__project__customer"
         project_path = "resource__project"
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     resource = models.ForeignKey(
         Resource,
         on_delete=models.CASCADE,

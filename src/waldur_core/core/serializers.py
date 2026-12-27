@@ -31,6 +31,7 @@ from rest_framework import serializers as rf_serializers
 from rest_framework.fields import (
     Field,
     empty,
+    # Internal DRF helper not exported in djangorestframework-stubs.
     lazy_format,  # ty: ignore[missing-module-member]
 )
 from rest_framework.serializers import ListSerializer

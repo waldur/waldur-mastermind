@@ -967,7 +967,7 @@ def allocate_proposal(proposal: proposal_models.Proposal, approved_by=None):
     )
     offering_seen = Counter()
 
-    for mapping in proposal.round.call.proposalprojectrolemapping_set.all():  # type: ignore
+    for mapping in proposal.round.call.proposalprojectrolemapping_set.all():
         users = get_users(proposal, mapping.proposal_role.name)
         for user in users:
             if mapping.project_role:
@@ -1447,7 +1447,7 @@ def start_application_form(call, source, name, replacing_id):
     call = proposal_models.Call.objects.select_for_update().get(pk=call.pk)
     if call.has_proposals():
         raise serializers.ValidationError(APPLICATION_FORM_LOCKED_MESSAGE)
-    previous_id = call.compliance_checklist_id  # type: ignore
+    previous_id = call.compliance_checklist_id
     if previous_id != replacing_id:
         raise serializers.ValidationError({"replacing": [FORM_CHANGED_MESSAGE]})
     # Only a form that goes frees its name; a shared one stays.
@@ -1540,7 +1540,7 @@ def start_step_form(step, source, name, replacing_id):
     )
     if step_form_locked(step):
         raise serializers.ValidationError(STEP_FORM_LOCKED_MESSAGE)
-    previous_id = step.checklist_id  # type: ignore
+    previous_id = step.checklist_id
     if previous_id != replacing_id:
         raise serializers.ValidationError({"replacing": [STEP_FORM_CHANGED_MESSAGE]})
     call = step.call
@@ -1595,8 +1595,8 @@ def replace_workflow_steps(
     they do not hold.
     """
     keys = [key for key, _ in steps]
-    call.workflow_steps.exclude(key__in=keys).delete()  # type: ignore
-    existing = {step.key: step for step in call.workflow_steps.all()}  # type: ignore
+    call.workflow_steps.exclude(key__in=keys).delete()
+    existing = {step.key: step for step in call.workflow_steps.all()}
     park_steps_out_of_the_way(
         existing.values(), [values.get("order") for _, values in steps]
     )
@@ -1714,7 +1714,7 @@ def duplicate_call(
     # The panels are part of the call's own settings, like its name, and so
     # are the domains they cover; their people hold roles on the source call,
     # not on this one, and are not copied.
-    for src_panel in source.panels.order_by("order", "id"):  # type: ignore
+    for src_panel in source.panels.order_by("order", "id"):
         panel = proposal_models.CallPanel.objects.create(
             call=new_call,
             key=src_panel.key,
@@ -1729,16 +1729,16 @@ def duplicate_call(
     # forms with the steps, and the application form.
     form_copies = {}
     if opts["copy_forms"]:
-        application_form_id = source.compliance_checklist_id  # type: ignore
+        application_form_id = source.compliance_checklist_id
         form_ids = {application_form_id}
         if opts["copy_workflow_steps"]:
             form_ids.update(
-                source.workflow_steps.values_list("checklist_id", flat=True)  # type: ignore
+                source.workflow_steps.values_list("checklist_id", flat=True)
             )
         if opts["copy_offerings"]:
             # The forms asked on each request go with the offerings.
             form_ids.update(
-                source.requestedoffering_set.values_list(  # type: ignore
+                source.requestedoffering_set.values_list(
                     "request_checklist_id", flat=True
                 )
             )
@@ -1761,7 +1761,7 @@ def duplicate_call(
         ).values_list("requestedoffering_id", "round_id")
         for src_ro_id, round_id in links:
             offering_round_ids[src_ro_id].append(round_id)
-        for src_ro in source.requestedoffering_set.all():  # type: ignore
+        for src_ro in source.requestedoffering_set.all():
             src_pk = src_ro.pk
             _prepare_clone(src_ro)
             src_ro.call = new_call
@@ -1776,7 +1776,7 @@ def duplicate_call(
 
     round_map: dict[int, proposal_models.Round] = {}
     if opts["copy_rounds"]:
-        for src_round in source.round_set.all():  # type: ignore
+        for src_round in source.round_set.all():
             src_pk = src_round.pk
             round_map[src_pk] = src_round
             _prepare_clone(src_round)
@@ -1804,7 +1804,7 @@ def duplicate_call(
                     src_role, _DUPLICATE_PROPOSAL_ROLE_OVERRIDE_FIELDS
                 ),
             )
-            for src_role in source.proposal_roles.order_by("created", "id")  # type: ignore
+            for src_role in source.proposal_roles.order_by("created", "id")
         }
         replace_workflow_steps(
             new_call,
@@ -1849,11 +1849,11 @@ def duplicate_call(
                         ),
                     },
                 )
-                for src_step in source.workflow_steps.order_by("order", "id")  # type: ignore
+                for src_step in source.workflow_steps.order_by("order", "id")
             ],
         )
         # The criteria a step's reviews are scored on, with their weights.
-        new_steps = {step.key: step for step in new_call.workflow_steps.all()}  # type: ignore
+        new_steps = {step.key: step for step in new_call.workflow_steps.all()}
         proposal_models.WorkflowCriterion.objects.bulk_create(
             proposal_models.WorkflowCriterion(
                 workflow_step=new_steps[criterion.workflow_step.key],
@@ -1870,7 +1870,7 @@ def duplicate_call(
     # Resource templates depend on RequestedOffering FKs — only copy when the
     # parent offerings were copied too.
     if opts["copy_resource_templates"] and opts["copy_offerings"]:
-        for src_template in source.resource_templates.all():  # type: ignore
+        for src_template in source.resource_templates.all():
             src_template.requested_offering = requested_offering_map[
                 src_template.requested_offering_id
             ]
@@ -1925,8 +1925,8 @@ def duplicate_call(
 
     if opts["copy_role_mappings"]:
         # The source's mappings replace the defaults the new call was seeded with.
-        new_call.proposalprojectrolemapping_set.all().delete()  # type: ignore
-        for src_mapping in source.proposalprojectrolemapping_set.all():  # type: ignore
+        new_call.proposalprojectrolemapping_set.all().delete()
+        for src_mapping in source.proposalprojectrolemapping_set.all():
             _prepare_clone(src_mapping)
             src_mapping.call = new_call
             src_mapping.save()
@@ -1997,11 +1997,9 @@ def _copy_notification_overrides(source, new_call, created_by, with_steps) -> No
     it: the call's always, a step's only with the steps -- a copy without
     them has the default steps, which the wording was not written for."""
     steps = (
-        {step.key: step for step in new_call.workflow_steps.all()}  # type: ignore
-        if with_steps
-        else {}
+        {step.key: step for step in new_call.workflow_steps.all()} if with_steps else {}
     )
-    for src in source.notification_overrides.select_related("workflow_step"):  # type: ignore
+    for src in source.notification_overrides.select_related("workflow_step"):
         step = None
         if src.workflow_step_id:
             step = steps.get(src.workflow_step.key)

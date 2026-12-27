@@ -108,6 +108,8 @@ class Command(BaseCommand):
                     continue
                 case ManyToManyRel():
                     continue
+                case _:
+                    pass
 
             # Reverse relations are skipped above.
             field_info = self._get_field_metadata(cast(Field, field))

@@ -1091,7 +1091,8 @@ Run type checkings:
         git fetch --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
         uv run python scripts/check_ty_baseline.py --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
       fi
-    - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_ty_baseline.py
+    - uv run --no-sync python scripts/check_ty_ignores.py src/
+    - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_ty_baseline.py scripts/tests/test_check_ty_ignores.py
   artifacts:
     when: always
     expire_in: 1 week

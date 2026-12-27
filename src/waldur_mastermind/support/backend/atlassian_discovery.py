@@ -258,7 +258,7 @@ class AtlassianDiscoveryService:
     def _get_all_fields(self) -> list:
         """Get all fields from Jira REST API."""
         # The endpoint returns a list; the client's stub knows only of objects.
-        return cast(list, self.client.get("rest/api/2/field"))
+        return cast(list, self.client.get("rest/api/2/field"))  # ty: ignore[disjoint-cast]
 
     def _enrich_fields_with_request_type_info(
         self, fields: list[dict], project_id: str, request_type_id: str
@@ -290,7 +290,8 @@ class AtlassianDiscoveryService:
             List of priority dictionaries
         """
         try:
-            priorities = cast(list, self.client.get("rest/api/2/priority/"))
+            # The endpoint returns a list; the client's stub knows only of objects.
+            priorities = cast(list, self.client.get("rest/api/2/priority/"))  # ty: ignore[disjoint-cast]
             result = []
             for priority in priorities:
                 result.append(

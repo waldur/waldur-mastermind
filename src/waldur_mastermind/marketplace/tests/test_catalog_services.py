@@ -261,8 +261,8 @@ class MoveOfferingTest(test.APITestCase):
             dependent_refusing(
                 dependents.Changes.OFFERING_TEAM_DROPPED, blocks_staff=True
             ),
-            self.assertRaises(dependents.DependentsConflict),
             domain_events.captured() as seen,
+            self.assertRaises(dependents.DependentsConflict),
         ):
             catalog_services.move_offering(
                 offering=self.offering, customer=self.target, actor=self.staff

@@ -172,6 +172,7 @@ class DeferredRowsPaginator(Paginator):
         top = bottom + self.per_page
         if top + self.orphans >= self.count:
             top = self.count
+        # Private Django Paginator method not declared in django-stubs.
         return self._get_page(self._rows(bottom, top), number, self)  # ty: ignore[missing-attribute]
 
     def _rows(self, bottom, top):

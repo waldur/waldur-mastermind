@@ -101,6 +101,7 @@ def enqueue(
                 % {"operation": operation}
             }
         )
+    target = None
     if operation == enums.DROperations.RECOVER:
         if not policy.profiles.exists():
             raise exceptions.ValidationError(
@@ -157,7 +158,7 @@ def enqueue(
         )
         # The operation is held to the gates as they are now.
         gate_specs = gates.snapshot(operation_gates)
-        if operation == enums.DROperations.RECOVER:
+        if operation == enums.DROperations.RECOVER and target is not None:
             parameters["profile"] = manifest_module.slug(target.name, "profile")
     else:
         gate_specs = {}

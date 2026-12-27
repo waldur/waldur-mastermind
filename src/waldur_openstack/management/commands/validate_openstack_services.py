@@ -460,6 +460,7 @@ class Command(BaseCommand):
         created_tenant = None
         created_project = None
         tenant = None
+        offering = None
 
         # Get or create the test tenant
         if tenant_uuid:
@@ -597,6 +598,7 @@ class Command(BaseCommand):
 
             # Clean up created tenant
             if created_tenant:
+                backend_tenant_id = None
                 try:
                     self.stdout.write(
                         f"   Deleting temporary tenant: {created_tenant.name}"
@@ -1032,6 +1034,11 @@ class Command(BaseCommand):
                             # Mock tenant - create a temporary Waldur tenant for instance testing
                             # First get any project to use
                             from waldur_core.structure.models import Project
+
+                            if offering is None:
+                                raise Exception(
+                                    "Offering is required for temporary tenant creation"
+                                )
 
                             test_project = Project.objects.filter(
                                 customer=offering.customer

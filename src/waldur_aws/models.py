@@ -1,9 +1,8 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from model_utils import FieldTracker
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core.fields import JSONField
 from waldur_core.core.models import RuntimeStateMixin
@@ -76,7 +75,7 @@ class Instance(structure_models.VirtualMachine):
         # Reverse relations, which ty does not infer.
         volume_set: RelatedManager["Volume"]
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     region = models.ForeignKey(on_delete=models.CASCADE, to=Region)
     public_ips = JSONField(

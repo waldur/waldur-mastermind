@@ -77,7 +77,10 @@ class ZammadServiceBackend(SupportBackend):
             )
         )
 
-    def comment_destroy_is_available(self, comment):
+    def comment_destroy_is_available(self, comment=None):
+        if not comment:
+            return False
+
         if not comment.backend_id:
             return True
 
@@ -88,7 +91,10 @@ class ZammadServiceBackend(SupportBackend):
             minutes=self._get_config("ZAMMAD_COMMENT_COOLDOWN_DURATION")
         )
 
-    def attachment_destroy_is_available(self, attachment):
+    def attachment_destroy_is_available(self, attachment=None):
+        if not attachment:
+            return False
+
         if not attachment.backend_id:
             return True
 

@@ -1,21 +1,4 @@
 {
   "version": 0,
-  "files": {
-    "src/waldur_mastermind/support/tasks.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 4,
-        "endColumn": 48,
-        "lineCount": 1
-      }
-    ],
-    "src/waldur_openportal/board.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 20,
-        "endColumn": 39,
-        "lineCount": 4
-      }
-    ]
-  }
+  "files": {}
 }

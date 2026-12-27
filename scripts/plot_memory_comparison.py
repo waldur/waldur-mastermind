@@ -20,11 +20,11 @@ Run with matplotlib available, e.g.:
 import csv
 from pathlib import Path
 
-import matplotlib
+import matplotlib  # ty: ignore[import-not-found]  # Optional standalone dependency (run via uv run --with matplotlib)
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
+import matplotlib.pyplot as plt  # ty: ignore[import-not-found]  # Optional standalone dependency
+import numpy as np  # ty: ignore[import-not-found]  # Optional standalone dependency
 
 OUTDIR = Path(__file__).resolve().parent / "memory_profiles"
 SUMMARY_CSV = OUTDIR / "startup_summary.csv"

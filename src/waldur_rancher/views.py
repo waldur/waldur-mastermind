@@ -596,8 +596,8 @@ class UserViewSet(core_views.ReadOnlyActionsViewSet):
 
 
 class YamlMixin(_ViewSetHost):
-    get_yaml_method = cast(str, NotImplemented)
-    put_yaml_method = cast(str, NotImplemented)
+    get_yaml_method: str
+    put_yaml_method: str
     # GET looks the object up as retrieve does; PUT is checked as other writes.
     access_filtered_actions = ("yaml",)
 
@@ -626,7 +626,7 @@ class YamlMixin(_ViewSetHost):
 
 
 class SyncDestroyMixin(_ViewSetHost):
-    delete_scope_method = cast(str, NotImplemented)
+    delete_scope_method: str
 
     def destroy(self, request, *args, **kwargs):
         scope = self.get_object()

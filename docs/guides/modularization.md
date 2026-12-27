@@ -581,9 +581,9 @@ The root package is the app shell, and no domain depends on it. It holds:
   (`from waldur_mastermind.marketplace.catalog import models as catalog_models`)
   so `tach.toml` records the dependency. Ruff's `TID251` (`banned-api` in
   `pyproject.toml`) refuses `waldur_mastermind.marketplace.models` outside
-  tests, migrations and `demo_presets`, whose `DemoPresetLoad` is the one model
-  the root defines. It sees absolute imports only, so never write a relative
-  `from .. import models` in a domain;
+  tests, migrations, `demo_presets`, whose `DemoPresetLoad` is the one model
+  the root defines, and the app shell files that `pyproject.toml` names. It sees
+  relative imports too, so `from .. import models` in a domain is refused;
 - `tasks.py`, which defines `send_metrics` and imports every domain `tasks`
   module: Celery autodiscovery imports only this module, so a domain task that
   nothing imports here is never registered.

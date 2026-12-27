@@ -9064,6 +9064,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         """Import project credit data."""
         self.stdout.write("Importing project credits...")
         for credit_data in project_credits_data:
+            project = None
             try:
                 uuid = credit_data.get("uuid")
                 project_uuid = credit_data.get("project_uuid")

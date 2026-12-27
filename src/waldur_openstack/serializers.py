@@ -2151,6 +2151,7 @@ class AvailableExternalNetworkSerializer(serializers.Serializer):
     backend_id = serializers.CharField()
     name = serializers.CharField()
     description = serializers.CharField()
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=["global", "rbac"]
     )
@@ -2178,6 +2179,7 @@ class TopologyNodeSerializer(serializers.Serializer):
 
 
 class TopologyEdgeSerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.CharField()  # ty: ignore[invalid-assignment]
     target = serializers.CharField()
     kind = serializers.ChoiceField(
@@ -2202,6 +2204,7 @@ class TenantTopologySerializer(serializers.Serializer):
 class EffectiveRouteSerializer(serializers.Serializer):
     destination = serializers.CharField()
     nexthop = serializers.IPAddressField(allow_null=True)
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=["default", "connected", "static"]
     )

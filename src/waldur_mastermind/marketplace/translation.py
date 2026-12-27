@@ -1,6 +1,6 @@
 from modeltranslation.translator import TranslationOptions, translator
 
-from .models import Category, CategoryGroup
+from .catalog.models import Category, CategoryGroup
 
 
 class CategoryTranslationOptions(TranslationOptions):

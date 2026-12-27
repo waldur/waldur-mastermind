@@ -306,5 +306,7 @@ def install_admin_json_fields():
             kwargs = {**admin_json_formfield_kwargs(db_field), **kwargs}
         return original(self, db_field, request, **kwargs)
 
+    # Sentinel attribute marking the wrapped function as already patched.
     formfield_for_dbfield.installs_admin_json_fields = True  # ty: ignore[missing-attribute]
+    # Monkey-patch BaseModelAdmin to inject AdminJsonField for JSON fields.
     BaseModelAdmin.formfield_for_dbfield = formfield_for_dbfield  # ty: ignore[invalid-assignment]

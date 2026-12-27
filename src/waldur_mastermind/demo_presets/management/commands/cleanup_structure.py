@@ -621,6 +621,7 @@ class Command(BaseCommand):
         unhandled foreign key dependencies.
         """
         for attempt in range(max_retries):
+            # Low-level savepoint API used for explicit deadlock retry rollback.
             sid = transaction.savepoint()  # ty: ignore[deprecated]
             try:
                 cursor.execute(f"SELECT COUNT(*) FROM {table_name}")  # noqa: S608

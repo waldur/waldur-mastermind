@@ -3,7 +3,7 @@ import decimal
 import logging
 from calendar import monthrange
 from functools import partial
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from dateutil.parser import parse as parse_datetime
 from dateutil.relativedelta import relativedelta
@@ -18,7 +18,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField
 from drf_spectacular.utils import extend_schema_field
 from model_utils import FieldTracker
-from model_utils.tracker import FieldInstanceTracker
 from rest_framework import exceptions as rf_exceptions
 from reversion import revisions as reversion
 
@@ -151,7 +150,7 @@ class Invoice(
     def get_log_fields(self):
         return ("uuid", "name", "year", "month", "customer")
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def update_cache(self):
         """Update cached total_cost and total_price fields if they have changed."""
@@ -328,9 +327,9 @@ class InvoiceItem(
     name = models.TextField(default="")
     # InvoiceDetailsDict names what a marketplace item holds; plugins and discount
     # lines have keys of their own.
-    details: dict[str, Any] = models.JSONField(
+    details = models.JSONField(
         default=dict, blank=True, help_text=_("Stores data about scope")
-    )  # type: ignore
+    )
 
     start = models.DateTimeField(
         default=utils.get_current_month_start,
@@ -367,7 +366,7 @@ class InvoiceItem(
         ),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     @property
     def tax(self) -> decimal.Decimal:
@@ -846,7 +845,7 @@ class CustomerCredit(BaseCredit):
         ),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "customer"
@@ -976,6 +975,7 @@ class ProjectCredit(BaseCredit):
     )
 
     @property
+    # drf-spectacular accepts PEP 604 union types at runtime.
     @extend_schema_field(float | None)  # ty: ignore[invalid-argument-type]
     def consumption_last_month(self) -> decimal.Decimal | int | None:
         """Credit drawn by this project in the previous month.
@@ -1075,7 +1075,7 @@ class ProjectCredit(BaseCredit):
 
     # Also read by the ledger post_save handler, which needs the previous value
     # to compute the delta it records.
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "project__customer"
@@ -1381,7 +1381,7 @@ class CustomerAffiliate(core_models.UuidMixin, core_models.TimeStampedModel):
     start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "affiliate"

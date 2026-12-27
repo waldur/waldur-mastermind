@@ -794,7 +794,8 @@ class ResourceRenewTest(test.APITestCase):
     @freeze_time("2024-06-01")
     def test_order_is_created_with_correct_data_and_cost(self):
         # Arrange
-        self.resource.end_date = datetime.datetime.fromisoformat("2024-07-01").date()
+        end_date = datetime.datetime.fromisoformat("2024-07-01").date()
+        self.resource.end_date = end_date
         self.resource.save()
 
         payload = {
@@ -805,7 +806,7 @@ class ResourceRenewTest(test.APITestCase):
         # The extension at the new limit: 10 * 200 * 12 = 24000, and the 100 more
         # for the calendar month left of the term: 10 * 100 * 1 = 1000.
         expected_cost = Decimal("25000")
-        expected_new_end_date = self.resource.end_date + relativedelta(months=12)
+        expected_new_end_date = end_date + relativedelta(months=12)
 
         # Act
         response = self.renew_resource(self.fixture.admin, self.resource, payload)
@@ -1041,6 +1042,7 @@ class ResourceRenewCostWithFactorTest(test.APITestCase):
 
     def test_get_renewal_cost_with_new_limits(self):
         """Renewal cost with upgraded limits should also use display units."""
+        assert self.resource.end_date is not None
         with freeze_time(self.resource.end_date - relativedelta(days=30)):
             cost = get_renewal_cost(
                 self.resource,

@@ -245,6 +245,9 @@ class Saml2LoginView(BaseSaml2View):
                 "url": location,
                 "request": str(base64.b64encode(request_xml.encode("UTF-8")), "utf-8"),
             }
+        else:
+            error_message = _("Unsupported SAML2 binding.")
+            return JsonResponse({"error_message": error_message}, status=400)
 
         # save session_id
         oq_cache = OutstandingQueriesCache(request.session)

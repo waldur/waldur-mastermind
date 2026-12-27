@@ -207,7 +207,8 @@ During implementation:
 After implementation:
 - [ ] Create migrations if needed
 - [ ] Update API documentation
-- [ ] Run tests and linters
+- [ ] Run tests, linters, and type checker (`uv run ty check`)
+- [ ] Ensure any `# ty: ignore[<rule>]` names the rule and has a reason comment (no `# type: ignore`, no `cast(..., None)`)
 - [ ] Verify performance (≤3 queries for list operations)
 - [ ] Request code review from subagent
 

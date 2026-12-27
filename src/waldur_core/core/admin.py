@@ -2,7 +2,7 @@ import copy
 import functools
 import json
 from collections import defaultdict
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import reversion
@@ -636,7 +636,7 @@ class ExecutorAdminAction:
 
     """
 
-    executor = cast("type[BaseExecutor]", NotImplemented)
+    executor: "type[BaseExecutor]"
     short_description = ""
     confirmation_template = "admin/action_confirmation.html"
     confirmation_description = ""

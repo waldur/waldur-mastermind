@@ -18,6 +18,7 @@ def get_allocation_count(self, scope):
 
 
 for cls in (structure_admin.CustomerAdmin, structure_admin.ProjectAdmin):
+    # Attach admin list_display method dynamically to CustomerAdmin and ProjectAdmin.
     cls.get_allocation_count = get_allocation_count  # ty: ignore[invalid-assignment]
     cls.list_display += ("get_allocation_count",)
 

@@ -100,7 +100,7 @@ class ManagedRancherClusterIPTest(test.APITestCase):
 
     @override_settings(task_always_eager=True)
     def test_public_ip_is_created_for_cluster(self):
-        self.client.force_login(self.fixture.staff)  # type: ignore
+        self.client.force_login(self.fixture.staff)
 
         payload = {
             "floating_ips": [

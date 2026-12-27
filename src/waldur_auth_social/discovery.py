@@ -92,12 +92,10 @@ class _UnencodedBasicAuth(AuthBase):
             (self.username, self.password) == (other.username, other.password)
         )
 
-    def __call__(self, request):
+    def __call__(self, r):
         credentials = f"{self.username}:{self.password}".encode()
-        request.headers["Authorization"] = (
-            "Basic " + base64.b64encode(credentials).decode()
-        )
-        return request
+        r.headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode()
+        return r
 
 
 def _cache_key(kind: str, idp: IdentityProvider) -> str:

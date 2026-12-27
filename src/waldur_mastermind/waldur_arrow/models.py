@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
@@ -7,7 +7,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
@@ -83,7 +82,7 @@ class ArrowSettings(core_models.UuidMixin, TimeStampedModel):
         help_text=_("Prefix for invoice item names (e.g. 'Arrow consumption')"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def __str__(self):
         return f"Arrow Settings ({self.api_url})"
@@ -138,7 +137,7 @@ class ArrowVendorOfferingMapping(core_models.UuidMixin, TimeStampedModel):
         help_text=_("Whether this mapping is active"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def __str__(self):
         return f"{self.arrow_vendor_name} -> {self.offering.name}"
@@ -179,7 +178,7 @@ class ArrowCustomerMapping(core_models.UuidMixin, TimeStampedModel):
         help_text=_("Whether this mapping is active"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def __str__(self):
         return f"{self.arrow_reference} -> {self.waldur_customer.name}"
@@ -273,7 +272,7 @@ class ArrowBillingSync(core_models.UuidMixin, TimeStampedModel):
         help_text=_("When reconciliation was applied"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def __str__(self):
         return f"Sync {self.statement_reference} ({self.report_period})"
@@ -377,7 +376,7 @@ class ArrowBillingSyncItem(core_models.UuidMixin, TimeStampedModel):
         help_text=_("Quantity"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def __str__(self):
         return f"Item {self.arrow_line_reference}"
@@ -514,7 +513,7 @@ class ArrowConsumptionRecord(core_models.UuidMixin, TimeStampedModel):
         help_text=_("Raw consumption data for debugging"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def __str__(self):
         return f"Consumption {self.license_reference} ({self.billing_period})"

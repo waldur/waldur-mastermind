@@ -164,6 +164,7 @@ class BaseQuotasViewSet(viewsets.GenericViewSet):
     permission_classes = (permissions.IsAuthenticated,)
 
     if TYPE_CHECKING:
+        # View requires authentication; narrow DRF Request to UserRequest.
         request: UserRequest  # ty: ignore[incompatible-mutable-override]
         # Every subclass sets both.
         model: type[Customer] | type[Project]

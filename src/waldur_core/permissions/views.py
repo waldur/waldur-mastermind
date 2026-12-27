@@ -1388,6 +1388,7 @@ def filter_user_permissions_by_ip_address(
 )
 class UserPermissionViewSet(ReadOnlyModelViewSet):
     if TYPE_CHECKING:
+        # View requires authentication; narrow DRF Request to UserRequest.
         request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     queryset = models.UserRole.objects.select_related(

@@ -197,7 +197,10 @@ RESOURCES = [
 
 
 def aggregated_usage(customer: str, ctype: str) -> Decimal:
-    return sum(Decimal(r[4].get(ctype, 0)) for r in RESOURCES if r[2] == customer)
+    return sum(
+        (Decimal(r[4].get(ctype, 0)) for r in RESOURCES if r[2] == customer),
+        Decimal(0),
+    )
 
 
 # --- invoices -------------------------------------------------------------

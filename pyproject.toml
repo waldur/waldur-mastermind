@@ -243,10 +243,14 @@ target-version = "py313"
 "**/migrations/**/*.py" = ["T201", "TID251"]
 "**/tests/**/*.py" = ["TID251"]
 # DemoPresetLoad is the one model the root marketplace models module defines
-# itself, and demo_presets, in the composition layer, is what uses it. The
-# marketplace app shell imports its models module relatively, which the rule
-# does not see.
+# itself, and demo_presets, in the composition layer, is what uses it.
 "src/waldur_mastermind/demo_presets/**/*.py" = ["TID251"]
+# The marketplace app shell composes the domains, so it may use its own models
+# module. The files are named one by one: a glob would cover the domains too.
+"src/waldur_mastermind/marketplace/admin.py" = ["TID251"]
+"src/waldur_mastermind/marketplace/apps.py" = ["TID251"]
+"src/waldur_mastermind/marketplace/core_hooks.py" = ["TID251"]
+"src/waldur_mastermind/marketplace/structure_hooks.py" = ["TID251"]
 "**/management/commands/**/*.py" = ["T201"]
 "scripts/**/*.py" = ["E402"]
 # Settings modules intentionally use star-imports to compose configuration and
@@ -273,20 +277,22 @@ section-order = [
 baseline = "docs/architecture/ty-baseline.json"
 
 [tool.ty.src]
-include = ["src"]
+include = ["src", "scripts", "conftest.py", "tests"]
 
 [tool.ty.environment]
+# Resolve first-party packages directly from src/ in CLI, LSP, and worktrees.
+root = ["./src"]
+extra-paths = ["./scripts", "./tests", "./stubs"]
 # As in CI, whatever the developer runs: the baseline is one for everybody.
 python-platform = "linux"
 
 [tool.ty.rules]
-# Django and DRF override attributes and methods incompatibly by design: every
-# nested Meta class, for one.
-incompatible-attribute-override = "ignore"
-incompatible-method-override = "ignore"
-lost-keyword-for-regular-parameter = "ignore"
-# mypy-style `type: ignore` comments from before ty.
-unused-type-ignore-comment = "ignore"
+blanket-ignore-comment = "error"
+disjoint-cast = "error"
+division-by-zero = "error"
+missing-direct-dependency = "error"
+non-exhaustive-match = "error"
+possibly-unresolved-reference = "error"
 
 [[tool.ty.overrides]]
 include = ["src/**/migrations/"]
@@ -296,6 +302,34 @@ include = ["src/**/migrations/"]
 # which the stubs type as Any. ty then falls back to the last overload of
 # ForeignKey, the deprecated one. Nobody uses the type of a migration's field.
 deprecated = "ignore"
+
+[[tool.ty.overrides]]
+# Django, DRF, Celery, and WaldurExtension override attributes and methods
+# incompatibly by design (nested Meta/Settings classes, ModelAdmin, serializers,
+# views, executors, tasks). Pure Python services, backends, and helpers stay strict.
+include = [
+  "**/models.py",
+  "**/serializers.py",
+  "**/*_serializers.py",
+  "**/views.py",
+  "**/admin.py",
+  "**/filters.py",
+  "**/fields.py",
+  "**/forms.py",
+  "**/mixins.py",
+  "**/permissions.py",
+  "**/managers.py",
+  "**/renderers.py",
+  "**/executors.py",
+  "**/tasks.py",
+  "**/extension.py",
+  "**/tests/**",
+]
+
+[tool.ty.overrides.rules]
+incompatible-attribute-override = "ignore"
+incompatible-method-override = "ignore"
+lost-keyword-for-regular-parameter = "ignore"
 
 [dependency-groups]
 dev = [
@@ -321,6 +355,17 @@ dev = [
     "libcst>=1.8.6",
     "memray>=1.19.3",
     "django-linear-migrations>=2.19.0,<3.0.0",
+    "types-python-dateutil>=2.9.0.20261223",
+    "types-lxml>=2026.2.16",
+    "types-openpyxl>=3.1.5.20261223",
+    "types-psutil>=7.2.2.20261223",
+    "types-defusedxml>=0.7.0.20260504",
+    "types-jsonschema>=4.26.0.20261224",
+    "types-docker>=7.2.0.20261219",
+    "types-hvac>=2.4.0.20261102",
+    "types-netaddr>=1.3.0.20260724",
+    "types-oauthlib>=4.0.1.20261217",
+    "types-django-filter>=26.2.0.20261220",
     { include-group = "tach" },
 ]
 tach = [

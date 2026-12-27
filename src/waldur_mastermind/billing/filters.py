@@ -76,7 +76,9 @@ def annotate_customer_total_cost(queryset, ctx: filter_contributions.FilterConte
 
 
 class _IntegerFilter(django_filters.NumberFilter):
-    field_class = forms.IntegerField
+    # NumberFilter stubs narrow field_class to type[DecimalField], but
+    # django-filter allows overriding field_class with any compatible form Field.
+    field_class = forms.IntegerField  # ty: ignore[invalid-assignment]
 
 
 class FinancialReportFilter(structure_filters.CustomerFilter):

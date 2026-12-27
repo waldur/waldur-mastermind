@@ -178,7 +178,7 @@ class ImageFilter(
 
     def filter_show_duplicate_names(self, queryset, name, value):
         if value:
-            return queryset.model.all_objects.all()  # type: ignore[attr-defined]
+            return queryset.model.all_objects.all()
         return queryset
 
     def filter_is_rescue_image(self, queryset, name, value):

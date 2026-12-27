@@ -125,6 +125,7 @@ def _guard(original, label):
             raise DryRunSideEffect(f"A dry run reached a side effect: {label}.")
         return original(*args, **kwargs)
 
+    # Sentinel attribute marking the wrapped function as guarded.
     guarded.__dry_run_guard__ = True  # ty: ignore[missing-attribute]
     return guarded
 
@@ -172,6 +173,7 @@ def _socket_guard(original):
             raise DryRunSideEffect("A dry run reached a side effect: network.")
         return original(sock, address, *args, **kwargs)
 
+    # Sentinel attribute marking the wrapped function as guarded.
     guarded.__dry_run_guard__ = True  # ty: ignore[missing-attribute]
     return guarded
 

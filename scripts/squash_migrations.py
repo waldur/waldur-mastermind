@@ -64,6 +64,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "waldur_core.server.test_settings")
 
@@ -161,10 +162,10 @@ def cut_points(app: str) -> list[tuple[str, str, int, list[str]]]:
 class _KeepRenames(MigrationQuestioner):
     """Answer 'yes' to rename questions so renames stay RenameModel/RenameField."""
 
-    def ask_rename(self, *args):
+    def ask_rename(self, *args, **kwargs):
         return True
 
-    def ask_rename_model(self, *args):
+    def ask_rename_model(self, *args, **kwargs):
         return True
 
 
@@ -293,7 +294,7 @@ def _diff(app: str, from_state: ProjectState, to_state: ProjectState) -> list:
     # stays unrendered (rendered states pay a model reload on every operation).
     changes = MigrationAutodetector(
         from_state.clone(), to_state.clone(), questioner=_KeepRenames()
-    )._detect_changes()
+    )._detect_changes()  # ty: ignore[missing-attribute]  # Django internal method not in django-stubs
     ops = [op for m in changes.get(app, []) for op in m.operations]
     return _fix_together_order(app, _drop_teardown_of_deleted_models(ops), from_state)
 
@@ -419,6 +420,7 @@ def regenerate(app: str, squash_name: str, end: str, to_models: bool) -> int:
     existing = full.get_migration(app, squash_name)
     loader, graph = originals_graph()
     package = MigrationLoader.migrations_module(app)[0]
+    assert package is not None, f"No migrations module found for app {app}"
     # The range is what the squash replaces, not a name interval: a five-digit
     # name such as 00012_x sorts before 0001_initial.
     rng = {key for key in existing.replaces if key in graph.nodes}
@@ -495,7 +497,7 @@ def regenerate(app: str, squash_name: str, end: str, to_models: bool) -> int:
     # (an original may have issued it from Python; migrate_fresh only sees RunSQL).
     for op in existing.operations:
         if isinstance(op, RunSQL):
-            extra = [s for s in _sql_statements(op) if s not in kept_sql]
+            extra: list[Any] = [s for s in _sql_statements(op) if s not in kept_sql]
             if extra:
                 ops.append(RunSQL(extra))
                 _flushed(ops)
@@ -598,7 +600,9 @@ def strip_run_ops(path: Path) -> int:
 
 
 def _num(path: Path) -> int:
-    return int(re.match(r"(\d+)", path.stem).group(1))
+    match = re.match(r"(\d+)", path.stem)
+    assert match is not None, f"Expected numeric prefix in migration {path.stem!r}"
+    return int(match.group(1))
 
 
 def _replaces_of(path: Path) -> list[str]:

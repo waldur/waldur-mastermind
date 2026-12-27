@@ -200,6 +200,7 @@ class RabbitMQManagementBackend:
             )
             return []
 
+        permissions = None
         try:
             permissions = response.json()
             return [permission["user"] for permission in permissions]
@@ -392,6 +393,7 @@ class RabbitMQManagementBackend:
             )
             return []
 
+        users = None
         try:
             users = response.json()
             return [user["name"] for user in users]

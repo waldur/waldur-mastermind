@@ -36,6 +36,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 # --- Third-party Library Imports and Checks ---
@@ -540,7 +541,7 @@ def get_changed_files() -> list[str]:
 
 
 def build_reverse_dependency_map(
-    dependency_map: dict[str, list[str]],
+    dependency_map: Mapping[str, Iterable[str]],
 ) -> dict[str, list[str]]:
     """
     Inverts the dependency graph.
@@ -764,6 +765,7 @@ def _constance_entries(value: object) -> dict[str, str] | None:
         return None
     entries = {}
     for key, entry in zip(node.keys, node.values):
+        assert isinstance(key, ast.Constant) and isinstance(key.value, str)
         if isinstance(entry, ast.Tuple) and len(entry.elts) >= 2:
             entry = ast.Tuple(
                 elts=[entry.elts[0], ast.Constant(None), *entry.elts[2:]],
@@ -1182,9 +1184,11 @@ def select_paths(
         if f == CONSTANCE_SETTINGS or Path(f).name == SETTINGS_GROUPS_FILE
     ]
     if declarations:
-        readers = {map_file_to_app(f, all_apps) for f in constance_enumerators()} | {
-            CONSTANCE_REGISTRY_APP
-        }
+        readers = {
+            reader_app
+            for f in constance_enumerators()
+            if (reader_app := map_file_to_app(f, all_apps)) is not None
+        } | {CONSTANCE_REGISTRY_APP}
         readers &= all_apps
         log(
             f"Declarations of settings changed ({', '.join(declarations)}); "
@@ -1205,11 +1209,16 @@ def select_paths(
                 # A test that calls it selects its app. Code that calls it --
                 # a task, another command -- changes behaviour with it, so
                 # its app fans out to its dependents like any source change.
-                caller_apps = {map_file_to_app(path, all_apps) for path in callers}
+                caller_apps = {
+                    caller_app
+                    for path in callers
+                    if (caller_app := map_file_to_app(path, all_apps)) is not None
+                }
                 code_apps = {
-                    map_file_to_app(path, all_apps)
+                    caller_app
                     for path in callers
                     if "tests" not in Path(path).parts
+                    and (caller_app := map_file_to_app(path, all_apps)) is not None
                 }
                 caller_apps &= all_apps
                 code_apps &= all_apps
@@ -1274,7 +1283,7 @@ def select_paths(
     return extra_paths + test_paths
 
 
-def _command_reference(module: list[str], names: list[str]) -> set[str]:
+def _command_reference(module: Sequence[str], names: Sequence[str]) -> set[str]:
     """Commands an import of ``module`` (its dotted parts) names, if any."""
     if "commands" not in module:
         return set()

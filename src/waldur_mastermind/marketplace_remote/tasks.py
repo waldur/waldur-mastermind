@@ -154,6 +154,7 @@ class OfferingPullTask(BackgroundPullTask):
             client = get_client_for_offering(local_offering)
             remote_offering = marketplace_public_offerings_retrieve.sync(
                 client=client,
+                # waldur_api_client types uuid as UUID, but accepts str at runtime.
                 uuid=local_offering.backend_id,  # ty: ignore[invalid-argument-type]
             )
             catalog_services.write_mirrored_fields(
@@ -679,6 +680,7 @@ class ResourcePullTask(BackgroundPullTask):
         client = get_client_for_offering(local_resource.offering)
         remote_resource = marketplace_resources_retrieve.sync(
             client=client,
+            # waldur_api_client types uuid as UUID, but accepts str at runtime.
             uuid=local_resource.backend_id,  # ty: ignore[invalid-argument-type]
         )
         values = utils.pull_values(
@@ -923,6 +925,7 @@ def pull_remote_order_state(local_order: orders_models.Order):
     try:
         remote_order = marketplace_orders_retrieve.sync(
             client=client,
+            # waldur_api_client types uuid as UUID, but accepts str at runtime.
             uuid=local_order.backend_id,  # ty: ignore[invalid-argument-type]
         )
     except ValueError as e:
@@ -1393,6 +1396,7 @@ def _patch_robot_account_states():
 
         _original_new = ApiRobotAccountStates.__new__
         _is_int_enum = issubclass(ApiRobotAccountStates, int)
+        # Monkey-patch SDK enum __new__ to tolerate both string and integer states.
         ApiRobotAccountStates.__new__ = _patched_new  # ty: ignore[invalid-assignment]
         _robot_account_states_patched = True
 
@@ -1675,8 +1679,10 @@ def sync_remote_project_permissions():
                     try:
                         projects_add_user.sync(
                             client=client,
+                            # waldur_api_client types uuid as UUID, but accepts str at runtime.
                             uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleCreateRequest(
+                                # waldur_api_client types user as UUID, but accepts str at runtime.
                                 user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                                 role=new_role,
                                 expiration_time=new_expiration_time,
@@ -1696,8 +1702,10 @@ def sync_remote_project_permissions():
                     try:
                         projects_delete_user.sync_detailed(
                             client=client,
+                            # waldur_api_client types uuid as UUID, but accepts str at runtime.
                             uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleDeleteRequest(
+                                # waldur_api_client types user as UUID, but accepts str at runtime.
                                 user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                                 role=old_role,
                             ),
@@ -1710,8 +1718,10 @@ def sync_remote_project_permissions():
                     try:
                         projects_add_user.sync(
                             client=client,
+                            # waldur_api_client types uuid as UUID, but accepts str at runtime.
                             uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleCreateRequest(
+                                # waldur_api_client types user as UUID, but accepts str at runtime.
                                 user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                                 role=new_role,
                                 expiration_time=new_expiration_time,
@@ -1729,8 +1739,10 @@ def sync_remote_project_permissions():
                     try:
                         projects_update_user.sync(
                             client=client,
+                            # waldur_api_client types uuid as UUID, but accepts str at runtime.
                             uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                             body=UserRoleUpdateRequest(
+                                # waldur_api_client types user as UUID, but accepts str at runtime.
                                 user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                                 role=new_role,
                                 expiration_time=new_expiration_time,
@@ -1751,8 +1763,10 @@ def sync_remote_project_permissions():
                 try:
                     projects_delete_user.sync_detailed(
                         client=client,
+                        # waldur_api_client types uuid as UUID, but accepts str at runtime.
                         uuid=remote_project_uuid,  # ty: ignore[invalid-argument-type]
                         body=UserRoleDeleteRequest(
+                            # waldur_api_client types user as UUID, but accepts str at runtime.
                             user=remote_user_uuid,  # ty: ignore[invalid-argument-type]
                             role=role_name,
                         ),
@@ -1868,10 +1882,11 @@ def delete_remote_project(serialized_project):
             )
             continue
 
+        remote_project = remote_projects[0]
         try:
-            remote_project = remote_projects[0]
             projects_destroy.sync_detailed(
                 client=client,
+                # waldur_api_client types uuid as UUID, but accepts str at runtime.
                 uuid=cast(UUID, remote_project.uuid).hex,  # ty: ignore[invalid-argument-type]
             )
         except (UnexpectedStatus, TransportError) as e:

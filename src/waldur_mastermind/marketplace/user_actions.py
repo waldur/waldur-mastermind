@@ -33,9 +33,11 @@ from waldur_mastermind.marketplace.catalog.utils import (
     offerings_used_by_user_q,
 )
 
-from . import models
+from .catalog.models import Offering, OfferingTermsOfService, UserOfferingConsent
 from .enums import OrderStates, ResourceStates
+from .orders.models import Order
 from .orders.permissions import user_can_approve_order_as_consumer
+from .resources.models import Resource
 
 
 class PendingOrderProvider(BaseActionProvider):
@@ -55,8 +57,8 @@ class PendingOrderProvider(BaseActionProvider):
         if projects is not None and not projects:
             return []
 
-        orders = models.Order.objects.filter(
-            state=models.OrderStates.PENDING_CONSUMER,
+        orders = Order.objects.filter(
+            state=OrderStates.PENDING_CONSUMER,
             created__lt=cutoff,
         )
         if projects is not None:
@@ -110,8 +112,9 @@ class PendingOrderProvider(BaseActionProvider):
 
         return list(User.objects.filter(id__in=user_ids).distinct())
 
-    def get_corrective_actions(self, user: User, order) -> list[CorrectiveAction]:
+    def get_corrective_actions(self, user: User, obj) -> list[CorrectiveAction]:
         """Return corrective actions for pending orders"""
+        order = obj
         actions = []
 
         # View order details (always available)
@@ -298,15 +301,15 @@ class ExpiringResourceProvider(BaseActionProvider):
         # Optimization: Fetch involved offerings first and group by threshold
         # We cannot use reverse relation (resource__...) because related_name is "+"
         offering_ids = (
-            models.Resource.objects.filter(
+            Resource.objects.filter(
                 project_id__in=user_projects,
-                state=models.ResourceStates.OK,
+                state=ResourceStates.OK,
             )
             .values_list("offering_id", flat=True)
             .distinct()
         )
 
-        offerings = models.Offering.objects.filter(
+        offerings = Offering.objects.filter(
             id__in=offering_ids, components__is_prepaid=True
         )
 
@@ -348,19 +351,19 @@ class ExpiringResourceProvider(BaseActionProvider):
             OrderStates.PENDING_PROVIDER,
             OrderStates.EXECUTING,
         ]
-        resources_with_pending_orders = models.Order.objects.filter(
+        resources_with_pending_orders = Order.objects.filter(
             state__in=pending_order_states,
             resource__isnull=False,
         ).values_list("resource_id", flat=True)
 
         # Execute optimized query
         resources = (
-            models.Resource.objects.filter(
+            Resource.objects.filter(
                 query,
                 end_date__isnull=False,
                 end_date__gt=today,
                 project_id__in=user_projects,
-                state=models.ResourceStates.OK,
+                state=ResourceStates.OK,
             )
             .exclude(id__in=resources_with_pending_orders)
             .select_related("project", "project__customer", "offering")
@@ -422,8 +425,8 @@ class ExpiringResourceProvider(BaseActionProvider):
     def get_affected_users(self) -> list[User]:
         """Get users who have access to resources with end dates"""
         project_ct = ContentType.objects.get_for_model(Project)
-        project_ids_with_expiring_resources = models.Resource.objects.filter(
-            state=models.ResourceStates.OK,
+        project_ids_with_expiring_resources = Resource.objects.filter(
+            state=ResourceStates.OK,
             end_date__isnull=False,
             end_date__gt=timezone.localdate(),
         ).values_list("project_id", flat=True)
@@ -436,8 +439,9 @@ class ExpiringResourceProvider(BaseActionProvider):
             ).distinct()
         )
 
-    def get_corrective_actions(self, user: User, resource) -> list[CorrectiveAction]:
+    def get_corrective_actions(self, user: User, obj) -> list[CorrectiveAction]:
         """Return corrective actions for expiring resources"""
+        resource = obj
         actions = []
 
         # View resource details (always available)
@@ -518,7 +522,7 @@ class DashboardOrdersPendingApprovalProvider(BaseDashboardProvider):
     display_name = "Orders Pending Provider Approval"
 
     def get_dashboard_pending_actions(self, user: User) -> list[dict[str, Any]]:
-        count = models.Order.objects.filter(
+        count = Order.objects.filter(
             created_by=user, state=OrderStates.PENDING_PROVIDER
         ).count()
         if not count:
@@ -550,7 +554,7 @@ def _visible_resources(user: User):
     # resource access at all (CUSTOMER.READER sees nothing at
     # /api/marketplace-resources/). Narrowed to the user's own project and
     # customer scopes so staff get their own dashboard, not the platform's.
-    return filter_queryset_for_user(models.Resource.objects.all(), user).filter(
+    return filter_queryset_for_user(Resource.objects.all(), user).filter(
         Q(project__in=get_connected_projects(user))
         | Q(project__customer__in=get_connected_customers(user))
     )
@@ -609,12 +613,12 @@ class DashboardTOSAcceptanceProvider(BaseDashboardProvider):
         # either: the rancher handler, the remote sync and
         # set_offerings_username create rows without it.
         offerings = (
-            models.Offering.objects.filter(offerings_used_by_user_q(user))
+            Offering.objects.filter(offerings_used_by_user_q(user))
             .filter(ACCESS_WAITS_ON_CONSENT_Q)
             .values_list("id", flat=True)
         )
 
-        active_terms = models.OfferingTermsOfService.objects.filter(
+        active_terms = OfferingTermsOfService.objects.filter(
             offering_id__in=offerings, is_active=True
         ).select_related("offering")
         # Consent is version-scoped: an offering that bumps its terms with
@@ -622,7 +626,7 @@ class DashboardTOSAcceptanceProvider(BaseDashboardProvider):
         # period expires, and that window is exactly when the prompt matters.
         # Mirrors the check in tasks.notify_users_about_tos_update.
         consented_versions = dict(
-            models.UserOfferingConsent.objects.filter(
+            UserOfferingConsent.objects.filter(
                 user=user,
                 offering_id__in=active_terms.values_list("offering_id", flat=True),
                 revocation_date__isnull=True,

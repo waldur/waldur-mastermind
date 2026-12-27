@@ -456,7 +456,7 @@ def _schema_errors(schema: dict[str, Any], data: dict[str, Any]) -> dict[str, li
     validator = jsonschema.Draft202012Validator(schema)
     for error in validator.iter_errors(data):
         base = ".".join(str(part) for part in error.absolute_path)
-        if error.validator == "required":
+        if error.validator == "required" and isinstance(error.validator_value, list):
             # jsonschema reports each missing property as an error of its own,
             # each carrying the whole required list: name each field once.
             for name in error.validator_value:

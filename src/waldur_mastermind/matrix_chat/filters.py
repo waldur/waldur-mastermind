@@ -15,7 +15,8 @@ if TYPE_CHECKING:
 
 class MatrixRoomFilter(django_filters.FilterSet):
     if TYPE_CHECKING:
-        request: Request  # Only views build it, and they pass theirs.
+        # Only views build it, and they pass theirs; FilterSet.request is typed as HttpRequest | None.
+        request: Request  # ty: ignore[incompatible-mutable-override]
 
     project_uuid = core_filters.RelatedUUIDFilter(
         view_name="project-detail",

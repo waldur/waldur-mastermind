@@ -510,14 +510,14 @@ class MonitorOnlyToolsTest(HpcToolsTestBase):
         with responses.RequestsMock() as mocked:
             result = GetHpcClusterStatusTool().execute(AccessContext(self.user), {})
             self.assertEqual(len(mocked.calls), 0)
-        self.assertEqual(result["type"], "success", result)
-        self.assertIn("partition(s) on cluster-a", result["summary"])
-        self.assertIn("need FirecREST", result["summary"])
-        self.assertNotIn("health", result["data"])
-        (partition,) = result["data"]["partitions"]
-        self.assertEqual(partition["name"], "batch")
-        self.assertEqual(partition["max_time"], 120)
-        self.assertFalse(partition["live"])
+            self.assertEqual(result["type"], "success", result)
+            self.assertIn("partition(s) on cluster-a", result["summary"])
+            self.assertIn("need FirecREST", result["summary"])
+            self.assertNotIn("health", result["data"])
+            (partition,) = result["data"]["partitions"]
+            self.assertEqual(partition["name"], "batch")
+            self.assertEqual(partition["max_time"], 120)
+            self.assertFalse(partition["live"])
 
     @responses.activate
     def test_job_comes_from_the_monitor_without_its_files(self):

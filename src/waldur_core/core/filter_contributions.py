@@ -45,7 +45,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import django_filters
 from django.core.exceptions import ImproperlyConfigured
@@ -623,10 +623,6 @@ class ContributedFilterSet(
     django_filters.FilterSet, metaclass=ContributedFilterSetMetaclass
 ):
     """A ``FilterSet`` that accepts contributed filters and orderings."""
-
-    if TYPE_CHECKING:
-        # Set by the metaclass.
-        base_filters: ClassVar[dict[str, django_filters.Filter]]
 
 
 class ContributedOrderingFilter(rf_filters.OrderingFilter):

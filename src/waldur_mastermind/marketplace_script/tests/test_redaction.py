@@ -106,7 +106,8 @@ class OrderOutputRedactionTest(RedactionTestBase):
             1,
             ["python", "script"],
             "python:3.12-alpine",
-            f"auth failed for {TOKEN} and {QUOTED}\n".encode(),
+            # docker-py passes bytes for stderr at runtime; types-docker stubs type it as str | None.
+            f"auth failed for {TOKEN} and {QUOTED}\n".encode(),  # ty: ignore[invalid-argument-type]
         )
         order = self.process()
         self.assertEqual(order.state, OrderStates.ERRED)

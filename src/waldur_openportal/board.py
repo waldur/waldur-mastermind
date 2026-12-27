@@ -199,6 +199,7 @@ class OpenPortalBoard:
         try:
             # A missing destination is reported below, like any other failure.
             return openportal.PortalIdentifier(
+                # self._destination may be None; AttributeError is caught and re-raised below.
                 self._destination.agents[0]  # ty: ignore[missing-union-attribute]
             )
         except Exception as e:
@@ -1552,6 +1553,7 @@ class OpenPortalBoard:
             if managed_project.project_template is not None:
                 # The stub names the parameter `class`, which does not parse.
                 details.project_template = openportal.ProjectTemplate(
+                    # openportal stub names the parameter 'class', which does not parse.
                     managed_project.project_template.name,  # ty: ignore[too-many-positional-arguments]
                 )
             if project.start_date is not None:
@@ -2118,10 +2120,12 @@ class OpenPortalBoard:
 
             if project.has_local_identifier():
                 reports.append(
+                    # Provided by newer openportal builds; pinned to 0.91.x until #1652.
                     self.get_storage_report(
                         identifier=remote_identifier,
                         date_range=date_range,
-                    ).to_storage_report()
+                        # Provided by newer openportal builds; pinned to 0.91.x until #1652.
+                    ).to_storage_report()  # ty: ignore[missing-attribute]
                 )
 
         return openportal.StorageReport.combine(reports)

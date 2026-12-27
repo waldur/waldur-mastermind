@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -6,7 +6,6 @@ from django.db.models import Index, Q
 from django.db.models.constraints import UniqueConstraint
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
@@ -147,7 +146,7 @@ class ComponentUsage(
         to=User, related_name="+", blank=True, null=True, on_delete=models.SET_NULL
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = ["resource__project__customer", "resource__offering__customer"]
@@ -203,7 +202,7 @@ class ComponentDailyUsage(TimeStampedModel):
         to=User, related_name="+", blank=True, null=True, on_delete=models.SET_NULL
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = ["resource__project__customer", "resource__offering__customer"]

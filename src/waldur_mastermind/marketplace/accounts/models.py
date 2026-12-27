@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -12,7 +12,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import fields as core_fields
 from waldur_core.core import models as core_models
@@ -52,7 +51,7 @@ class BaseAccount(
 
     if TYPE_CHECKING:
         # Each subclass tracks its own fields.
-        tracker: FieldInstanceTracker
+        tracker: ClassVar[FieldTracker]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     username = models.CharField(max_length=100, blank=True, null=True)
@@ -320,22 +319,19 @@ class ServiceProviderAccount(BaseAccount):
         related_name="provider_accounts",
     )
 
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(
-            fields=[
-                "username",
-                "state",
-                "runtime_state",
-                "is_restricted",
-                "service_provider_comment",
-                "service_provider_comment_url",
-                # Tracked so a POSIX identity change fires the update event: the
-                # payload carries uidnumber/primarygroup, and a directory writer
-                # that never hears about them is the whole point missed.
-                "backend_metadata",
-            ]
-        ),
+    tracker = FieldTracker(
+        fields=[
+            "username",
+            "state",
+            "runtime_state",
+            "is_restricted",
+            "service_provider_comment",
+            "service_provider_comment_url",
+            # Tracked so a POSIX identity change fires the update event: the
+            # payload carries uidnumber/primarygroup, and a directory writer
+            # that never hears about them is the whole point missed.
+            "backend_metadata",
+        ]
     )
 
     class Meta(BaseAccount.Meta):
@@ -414,18 +410,15 @@ class OfferingUser(BaseAccount):
         blank=True, default="", db_default=""
     )
 
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(
-            fields=[
-                "username",
-                "state",
-                "runtime_state",
-                "is_restricted",
-                "service_provider_comment",
-                "service_provider_comment_url",
-            ]
-        ),
+    tracker = FieldTracker(
+        fields=[
+            "username",
+            "state",
+            "runtime_state",
+            "is_restricted",
+            "service_provider_comment",
+            "service_provider_comment_url",
+        ]
     )
 
     class Meta(BaseAccount.Meta):
@@ -728,11 +721,8 @@ class ProjectServiceAccount(ScopedServiceAccount):
         blank=True,
     )
 
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(
-            fields=["username", "email", "description", "preferred_identifier", "state"]
-        ),
+    tracker = FieldTracker(
+        fields=["username", "email", "description", "preferred_identifier", "state"]
     )
 
     class Meta(ScopedServiceAccount.Meta):
@@ -762,11 +752,8 @@ class CustomerServiceAccount(ScopedServiceAccount):
         blank=True,
     )
 
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(
-            fields=["username", "email", "description", "preferred_identifier", "state"]
-        ),
+    tracker = FieldTracker(
+        fields=["username", "email", "description", "preferred_identifier", "state"]
     )
 
     class Meta(ScopedServiceAccount.Meta):
@@ -804,10 +791,7 @@ class RobotAccount(
     )
 
     # Get base fields from BaseServiceAccount's tracker and add new ones
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(fields=["username", "state", "resource", "type", "keys"]),
-    )
+    tracker = FieldTracker(fields=["username", "state", "resource", "type", "keys"])
 
     users = models.ManyToManyField(
         User, blank=True, help_text=_("Users who have access to this robot account.")
@@ -889,10 +873,7 @@ class CourseAccount(
         choices=CourseAccountState.choices,
     )
     email = models.EmailField(max_length=320, default="")
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(fields=["email", "description", "state", "user"]),
-    )
+    tracker = FieldTracker(fields=["email", "description", "state", "user"])
     get_state_display: Callable[[], Literal["OK", "Closed", "Erred"]]
 
     class Meta:

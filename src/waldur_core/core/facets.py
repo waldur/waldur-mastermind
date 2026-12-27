@@ -147,6 +147,7 @@ class FacetValueSerializer(serializers.Serializer):
     value = serializers.CharField(
         help_text="Value to send back as the facet's query parameter."
     )
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
     count = serializers.IntegerField(
         help_text="Rows matching this value under all other filters."
@@ -296,6 +297,8 @@ class FacetsMixin(_ViewSetHost):
         # bindings after the view's backends; facets must count the same rows.
         queryset = PATScopeListFilter().filter_queryset(request, queryset, self)
         filterset_class = DjangoFilterBackend().get_filterset_class(self, queryset)
+        if filterset_class is None:
+            return []
 
         result = []
         for facet in requested:

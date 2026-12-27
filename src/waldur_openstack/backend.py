@@ -6670,6 +6670,7 @@ class OpenStackBackend(ServiceBackend):
                 launch_time = timezone.make_aware(d, UTC)
 
         availability_zone = None
+        hypervisor_hostname = ""
         try:
             availability_zone_name = (
                 backend_instance.to_dict().get("OS-EXT-AZ:availability_zone") or ""

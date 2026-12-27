@@ -43,6 +43,7 @@ class DatabaseStorage(Storage):
         fh.name = name
         # DatabaseFile takes both from the file it wraps.
         fh.mode = mode  # ty: ignore[invalid-assignment]
+        # DatabaseFile reads size from the wrapped BytesIO.
         fh.size = size  # ty: ignore[missing-attribute]
         o = DatabaseFile(fh)
         return o

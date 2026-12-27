@@ -83,9 +83,13 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.billing_usage import BillingUsageProcessor
 from waldur_mastermind.invoices.compensations import MonthlyCompensation
-from waldur_mastermind.marketplace import callbacks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
+from waldur_mastermind.marketplace.enums import (
+    BillingTypes,
+    OrderTypes,
+    ResourceStates,
+)
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.policy import models as policy_models
@@ -168,7 +172,9 @@ def _build_resource(project, name):
     # No Order needed: resource_creation_succeeded() only looks one up when
     # validate=True (the default is False), in which case a missing Order is
     # just logged and ignored -- it never touches Resource state otherwise.
-    callbacks.resource_creation_succeeded(resource)
+    orders_services.complete_order(
+        order_or_resource=resource, order_type=OrderTypes.CREATE
+    )
     plan_period = resources_models.ResourcePlanPeriod.objects.create(
         resource=resource,
         plan=plan,

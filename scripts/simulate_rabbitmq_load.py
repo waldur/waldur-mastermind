@@ -23,13 +23,13 @@ import logging
 import random
 import sys
 import uuid
+from typing import Any
 
 import django
 
 django.setup()
 
-from django.contrib.auth import get_user_model
-
+from waldur_core.core.models import User
 from waldur_core.logging import backend
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.utils import publish_stomp_messages
@@ -37,7 +37,6 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
-User = get_user_model()
 logger = logging.getLogger(__name__)
 
 # Test data prefix for easy identification and cleanup
@@ -175,7 +174,7 @@ def create_test_scenario():
     ]
 
     # Define test agents with different behaviors
-    agents = [
+    agents: list[dict[str, Any]] = [
         {
             "name": "cscs",
             "description": "CSCS Site Agent - OFFLINE (high backlog)",

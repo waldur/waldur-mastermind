@@ -38,6 +38,7 @@ def install_single_fsm_receiver():
         original(self, cls, name, private_only=private_only, **kwargs)
         class_prepared.disconnect(self._collect_transitions)
 
+    # A marker on the function, read above; ty knows no such attribute.
     contribute_to_class._waldur_patched = True  # ty: ignore[missing-attribute]
     mixin.contribute_to_class = contribute_to_class
     class_prepared.connect(

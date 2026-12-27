@@ -423,12 +423,17 @@ def registered_task_name(node: ast.AST) -> str | None:
                 isinstance(item, ast.Assign)
                 and last_name(item.targets[0]) == "name"
                 and isinstance(item.value, ast.Constant)
+                and isinstance(item.value.value, str)
             ):
                 return item.value.value
     for decorator in getattr(node, "decorator_list", ()):
         if isinstance(decorator, ast.Call) and last_name(decorator) == "shared_task":
             for keyword in decorator.keywords:
-                if keyword.arg == "name" and isinstance(keyword.value, ast.Constant):
+                if (
+                    keyword.arg == "name"
+                    and isinstance(keyword.value, ast.Constant)
+                    and isinstance(keyword.value.value, str)
+                ):
                     return keyword.value.value
     return None
 

@@ -2,8 +2,7 @@ import logging
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urljoin
 
-# lxml.etree is a compiled module without stubs.
-import lxml.etree  # noqa: S410  # ty: ignore[import-not-found]
+import lxml.etree  # noqa: S410
 import requests
 from django.conf import settings as django_settings
 from django.utils import timezone
@@ -170,7 +169,8 @@ class SignatureRequest(Request):
     response_class = SignatureResponse
 
     @classmethod
-    def execute(cls, transaction_id, phone, message):
+    # Subclasses expose domain-specific required parameters and delegate to Request.execute(**kwargs).
+    def execute(cls, transaction_id, phone, message):  # ty: ignore[incompatible-method-override]
         kwargs = {
             "MessagingMode": "asynchClientServer",
             "AP_TransID": cls._format_transaction_id(transaction_id),
@@ -267,7 +267,8 @@ class StatusRequest(Request):
     response_class = StatusResponse
 
     @classmethod
-    def execute(cls, transaction_id, backend_transaction_id):
+    # Subclasses expose domain-specific required parameters and delegate to Request.execute(**kwargs).
+    def execute(cls, transaction_id, backend_transaction_id):  # ty: ignore[incompatible-method-override]
         kwargs = {
             "AP_TransID": cls._format_transaction_id(transaction_id),
             "MSSP_TransID": backend_transaction_id,

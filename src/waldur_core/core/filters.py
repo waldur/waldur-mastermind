@@ -1,5 +1,6 @@
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import django_filters
@@ -196,7 +197,8 @@ class ModelMultipleChoiceFilter(django_filters.ModelMultipleChoiceFilter):
 class IntegerFilter(django_filters.NumberFilter):
     """A whole number, for a column that holds one."""
 
-    field_class = forms.IntegerField
+    # NumberFilter stubs type field_class as type[DecimalField], not Field.
+    field_class = forms.IntegerField  # ty: ignore[invalid-assignment]
 
 
 class YearFilter(django_filters.NumberFilter):
@@ -338,6 +340,24 @@ class ExtendedOrderingFilter(django_filters.OrderingFilter):
             )
         )
     """
+
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            field_name: str | None = None,
+            lookup_expr: str | None = None,
+            *,
+            fields: dict[str, str]
+            | Iterable[str | tuple[str | Sequence[str], str]] = ...,
+            field_labels: dict[str, Any] = ...,
+            null_value: Any = ...,
+            label: Any = None,
+            method: Any = None,
+            distinct: bool = False,
+            exclude: bool = False,
+            **kwargs: Any,
+        ) -> None: ...
 
     def get_ordering_value(self, param):
         descending = param.startswith("-")

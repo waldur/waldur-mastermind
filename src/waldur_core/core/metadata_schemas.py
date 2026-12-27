@@ -80,6 +80,7 @@ class PermissionEnumStaticSerializer(serializers.DictField):
 
 
 class PermissionDescriptionOptionSerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField(  # ty: ignore[invalid-assignment]
         help_text="Human-readable permission label"
     )
@@ -87,6 +88,7 @@ class PermissionDescriptionOptionSerializer(serializers.Serializer):
 
 
 class PermissionDescriptionSerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField(help_text="Category name")  # ty: ignore[invalid-assignment]
     options = PermissionDescriptionOptionSerializer(
         many=True, help_text="List of permissions in this category"
@@ -148,6 +150,7 @@ class FeatureMetadataResponseSerializer(serializers.Serializer):
 
 class SettingsItemOptionSerializer(serializers.Serializer):
     value = serializers.CharField()
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 
