@@ -8,7 +8,7 @@ from waldur_core.core.models import NotificationTemplate
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.support import models, tasks
 from waldur_mastermind.support.backend.smax import SmaxServiceBackend
-from waldur_mastermind.support.backend.smax_utils import Issue
+from waldur_mastermind.support.backend.smax_utils import Issue, SmaxBackendError
 from waldur_mastermind.support.tests import factories, fixtures, smax_base
 from waldur_mastermind.support.utils import get_issue_thread_headers
 
@@ -172,3 +172,13 @@ class IssueNotificationTest(smax_base.BaseTest):
             html_message="New: <p>message</p>, old: <p>old message</p>",
             headers=get_issue_thread_headers(self.issue.uuid),
         )
+
+
+class IssueWithoutCallerTest(smax_base.BaseTest):
+    def test_issue_without_caller_and_reporter_is_refused(self):
+        issue = factories.IssueFactory(caller=None, reporter=None)
+
+        with self.assertRaisesMessage(SmaxBackendError, "no caller is specified"):
+            SmaxServiceBackend().create_issue(issue)
+
+        self.mock_smax().add_issue.assert_not_called()

@@ -97,6 +97,15 @@ class IssueCreateTest(BaseBackendTest):
             self.issue.caller.full_name, self.issue.caller.email
         )
 
+    def test_issue_without_caller_is_refused(self):
+        self.issue.caller = None
+        self.issue.save()
+
+        with self.assertRaisesMessage(ServiceBackendError, "no caller is specified"):
+            self.backend.create_issue(self.issue)
+
+        self.mocked_jira.create_customer_request.assert_not_called()
+
     @skip(
         "Skip till the correct behaviour for requestParticipant reference is assured."
     )

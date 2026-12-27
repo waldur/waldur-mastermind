@@ -721,17 +721,17 @@ class ServiceDeskBackend(SupportBackend):
 
     @reraise_exceptions
     def create_issue(self, issue: models.Issue):
-        logger.info(
-            "Creating JIRA issue for caller %s (email: %s)",
-            issue.caller.username,
-            issue.caller.email,
-        )
-
         if not issue.caller:
             logger.error("Cannot create issue - no caller specified")
             raise ServiceBackendError(
                 "Issue is not created because no caller is specified."
             )
+
+        logger.info(
+            "Creating JIRA issue for caller %s (email: %s)",
+            issue.caller.username,
+            issue.caller.email,
+        )
 
         if not issue.caller.email:
             logger.error("Cannot create issue - caller user does not have email")

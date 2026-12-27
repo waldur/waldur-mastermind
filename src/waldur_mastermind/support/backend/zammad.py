@@ -100,15 +100,19 @@ class ZammadServiceBackend(SupportBackend):
         return False
 
     @reraise_exceptions()
-    def create_issue(self, issue):
+    def create_issue(self, issue: models.Issue):
         """Create Zammad issue"""
         issue.begin_creating()
         issue.save()
 
         if issue.reporter:
             support_user = issue.reporter
-        else:
+        elif issue.caller:
             support_user = self.get_or_create_support_user_by_waldur_user(issue.caller)
+        else:
+            raise ZammadServiceBackendError(
+                "Issue is not created because no caller is specified."
+            )
 
         zammad_issue = self.manager.add_issue(
             issue.summary,
@@ -416,7 +420,7 @@ class ZammadServiceBackend(SupportBackend):
 
         waldur_user_email = ""
 
-        if attachment.author and attachment.author.user.email:
+        if attachment.author and attachment.author.user:
             waldur_user_email = attachment.author.user.email
 
         zammad_attachment = self.manager.add_attachment(
