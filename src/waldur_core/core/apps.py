@@ -3,6 +3,10 @@ from django.db.models import signals
 from django_fsm import signals as fsm_signals
 
 from waldur_core.configuration.signals import setting_updated
+from waldur_core.core.fsm_receivers import install_single_fsm_receiver
+
+# Here and not in ready(): app configs are imported before any model is.
+install_single_fsm_receiver()
 
 
 class CoreConfig(AppConfig):
