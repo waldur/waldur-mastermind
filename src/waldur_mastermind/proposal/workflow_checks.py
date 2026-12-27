@@ -1283,10 +1283,13 @@ def condition_scores_cannot_diverge(context):
     gettext_lazy("Evaluation tracks change nothing"),
 )
 def evaluation_track_unused(context):
-    """Tracks no step runs on send every proposal down the same path."""
+    """Tracks no step runs on send every proposal down the same path. They
+    still matter when their priorities differ: those order the proposals."""
     findings = []
     for step in context.enabled:
         if not step["evaluation_tracks"]:
+            continue
+        if evaluation_tracks.priorities_differ(step["evaluation_tracks"]):
             continue
         if any(
             (later["run_condition"] or {}).get("step") == step["key"]
