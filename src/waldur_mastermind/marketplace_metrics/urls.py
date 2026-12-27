@@ -15,6 +15,11 @@ def register_in(router):
         basename="marketplace-metric-definition",
     )
     router.register(
+        r"marketplace-metric-packs",
+        views.MetricPackViewSet,
+        basename="marketplace-metric-pack",
+    )
+    router.register(
         r"marketplace-offering-metrics",
         views.OfferingMetricViewSet,
         basename="marketplace-offering-metric",

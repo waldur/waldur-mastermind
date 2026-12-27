@@ -20,6 +20,15 @@ class MetricDefinitionFilter(django_filters.FilterSet):
         fields = ["kind", "state"]
 
 
+class MetricPackFilter(django_filters.FilterSet):
+    key = django_filters.CharFilter()
+    name = django_filters.CharFilter(lookup_expr="icontains")
+
+    class Meta:
+        model = models.MetricPack
+        fields = []
+
+
 class OfferingMetricFilter(django_filters.FilterSet):
     offering_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-provider-offering-detail", field_name="offering__uuid"

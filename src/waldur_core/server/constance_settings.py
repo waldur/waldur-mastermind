@@ -1815,7 +1815,8 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, ...]] = {
     # Custom metrics
     "METRICS_LATE_DATA_DAYS": (
         7,
-        "How many days back a reported metric point may be timestamped.",
+        "Default late-data window, in days, for metric definitions that set "
+        "none of their own: how far back a reported point may be timestamped.",
     ),
     "METRICS_MAX_SERIES_PER_RESOURCE_METRIC": (
         500,

@@ -31,7 +31,7 @@ from waldur_core.permissions.utils import has_permission_on_any_source
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-from . import enums, models
+from . import enums, models, retention
 
 # A clock slightly ahead is normal; one reporting next week is a bug, and its
 # points would win every "latest value" until then.
@@ -139,6 +139,14 @@ class _Context:
         self.metrics_by_offering = {}
         self.series = {}
         self.series_of = {}
+        self.kept_from = {}
+
+    def oldest_kept(self, definition, now):
+        if definition.id not in self.kept_from:
+            self.kept_from[definition.id] = retention.oldest_kept(
+                definition.retention_policy, now
+            )
+        return self.kept_from[definition.id]
 
     def offering_metric(self, offering, key):
         if offering.id not in self.metrics_by_offering:
@@ -146,7 +154,7 @@ class _Context:
                 om.definition.key: om
                 for om in models.OfferingMetric.objects.filter(
                     offering=offering
-                ).select_related("definition")
+                ).select_related("definition__retention_policy")
             }
         return self.metrics_by_offering[offering.id].get(key)
 
@@ -171,10 +179,10 @@ def _validate_value(value):
     return value.quantize(QUANTUM, rounding=decimal.ROUND_HALF_EVEN)
 
 
-def _validate_timestamp(timestamp, now):
+def _validate_timestamp(timestamp, now, definition):
     if timestamp > now + MAX_CLOCK_SKEW:
         raise Rejected("Timestamp is in the future.")
-    if timestamp < now - datetime.timedelta(days=config.METRICS_LATE_DATA_DAYS):
+    if timestamp < now - datetime.timedelta(days=definition.late_data_window):
         raise Rejected("Timestamp is older than the late-data window.")
 
 
@@ -261,7 +269,7 @@ def _check_stateless(offering_metric, point, value):
         raise Rejected("A running total cannot start after it was measured.")
 
 
-def _counter_increment(series, point, value, now):
+def _counter_increment(series, point, value, now, definition):
     """Turn a counter point into the increment it stands for.
 
     A delta point already is one. A running total is compared with the last
@@ -287,7 +295,7 @@ def _counter_increment(series, point, value, now):
     if not restarted:
         increment = value - series.last_value
     elif first and point.start_time < now - datetime.timedelta(
-        days=config.METRICS_LATE_DATA_DAYS
+        days=definition.late_data_window
     ):
         increment = None
     else:
@@ -413,11 +421,22 @@ def _ingest(points, resources, measured=False):
                 if resource.state not in REPORTABLE_STATES:
                     raise Rejected("Resource is not in a state that accepts metrics.")
                 offering_metric = _offering_metric(context, resource, point)
-                _validate_timestamp(point.timestamp, now)
+                _validate_timestamp(point.timestamp, now, offering_metric.definition)
+                if point.timestamp < context.oldest_kept(
+                    offering_metric.definition, now
+                ):
+                    # No roll-up reaches it, and retention would soon delete
+                    # it. Reached when a window outgrew its policy unchecked:
+                    # the global setting, or the default policy swapped.
+                    raise Rejected("Timestamp is older than the late-data window.")
                 value = _validate_value(point.value)
                 _validate_attributes(point.attributes, offering_metric.definition)
                 _check_stateless(offering_metric, point, value)
                 series = _series(context, resource, offering_metric, point.attributes)
+                if series.trimmed_before and point.timestamp < series.trimmed_before:
+                    # Retention trimmed that day; a point would leave it partial.
+                    # Reached when a definition moved off a shorter policy.
+                    raise Rejected("Timestamp is older than the late-data window.")
             except Rejected as e:
                 result.reject(index, e)
                 continue
@@ -429,7 +448,9 @@ def _ingest(points, resources, measured=False):
         for index, point, series, value, offering_metric in entries:
             try:
                 if offering_metric.definition.kind == enums.MetricKinds.COUNTER:
-                    value = _counter_increment(series, point, value, now)
+                    value = _counter_increment(
+                        series, point, value, now, offering_metric.definition
+                    )
             except Rejected as e:
                 result.reject(index, e)
                 continue

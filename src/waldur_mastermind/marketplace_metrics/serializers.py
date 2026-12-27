@@ -10,7 +10,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-from . import enums, models, query
+from . import enums, models, query, retention
 from .models import ATTRIBUTE_KEY_VALIDATOR
 
 
@@ -33,11 +33,10 @@ class RetentionPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"name": _("The default retention policy cannot be renamed.")}
             )
-        if raw <= config.METRICS_LATE_DATA_DAYS:
+        error = retention.raw_days_error(self.instance, raw)
+        if error:
             # Roll-ups recompute the late-data window from raw points.
-            raise serializers.ValidationError(
-                {"raw_days": _("Must exceed the late-data window.")}
-            )
+            raise serializers.ValidationError({"raw_days": error})
         if hourly < raw or (daily is not None and daily < hourly):
             raise serializers.ValidationError(
                 _("Coarser tiers must be kept at least as long as finer ones.")
@@ -81,6 +80,7 @@ class MetricDefinitionSerializer(serializers.ModelSerializer):
             "attribute_keys",
             "max_attribute_values",
             "retention_policy",
+            "late_data_days",
             "owner_customer",
             "owner_customer_name",
             "state",
@@ -129,6 +129,13 @@ class MetricDefinitionSerializer(serializers.ModelSerializer):
                     )
                 }
             )
+        error = retention.late_data_error(
+            attrs.get("late_data_days", getattr(instance, "late_data_days", None)),
+            attrs.get("retention_policy", getattr(instance, "retention_policy", None)),
+            instance,
+        )
+        if error:
+            raise serializers.ValidationError({"late_data_days": error})
         keys = attrs.get("attribute_keys")
         if keys is not None and len(set(keys)) != len(keys):
             raise serializers.ValidationError(
@@ -236,6 +243,61 @@ class OfferingMetricSerializer(serializers.ModelSerializer):
                 {"project_aggregation": _("Counted amounts can only be added up.")}
             )
         return attrs
+
+
+class MetricPackDefinitionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = models.MetricDefinition
+        fields = ("uuid", "key", "name", "unit", "kind", "attribute_keys", "state")
+        read_only_fields = fields
+
+
+class MetricPackSerializer(serializers.ModelSerializer):
+    definitions = serializers.SlugRelatedField(
+        slug_field="uuid",
+        many=True,
+        queryset=models.MetricDefinition.objects.all(),
+        required=False,
+        help_text=_("Global catalog definitions the pack adopts."),
+    )
+    definition_details = MetricPackDefinitionSerializer(
+        source="definitions", many=True, read_only=True
+    )
+
+    class Meta:
+        model = models.MetricPack
+        fields = (
+            "uuid",
+            "key",
+            "name",
+            "description",
+            "definitions",
+            "definition_details",
+            "created",
+        )
+        read_only_fields = ("uuid", "created")
+
+    def validate_key(self, key):
+        # Integrations refer to the pack by its key.
+        if self.instance is not None and key != self.instance.key:
+            raise serializers.ValidationError(_("Cannot be changed."))
+        return key
+
+    def validate_definitions(self, definitions):
+        if any(definition.owner_customer_id for definition in definitions):
+            raise serializers.ValidationError(
+                _("A pack holds global definitions only, so any offering can adopt it.")
+            )
+        return definitions
+
+
+class AdoptPackSerializer(serializers.Serializer):
+    offering = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=catalog_models.Offering.objects.all()
+    )
+    pack = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.MetricPack.objects.all()
+    )
 
 
 class MetricPointSerializer(serializers.Serializer):

@@ -35,7 +35,7 @@ from waldur_core.structure.permissions import is_staff
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.usage import models as usage_models
 
-from . import enums, filters, ingest, models, otlp, query, serializers, tasks
+from . import enums, filters, ingest, models, otlp, packs, query, serializers, tasks
 
 
 class RetentionPolicyViewSet(core_views.ActionsViewSet):
@@ -150,6 +150,26 @@ class MetricDefinitionViewSet(core_views.ActionsViewSet):
         super().perform_destroy(instance)
 
 
+class MetricPackViewSet(core_views.ActionsViewSet):
+    """Named sets of catalogue metrics an offering adopts in one step.
+
+    Staff curate them; any authenticated user lists them, as the global
+    catalogue definitions they hold are readable by everyone.
+    """
+
+    queryset = models.MetricPack.objects.all().prefetch_related("definitions")
+    serializer_class = serializers.MetricPackSerializer
+    filterset_class = filters.MetricPackFilter
+    filter_backends = (DjangoFilterBackend,)
+    lookup_field = "uuid"
+    unsafe_methods_permissions = [is_staff]
+    # Packs hold global definitions only, which everyone can read.
+    access_declarations = {
+        "list": [access.authenticated()],
+        "retrieve": [access.authenticated()],
+    }
+
+
 def _manages_offering(request, offering):
     return has_permission_on_any_source(
         request,
@@ -189,7 +209,8 @@ class OfferingMetricViewSet(core_views.ActionsViewSet):
         if offering is None or not _manages_offering(request, offering):
             raise exceptions.PermissionDenied()
 
-    create_permissions = [check_create_permissions]
+    create_permissions = adopt_pack_permissions = [check_create_permissions]
+    adopt_pack_serializer_class = serializers.AdoptPackSerializer
     update_permissions = partial_update_permissions = destroy_permissions = (
         pause_permissions
     ) = resume_permissions = archive_permissions = purge_permissions = [
@@ -225,6 +246,29 @@ class OfferingMetricViewSet(core_views.ActionsViewSet):
                 }
             )
         serializer.save()
+
+    @extend_schema(
+        summary="Adopt a metric pack",
+        description=(
+            "Adopts every active definition of the pack whose key the offering "
+            "does not report yet. A metric the offering already reports is left "
+            "as it is, whatever its state, so adopting a pack again changes "
+            "nothing. Returns the metrics this call adopted."
+        ),
+        request=serializers.AdoptPackSerializer,
+        responses={status.HTTP_200_OK: serializers.OfferingMetricSerializer(many=True)},
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def adopt_pack(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        adopted = packs.adopt(
+            serializer.validated_data["offering"], serializer.validated_data["pack"]
+        )
+        return Response(
+            serializers.OfferingMetricSerializer(adopted, many=True).data,
+            status=status.HTTP_200_OK,
+        )
 
     def perform_destroy(self, instance):
         if instance.series.exists():
