@@ -133,6 +133,12 @@ def priorities(tracks) -> dict:
     }
 
 
+def priorities_differ(tracks) -> bool:
+    """Whether the priorities put the proposals of some of ``tracks`` before
+    those of others."""
+    return len({track.get("priority") for track in tracks or []}) > 1
+
+
 def default_key(tracks) -> str:
     """The track of a proposal nobody picked one for; empty without tracks."""
     for track in tracks or []:

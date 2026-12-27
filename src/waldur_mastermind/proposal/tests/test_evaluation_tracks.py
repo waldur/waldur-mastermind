@@ -676,6 +676,19 @@ class ConfigureTracksTest(TracksMixin, test.APITestCase):
         ).update(run_condition={})
         self.assertIn("evaluation_track_unused", codes())
 
+        def prioritise(*priorities):
+            self.check.evaluation_tracks = [
+                {**track, **({"priority": p} if p else {})}
+                for track, p in zip(TRACKS, priorities, strict=True)
+            ]
+            self.check.save()
+
+        # The same priority on every track orders nothing.
+        prioritise(*[1] * len(TRACKS))
+        self.assertIn("evaluation_track_unused", codes())
+        prioritise(1, *[None] * (len(TRACKS) - 1))
+        self.assertNotIn("evaluation_track_unused", codes())
+
     def test_the_diff_tells_a_changed_condition(self):
         before, _ = call_transfer.export_call(self.call)
         self.report.run_condition = on(RESUBMISSION)
