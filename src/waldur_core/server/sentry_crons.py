@@ -159,6 +159,8 @@ def patch_monitor_config_defaults(defaults):
             original(celery_schedule, app, monitor_name), defaults
         )
 
+    # Sentinel attribute marking the wrapped function as already patched.
     _get_monitor_config_with_defaults._waldur_patched = True  # ty: ignore[missing-attribute]
+    # Monkey-patch Sentry's beat helper to apply Waldur monitor defaults.
     sentry_beat._get_monitor_config = _get_monitor_config_with_defaults  # ty: ignore[invalid-assignment]
     return True

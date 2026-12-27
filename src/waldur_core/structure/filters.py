@@ -279,7 +279,8 @@ class GenericUserFilter(BaseFilterBackend):
 
 class CustomerFilter(NameFilterSet):
     if TYPE_CHECKING:
-        request: UserRequest  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     query = django_filters.CharFilter(
         method="filter_query",
@@ -462,7 +463,8 @@ class ProjectTypeFilter(NameFilterSet):
 
 class ProjectFilter(core_filters.CreatedModifiedFilter, NameFilterSet):
     if TYPE_CHECKING:
-        request: UserRequest  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     customer = core_filters.RelatedUUIDInFilter(
         view_name="customer-detail",
@@ -954,7 +956,8 @@ def active_grants(roles=None, scope_uuid=None):
 
 class UserFilter(BaseUserFilter):
     if TYPE_CHECKING:
-        request: UserRequest  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     is_staff = django_filters.BooleanFilter(
         widget=BooleanWidget, method="filter_is_staff", label="Is staff"
@@ -1228,7 +1231,8 @@ class ServiceSettingsScopeFilterBackend(core_filters.GenericKeyFilterBackend):
 
 class BaseResourceFilter(NameFilterSet):
     if TYPE_CHECKING:
-        request: UserRequest  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

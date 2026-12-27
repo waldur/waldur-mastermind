@@ -312,7 +312,7 @@ class CodeBlockEvaluator(Evaluator):
 class LanguageEvaluator(Evaluator):
     """Evaluates response language."""
 
-    def evaluate(self, response: str, config: dict) -> EvaluationResult:
+    def evaluate(self, response_text: str, config: dict) -> EvaluationResult:
         """Check if response is in expected language.
 
         Config:
@@ -329,7 +329,7 @@ class LanguageEvaluator(Evaluator):
 
         # Detect language of input and response
         input_lang = self._detect_language(input_text) if input_text else None
-        response_lang = self._detect_language(response)
+        response_lang = self._detect_language(response_text)
 
         # Check if response language matches input
         if match_input and input_lang:

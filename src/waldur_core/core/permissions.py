@@ -232,6 +232,24 @@ def has_support_access(request) -> bool:
     )
 
 
+class _SupportOrCheck:
+    """Permission check wrapper with access-metadata attributes."""
+
+    def __init__(self, check) -> None:
+        self._check = check
+        self.access_entries = [
+            access.any_of(access.staff_or_support(), *access.describe_check(check))
+        ]
+        self.needs_object = True
+        self.sources = getattr(check, "sources", None)
+        self.__name__ = f"support_or_{getattr(check, '__name__', 'check')}"
+
+    def __call__(self, request, view, obj=None, *args, **kwargs):
+        if has_support_access(request):
+            return
+        self._check(request, view, obj, *args, **kwargs)
+
+
 def support_or(check):
     """``check``, with staff and global support let through as well.
 
@@ -240,19 +258,7 @@ def support_or(check):
     rest of the role's rights stay read-only. ``check`` keeps its own
     description and its need for the object.
     """
-
-    def support_or_check(request, view, obj=None, *args, **kwargs):
-        if has_support_access(request):
-            return
-        check(request, view, obj, *args, **kwargs)
-
-    support_or_check.access_entries = [  # ty: ignore[missing-attribute]
-        access.any_of(access.staff_or_support(), *access.describe_check(check))
-    ]
-    support_or_check.needs_object = True  # ty: ignore[missing-attribute]
-    support_or_check.sources = getattr(check, "sources", None)  # ty: ignore[missing-attribute]
-    support_or_check.__name__ = f"support_or_{getattr(check, '__name__', 'check')}"
-    return support_or_check
+    return _SupportOrCheck(check)
 
 
 def has_staff_or_support_read_access(request) -> bool:

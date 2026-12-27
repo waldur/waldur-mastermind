@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import yaml
 from django.conf import settings
@@ -523,7 +523,7 @@ def judge_messages(
     sections: list[dict],
     answer: str,
     reported_off: list[dict] | None = None,
-) -> list[dict]:
+) -> list[ChatCompletionMessageParam]:
     # Only the feature the question is about: other switches set the scene
     # (call-only mode off is the normal state) and would read as missing
     # features to the judge.
@@ -544,7 +544,11 @@ def judge_messages(
 
 
 def call_judge(
-    messages: list[dict], url: str, token: str, model: str, backend: str = "vllm"
+    messages: list[ChatCompletionMessageParam],
+    url: str,
+    token: str,
+    model: str,
+    backend: str = "vllm",
 ) -> dict:
     # Lazy: the OpenAI client is a heavy optional dependency (see "Lazy imports
     # for heavy optional dependencies" in CLAUDE.md), and only --judge needs it.
@@ -563,7 +567,7 @@ def call_judge(
     )
     response = client.chat.completions.create(
         model=model,
-        messages=cast("list[ChatCompletionMessageParam]", messages),
+        messages=messages,
         max_tokens=800,
         temperature=0.0,
         extra_body=extra_body,

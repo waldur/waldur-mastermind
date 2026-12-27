@@ -35,6 +35,7 @@ from django.db import transaction
 from django.db.models import CharField, F, Func, Subquery, Value
 from django.db.models.fields import PositiveIntegerField
 from django.db.models.sql.query import (
+    # Internal Django query helper not exported in django-stubs.
     get_order_dir,  # ty: ignore[missing-module-member]
 )
 from django.http import HttpRequest, QueryDict
@@ -1544,6 +1545,7 @@ class SubqueryCount(Subquery):
     # Custom Count function to just perform simple count on any queryset without grouping.
     # Source: https://gist.github.com/bblanchon/9e158058fe360e93b1c5d5ce5310015e
     template = "(SELECT count(*) FROM (%(subquery)s) _count)"
+    # Django Subquery allows subclasses to set output_field as a class attribute.
     output_field = PositiveIntegerField()  # ty: ignore[incompatible-mutable-override]
 
 

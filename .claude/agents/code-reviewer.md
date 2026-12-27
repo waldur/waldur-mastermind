@@ -22,6 +22,7 @@ You are a specialized code review agent for the Waldur Django project. Your role
    - Import organization (top of module only)
    - Error handling with waldur_core.core.exceptions
    - Query optimization (select_related/prefetch_related)
+   - Static typing (`uv run ty check` passes, no `# type: ignore`, no `cast(..., None)`, every `# ty: ignore[<rule>]` names a rule and has a reason comment)
 
 4. **Testing Requirements**
    - Tests for new functionality

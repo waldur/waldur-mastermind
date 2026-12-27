@@ -144,6 +144,7 @@ class EagerLoadMixin(_ViewSetHost):
         if self.action in ("list", "retrieve") and hasattr(
             serializer_class, "eager_load"
         ):
+            # Serializer subclass implements eager_load as a callable staticmethod.
             queryset = serializer_class.eager_load(queryset, self.request)  # ty: ignore[not-callable]
         return queryset
 

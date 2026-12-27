@@ -55,6 +55,20 @@ repos:
         files: '^src/.*\.py$'
         exclude: '(^|/)(tests|migrations)/'
 
+      - id: ty-ignore-format
+        name: "require rule ID and reason on ty: ignore comments"
+        entry: python scripts/check_ty_ignores.py
+        language: python
+        files: '^src/.*\.py$'
+        exclude: '(^|/)(tests|migrations)/'
+
+      - id: ty-check
+        name: type check Python sources (ty)
+        entry: bash -c 'if [ -x .venv/bin/ty ]; then .venv/bin/ty check; fi'
+        language: system
+        pass_filenames: false
+        files: '^(src|scripts|tests|stubs)/.*\.py$|^conftest\.py$|^pyproject\.toml$'
+
       - id: semgrep
         name: run Semgrep static guardrails
         entry: semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off --no-git-ignore --exclude-rule semgrep.literal-choices --exclude-rule semgrep.plain-choices-class --error --quiet

@@ -1805,21 +1805,19 @@ class ProtectedProposalListSerializer(serializers.HyperlinkedModelSerializer):
             not on_team
             and proposal_permissions.manages_call_workflow(user, obj.round.call)
         ):
-            return cast(
-                list,
+            return list(
                 ProposalReviewSerializer(
                     reviews_qs, many=True, context=self.context
-                ).data,
+                ).data
             )
 
         if not on_team:
             own_reviews = reviews_qs.filter(reviewer=user)
             if own_reviews.exists():
-                return cast(
-                    list,
+                return list(
                     ProposalReviewSerializer(
                         own_reviews, many=True, context=self.context
-                    ).data,
+                    ).data
                 )
 
         # The applicant team's view
@@ -1832,11 +1830,10 @@ class ProtectedProposalListSerializer(serializers.HyperlinkedModelSerializer):
             and on_team
         ):
             submitted_reviews = reviews_qs.filter(state=models.Review.States.SUBMITTED)
-            return cast(
-                list,
+            return list(
                 ProposalReviewSerializer(
                     submitted_reviews, many=True, context=self.context
-                ).data,
+                ).data
             )
 
         return []

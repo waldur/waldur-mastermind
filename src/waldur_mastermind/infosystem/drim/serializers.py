@@ -763,6 +763,7 @@ class DRTimingSerializer(serializers.Serializer):
 class DRGateConfirmationSerializer(serializers.Serializer):
     secret_name = serializers.CharField()
     given = serializers.IntegerField()
+    # Serializer field name shadows DRF Field attribute.
     required = serializers.IntegerField()  # ty: ignore[invalid-assignment]
     confirmed_by = serializers.ListField(child=serializers.CharField())
 
@@ -1277,6 +1278,7 @@ class DRRecoveryGapSerializer(serializers.Serializer):
 
 
 class DRRecoveryPlanSerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=[("package", "package"), ("manifest", "manifest")],
         help_text="package: the newest complete package's manifest; manifest: "
@@ -1318,6 +1320,7 @@ class DRPlanSlotSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The key of the step the slot follows; null at the start.",
     )
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
 
 

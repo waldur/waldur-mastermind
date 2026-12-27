@@ -11,7 +11,10 @@ from uuid import uuid4
 
 from celery import Task as CeleryTask
 from celery import current_app, shared_task
-from celery.app.task import _reprtask  # ty: ignore[missing-module-member]
+from celery.app.task import (
+    # Private Celery helper not declared in celery-types.
+    _reprtask,  # ty: ignore[missing-module-member]
+)
 from celery.local import Proxy
 from celery.result import AsyncResult
 from celery.worker.request import Request

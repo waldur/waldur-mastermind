@@ -119,6 +119,7 @@ class ToolExecutor:
                 return tool.execute(
                     self.access,
                     arguments,
+                    # Tools requiring confirmation accept confirmation_token on execute.
                     confirmation_token=confirmation_token,  # ty: ignore[unknown-argument]
                 )
             if tool.name is ToolName.SEARCH_TOOLS:
@@ -126,6 +127,7 @@ class ToolExecutor:
                 return tool.execute(
                     self.access,
                     arguments,
+                    # SearchToolsTool accepts permitted on execute.
                     permitted=self.permitted,  # ty: ignore[unknown-argument]
                 )
             return tool.execute(self.access, arguments)

@@ -14,6 +14,7 @@ verified**.
 """
 
 import logging
+from typing import NoReturn
 
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -88,7 +89,7 @@ class BasePasskeyView(APIView):
             raise ValidationError(_("This passkey ceremony is no longer valid."))
         return ceremony
 
-    def handle_passkey_error(self, error):
+    def handle_passkey_error(self, error) -> NoReturn:
         from rest_framework.exceptions import ValidationError
 
         raise ValidationError(str(error))

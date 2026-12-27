@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -8,7 +8,6 @@ from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
@@ -374,7 +373,7 @@ class ServiceProviderProjectGroup(
     )
     name = models.CharField(max_length=NAME_MAX_LENGTH)
     gid = models.BigIntegerField(null=True, blank=True)
-    tracker = cast(FieldInstanceTracker, FieldTracker(fields=["name", "gid"]))
+    tracker = FieldTracker(fields=["name", "gid"])
 
     class Meta:
         app_label = "marketplace"

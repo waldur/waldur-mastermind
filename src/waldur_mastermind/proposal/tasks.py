@@ -3206,6 +3206,7 @@ def send_workflow_step_deadline_reminders():
         # dropped annotation fails loudly rather than silence every reminder.
         due = cast(
             datetime | None,
+            # Annotated onto the queryset above.
             instance.effective_deadline,  # ty: ignore[missing-attribute]
         )
         if due is None:

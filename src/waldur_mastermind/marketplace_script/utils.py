@@ -4,7 +4,7 @@ import logging
 import os
 import tarfile
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from docker.errors import ContainerError, DockerException, ImageNotFound
 from rest_framework import serializers as rf_serializers
@@ -95,7 +95,7 @@ def execute_script_in_docker(image, command, src, **kwargs):
             "ignored: script containers are created, started and removed by Waldur.",
             ", ".join(dropped),
         )
-    create_kwargs = {
+    create_kwargs: dict[str, Any] = {
         "image": image,
         "command": [command, "script"],
         "working_dir": "/work",
@@ -118,7 +118,8 @@ def execute_script_in_docker(image, command, src, **kwargs):
                 exit_status,
                 create_kwargs["command"],
                 image,
-                container.logs(stdout=False, stderr=True),
+                # docker-py passes bytes for stderr at runtime; types-docker stubs type it as str | None.
+                container.logs(stdout=False, stderr=True),  # ty: ignore[invalid-argument-type]
             )
         return str(container.logs(stdout=True, stderr=True), "utf-8")
     finally:
@@ -316,7 +317,7 @@ class ContainerExecutorMixin:
     if TYPE_CHECKING:
         order: Order  # Set by the processor, or by the caller of a dry run.
 
-    hook_type = cast(str, NotImplemented)
+    hook_type: str
 
     def send_request(self, user, resource=None, dry_run=False):
         from kubernetes.client.rest import ApiException

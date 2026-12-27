@@ -902,7 +902,7 @@ class StepWork:
         try:
             source, parameter = parse_contributor_source(call_step.contributor_source)
         except ValueError:
-            source = None
+            source, parameter = None, None
         if source == ContributorSources.PROPOSAL_ROLE:
             refs.append(parameter)
         if (

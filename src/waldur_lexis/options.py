@@ -51,16 +51,16 @@ class HeappePluginOptions(PluginOptions):
     )
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any] | None) -> Self:
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> Self:
         # Legacy DB records and fixtures store heappe_cluster_id as an int even
         # though the API serializer exposes it as a nullable blankable string.
         if (
-            isinstance(data, Mapping)
-            and isinstance(data.get("heappe_cluster_id"), int)
-            and not isinstance(data.get("heappe_cluster_id"), bool)
+            isinstance(raw, Mapping)
+            and isinstance(raw.get("heappe_cluster_id"), int)
+            and not isinstance(raw.get("heappe_cluster_id"), bool)
         ):
-            data = {**data, "heappe_cluster_id": str(data["heappe_cluster_id"])}
-        return super().from_dict(data)
+            raw = {**raw, "heappe_cluster_id": str(raw["heappe_cluster_id"])}
+        return super().from_dict(raw)
 
 
 @dataclass(frozen=True, repr=False)

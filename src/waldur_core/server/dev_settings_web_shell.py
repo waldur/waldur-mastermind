@@ -8,6 +8,7 @@ from waldur_core.server.dev_settings import *  # noqa: F401,F403
 #   uv run waldur web_shell
 # The base settings define WALDUR_CORE dynamically.
 WALDUR_CORE["WEB_SHELL_ENABLED"] = True  # noqa: F405  # ty: ignore[unresolved-reference]
+# The base settings define WALDUR_CORE dynamically.
 WALDUR_CORE["WEB_SHELL_URL"] = os.environ.get(  # noqa: F405  # ty: ignore[unresolved-reference]
     "WALDUR_WEB_SHELL_URL", "http://localhost:18090/webshell/"
 )

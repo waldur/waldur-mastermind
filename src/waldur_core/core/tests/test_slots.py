@@ -62,7 +62,8 @@ class SlotTest(SimpleTestCase):
         original = _Provider(call=_first)
         self.slot.register(original)
         with self.assertRaises(ZeroDivisionError), self.slot.override(None):
-            1 / 0
+            # Intentional division by zero to verify slot restoration after an exception.
+            1 / 0  # ty: ignore[division-by-zero]
         self.assertIs(self.slot.get(), original)
 
     def test_missing_only_when_the_providing_app_is_installed(self):

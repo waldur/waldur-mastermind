@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from typing import Any
 
 from add_demo_chat_project import add_chat_project
 
@@ -1177,7 +1178,7 @@ class Builder:
                 },
             )
 
-        self.agency_meta = {}
+        self.agency_meta: dict[str, dict[str, Any]] = {}
         for key, name, abbr, country, org_type, lat, lon, scale, first in AGENCIES:
             uuid = self.next_uuid("customer")
             self.customers[key] = uuid
@@ -1226,7 +1227,7 @@ class Builder:
 
         checklist_uuid = self.build_compliance_checklist()
 
-        self.offerings = {}
+        self.offerings: dict[str, dict[str, Any]] = {}
         for spec in OFFERINGS:
             uuid = self.next_uuid("offering")
             row = {
@@ -1411,7 +1412,7 @@ class Builder:
             role(username, role_name, "structure.project", self.projects[project][0])
 
     def build_resources(self):
-        self.resources = []
+        self.resources: list[dict[str, Any]] = []
         for project_name, (
             project_uuid,
             agency,

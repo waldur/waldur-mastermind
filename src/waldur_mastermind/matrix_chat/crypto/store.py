@@ -56,10 +56,10 @@ def _conflict_target(model):
 
 
 class _Database(Psycopg3Database):
-    def conflict_update(self, on_conflict, query):
+    def conflict_update(self, oc, query):
         # nio writes with SQLite's REPLACE: delete the clashing row, insert the
         # new one. The Postgres equivalent updates the row in place.
-        if (on_conflict._action or "").lower() == "replace":
+        if (oc._action or "").lower() == "replace":
             model = query.model
             target = _conflict_target(model)
             preserve = [
@@ -67,12 +67,12 @@ class _Database(Psycopg3Database):
                 for field in model._meta.sorted_fields
                 if not isinstance(field, AutoField) and field.column_name not in target
             ]
-            on_conflict = OnConflict(
+            oc = OnConflict(
                 conflict_target=target,
                 preserve=preserve or None,
                 action=None if preserve else "ignore",
             )
-        return super().conflict_update(on_conflict, query)
+        return super().conflict_update(oc, query)
 
 
 def database_settings(alias="default"):

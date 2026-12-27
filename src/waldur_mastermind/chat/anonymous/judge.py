@@ -5,7 +5,7 @@ import re
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import httpx
 import openai
@@ -451,7 +451,7 @@ def build_judge_messages(
     transcript: str,
     tool_results: str,
     rubric: list[tuple[str, str]] | None = None,
-) -> list[dict]:
+) -> "list[ChatCompletionMessageParam]":
     """Render the system prompt with the deployment-derived intent rubric.
 
     Pass ``rubric`` when the caller wants to reuse a pre-built rubric
@@ -470,7 +470,7 @@ def build_judge_messages(
     ]
 
 
-def call_judge_llm(messages: list[dict]) -> JudgeResponse:
+def call_judge_llm(messages: "list[ChatCompletionMessageParam]") -> JudgeResponse:
     client = openai.OpenAI(
         api_key=config.AI_ASSISTANT_API_TOKEN,
         base_url=config.AI_ASSISTANT_API_URL,
@@ -478,7 +478,7 @@ def call_judge_llm(messages: list[dict]) -> JudgeResponse:
     )
     response = client.chat.completions.create(
         model=config.AI_ASSISTANT_MODEL,
-        messages=cast("list[ChatCompletionMessageParam]", messages),
+        messages=messages,
         max_tokens=JUDGE_MAX_TOKENS,
         # temperature=0.0 for reproducible verdicts; some providers reject it but it's widely supported.
         temperature=0.0,

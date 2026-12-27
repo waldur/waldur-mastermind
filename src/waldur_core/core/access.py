@@ -156,7 +156,7 @@ def looks_up_object[C: Callable](check: C) -> C:
     ``permission_factory``; see ``requires_object``.
     """
     # Only that there are sources is read for such a check, not what they are.
-    check.sources = ["*"]  # ty: ignore[missing-attribute]
+    setattr(check, "sources", ["*"])
     return check
 
 

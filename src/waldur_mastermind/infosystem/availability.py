@@ -61,7 +61,6 @@ from __future__ import annotations
 import itertools
 from collections import deque
 from dataclasses import dataclass, field
-from typing import cast
 
 from . import enums
 
@@ -197,11 +196,13 @@ def _sites(resources: list[Resource]) -> dict[str, list[Resource]]:
 
 
 def _site_value(resources: list[Resource]) -> float | None:
-    values = [resource.site_value for resource in resources]
-    if any(value is None for value in values):
+    values = [
+        resource.site_value for resource in resources if resource.site_value is not None
+    ]
+    if len(values) != len(resources):
         return None
     # Offerings of one mapped site that promise differently: the lower one.
-    return min(cast(list[float], values))
+    return min(values)
 
 
 def _component_value(component: Component) -> tuple[float | None, list[dict]]:
@@ -234,10 +235,11 @@ def _component_value(component: Component) -> tuple[float | None, list[dict]]:
     for _key, resources in sorted(grouped.items(), key=lambda item: item[1][0].site):
         site_value = _site_value(resources)
         values = [resource.value for resource in resources]
+        known_values = [v for v in values if v is not None]
         pool = None
         value = None
-        if all(v is not None for v in values):
-            pool = at_least(cast(list[float], values), needed)
+        if len(known_values) == len(values):
+            pool = at_least(known_values, needed)
             if site_value is not None:
                 value = site_value * pool
         if value is None:

@@ -154,6 +154,7 @@ def _get_project_spend_info_by_project_id(request, user, project_id):
     return JsonResponse(None)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication])
@@ -243,6 +244,7 @@ project_spend_info.cls.access_declarations = {
 }
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication])
@@ -520,6 +522,7 @@ def customer_spend_info(request):
 customer_spend_info.cls.access_declarations = {"get": [access.staff_or_support()]}
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([])
@@ -630,6 +633,7 @@ fetch_job.cls.access_declarations = {
 }
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     parameters=[
         OpenApiParameter(
@@ -794,6 +798,7 @@ access_for_email.cls.access_declarations = {
 }
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication])
@@ -825,6 +830,7 @@ def whoami(request):
 whoami.cls.access_declarations = {"get": [access.owned("The caller's own profile.")]}
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([])
@@ -955,6 +961,7 @@ get_api_token.cls.access_declarations = {
 }
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     description=(
         "Map OpenPortal destination strings to Waldur Offering objects. "
@@ -1039,6 +1046,7 @@ def offering_mapping(request):
 offering_mapping.cls.access_declarations = {"get": [access.authenticated()]}
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     description=(
         "Map OpenPortal ProjectIdentifier strings to Waldur Project objects. "
@@ -1147,6 +1155,7 @@ project_mapping.cls.access_declarations = {
 }
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     description=(
         "Map OpenPortal UserIdentifier strings (or email addresses) to Waldur User objects. "
@@ -1892,6 +1901,7 @@ def _get_user_projects(user):
     return projects
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @authentication_classes([])
@@ -2002,6 +2012,7 @@ def _get_project_allowed_domains(project):
     return sorted(union)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     responses={200: serializers.ProjectEmailPolicyResponseSerializer},
     description=(

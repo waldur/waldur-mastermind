@@ -607,6 +607,8 @@ class TerminatedProjectIntegrationRestrictionsTest(APITestCase):
                             "value": "test",
                         }
                     ]
+                else:
+                    raise AssertionError(f"Unexpected operation: {operation}")
 
                 url = factories.ProjectFactory.get_url(self.project, action=operation)
                 if operation == "submit_answers":

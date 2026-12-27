@@ -1730,7 +1730,7 @@ class RemoteProjectViewSet(core_views.ActionsViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        tasks.apply_membership_control.delay(  # type: ignore[attr-defined]
+        tasks.apply_membership_control.delay(
             core_utils.serialize_instance(remote_project),
             new_control=serializer.validated_data["membership_control"],
             performed_by_id=request.user.id,

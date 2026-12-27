@@ -544,6 +544,7 @@ class UserRoleDetailsSerializer(serializers.ModelSerializer):
     )
     created_by_full_name = serializers.ReadOnlyField(source="created_by.full_name")
     created_by_uuid = serializers.UUIDField(read_only=True, source="created_by.uuid")
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     grant_reason = serializers.CharField(read_only=True)
 
@@ -602,6 +603,7 @@ class PermissionSerializer(serializers.ModelSerializer):
     project_uuid = serializers.SerializerMethodField()
     scope_is_removed = serializers.SerializerMethodField()
     # Provenance of a machine-issued grant; never settable over the API.
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
 
     class Meta:

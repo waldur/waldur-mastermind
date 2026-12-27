@@ -528,6 +528,7 @@ class RemoteAllocation(
         # also keeping note of the allowed email domains
         # for this project
         for user_id in get_project_users(project.id):
+            user = None
             try:
                 user = core_models.User.objects.filter(id=user_id)
 
@@ -2110,6 +2111,8 @@ class ProjectTemplate(core_models.UuidMixin, models.Model):
         elif allocation is None:
             # If allocation is None, treat it as 0 credits
             credits = 0.0
+        else:
+            raise TypeError(f"Unsupported allocation type: {type(allocation).__name__}")
 
         return self.exceeds_approval_limit(credits) or self.exceeds_max_credit_limit(
             credits
@@ -2137,6 +2140,8 @@ class ProjectTemplate(core_models.UuidMixin, models.Model):
         elif allocation is None:
             # If allocation is None, treat it as 0 credits
             credits = 0.0
+        else:
+            raise TypeError(f"Unsupported allocation type: {type(allocation).__name__}")
 
         return self.exceeds_max_credit_limit(credits)
 

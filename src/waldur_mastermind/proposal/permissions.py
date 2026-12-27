@@ -813,11 +813,13 @@ def support_can_read(check):
     for attr in ("permission", "sources"):
         if hasattr(check, attr):
             setattr(wrapper, attr, getattr(check, attr))
+    # Read by access.py off the check function itself.
     wrapper.access_entries = [  # ty: ignore[missing-attribute]
         access.any_of(
             access.custom("Global support, for reads."), *access.describe_check(check)
         )
     ]
+    # Read by access.py off the check function itself.
     wrapper.needs_object = access.needs_object(check)  # ty: ignore[missing-attribute]
     return wrapper
 

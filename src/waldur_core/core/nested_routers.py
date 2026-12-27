@@ -73,7 +73,7 @@ class NestedMixin(_RouterHost):
             # behavior is ALWAYS consistent with the parent. If we didn't, we might create
             # a situation where the parent's trailing slash is truthy (but not '/') and
             # we set our trailing slash to just '/', leading to inconsistent behavior.
-            self.trailing_slash = parent_router.trailing_slash  # type: ignore[has-type]
+            self.trailing_slash = parent_router.trailing_slash
 
         parent_registry = [
             registered
@@ -105,7 +105,7 @@ class NestedMixin(_RouterHost):
                 cast(NestedMixin, parent_router).parent_regex + self.parent_regex
             )
 
-        for route in self.routes:  # type: ignore[has-type]
+        for route in self.routes:
             route_contents = route._asdict()
 
             # This will get passed through .format in a little bit, so we need
@@ -143,7 +143,7 @@ class NestedMixin(_RouterHost):
         return mappings
 
 
-class NestedSimpleRouter(NestedMixin, SimpleRouter):  # type: ignore[misc]
+class NestedSimpleRouter(NestedMixin, SimpleRouter):
     """Create a NestedSimpleRouter nested within `parent_router`
     Args:
 

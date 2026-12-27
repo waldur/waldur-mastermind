@@ -1882,6 +1882,7 @@ class IssueTagSerializer(
 class IssueLinkSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.SlugRelatedField(  # ty: ignore[invalid-assignment]
         slug_field="uuid", queryset=models.Issue.objects.all()
     )
@@ -2241,6 +2242,7 @@ class AtlassianCustomFieldResponseSerializer(serializers.Serializer):
     name = serializers.CharField()
     clause_names = serializers.ListField(child=serializers.CharField(), required=False)
     field_type = serializers.CharField(required=False)
+    # Serializer field name shadows DRF Field attribute.
     required = serializers.BooleanField(default=False)  # ty: ignore[invalid-assignment]
 
 

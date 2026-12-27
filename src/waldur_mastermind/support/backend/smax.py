@@ -163,6 +163,7 @@ class SmaxServiceBackend(SupportBackend):
             return
 
         # update an issue
+        backend_user = None
         try:
             backend_issue = self.manager.get_issue(issue.backend_id)
             if backend_issue is None:
@@ -374,7 +375,7 @@ class SmaxServiceBackend(SupportBackend):
                 f"Multiple SupportUser objects returned when updating issue {issue.id}: {str(e)}"
             )
             # Additional diagnostics
-            if "backend_user" in locals():
+            if backend_user is not None:
                 duplicates = models.SupportUser.objects.filter(
                     backend_id=backend_user.id,
                     backend_name=self.backend_name,

@@ -256,7 +256,7 @@ class AuthorizationView(View):
         except oauth_errors.OAuth2Error as error:
             # Whoever registers a DCR or CIMD client picks its redirect URI, so
             # sending the browser there unasked would make this a redirector.
-            if not is_registered_by_admin(error.client_id):
+            if not error.redirect_uri or not is_registered_by_admin(error.client_id):
                 return error_page(error)
             return OAuth2ResponseRedirect(
                 add_issuer(request, error.in_uri(error.redirect_uri)),

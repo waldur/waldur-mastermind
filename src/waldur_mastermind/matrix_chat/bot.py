@@ -265,8 +265,8 @@ class MatrixBot:
         self.user_id = settings.user_id
         self.display_name = settings.display_name
         # Set by start(), before anything else uses them.
-        self.client = cast("AsyncClient", None)
-        self.identity = cast("models.MatrixBotIdentity", None)
+        self.client: AsyncClient
+        self.identity: models.MatrixBotIdentity
         # The first sync after a fresh store replays recent history; its
         # commands were answered by whoever ran then, or are too old to answer.
         self._answer_commands = False

@@ -1,5 +1,5 @@
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import reversion
 from cryptography.fernet import InvalidToken
@@ -881,6 +881,8 @@ class BaseResourceViewSet(
             case scope if isinstance(scope, structure_models.BaseResource):
                 # Case when Waldur has direct access to the backend resource
                 pull_executor.execute(scope)
+            case _:
+                pass
 
         return Response(
             {"detail": _("Pull operation was successfully scheduled.")},
@@ -3645,7 +3647,7 @@ class ProviderOfferingResourcesMixin(_ProviderOfferingViewSetHost):
         serializer = serializer_class(
             instance=customer_queryset, many=True, context=self.get_serializer_context()
         )
-        page = self.paginate_queryset(cast("list[Any]", serializer.data))
+        page = self.paginate_queryset(list(serializer.data))
         return self.get_paginated_response(page)
 
     customers_permissions = [

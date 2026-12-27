@@ -115,6 +115,8 @@ def handle_aggregated_quotas(sender, instance: QuotaUsage, **kwargs):
                 delta = quota.delta
             elif signal == signals.pre_delete:
                 delta = -quota.delta
+            else:
+                continue
             ancestor.add_quota_usage(field.name, delta)
         except (AttributeError, ObjectDoesNotExist):
             # Skip if ancestor is being deleted

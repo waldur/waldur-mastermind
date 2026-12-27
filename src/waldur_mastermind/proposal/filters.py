@@ -287,7 +287,8 @@ def reviewer_names(uuids) -> dict:
 
 class ProposalFilter(django_filters.FilterSet):
     if TYPE_CHECKING:
-        request: "UserRequest"  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: "UserRequest"  # ty: ignore[incompatible-mutable-override]
 
     slug = django_filters.CharFilter(
         field_name="slug", lookup_expr="exact", label="Slug"
@@ -718,7 +719,8 @@ REVIEWER_NAME_MIN_LENGTH = 3
 
 class ReviewFilter(django_filters.FilterSet):
     if TYPE_CHECKING:
-        request: "UserRequest"  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: "UserRequest"  # ty: ignore[incompatible-mutable-override]
 
     proposal = core_filters.URLFilter(
         view_name="proposal-proposal-detail", field_name="proposal__uuid"
@@ -862,7 +864,8 @@ class RequestedOfferingFilter(django_filters.FilterSet):
 
 class RequestedResourceFilter(django_filters.FilterSet):
     if TYPE_CHECKING:
-        request: "UserRequest"  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: "UserRequest"  # ty: ignore[incompatible-mutable-override]
 
     involved = django_filters.BooleanFilter(
         method="filter_involved",
@@ -1187,7 +1190,8 @@ class COIDisclosureFormFilter(django_filters.FilterSet):
 
 class CallReviewerPoolFilter(django_filters.FilterSet):
     if TYPE_CHECKING:
-        request: "UserRequest"  # The views that use the filter require sign-in.
+        # The views that use the filter require sign-in; FilterSet.request is typed as HttpRequest | None.
+        request: "UserRequest"  # ty: ignore[incompatible-mutable-override]
 
     call_uuid = core_filters.RelatedUUIDFilter(
         view_name="proposal-public-call-detail", field_name="call__uuid"

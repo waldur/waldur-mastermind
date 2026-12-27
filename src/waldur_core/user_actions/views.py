@@ -36,6 +36,7 @@ class UserActionViewSet(viewsets.ReadOnlyModelViewSet):
     """ViewSet for user actions"""
 
     if TYPE_CHECKING:
+        # View requires authentication; narrow DRF Request to UserRequest.
         request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     queryset = models.UserAction.objects.select_related("content_type").all()
@@ -424,6 +425,7 @@ class UserActionProviderViewSet(viewsets.ReadOnlyModelViewSet):
     """ViewSet for viewing registered action providers (admin only)"""
 
     if TYPE_CHECKING:
+        # View requires authentication; narrow DRF Request to UserRequest.
         request: UserRequest  # ty: ignore[incompatible-mutable-override]
 
     queryset = models.UserActionProvider.objects.all()

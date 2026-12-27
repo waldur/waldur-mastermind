@@ -1,5 +1,4 @@
 import re
-from typing import TYPE_CHECKING, cast
 from urllib.parse import urlparse
 
 import requests
@@ -18,9 +17,6 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.user_attributes import get_federated_identity_sync_allowed_fields
 
 from . import discovery, models
-
-if TYPE_CHECKING:
-    from rest_framework.exceptions import ErrorDetail
 
 
 class AuthSerializer(serializers.Serializer):
@@ -112,8 +108,8 @@ class IdentityProviderSerializer(serializers.ModelSerializer):
                 url_field.run_validation(url)
             except ValidationError as e:
                 # A field reports its errors as a list.
-                detail = cast("list[ErrorDetail]", e.detail)
-                raise ValidationError(f"Invalid redirect URL {url}: {detail[0]}")
+                assert isinstance(e.detail, list)
+                raise ValidationError(f"Invalid redirect URL {url}: {e.detail[0]}")
 
             # Parse URL for additional validation
             parsed = urlparse(url)

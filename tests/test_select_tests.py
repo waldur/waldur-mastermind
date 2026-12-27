@@ -1149,6 +1149,7 @@ def test_reachable_commands_follow_call_command_and_imports():
     import select_tests
 
     reachable = select_tests.e2e_reachable_commands()
+    assert reachable is not None
     # call_command in marketplace/usage/tasks.py and demo_presets/manifest.py
     assert "init_component_usage_reporting" in reachable
     assert "import_structure" in reachable

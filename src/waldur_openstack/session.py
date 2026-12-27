@@ -74,13 +74,13 @@ class TimedSession(keystone_session.Session):
             # Session.__del__ never closes it.
             self._session = self.session
 
-    def request(self, url, method, **kwargs):
+    def request(self, url, method, *args, **kwargs):
         start = time.perf_counter()
         status: int | str = "-"
         error: str | None = None
         response = None
         try:
-            response = super().request(url, method, **kwargs)
+            response = super().request(url, method, *args, **kwargs)
             status = response.status_code
             # keystoneauth retries a 401 itself. When that retry mints a new
             # token, persist it so the next pull does not replay the stale one.

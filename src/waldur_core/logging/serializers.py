@@ -52,6 +52,7 @@ class EventListSerializer(serializers.ListSerializer):
 
 
 class EventSerializer(RestrictedSerializerMixin, serializers.ModelSerializer):
+    # Serializer field name shadows DRF Field attribute.
     context = serializers.JSONField(read_only=True)  # ty: ignore[invalid-assignment]
 
     class Meta:
@@ -580,6 +581,7 @@ class MyNotificationSerializer(
     serializer_url_field = NotificationUrlField
 
     body_html = serializers.SerializerMethodField()
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         source="notification_source",
         choices=models.NotificationSource.choices,
@@ -721,6 +723,7 @@ class SystemLogSerializer(serializers.ModelSerializer):
 
 
 class SystemLogStatsInstanceSerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     instance = serializers.CharField(read_only=True)
     count = serializers.IntegerField(read_only=True)
@@ -733,6 +736,7 @@ class SystemLogStatsResponseSerializer(serializers.Serializer):
 
 
 class SystemLogInstanceSerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     instance = serializers.CharField(read_only=True)
     last_seen = serializers.DateTimeField(read_only=True)
@@ -1644,6 +1648,7 @@ class EventConsumerRegistrationSerializer(serializers.Serializer):
             # this module is deliberately free of marketplace imports -- the same
             # reason EventConsumerScope binds through a GenericForeignKey.
             if (app_label, model_name) == ("marketplace", "serviceprovider"):
+                # ServiceProvider has a customer FK, but is resolved dynamically via ContentType.
                 instance = instance.customer  # ty: ignore[missing-attribute]
                 content_type = ContentType.objects.get_by_natural_key(
                     "structure", "customer"

@@ -22,11 +22,11 @@ class Command(BaseCommand):
     help = """Prints Mastermind notifications with a description and templates"""
 
     def handle(self, *args, **options):
-        file_engine = cast("list[DjangoTemplates]", engines.all())
+        file_engine = cast("DjangoTemplates", engines.all()[0])
         # reset loaders to use only filesystem based
-        file_engine[0].engine.loaders = CUSTOM_LOADER_SETTING
+        file_engine.engine.loaders = CUSTOM_LOADER_SETTING
         # reset cached_property
-        file_engine[0].engine.__dict__.pop("template_loaders", None)
+        file_engine.engine.__dict__.pop("template_loaders", None)
 
         output = [
             "# Notifications\n",
@@ -75,7 +75,7 @@ class Command(BaseCommand):
                     template_path = f"{key}/{template['path']}"
                     output.append(f'=== "{template_path}"\n')
                     output.append("```txt\n")
-                    source = file_engine[0].get_template(template_path).template.source
+                    source = file_engine.get_template(template_path).template.source
                     source = source.replace("\n", f"\n{TAB_OF_4}")
                     source = re.sub(" +\n", "\n", source)
                     source = source.rstrip()

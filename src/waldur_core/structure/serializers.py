@@ -389,6 +389,7 @@ class ScienceSubDomainSerializer(serializers.HyperlinkedModelSerializer):
 
 class ScienceDomainPresetSerializer(serializers.Serializer):
     name = serializers.CharField()
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
     description = serializers.CharField()
 
@@ -1079,6 +1080,7 @@ class OrganizationGroupSerializer(serializers.HyperlinkedModelSerializer):
     def get_customers_count(self, group: models.OrganizationGroup) -> int:
         # Injected to queryset via annotate in view
         try:
+            # Annotated onto the queryset by the view.
             return group.customers_count  # ty: ignore[missing-attribute]
         except AttributeError:
             return 0
@@ -3061,6 +3063,7 @@ class UserRegistrationTrendSerializer(serializers.Serializer):
 class AttributeSourceDetailSerializer(serializers.Serializer):
     """Serializer for a single attribute source entry with staleness info."""
 
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.CharField()  # ty: ignore[invalid-assignment]
     timestamp = serializers.CharField()
     age_days = serializers.FloatField()
@@ -3870,6 +3873,7 @@ class ConfirmEmailRequestSerializer(serializers.Serializer):
 
 
 class CountrySerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField(read_only=True)  # ty: ignore[invalid-assignment]
     value = serializers.CharField(read_only=True)
 
@@ -4213,6 +4217,7 @@ class QuestionAnswerSerializer(
     question_uuid = serializers.UUIDField(source="uuid", read_only=True)
     question_description = serializers.CharField(source="description", read_only=True)
     question_type = serializers.CharField(read_only=True)
+    # Serializer field name shadows DRF Field attribute.
     required = serializers.BooleanField(read_only=True)  # ty: ignore[invalid-assignment]
     order = serializers.IntegerField(read_only=True)
     question_options = serializers.SerializerMethodField()

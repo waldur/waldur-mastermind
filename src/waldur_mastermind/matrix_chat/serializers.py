@@ -560,6 +560,7 @@ class MatrixAppserviceStatusSerializer(serializers.Serializer):
 
 class MatrixDiagnosticCheckSerializer(serializers.Serializer):
     name = serializers.CharField()
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
     ok = serializers.BooleanField()
     detail = serializers.CharField()
@@ -590,6 +591,7 @@ class LiveKitTrackSerializer(serializers.Serializer):
     muted = serializers.BooleanField()
     width = serializers.IntegerField()
     height = serializers.IntegerField()
+    # Serializer field name shadows DRF Field attribute.
     source = serializers.CharField(  # ty: ignore[invalid-assignment]
         help_text="What the track carries, as LiveKit names it: CAMERA, "
         "MICROPHONE, SCREEN_SHARE, SCREEN_SHARE_AUDIO or UNKNOWN."

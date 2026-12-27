@@ -20,11 +20,12 @@ from waldur_openstack import models
 
 try:  # pragma: no cover - integration tested in the T4 MR
     from waldur_openstack import (
+        # Optional sibling-MR helper; ImportError is caught and handled below.
         external_network_usage,  # ty: ignore[missing-module-member]
     )
 except ImportError:  # T4 (WAL-9974) is a sibling MR — the diagnose check
     # for pool capacity gracefully degrades if the helper isn't available.
-    external_network_usage = None  # type: ignore[assignment]
+    external_network_usage = None
 
 
 CheckStatus = Literal["ok", "warn", "fail", "skip"]

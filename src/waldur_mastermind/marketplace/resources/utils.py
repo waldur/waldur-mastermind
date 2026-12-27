@@ -1639,6 +1639,7 @@ def notification_about_project_ending(end_date):
         on_project_date, groups = _resource_termination_groups(project)
         # For the notification's template.
         project.resources_on_project_date = on_project_date  # ty: ignore[missing-attribute]
+        # Transient attribute attached for the notification template.
         project.termination_groups = groups  # ty: ignore[missing-attribute]
 
         for user in users:

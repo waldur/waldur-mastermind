@@ -89,7 +89,8 @@ class TemplatePolicySerializer(serializers.ModelSerializer):
         "it, to none until organization groups are added.",
     )
 
-    class Meta:
+    # Django model nested Meta class.
+    class Meta:  # ty: ignore[incompatible-attribute-override]
         model = models.SlurmPeriodicUsagePolicy
         fields = (*TEMPLATE_FIELDS, COMPONENT_LIMITS)
 

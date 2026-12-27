@@ -25,7 +25,6 @@ from model_utils import FieldTracker
 from model_utils.fields import AutoCreatedField
 from model_utils.managers import SoftDeletableManagerMixin
 from model_utils.models import SoftDeletableModel, TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 from netfields import CidrAddressField, NetManager
 from reversion import revisions as reversion
 
@@ -88,7 +87,7 @@ def validate_service_type(service_type):
         ValidationError: If the service type is not supported
     """
     if not SupportedServices.has_service_type(service_type):
-        raise ValidationError(_("Invalid service type."))  # type: ignore
+        raise ValidationError(_("Invalid service type."))
 
 
 class StructureLoggableMixin(LoggableMixin):
@@ -101,7 +100,8 @@ class StructureLoggableMixin(LoggableMixin):
 
     @classmethod
     def get_permitted_objects(cls, user):
-        return filter_queryset_for_user(cls.objects.all(), user)  # type: ignore
+        # Mixin is always combined with a Django Model that provides `objects`.
+        return filter_queryset_for_user(cls.objects.all(), user)  # ty: ignore[missing-attribute]
 
 
 class VATMixin(models.Model):
@@ -545,7 +545,7 @@ class AccessSubnet(core_models.UuidMixin, core_models.DescribableMixin, Loggable
         help_text="Set when staff created the entry. Such entries are read-only "
         "for everyone else, regardless of mask width.",
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     # Queries now start from this model rather than joining in from Customer
     # (which carries its own NetManager), so the netfields lookups —
     # inet__net_contains_or_equals — have to be available here too.
@@ -824,15 +824,12 @@ class Customer(
             "Staff users can select any affiliation; non-staff are limited to this list."
         ),
     )
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(
-            fields=[
-                "project_metadata_checklist",
-                "invoice_emails",
-                "allow_project_invitations_before_start",
-            ]
-        ),
+    tracker = FieldTracker(
+        fields=[
+            "project_metadata_checklist",
+            "invoice_emails",
+            "allow_project_invitations_before_start",
+        ]
     )
     objects = NetManager()
 
@@ -1183,7 +1180,7 @@ class Project(
         related_name="projects",
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     # Entities returned in manager available_objects are limited to not-deleted instances.
     # Entities returned in manager objects include deleted objects.
     available_objects: models.Manager["Project"] = cast(
@@ -1504,7 +1501,7 @@ class ServiceSettings(
     shared = models.BooleanField(default=False, help_text=_("Anybody can use it"))
     terms_of_services = models.URLField(max_length=255, blank=True)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     # service settings scope - VM that contains service
     content_type = models.ForeignKey(
@@ -1965,7 +1962,7 @@ class ProjectEndDateChangeRequest(core_models.UuidMixin, core_mixins.ReviewMixin
             )
         ]
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,

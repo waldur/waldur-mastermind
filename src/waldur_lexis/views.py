@@ -83,6 +83,7 @@ class LexisLinkViewSet(core_views.ActionsViewSet):
 
     def perform_destroy(self, instance):
         # Set robot account to requested deletion state
+        robot_account = None
         try:
             robot_account = instance.robot_account
             robot_account.request_deletion()

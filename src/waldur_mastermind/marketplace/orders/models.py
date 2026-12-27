@@ -14,7 +14,6 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMIntegerField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.core.models import User, generate_slug
@@ -116,7 +115,7 @@ class Order(
     output = models.TextField(blank=True)
     output_updated_at = models.DateTimeField(editable=False, null=True, blank=True)
     error_updated_at = models.DateTimeField(editable=False, null=True, blank=True)
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     created_by = models.ForeignKey(
         on_delete=models.SET_NULL,
@@ -293,9 +292,9 @@ class Order(
             # though annotated as numbers for the schema.
             cost = cast(Decimal, self.cost)
             if self.type == OrderTypes.CREATE:
-                self.cost = cost + cast(Decimal, self.plan.non_prepaid_init_price)
+                self.cost = cost + Decimal(self.plan.non_prepaid_init_price)
             elif self.type == OrderTypes.UPDATE:
-                self.cost = cost + cast(Decimal, self.plan.switch_price)
+                self.cost = cost + Decimal(self.plan.switch_price)
         # Snapshot now, over the same window as `cost` above, rather than
         # leaving old_cost_estimate to recompute it on every future read (see
         # that property's docstring for why that drifted).
@@ -719,4 +718,4 @@ class CustomerOrderAutoApproval(
 
 # Expose Order in resources.models for runtime typing.get_type_hints() resolution
 # (e.g., drf-spectacular inspecting Resource.creation_order -> 'Order | None').
-_resources_models.Order = Order  # type: ignore[attr-defined]
+_resources_models.Order = Order

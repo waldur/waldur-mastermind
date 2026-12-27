@@ -89,7 +89,9 @@ class IssueAdmin(core_admin.ExtraActionsObjectMixin, structure_admin.BackendMode
         ):
             return True
 
+    # Action visibility validator read by ExtraActionsObjectMixin.
     resolve.validator = buttons_validate  # ty: ignore[missing-attribute]
+    # Action visibility validator read by ExtraActionsObjectMixin.
     cancel.validator = buttons_validate  # ty: ignore[missing-attribute]
 
     def get_extra_object_actions(self):

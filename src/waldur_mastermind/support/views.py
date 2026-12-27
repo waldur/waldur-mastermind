@@ -2551,9 +2551,14 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
             )
 
         except (SettingLocked, SettingRefused) as e:
-            detail = cast(dict[str, list[str]], e.detail)
+            assert isinstance(e.detail, dict)
+            messages = [
+                str(msg)
+                for msgs in e.detail.values()
+                for msg in (msgs if isinstance(msgs, list) else [msgs])
+            ]
             return response.Response(
-                {"saved": False, "error": " ".join(sum(detail.values(), []))},
+                {"saved": False, "error": " ".join(messages)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except Exception as e:

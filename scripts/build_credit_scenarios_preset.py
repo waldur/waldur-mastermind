@@ -8,6 +8,7 @@ hand-maintained.
 import decimal
 import json
 from pathlib import Path
+from typing import Any
 
 OUT = (
     Path(__file__).resolve().parents[1]
@@ -54,7 +55,7 @@ STORAGE, SLURM, CLOUD = (o["uuid"] for o in OFFERINGS)
 
 # months: consumption per past month as a fraction of expected, oldest first.
 # current: the month in progress, billed pro rata for the days elapsed.
-SCENARIOS = [
+SCENARIOS: list[dict[str, Any]] = [
     {
         "key": "01",
         "name": "01 On pace",

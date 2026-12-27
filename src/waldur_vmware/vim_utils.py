@@ -155,7 +155,7 @@ def collect_properties(service_instance, vim_type, path_set, root=None, required
     # pyVmomi builds its type hierarchy at import time, so a static checker
     # cannot see through `vmodl.query`. Bind it once per call site rather than
     # scattering ignores over every reference.
-    pc = vmodl.query.PropertyCollector  # type: ignore[attr-defined]
+    pc = vmodl.query.PropertyCollector
 
     content = service_instance.content
     container = content.viewManager.CreateContainerView(
@@ -201,7 +201,7 @@ def collect_object_properties(service_instance, obj, path_set, required=None):
     """
     from pyVmomi import vmodl
 
-    pc = vmodl.query.PropertyCollector  # type: ignore[attr-defined]
+    pc = vmodl.query.PropertyCollector
 
     content = service_instance.content
     filter_spec = pc.FilterSpec(

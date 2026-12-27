@@ -44,7 +44,8 @@ class ExtendedEC2NodeDriver(EC2NodeDriver):
 
         return self.list_nodes(ex_node_ids=[node_id])[0]
 
-    def list_volumes(self, node_id=None, ex_volume_ids=None, ex_filters=None):
+    # Accepts a node_id string and ex_volume_ids rather than BaseEC2NodeDriver's Node object.
+    def list_volumes(self, node_id=None, ex_volume_ids=None, ex_filters=None):  # ty: ignore[incompatible-method-override]
         """
         List all volumes
 
@@ -99,9 +100,9 @@ class ExtendedEC2NodeDriver(EC2NodeDriver):
         """
         return self.list_volumes(ex_volume_ids=[volume_id])[0]
 
-    # Location is required argument
+    # Location is required argument; omits newer libcloud ex_* encryption/throughput kwargs.
     # http://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateVolume.html
-    def create_volume(
+    def create_volume(  # ty: ignore[incompatible-method-override]
         self,
         size,
         name,
@@ -164,7 +165,7 @@ class ExtendedEC2NodeDriver(EC2NodeDriver):
 
         return volume
 
-    def ex_change_node_size(self, node, size_id):
+    def ex_change_node_size(self, node, new_size):
         """
         Change the node size.
         Note: Node must be turned of before changing the size.
@@ -172,13 +173,13 @@ class ExtendedEC2NodeDriver(EC2NodeDriver):
         :param      node: Node instance
         :type       node: :class:`Node`
 
-        :param      size_id: New size ID
-        :type       size_id: string
+        :param      new_size: New size ID
+        :type       new_size: string
 
         :return: True on success, False otherwise.
         :rtype: ``bool``
         """
-        attributes = {"InstanceType.Value": size_id}
+        attributes = {"InstanceType.Value": new_size}
         return self.ex_modify_instance_attribute(node, attributes)
 
 

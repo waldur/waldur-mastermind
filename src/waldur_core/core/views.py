@@ -774,6 +774,7 @@ if TYPE_CHECKING:
     class UserRequest(Request):
         """A request that only a signed-in user can make."""
 
+        # Narrow DRF Request.user property to signed-in Waldur User.
         user: models.User  # ty: ignore[incompatible-property-override]
 
 
@@ -1066,6 +1067,7 @@ def _parse_bracket_notation(data):
     request=None,
     responses={status.HTTP_200_OK: ConstanceSettingsSerializer},
 )
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     methods=["POST"],
     summary="Update overridable settings",
@@ -1102,6 +1104,7 @@ def override_db_settings(request):
     return Response(status=status.HTTP_200_OK)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get where overridden settings come from",
     description=(
@@ -1122,6 +1125,7 @@ def override_settings_sources(request):
     return Response(SettingSourceSerializer(rows, many=True).data)
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Update feature flags",
     description="Allows administrators to enable or disable specific feature flags in the system. The request should be a dictionary where keys are feature sections and values are dictionaries of feature keys and their boolean state.",
@@ -1235,7 +1239,7 @@ else:
 class ConstanceCheckExtensionMixin(_APIViewHost):
     """Raise exception if extension is disabled"""
 
-    extension_name = cast(str, NotImplemented)
+    extension_name: str
 
     def initial(self, request, *args, **kwargs):
         conf = getattr(config, f"{self.extension_name}_ENABLED", None)
@@ -2146,6 +2150,7 @@ def _build_logo_response(
     return response
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(exclude=True)  # ty: ignore[invalid-argument-type]
 @api_view(["GET"])
 @permission_classes((rf_permissions.AllowAny,))
@@ -2286,6 +2291,7 @@ def _fetch_latest_github_tag(timeout):
     return valid_tags[-1][1]
 
 
+# ty does not treat AsView returned by api_view as a callable.
 @extend_schema(  # ty: ignore[invalid-argument-type]
     summary="Get application version",
     description=(
@@ -2488,8 +2494,8 @@ def optimized_head_list(cls, request, *args, **kwargs):
     return paginator.get_paginated_response([])
 
 
-# Monkey-patching
-mixins.ListModelMixin.list = optimized_head_list  # type: ignore
+# Monkey-patching DRF ListModelMixin.list to short-circuit HEAD requests.
+mixins.ListModelMixin.list = optimized_head_list  # ty: ignore[invalid-assignment]
 
 
 class PermissionMetadataView(APIView):

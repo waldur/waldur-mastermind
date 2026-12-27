@@ -255,12 +255,14 @@ class UsersListView(SramBaseView):
 class UserDetailView(SramBaseView):
     def get(self, request, uuid_hex):
         user = _get_sram_user_or_404(uuid_hex)
+        # Reverse OneToOneField from SramUser.user not declared on core User.
         return Response(mapping.render_user(user, user.sram_user))  # ty: ignore[missing-attribute]
 
     def put(self, request, uuid_hex):
         user = _get_sram_user_or_404(uuid_hex)
         body = _json_body(request)
         external_id = _required_external_id(body)
+        # Reverse OneToOneField from SramUser.user not declared on core User.
         sram_user = user.sram_user  # ty: ignore[missing-attribute]
         if (
             external_id != sram_user.external_id

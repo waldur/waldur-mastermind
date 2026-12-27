@@ -481,7 +481,7 @@ class Message(UuidMixin, TimeStampedModel):
     )
     feedback_category = models.CharField(
         max_length=32,
-        choices=FeedbackCategory.choices,  # type: ignore[arg-type]
+        choices=FeedbackCategory.choices,
         null=True,
         blank=True,
         default=None,

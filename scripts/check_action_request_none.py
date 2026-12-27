@@ -34,7 +34,7 @@ class ActionRequestNoneTransformer(cst.CSTTransformer):
                     ):
                         self.class_actions.add(item.name.value)
 
-            if m.matches(
+            if isinstance(item, cst.SimpleStatementLine) and m.matches(
                 item,
                 m.SimpleStatementLine(
                     body=[
@@ -45,8 +45,10 @@ class ActionRequestNoneTransformer(cst.CSTTransformer):
                 ),
             ):
                 assign = item.body[0]
+                if not isinstance(assign, cst.Assign):
+                    continue
                 for target in assign.targets:
-                    if m.matches(target.target, m.Name()):
+                    if isinstance(target.target, cst.Name):
                         target_name = target.target.value
                         if target_name.endswith("_serializer_class"):
                             action_name = target_name.replace("_serializer_class", "")
@@ -61,7 +63,7 @@ class ActionRequestNoneTransformer(cst.CSTTransformer):
         new_body = []
         for item in updated_node.body.body:
             skip = False
-            if m.matches(
+            if isinstance(item, cst.SimpleStatementLine) and m.matches(
                 item,
                 m.SimpleStatementLine(
                     body=[
@@ -73,14 +75,17 @@ class ActionRequestNoneTransformer(cst.CSTTransformer):
             ):
                 assign = item.body[0]
                 has_action_serializer = False
-                for target in assign.targets:
-                    if m.matches(target.target, m.Name()):
-                        target_name = target.target.value
-                        if target_name.endswith("_serializer_class"):
-                            action_name = target_name.replace("_serializer_class", "")
-                            if action_name in self.class_actions:
-                                has_action_serializer = True
-                                break
+                if isinstance(assign, cst.Assign):
+                    for target in assign.targets:
+                        if isinstance(target.target, cst.Name):
+                            target_name = target.target.value
+                            if target_name.endswith("_serializer_class"):
+                                action_name = target_name.replace(
+                                    "_serializer_class", ""
+                                )
+                                if action_name in self.class_actions:
+                                    has_action_serializer = True
+                                    break
 
                 if has_action_serializer:
                     skip = True

@@ -1,8 +1,5 @@
-from typing import cast
-
 from django.db import models
 from model_utils import FieldTracker
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import models as core_models
 from waldur_core.quotas.fields import QuotaField
@@ -19,7 +16,7 @@ class TestNewInstance(
         pass
 
     flavor_name = models.CharField(max_length=255, blank=True)
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Quotas(QuotaModelMixin.Quotas):
         test_quota = QuotaField(default_limit=1)

@@ -27,6 +27,7 @@ def any_permission(*permission_functions):
         for permission_function in permission_functions
         for source in permission_function.sources
     ]
+    # Read by access.py off the check function itself.
     check.access_entries = [  # ty: ignore[missing-attribute]
         access.any_of(
             *[
@@ -36,6 +37,7 @@ def any_permission(*permission_functions):
             ]
         )
     ]
+    # Read by access.py off the check function itself.
     check.needs_object = any(  # ty: ignore[missing-attribute]
         access.needs_object(permission_function)
         for permission_function in permission_functions

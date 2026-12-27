@@ -100,7 +100,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
         active_user_ids = {u.id for u in active_users}
 
         existing_associations = {
-            ra.user_id: ra  # type: ignore[attr-defined]
+            ra.user_id: ra
             for ra in models.RemoteAssociation.objects.filter(
                 allocation=allocation, user__isnull=False
             )

@@ -55,6 +55,7 @@ def get_viewset_from_basename(basename):
         if hasattr(pattern, "url_patterns"):
             for sub_pattern in cast(URLResolver, pattern).url_patterns:
                 if hasattr(sub_pattern, "name") and sub_pattern.name == url_name:
+                    # DRF sets the ViewSet class on the view callback.
                     return sub_pattern.callback.cls  # ty: ignore[missing-attribute]
 
     return None

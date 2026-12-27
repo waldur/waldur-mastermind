@@ -43,8 +43,8 @@ class CreateProcessor(
 ):
     hook_type = "create"
 
-    def send_request(self, user):
-        output = super().send_request(user)
+    def send_request(self, user, resource=None, dry_run=False):
+        output = super().send_request(user, resource=resource, dry_run=dry_run)
         if output:
             last_line = output.splitlines()[-1].split()
             if len(last_line) == 1:
@@ -109,10 +109,10 @@ class UpdateProcessor(
         if self.is_update_limit_order() or self.is_renewal_order():
             processors.AbstractUpdateResourceProcessor.validate_order(self, request)
 
-    def send_request(self, user):
+    def send_request(self, user, resource=None, dry_run=False):
         self.order.resource.set_state_updating()
         self.order.resource.save(update_fields=["state"])
-        super().send_request(user)
+        super().send_request(user, resource=resource, dry_run=dry_run)
         return True
 
     def update_limits_process(self, user):
@@ -125,8 +125,9 @@ class DeleteProcessor(
 ):
     hook_type = "terminate"
 
-    def send_request(self, user, resource):
-        resource.set_state_terminating()
-        resource.save(update_fields=["state"])
-        super().send_request(user, resource)
+    def send_request(self, user, resource=None, dry_run=False):
+        if resource is not None:
+            resource.set_state_terminating()
+            resource.save(update_fields=["state"])
+        super().send_request(user, resource=resource, dry_run=dry_run)
         return True

@@ -909,6 +909,7 @@ class InvoiceItemViewSet(core_views.ActionsViewSet):
 
         # The rows are dicts by now; the filter only narrows the query.
         invoices = filter_queryset_for_user(
+            # ValuesQuerySet yields dicts, but filter_queryset_for_user only filters the query.
             invoices,  # ty: ignore[invalid-argument-type]
             request.user,
         )
@@ -951,6 +952,7 @@ class InvoiceItemViewSet(core_views.ActionsViewSet):
 
         # The rows are dicts by now; the filter only narrows the query.
         invoices = filter_queryset_for_user(
+            # ValuesQuerySet yields dicts, but filter_queryset_for_user only filters the query.
             invoices,  # ty: ignore[invalid-argument-type]
             request.user,
         )

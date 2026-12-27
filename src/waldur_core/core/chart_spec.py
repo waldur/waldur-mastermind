@@ -115,6 +115,7 @@ class ChartValueField(serializers.JSONField):
 
 class ChartAxisSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=AXIS_TYPES, default="value")
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField(  # ty: ignore[invalid-assignment]
         required=False, allow_blank=True, max_length=MAX_LABEL_LENGTH
     )
@@ -139,6 +140,7 @@ class ChartAxisSerializer(serializers.Serializer):
 
 class ChartSeriesSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=MAX_LABEL_LENGTH)
+    # Serializer field name shadows DRF Field attribute.
     style = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
         choices=SERIES_STYLES, default="solid"
     )
@@ -203,6 +205,7 @@ class ChartAnnotationSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=ANNOTATION_TYPES)
     value = serializers.FloatField()
     value_end = serializers.FloatField(required=False, allow_null=True)
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField(  # ty: ignore[invalid-assignment]
         required=False, allow_blank=True, max_length=MAX_LABEL_LENGTH
     )
@@ -217,6 +220,7 @@ class ChartAnnotationSerializer(serializers.Serializer):
 
 
 class ChartLinkSerializer(serializers.Serializer):
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField(max_length=MAX_LABEL_LENGTH)  # ty: ignore[invalid-assignment]
     url = serializers.CharField(max_length=MAX_URL_LENGTH)
 
@@ -249,11 +253,13 @@ class ChartSpecSerializer(serializers.Serializer):
     # With many=True, max_length goes to the ListSerializer.
     series = ChartSeriesSerializer(
         many=True,
+        # ListSerializer accepts max_length when many=True.
         max_length=MAX_SERIES,  # ty: ignore[unknown-argument]
     )
     annotations = ChartAnnotationSerializer(
         many=True,
         required=False,
+        # ListSerializer accepts max_length when many=True.
         max_length=MAX_ANNOTATIONS,  # ty: ignore[unknown-argument]
     )
     link = ChartLinkSerializer(required=False)
@@ -287,7 +293,7 @@ def fit(spec: ChartSpec | Mapping[str, Any]) -> ChartSpec:
     a job or project name) shortens the chart's labels instead of dropping
     the chart. Structure is left as it is, for the serializer to judge."""
     if not isinstance(spec, Mapping):
-        return spec  # type: ignore[return-value]
+        return spec
     result: dict[str, Any] = dict(spec)
     if isinstance(result.get("title"), str):
         stripped = result["title"].strip()

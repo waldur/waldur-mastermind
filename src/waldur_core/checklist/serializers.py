@@ -3003,14 +3003,17 @@ class AnswerFileUploadSerializer(serializers.Serializer):
         # The size first: it reads nothing, while the other checks read the
         # file and may count its pages in a child process.
         error = question.file_size_error(name, upload.size)
-        if error is None:
-            content = upload.read()
-            try:
-                attrs["mime_type"] = question.check_file_content(name, content)
-            except ValueError as e:
-                error = str(e)
-            except Exception:
-                error = _("The file could not be read.")
+        if error is not None:
+            raise serializers.ValidationError(
+                {"file": f"{question.description}: {error}"}
+            )
+        content = upload.read()
+        try:
+            attrs["mime_type"] = question.check_file_content(name, content)
+        except ValueError as e:
+            error = str(e)
+        except Exception:
+            error = _("The file could not be read.")
         if error:
             raise serializers.ValidationError(
                 {"file": f"{question.description}: {error}"}

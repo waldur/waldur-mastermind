@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from lxml import etree  # ty: ignore[missing-module-member]
+from lxml import etree
 
 from waldur_core.configuration import config
 from waldur_core.structure import vies
@@ -83,7 +83,7 @@ def parse_standard_rates(content: bytes) -> dict[str, decimal.Decimal]:
         value = result.findtext("t:rate/t:value", namespaces=ns)
         country = ISO_CODES.get(code, code)
         try:
-            rate = decimal.Decimal(value)
+            rate = decimal.Decimal(value) if value is not None else None
         except (TypeError, decimal.InvalidOperation):
             rate = None
         if country not in EU_COUNTRIES or rate is None or not 0 <= rate < 100:

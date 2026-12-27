@@ -324,6 +324,7 @@ class FeedbackRequestSerializer(serializers.ModelSerializer):
 
 class FeedbackDistributionItemSerializer(serializers.Serializer):
     value = serializers.CharField()
+    # Serializer field name shadows DRF Field attribute.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
     count = serializers.IntegerField()
 

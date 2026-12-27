@@ -23,7 +23,6 @@ from django_fsm import FSMIntegerField, transition
 from model_utils import FieldTracker
 from model_utils.fields import AutoLastModifiedField
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
 from reversion import revisions as reversion
@@ -699,7 +698,7 @@ class User(
         self.last_name = " ".join(names[1:])
         self.query_field = normalize_unicode(value)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     objects: UserManager = core_managers.UserActiveManager()
     all_objects: "UserManager[User]" = UserManager()
     auth_token: Token | None
@@ -970,17 +969,18 @@ class TokenScopedUser(User):
         return self._account_flag("is_support")
 
     @property
-    def is_staff(self) -> bool:  # type: ignore[override]
+    def is_staff(self) -> bool:
         if self._token_grants is None:
             return self.account_is_staff
         return self.account_is_staff and self._token_grants[0]
 
     @is_staff.setter
+    # Property setter overrides Django BooleanField descriptor for token-scoped flags.
     def is_staff(self, value: bool) -> None:  # ty: ignore[incompatible-property-override]
         self._set_account_flag("is_staff", value)
 
     @property
-    def is_support(self) -> bool:  # type: ignore[override]
+    def is_support(self) -> bool:
         if self._token_grants is None or self.is_staff:
             return self.account_is_support
         # A staff user's token with only the support scope acts as support.
@@ -989,6 +989,7 @@ class TokenScopedUser(User):
         )
 
     @is_support.setter
+    # Property setter overrides Django BooleanField descriptor for token-scoped flags.
     def is_support(self, value: bool) -> None:  # ty: ignore[incompatible-property-override]
         self._set_account_flag("is_support", value)
 

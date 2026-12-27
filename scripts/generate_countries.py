@@ -14,7 +14,7 @@ import pathlib
 import sys
 
 try:
-    import pycountry
+    import pycountry  # ty: ignore[import-not-found]  # Optional standalone dependency (run via uvx --from pycountry)
 except ImportError:
     sys.exit("pycountry is not installed; run via `uvx --from pycountry python ...`")
 

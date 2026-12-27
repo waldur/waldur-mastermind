@@ -10,7 +10,6 @@ from django.template.defaultfilters import slugify
 from django.utils.translation import gettext_lazy as _
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core import exceptions as core_exceptions
 from waldur_core.core import models as core_models
@@ -160,7 +159,7 @@ class Tenant(
         ),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Meta(structure_models.BaseResource.Meta):
         unique_together = ("service_settings", "backend_id")
@@ -583,7 +582,7 @@ class ExternalSubnet(
         ),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Meta:
         unique_together = ("network", "backend_id")
@@ -632,7 +631,7 @@ class ServerGroup(structure_models.BaseResource):
         on_delete=models.CASCADE, to=Tenant, related_name="server_groups"
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def get_backend(self):
         return self.tenant.get_backend()
@@ -800,7 +799,7 @@ class SecurityGroupRule(BaseSecurityGroupRule, LoggableMixin):
         help_text=_("Remote security group that this rule references, if any"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def get_log_fields(self):
         return (
@@ -851,7 +850,7 @@ class FloatingIP(core_models.RuntimeStateMixin, structure_models.BaseResource):
         help_text=_("OpenStack port this floating IP is associated with"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Meta(structure_models.BaseResource.Meta):
         unique_together = ("tenant", "address")
@@ -946,7 +945,7 @@ class Router(structure_models.BaseResource):
         ),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     @property
     def has_external_gateway(self):
@@ -1024,7 +1023,7 @@ class LoadBalancer(structure_models.BaseResource):
         help_text=_("Floating IP attached to the VIP port"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def get_backend(self):
         return self.tenant.get_backend()
@@ -1521,7 +1520,7 @@ class Port(structure_models.BaseResource):
         blank=True,
         help_text=_("Subnet to which this port belongs"),
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     # TODO: Use dedicated field: https://github.com/django-macaddress/django-macaddress
     mac_address = models.CharField(
         max_length=32, blank=True, help_text=_("MAC address of the port")
@@ -1782,7 +1781,7 @@ class Volume(
         help_text=_("Snapshot that this volume was created from, if any"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Meta(structure_models.BaseResource.Meta):
         unique_together = ("service_settings", "backend_id")
@@ -1880,7 +1879,7 @@ class Snapshot(
         ),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     kept_until = models.DateTimeField(
         null=True,
@@ -1973,7 +1972,7 @@ class Instance(
     core_models.AvailableMixin,
     core_models.BackendMissingMixin,
 ):
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     id: int
     ports: "RelatedManager[Port]"
@@ -2093,7 +2092,7 @@ class Instance(
             ),
         ),
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Meta(structure_models.BaseResource.Meta):
         unique_together = ("service_settings", "backend_id")

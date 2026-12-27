@@ -472,8 +472,10 @@ def _validate_registered_slices(
 class MergedPluginOptionsSerializer(
     # Built at run time from options dataclasses, so ty cannot follow them.
     ReleasePluginOptionsSerializer,  # ty: ignore[unsupported-base]
+    # Built at run time from options dataclasses, so ty cannot follow them.
     AccountOptionsSerializer,  # ty: ignore[unsupported-base]
     LifecyclePluginOptionsSerializer,
+    # Built at run time from options dataclasses, so ty cannot follow them.
     OfferingResourceDisplayOptionsSerializer,  # ty: ignore[unsupported-base]
 ):
     """Combines catalog's own plugin options with every serializer registered
@@ -1403,28 +1405,24 @@ class BasePlanSerializer(
     def get_is_active(self, plan: catalog_models.Plan) -> bool:
         return plan.is_active
 
-    def get_prices(self, plan: catalog_models.Plan) -> dict[str, str]:
+    @extend_schema_field(dict[str, str])
+    def get_prices(self, plan: catalog_models.Plan) -> dict[str, Decimal]:
         # The renderer turns the decimals into strings.
-        return cast(
-            "dict[str, str]",
-            {
-                item.component.type: item.price
-                for item in plan.components.all()
-                if item.component
-            },
-        )
+        return {
+            item.component.type: item.price
+            for item in plan.components.all()
+            if item.component
+        }
 
-    def get_future_prices(self, plan: catalog_models.Plan) -> dict[str, str]:
+    @extend_schema_field(dict[str, str])
+    def get_future_prices(self, plan: catalog_models.Plan) -> dict[str, Decimal | None]:
         # The renderer turns the decimals into strings. A component without a
         # future price holds null, which the schema does not say.
-        return cast(
-            "dict[str, str]",
-            {
-                item.component.type: item.future_price
-                for item in plan.components.all()
-                if item.component
-            },
-        )
+        return {
+            item.component.type: item.future_price
+            for item in plan.components.all()
+            if item.component
+        }
 
     def get_quotas(self, plan: catalog_models.Plan) -> dict[str, int]:
         return {
@@ -2139,6 +2137,7 @@ class OptionFieldSerializer(serializers.Serializer):
     )
     # Two more of the kind.
     help_text = serializers.CharField(required=False)  # ty: ignore[invalid-assignment]
+    # Serializer field name shadows DRF Field attribute.
     required = serializers.BooleanField(default=False)  # ty: ignore[invalid-assignment]
     choices = serializers.ListField(child=serializers.CharField(), required=False)
     default = serializers.CharField(required=False)

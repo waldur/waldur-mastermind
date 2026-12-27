@@ -128,6 +128,9 @@ class SupportBackend:
     def delete_attachment(self, attachment):
         return
 
+    def create_feedback(self, feedback):
+        return
+
     def get_users(self):
         """
         This method should return all users that are related to support project on backend.

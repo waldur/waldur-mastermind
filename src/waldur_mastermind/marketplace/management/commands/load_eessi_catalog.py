@@ -1,5 +1,6 @@
 import json
 import os
+import re
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -77,6 +78,7 @@ class Command(BaseCommand):
         self.stdout.write(f"Loading EESSI catalog: {catalog_name} {catalog_version}")
 
         try:
+            json_data = None
             if json_file:
                 # Load from JSON file using legacy format support
                 if not os.path.exists(json_file):
@@ -321,8 +323,6 @@ class Command(BaseCommand):
             # Try to extract version from targets
             targets = json_data.get("targets", [])
             if targets:
-                import re
-
                 version_match = re.search(r"/versions/([^/]+)/", targets[0])
                 if version_match:
                     catalog_version = version_match.group(1)

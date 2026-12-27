@@ -121,14 +121,12 @@ class ClientCredentialsAuth(AuthBase):
         self.client_secret = client_secret
         self.verify = verify
 
-    def __call__(self, request):
+    def __call__(self, r):
         token = get_client_credentials_token(
             self.client_id, self.client_secret, self.verify
         )
-        request.headers["Authorization"] = (
-            f"{token['token_type']} {token['access_token']}"
-        )
-        return request
+        r.headers["Authorization"] = f"{token['token_type']} {token['access_token']}"
+        return r
 
 
 def get_cloud_gateway_url(site_url, verify=True):

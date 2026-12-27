@@ -1467,6 +1467,7 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
 
     def perform_create(self, serializer):
         owner_username = self.request.user.username
+        instance = None
         try:
             data = serializer.validated_data
             scope_type = (
@@ -1543,7 +1544,7 @@ class BaseServiceAccountViewSet(core_views.ActionsViewSet):
             error_details = (
                 accounts_service_accounts.extract_error_details_from_httpx_error(exc)
             )
-            if "instance" in locals():
+            if instance is not None:
                 instance.set_state_erred()
                 instance.error_message = str(error_details)
                 instance.error_traceback = traceback.format_exc()
@@ -2197,6 +2198,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
 
     def perform_create(self, serializer):
         owner_username = self.request.user.username
+        instance = None
         try:
             data = serializer.validated_data
             response_data = accounts_service_accounts.create_course_account(
@@ -2232,7 +2234,7 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
             error_details = (
                 accounts_service_accounts.extract_error_details_from_httpx_error(exc)
             )
-            if "instance" in locals():
+            if instance is not None:
                 instance.set_state_erred()
                 instance.error_message = str(error_details)
                 instance.error_traceback = traceback.format_exc()

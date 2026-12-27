@@ -24,7 +24,6 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 from rest_framework.exceptions import ErrorDetail, ValidationError
 
 import waldur_core.media.mixins
@@ -972,7 +971,7 @@ class Call(
     workflow_steps: models.Manager["CallWorkflowStep"]
 
     objects = managers.CallManager()
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "manager__customer"
@@ -1876,10 +1875,7 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     )
 
     # Whether a save signed or unsigned it (handlers).
-    tracker = cast(
-        FieldInstanceTracker,
-        FieldTracker(fields=["signed_on", "expert_signed_on", "ju_signed_on"]),
-    )
+    tracker = FieldTracker(fields=["signed_on", "expert_signed_on", "ju_signed_on"])
 
     class Meta:
         ordering = ["call", "round", "user", "id"]
@@ -3059,6 +3055,7 @@ class CallWorkflowStep(
                 "is_enabled": step.is_enabled,
                 "kind": step.kind,
                 "outcome_set": step.outcome_set,
+                # Annotated onto the queryset below via Exists.
                 "has_inputs": step.has_inputs,  # ty: ignore[missing-attribute]
                 "conditional": bool(step.run_condition),
             }
@@ -5840,7 +5837,7 @@ class Proposal(
 
     # Note: checklist_completions relationship is automatically available via ChecklistCompletion.scope
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     current_step_id: int | None
     requestedresource_set: models.Manager["RequestedResource"]
     awarded_resources: models.Manager["AwardedResource"]
@@ -7641,7 +7638,7 @@ class Review(
 
     # A manager with the methods of its queryset, which ty does not infer.
     objects = cast("managers.ReviewQuerySet", managers.ReviewQuerySet.as_manager())
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     @classmethod
     def get_url_name(cls):
@@ -7849,7 +7846,7 @@ class ReviewerProfile(
     )
     standing_changed_at = models.DateTimeField(null=True, blank=True)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
     # A manager with the methods of its queryset, which ty does not infer.
     objects = cast(
         "managers.ReviewerProfileQuerySet",
@@ -8438,7 +8435,7 @@ class ConflictOfInterest(
         help_text=_("If waived, how is it managed"),
     )
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "call__manager__customer"
@@ -8718,7 +8715,7 @@ class CallReviewerPool(
         "managers.CallReviewerPoolQuerySet",
         managers.CallReviewerPoolQuerySet.as_manager(),
     )
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "call__manager__customer"
@@ -9544,7 +9541,7 @@ class AssignmentBatch(
 
     items: models.Manager["AssignmentItem"]
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "call__manager__customer"
@@ -9756,7 +9753,7 @@ class AssignmentItem(
     )
     overridden_at = models.DateTimeField(null=True, blank=True)
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     class Permissions:
         customer_path = "batch__call__manager__customer"

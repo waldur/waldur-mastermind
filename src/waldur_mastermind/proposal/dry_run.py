@@ -377,7 +377,7 @@ class _Run:
         # The real call is only read: the run works on a copy of it.
         self.real_call = call
         # Set by setup, before anything reads it.
-        self.call = cast("models.Call", None)
+        self.call: models.Call
         # The synthetic stand-in of each real person holding a role, and
         # how many stand-ins hold each role.
         self.stand_ins = {}
@@ -2995,6 +2995,7 @@ def _disarm_transaction_timer():
     if (
         connection.vendor != "postgresql"
         or not connection.in_atomic_block
+        # pg_version is present on the PostgreSQL backend (checked via vendor above).
         or connection.pg_version < TRANSACTION_TIMEOUT_SINCE  # ty: ignore[missing-attribute]
     ):
         return

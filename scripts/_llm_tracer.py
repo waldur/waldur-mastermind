@@ -156,7 +156,7 @@ class LLMTracer:
         # initialise file with header
         self.report_path.write_text("# Support-assistant LLM trace\n\n")
         self._emit(
-            f"_Run started {datetime.datetime.utcnow().isoformat()}_\n\n"
+            f"_Run started {datetime.datetime.now(datetime.UTC).isoformat()}_\n\n"
             "Each scenario shows every LLM round: the request "
             "(messages, tool_choice, tools available) and the response "
             "(content, tool_calls, finish_reason, usage).\n"

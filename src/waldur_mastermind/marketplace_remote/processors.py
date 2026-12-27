@@ -34,7 +34,7 @@ MAX_RETRIES = 19
 
 
 def build_callback_url(order: orders_models.Order):
-    base_url = settings.WALDUR_CORE["MASTERMIND_URL"]  # type: ignore
+    base_url = settings.WALDUR_CORE["MASTERMIND_URL"]
     return base_url + reverse("pull_remote_order", kwargs={"uuid": order.uuid.hex})
 
 
@@ -119,7 +119,8 @@ class RemoteCreateResourceProcessor(processors.BaseOrderProcessor):
                 plan=f"{client._base_url}/api/marketplace-public-offerings/{self.order.offering.backend_id}/plans/{self.order.plan.backend_id}/"
                 if self.order.plan
                 else UNSET,
-                attributes=converted_attributes,  # type: ignore
+                # GenericOrderAttribute duck-types the generated client's attributes union via to_dict().
+                attributes=converted_attributes,  # ty: ignore[invalid-argument-type]
                 limits=OrderCreateRequestLimits.from_dict(self.order.limits),
                 callback_url=build_callback_url(self.order),
                 accepting_terms_of_service=True,
@@ -130,7 +131,7 @@ class RemoteCreateResourceProcessor(processors.BaseOrderProcessor):
             self.order.backend_id = response.uuid.hex
             self.order.save()
 
-        if settings.WALDUR_AUTH_SOCIAL["ENABLE_EDUTEAMS_SYNC"]:  # type: ignore
+        if settings.WALDUR_AUTH_SOCIAL["ENABLE_EDUTEAMS_SYNC"]:
             utils.push_project_users(
                 self.order.offering,
                 self.order.project,

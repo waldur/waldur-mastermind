@@ -1,11 +1,15 @@
 from unittest import mock
 from unittest.mock import Mock
 
+import requests
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.onboarding.backends.base import ErrorCode, ValidationRequest
-from waldur_core.onboarding.backends.sweden import SwedenRegisterBackend
+from waldur_core.onboarding.backends.sweden import (
+    SwedenRegisterBackend,
+    SwedenRegisterError,
+)
 
 from .fixtures import (
     BOLAGSVERKET_AUTHORIZED_PERSON_IDENTIFIER,
@@ -70,3 +74,22 @@ class SwedenRegisterBackendTest(TestCase):
         self.assertFalse(result.is_valid)
         self.assertEqual(result.error_code, ErrorCode.NOT_AUTHORIZED)
         self.assertEqual(result.user_roles, [])
+
+
+@override_config(
+    ONBOARDING_BOLAGSVERKET_API_URL="https://gw-accept2.api.bolagsverket.se/",
+    ONBOARDING_BOLAGSVERKET_TOKEN_API_URL="https://portal-accept2.api.bolagsverket.se/",
+    ONBOARDING_BOLAGSVERKET_CLIENT_ID="client-id",
+    ONBOARDING_BOLAGSVERKET_CLIENT_SECRET="client-secret",
+)
+class SwedenRegisterPostErrorTest(TestCase):
+    def test_connection_error_raises_sweden_register_error_not_unbound_local(self):
+        backend = SwedenRegisterBackend()
+        backend._token = "test-token"
+        with mock.patch(
+            "waldur_core.onboarding.backends.sweden.requests.post",
+            side_effect=requests.exceptions.ConnectionError("connection refused"),
+        ):
+            with self.assertRaises(SwedenRegisterError) as ctx:
+                backend.post("organisationer", data={"identitetsbeteckning": "123"})
+        self.assertIn("connection refused", str(ctx.exception))

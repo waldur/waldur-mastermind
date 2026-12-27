@@ -14,7 +14,6 @@ from django_fsm import FSMIntegerField
 from drf_spectacular.utils import extend_schema_field
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.configuration import config
 from waldur_core.core import models as core_models
@@ -242,7 +241,7 @@ class Issue(
     # A manager with the methods of its queryset, which ty does not infer.
     objects = cast("managers.IssueQuerySet", managers.IssueManager())
 
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     @property
     def safe_resource(self):
@@ -460,7 +459,7 @@ class Comment(
     )
     backend_id = models.CharField(max_length=255, blank=True, null=True)
     remote_id = models.CharField(max_length=255, blank=True, null=True)
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
 
     def clean_message(self, message):
         """
@@ -592,7 +591,7 @@ class Attachment(
     )
     # Tells the save that adds a file from the saves that only record what a
     # backend did with it.
-    tracker = cast(FieldInstanceTracker, FieldTracker(fields=["file"]))
+    tracker = FieldTracker(fields=["file"])
     author = models.ForeignKey(
         on_delete=models.CASCADE,
         to=SupportUser,

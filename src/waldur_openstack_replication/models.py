@@ -3,7 +3,6 @@ from typing import Any, cast
 from django.db import models
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
-from model_utils.tracker import FieldInstanceTracker
 
 from waldur_core.core.fields import JSONField
 from waldur_core.core.models import StateMixin, User, UuidMixin
@@ -27,4 +26,4 @@ class Migration(TimeStampedModel, StateMixin, UuidMixin):
     )
     # The API stores an empty dict when none are given.
     mappings = cast(dict[str, Any], JSONField(null=True, blank=True))
-    tracker = cast(FieldInstanceTracker, FieldTracker())
+    tracker = FieldTracker()
