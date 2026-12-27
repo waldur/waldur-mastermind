@@ -5,6 +5,7 @@ from unittest import mock
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -16,6 +17,7 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_metrics import (
+    admin,
     enums,
     handlers,
     ingest,
@@ -51,7 +53,9 @@ class MetricDefinitionTest(test.APITestCase):
         response = self.create(self.fixture.staff)
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertIsNone(models.MetricDefinition.objects.get().owner_customer)
+        self.assertIsNone(
+            models.MetricDefinition.objects.get(key=self.payload["key"]).owner_customer
+        )
 
     def test_service_provider_manager_creates_and_sees_a_private_definition(self):
         ServiceProviderRole.MANAGER.add_permission(PermissionEnum.CREATE_OFFERING)
@@ -64,7 +68,7 @@ class MetricDefinitionTest(test.APITestCase):
         response = self.create(manager, owner_customer=self.fixture.customer.uuid.hex)
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        listed = self.client.get(DEFINITIONS).data
+        listed = self.client.get(DEFINITIONS, {"key": self.payload["key"]}).data
         self.assertIn(response.data["uuid"], {item["uuid"] for item in listed})
 
     def test_provider_owner_creates_a_private_definition(self):
@@ -130,6 +134,189 @@ class MetricDefinitionTest(test.APITestCase):
         response = self.client.patch(url, {"name": "Completed courses"}, format="json")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    def test_staff_sets_a_late_data_window_on_a_global_definition(self):
+        definition = factories.MetricDefinitionFactory()
+        self.client.force_authenticate(self.fixture.staff)
+        url = factories.MetricDefinitionFactory.get_url(definition)
+
+        response = self.client.patch(url, {"late_data_days": 35}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["late_data_days"], 35)
+        response = self.client.patch(url, {"late_data_days": None}, format="json")
+        self.assertIsNone(response.data["late_data_days"])
+
+    def test_an_owner_sets_the_window_on_a_private_definition_only(self):
+        private = factories.MetricDefinitionFactory(
+            owner_customer=self.fixture.customer
+        )
+        shared = factories.MetricDefinitionFactory()
+        self.client.force_authenticate(self.fixture.owner)
+
+        response = self.client.patch(
+            factories.MetricDefinitionFactory.get_url(private),
+            {"late_data_days": 35},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.patch(
+            factories.MetricDefinitionFactory.get_url(shared),
+            {"late_data_days": 35},
+            format="json",
+        )
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
+        )
+
+    def test_a_window_must_be_shorter_than_raw_retention(self):
+        short = models.RetentionPolicy.objects.create(
+            name="short", raw_days=30, hourly_days=60
+        )
+
+        # The default policy keeps raw points 90 days.
+        response = self.create(self.fixture.staff, late_data_days=90)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("late_data_days", response.data)
+        response = self.create(
+            self.fixture.staff, late_data_days=35, retention_policy=short.uuid.hex
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        response = self.create(
+            self.fixture.staff, late_data_days=29, retention_policy=short.uuid.hex
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_moving_a_definition_to_a_shorter_policy_checks_its_window(self):
+        definition = factories.MetricDefinitionFactory(late_data_days=35)
+        short = models.RetentionPolicy.objects.create(
+            name="short", raw_days=30, hourly_days=60
+        )
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.patch(
+            factories.MetricDefinitionFactory.get_url(definition),
+            {"retention_policy": short.uuid.hex},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("late_data_days", response.data)
+
+    def test_a_policy_cannot_keep_raw_points_shorter_than_a_window_it_serves(self):
+        policy = models.RetentionPolicy.objects.create(
+            name="short", raw_days=60, hourly_days=60
+        )
+        factories.MetricDefinitionFactory(late_data_days=35, retention_policy=policy)
+        self.client.force_authenticate(self.fixture.staff)
+        url = f"/api/marketplace-metric-retention-policies/{policy.uuid.hex}/"
+
+        response = self.client.patch(url, {"raw_days": 35}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        response = self.client.patch(url, {"raw_days": 36}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_the_admin_refuses_a_window_as_long_as_raw_retention(self):
+        def form(late_data_days):
+            return admin.MetricDefinitionForm(
+                data={
+                    "key": "support.tickets.resolved",
+                    "name": "Tickets resolved",
+                    "kind": enums.MetricKinds.COUNTER,
+                    "good_direction": enums.GoodDirections.UP,
+                    "attribute_keys": "[]",
+                    "max_attribute_values": 100,
+                    "state": enums.DefinitionStates.ACTIVE,
+                    "late_data_days": late_data_days,
+                }
+            )
+
+        # The default policy keeps raw points 90 days.
+        refused = form(90)
+        self.assertFalse(refused.is_valid())
+        self.assertIn("late_data_days", refused.errors)
+        accepted = form(35)
+        self.assertTrue(accepted.is_valid(), accepted.errors)
+
+    def test_the_admin_refuses_a_policy_shorter_than_a_window_it_serves(self):
+        policy = models.RetentionPolicy.objects.create(
+            name="short", raw_days=60, hourly_days=60
+        )
+        factories.MetricDefinitionFactory(late_data_days=35, retention_policy=policy)
+
+        def form(raw_days):
+            return admin.RetentionPolicyForm(
+                instance=policy,
+                data={"name": "short", "raw_days": raw_days, "hourly_days": 60},
+            )
+
+        refused = form(35)
+        self.assertFalse(refused.is_valid())
+        self.assertIn("raw_days", refused.errors)
+        accepted = form(36)
+        self.assertTrue(accepted.is_valid(), accepted.errors)
+
+    def swap_default_policy_under_a_window(self):
+        """A 35-day definition on a default the setting points at a 20-day policy.
+
+        The setting is not validated, so this is reachable without either
+        check running.
+        """
+        policy = models.RetentionPolicy.objects.create(
+            name="probe-20d", raw_days=20, hourly_days=60
+        )
+        definition = factories.MetricDefinitionFactory(late_data_days=35)
+        return policy, definition
+
+    @override_config(METRICS_DEFAULT_RETENTION_POLICY="probe-20d")
+    def test_a_swapped_default_policy_leaves_unrelated_edits_working(self):
+        policy, definition = self.swap_default_policy_under_a_window()
+        self.client.force_authenticate(self.fixture.staff)
+        url = factories.MetricDefinitionFactory.get_url(definition)
+
+        response = self.client.patch(url, {"name": "Renamed"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.patch(
+            f"/api/marketplace-metric-retention-policies/{policy.uuid.hex}/",
+            {"raw_days": 20},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # Changing the window itself is still checked.
+        response = self.client.patch(url, {"late_data_days": 34}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("late_data_days", response.data)
+
+    @override_config(METRICS_DEFAULT_RETENTION_POLICY="probe-20d")
+    def test_a_swapped_default_policy_leaves_unrelated_admin_edits_working(self):
+        policy, definition = self.swap_default_policy_under_a_window()
+
+        def definition_form(late_data_days):
+            return admin.MetricDefinitionForm(
+                instance=definition,
+                data={
+                    "key": definition.key,
+                    "name": "Renamed",
+                    "kind": definition.kind,
+                    "good_direction": definition.good_direction,
+                    "attribute_keys": "[]",
+                    "max_attribute_values": definition.max_attribute_values,
+                    "state": definition.state,
+                    "late_data_days": late_data_days,
+                },
+            )
+
+        renamed = definition_form(35)
+        self.assertTrue(renamed.is_valid(), renamed.errors)
+        refused = definition_form(34)
+        self.assertFalse(refused.is_valid())
+        self.assertIn("late_data_days", refused.errors)
+        unchanged = admin.RetentionPolicyForm(
+            instance=policy,
+            data={"name": "probe-20d", "raw_days": 20, "hourly_days": 90},
+        )
+        self.assertTrue(unchanged.is_valid(), unchanged.errors)
+
     def test_an_adopted_definition_cannot_be_removed(self):
         definition = factories.OfferingMetricFactory().definition
         self.client.force_authenticate(self.fixture.staff)
@@ -147,7 +334,8 @@ class MetricDefinitionTest(test.APITestCase):
         )
         self.client.force_authenticate(structure_factories.UserFactory())
 
-        response = self.client.get(DEFINITIONS)
+        # Narrowed to the factory's keys: the seeded packs' definitions are global too.
+        response = self.client.get(DEFINITIONS, {"key": "education."})
 
         self.assertEqual(len(response.data), 1)
 
@@ -409,6 +597,8 @@ class UnexpectedBodyTest(test.APITestCase):
         )
         self.definition = factories.MetricDefinitionFactory()
         self.offering_metric = factories.OfferingMetricFactory(offering=self.offering)
+        # The seeded packs put global definitions in every test database.
+        self.definitions = set(models.MetricDefinition.objects.all())
         # Each is complete but for the field that names what the permission is
         # checked on, so that only this field can get it refused.
         self.payloads = {
@@ -431,10 +621,7 @@ class UnexpectedBodyTest(test.APITestCase):
         return self.client.post(url, json.dumps(body), content_type="application/json")
 
     def assert_nothing_created(self):
-        self.assertEqual(
-            set(models.MetricDefinition.objects.all()),
-            {self.definition, self.offering_metric.definition},
-        )
+        self.assertEqual(set(models.MetricDefinition.objects.all()), self.definitions)
         self.assertEqual(
             list(models.OfferingMetric.objects.all()), [self.offering_metric]
         )

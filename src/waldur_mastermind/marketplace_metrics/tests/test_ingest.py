@@ -301,6 +301,79 @@ class MetricPointTest(test.APITestCase):
 
         self.assertEqual(self.values(), [7])
 
+    def test_a_definition_window_accepts_points_older_than_the_global_one(self):
+        self.counter.definition.late_data_days = 35
+        self.counter.definition.save()
+
+        with override_config(METRICS_LATE_DATA_DAYS=7):
+            response = self.report(
+                [self.point(timestamp=ago(days=20)), self.point(timestamp=ago(days=40))]
+            )
+
+        self.assertEqual(response.data["accepted"], 1)
+        self.assertEqual(
+            response.data["rejected"],
+            [{"index": 1, "reason": "Timestamp is older than the late-data window."}],
+        )
+
+    def test_without_its_own_window_a_definition_uses_the_global_one(self):
+        with override_config(METRICS_LATE_DATA_DAYS=7):
+            response = self.report(self.point(timestamp=ago(days=20)))
+
+        self.assertEqual(
+            response.data["rejected"],
+            [{"index": 0, "reason": "Timestamp is older than the late-data window."}],
+        )
+
+    def test_a_counter_started_inside_its_definition_window_counts_in_full(self):
+        self.counter.definition.late_data_days = 35
+        self.counter.definition.save()
+
+        with override_config(METRICS_LATE_DATA_DAYS=7):
+            self.report(
+                self.point(start_time=ago(days=20), timestamp=ago(hours=1), value=7)
+            )
+
+        self.assertEqual(self.values(), [7])
+
+    def test_a_point_on_a_day_retention_trimmed_is_refused(self):
+        self.counter.definition.late_data_days = 35
+        self.counter.definition.save()
+        self.report(self.point(timestamp=ago(hours=1)))
+        midnight = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        models.MetricSeries.objects.update(
+            trimmed_before=midnight - datetime.timedelta(days=10)
+        )
+
+        response = self.report(
+            [self.point(timestamp=ago(days=12)), self.point(timestamp=ago(days=5))]
+        )
+
+        self.assertEqual(response.data["accepted"], 1)
+        self.assertEqual(
+            response.data["rejected"],
+            [{"index": 0, "reason": "Timestamp is older than the late-data window."}],
+        )
+
+    def test_a_point_before_its_policys_raw_cut_is_refused(self):
+        """A window outgrew its policy: the default policy was swapped under it."""
+        self.counter.definition.late_data_days = 35
+        self.counter.definition.save()
+        models.RetentionPolicy.objects.create(
+            name="probe-20d", raw_days=20, hourly_days=60
+        )
+
+        with override_config(METRICS_DEFAULT_RETENTION_POLICY="probe-20d"):
+            response = self.report(
+                [self.point(timestamp=ago(days=25)), self.point(timestamp=ago(days=15))]
+            )
+
+        self.assertEqual(response.data["accepted"], 1)
+        self.assertEqual(
+            response.data["rejected"],
+            [{"index": 0, "reason": "Timestamp is older than the late-data window."}],
+        )
+
     def recorded_point(self, resource_uuid, value):
         return ingest.Point(
             resource_uuid=resource_uuid,

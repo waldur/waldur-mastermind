@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
 
+from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -115,6 +116,15 @@ class MetricDefinition(
         related_name="definitions",
         help_text=_("Empty uses the default retention policy."),
     )
+    late_data_days = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=_(
+            "How many days back a point may be timestamped; empty uses the "
+            "global window. Must be shorter than raw points are kept."
+        ),
+    )
     owner_customer = models.ForeignKey(
         structure_models.Customer,
         on_delete=models.CASCADE,
@@ -152,6 +162,48 @@ class MetricDefinition(
 
     def has_data(self):
         return MetricSeries.objects.filter(offering_metric__definition=self).exists()
+
+    @property
+    def late_data_window(self):
+        """Days back a point may be timestamped: its own, else the global."""
+        return self.late_data_days or config.METRICS_LATE_DATA_DAYS
+
+
+PACK_KEY_VALIDATOR = RegexValidator(
+    r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+    _("Use lowercase words joined by hyphens, for example slurm-software-usage."),
+)
+
+
+class MetricPack(
+    core_models.UuidMixin,
+    core_models.NameMixin,
+    core_models.DescribableMixin,
+    TimeStampedModel,
+):
+    """A named set of catalogue metrics that one integration reports together.
+
+    An offering adopts a pack in one step instead of adopting each metric by
+    hand, and the pack says which keys the reporting side expects. Packs are
+    curated by staff and hold only global definitions, so any offering can
+    adopt any pack.
+    """
+
+    key = models.CharField(
+        max_length=100,
+        unique=True,
+        validators=[PACK_KEY_VALIDATOR],
+        help_text=_("Stable name integrations refer to the pack by."),
+    )
+    definitions = models.ManyToManyField(
+        MetricDefinition, blank=True, related_name="packs"
+    )
+
+    class Meta:
+        ordering = ["key", "id"]
+
+    def __str__(self):
+        return self.key
 
 
 class OfferingMetric(core_models.UuidMixin, TimeStampedModel):
@@ -246,6 +298,14 @@ class MetricSeries(TimeStampedModel):
         max_digits=24, decimal_places=6, null=True, blank=True
     )
     last_timestamp = models.DateTimeField(null=True, blank=True)
+    trimmed_before = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Retention has deleted raw points of this series before this "
+            "midnight; no point before it is accepted or rolled up again."
+        ),
+    )
 
     class Meta:
         verbose_name_plural = _("metric series")
