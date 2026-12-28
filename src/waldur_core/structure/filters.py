@@ -33,6 +33,7 @@ from waldur_core.core.filters import (
     ExternalFilterBackend,
     get_generic_field_filter,
 )
+from waldur_core.core.permissions import has_support_access
 from waldur_core.core.utils import get_ordering, is_uuid_like, order_with_nulls
 from waldur_core.permissions.enums import (
     SYSTEM_CUSTOMER_ROLES,
@@ -58,6 +59,7 @@ from waldur_core.structure.managers import (
     get_visible_users,
 )
 from waldur_core.structure.registry import SupportedServices
+from waldur_core.structure.team_visibility import get_team_visible_project_q
 
 if TYPE_CHECKING:
     from waldur_core.core.views import UserRequest
@@ -497,6 +499,11 @@ class ProjectFilter(core_filters.CreatedModifiedFilter, NameFilterSet):
     description = django_filters.CharFilter(
         lookup_expr="icontains", label="Description"
     )
+    staff_notes = django_filters.CharFilter(
+        method="filter_staff_notes",
+        label="Staff notes contain the given text. Only staff and support users "
+        "may filter by it; for others it matches nothing.",
+    )
     conceal_finished_projects = django_filters.BooleanFilter(
         widget=BooleanWidget,
         method="filter_conceal_finished_projects",
@@ -534,8 +541,9 @@ class ProjectFilter(core_filters.CreatedModifiedFilter, NameFilterSet):
 
     user_role = django_filters.CharFilter(
         method="filter_by_user_role",
-        label="Role name or UUID; narrows user_uuid_with_active_role to that role "
-        "and its organization copies.",
+        label="Role name or UUID, with its organization copies. Narrows "
+        "user_uuid_with_active_role to that role; on its own, projects where "
+        "anyone holds it. Only teams the current user may list are searched.",
     )
 
     current_user_has_role = core_filters.CharInFilter(
@@ -697,30 +705,52 @@ class ProjectFilter(core_filters.CreatedModifiedFilter, NameFilterSet):
             queryset = queryset.filter(id__in=connected_projects)
         return queryset
 
-    def filter_by_user_uuid_with_active_role(self, queryset, name, value):
-        try:
-            user = core_models.User.objects.get(uuid=value)
-        except core_models.User.DoesNotExist:
-            return queryset.none()
+    def _filter_by_team(self, queryset, user=None, role=None):
         project_ct = ContentType.objects.get_for_model(models.Project)
-        user_roles = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            content_type=project_ct,
-        )
-        role = self.form.cleaned_data.get("user_role")
+        user_roles = UserRole.objects.filter(is_active=True, content_type=project_ct)
+        if user is not None:
+            user_roles = user_roles.filter(user=user)
+        else:
+            # Match the team the project list shows, which leaves out
+            # deactivated users.
+            user_roles = user_roles.filter(user__is_active=True)
         if role:
             user_roles = user_roles.filter(
                 Q(role__uuid=role) | Q(role__template__uuid=role)
                 if is_uuid_like(role)
                 else Q(role__name=role) | Q(role__template__name=role)
             )
-        project_ids = user_roles.values_list("object_id", flat=True)
-        return queryset.filter(id__in=project_ids)
+        queryset = queryset.filter(
+            id__in=user_roles.values_list("object_id", flat=True)
+        )
+        if user is not None and user == self.request.user:
+            return queryset
+        # Who holds a role is part of the team, so search only the teams the
+        # current user may list; their own roles they may always see.
+        visible_q = get_team_visible_project_q(self.request)
+        return queryset if visible_q is None else queryset.filter(visible_q)
+
+    def filter_by_user_uuid_with_active_role(self, queryset, name, value):
+        try:
+            user = core_models.User.objects.get(uuid=value)
+        except core_models.User.DoesNotExist:
+            return queryset.none()
+        return self._filter_by_team(
+            queryset, user, self.form.cleaned_data.get("user_role")
+        )
 
     def filter_by_user_role(self, queryset, name, value):
-        # Applied in filter_by_user_uuid_with_active_role.
-        return queryset
+        if self.form.cleaned_data.get("user_uuid_with_active_role"):
+            # Applied in filter_by_user_uuid_with_active_role.
+            return queryset
+        return self._filter_by_team(queryset, role=value)
+
+    def filter_staff_notes(self, queryset, name, value):
+        # Staff notes are hidden from everyone else, so a match must not
+        # reveal what they say.
+        if not has_support_access(self.request):
+            return queryset.none()
+        return queryset.filter(staff_notes__icontains=value)
 
     def filter_query(self, queryset, name, value):
         if is_uuid_like(value):

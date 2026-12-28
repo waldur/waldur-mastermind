@@ -77,6 +77,7 @@ from waldur_core.structure.settings_groups import (
     ProjectSettings,
     SshKeySettings,
 )
+from waldur_core.structure.team_visibility import get_team_visible_project_q
 from waldur_core.structure.utils_data_access import log_user_data_access_sync
 from waldur_core.structure.validators import get_project_name_regex_error
 from waldur_core.user_actions import serializers as user_action_serializers
@@ -448,6 +449,57 @@ def _load_project_metadata(projects, ctx: contributions.RenderContext) -> dict:
     }
 
 
+class ProjectTeamMemberSerializer(serializers.Serializer):
+    """One role held on a project, as the project list shows it."""
+
+    user_uuid = serializers.UUIDField()
+    user_full_name = serializers.CharField()
+    user_username = serializers.CharField()
+    user_email = serializers.CharField()
+    role_name = serializers.CharField()
+    role_uuid = serializers.UUIDField()
+
+
+def _load_project_team(projects, ctx: contributions.RenderContext) -> dict:
+    """Every active role on the page's projects, in one query, for the
+    projects whose team the user may list; the others are left out, so they
+    show null. Without field=team the key is left out of every project."""
+    project_ids = [project.id for project in projects]
+    if ctx.request is None or "team" not in ctx.request.query_params.getlist("field"):
+        return dict.fromkeys(project_ids, contributions.OMIT)
+    user = ctx.user
+    if not project_ids or not user or not user.is_authenticated:
+        return {}
+    visible = models.Project.objects.filter(id__in=project_ids)
+    visible_q = get_team_visible_project_q(ctx.request)
+    if visible_q is not None:
+        visible = visible.filter(visible_q)
+    visible_ids = set(visible.values_list("id", flat=True))
+    teams = {project_id: [] for project_id in visible_ids}
+    roles = (
+        UserRole.objects.filter(
+            content_type=ContentType.objects.get_for_model(models.Project),
+            object_id__in=visible_ids,
+            is_active=True,
+            user__is_active=True,
+        )
+        .select_related("user", "role")
+        .order_by("user__first_name", "user__last_name", "user__username", "role__name")
+    )
+    for user_role in roles:
+        teams[user_role.object_id].append(
+            {
+                "user_uuid": user_role.user.uuid.hex,
+                "user_full_name": user_role.user.full_name,
+                "user_username": user_role.user.username,
+                "user_email": user_role.user.email,
+                "role_name": user_role.role.name,
+                "role_uuid": user_role.role.uuid.hex,
+            }
+        )
+    return teams
+
+
 @extend_schema_field(OpenApiTypes.ANY)
 class ProjectMetadataAnswerValueField(serializers.JSONField):
     """A checklist answer's value: shape depends on the question's type
@@ -526,6 +578,24 @@ class ProjectSerializer(
                         ),
                     ),
                     default=(),
+                ),
+            },
+        ),
+        contributions.FieldBatch(
+            key="team",
+            load=_load_project_team,
+            fields={
+                "team": contributions.Projection(
+                    contributions.ValueField(
+                        schema=ProjectTeamMemberSerializer(many=True, allow_null=True),
+                        help_text=(
+                            "Active roles on the project, one entry per user and "
+                            "role. Null when the current user may not list the "
+                            "project's team. Loaded only when requested with "
+                            "field=team."
+                        ),
+                    ),
+                    default=None,
                 ),
             },
         ),
