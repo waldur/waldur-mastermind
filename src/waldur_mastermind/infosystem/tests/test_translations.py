@@ -56,7 +56,7 @@ class PlanTranslationTest(SimpleTestCase):
         self.assertIn("Vor der Übertragung", labels)
         self.assertIn("Vor Startebene 2 (app-1, app-2)", labels)
         [finding] = result["findings"]
-        self.assertEqual(finding["code"], plan.OVER_RTO)
+        self.assertEqual(finding["code"], enums.DRPlanFindingCodes.OVER_RTO)
         self.assertTrue(finding["message"].startswith("Allein die Schritte dauern"))
         self.assertTrue(finding["message"].endswith("länger als die RTO von 10m."))
 
@@ -94,7 +94,7 @@ class PlanApiTranslationTest(test_drim_recovery.RecoverBase):
         rows = {row["key"]: row["title"] for row in response.data["rows"]}
         self.assertEqual(rows["restore"], "Datenträger wiederherstellen")
         [finding] = response.data["findings"]
-        self.assertEqual(finding["code"], plan.NO_APPROVER)
+        self.assertEqual(finding["code"], enums.DRPlanFindingCodes.NO_APPROVER)
         self.assertEqual(
             finding["message"],
             f"Freigabepunkt {approval.title} benötigt 3 verschiedene "

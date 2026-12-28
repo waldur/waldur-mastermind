@@ -36,28 +36,6 @@ from . import manifest as manifest_module
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
 
-FREEZE = "freeze"
-CAPTURE = "capture"
-TRANSFER = "transfer"
-RESTORE = "restore"
-BOOT = "boot"
-CHECKS = "checks"
-SWITCHOVER = "switchover"
-HANDOVER = "handover"
-TEARDOWN = "teardown"
-DECOMMISSION = "decommission"
-STAGES = (
-    FREEZE,
-    CAPTURE,
-    TRANSFER,
-    RESTORE,
-    BOOT,
-    CHECKS,
-    SWITCHOVER,
-    HANDOVER,
-    TEARDOWN,
-    DECOMMISSION,
-)
 
 ROW_STEP = enums.DRPlanRowTypes.STEP
 ROW_GATE = enums.DRPlanRowTypes.GATE
@@ -66,50 +44,32 @@ ERROR = FindingSeverities.ERROR
 WARNING = FindingSeverities.WARNING
 INFO = FindingSeverities.INFO
 
-NO_APPROVER = "no-approver"
-NO_CUSTODIAN = "no-custodian"
-OVER_RTO = "over-rto"
-TIMEOUT_OVER_RTO = "timeout-over-rto"
-MISSING_LEVEL = "missing-level"
-NO_ROLES = "no-roles"
-UNSUPPORTED = "unsupported"
-LEVEL_CONFLICT = "level-conflict"
-FINDING_CODES = (
-    NO_APPROVER,
-    NO_CUSTODIAN,
-    OVER_RTO,
-    TIMEOUT_OVER_RTO,
-    MISSING_LEVEL,
-    NO_ROLES,
-    UNSUPPORTED,
-    LEVEL_CONFLICT,
-)
 
 STEP_TITLES = {
-    FREEZE: gettext_lazy("Stop writes at the DR site"),
-    CAPTURE: gettext_lazy("Capture the final package"),
-    TRANSFER: gettext_lazy("Transfer the package"),
-    RESTORE: gettext_lazy("Restore the volumes"),
-    CHECKS: gettext_lazy("Application checks"),
-    SWITCHOVER: gettext_lazy("Move traffic back"),
-    HANDOVER: gettext_lazy("Hand over"),
-    TEARDOWN: gettext_lazy("Delete the validation clone"),
-    DECOMMISSION: gettext_lazy("Delete the DR site's copy"),
+    enums.DRPlanStages.FREEZE: gettext_lazy("Stop writes at the DR site"),
+    enums.DRPlanStages.CAPTURE: gettext_lazy("Capture the final package"),
+    enums.DRPlanStages.TRANSFER: gettext_lazy("Transfer the package"),
+    enums.DRPlanStages.RESTORE: gettext_lazy("Restore the volumes"),
+    enums.DRPlanStages.CHECKS: gettext_lazy("Application checks"),
+    enums.DRPlanStages.SWITCHOVER: gettext_lazy("Move traffic back"),
+    enums.DRPlanStages.HANDOVER: gettext_lazy("Hand over"),
+    enums.DRPlanStages.TEARDOWN: gettext_lazy("Delete the validation clone"),
+    enums.DRPlanStages.DECOMMISSION: gettext_lazy("Delete the DR site's copy"),
 }
 
 # The stage a gate at each position belongs to: the step it stops before,
 # or for after-restore the step it follows.
 POSITION_STAGES = {
-    enums.DRGatePositions.BEFORE_FREEZE: FREEZE,
-    enums.DRGatePositions.BEFORE_TRANSFER: TRANSFER,
-    enums.DRGatePositions.AFTER_RESTORE: RESTORE,
-    enums.DRGatePositions.BEFORE_LEVEL: BOOT,
-    enums.DRGatePositions.BEFORE_APPLICATIONS: BOOT,
-    enums.DRGatePositions.BEFORE_CHECKS: CHECKS,
-    enums.DRGatePositions.BEFORE_SWITCHOVER: SWITCHOVER,
-    enums.DRGatePositions.BEFORE_HANDOVER: HANDOVER,
-    enums.DRGatePositions.BEFORE_TEARDOWN: TEARDOWN,
-    enums.DRGatePositions.BEFORE_DECOMMISSION: DECOMMISSION,
+    enums.DRGatePositions.BEFORE_FREEZE: enums.DRPlanStages.FREEZE,
+    enums.DRGatePositions.BEFORE_TRANSFER: enums.DRPlanStages.TRANSFER,
+    enums.DRGatePositions.AFTER_RESTORE: enums.DRPlanStages.RESTORE,
+    enums.DRGatePositions.BEFORE_LEVEL: enums.DRPlanStages.BOOT,
+    enums.DRGatePositions.BEFORE_APPLICATIONS: enums.DRPlanStages.BOOT,
+    enums.DRGatePositions.BEFORE_CHECKS: enums.DRPlanStages.CHECKS,
+    enums.DRGatePositions.BEFORE_SWITCHOVER: enums.DRPlanStages.SWITCHOVER,
+    enums.DRGatePositions.BEFORE_HANDOVER: enums.DRPlanStages.HANDOVER,
+    enums.DRGatePositions.BEFORE_TEARDOWN: enums.DRPlanStages.TEARDOWN,
+    enums.DRGatePositions.BEFORE_DECOMMISSION: enums.DRPlanStages.DECOMMISSION,
 }
 
 # The slot labels in the portal's language; gates.POSITION_TEXT keeps the
@@ -141,43 +101,43 @@ _P = enums.DRGatePositions
 SEQUENCES: dict[str, tuple[str, ...]] = {
     enums.DRGateOperations.RECOVER: (
         _P.BEFORE_TRANSFER,
-        TRANSFER,
-        RESTORE,
+        enums.DRPlanStages.TRANSFER,
+        enums.DRPlanStages.RESTORE,
         _P.AFTER_RESTORE,
-        BOOT,
+        enums.DRPlanStages.BOOT,
         _P.BEFORE_CHECKS,
-        CHECKS,
+        enums.DRPlanStages.CHECKS,
         _P.BEFORE_HANDOVER,
-        HANDOVER,
+        enums.DRPlanStages.HANDOVER,
     ),
     enums.DRGateOperations.VALIDATE: (
         _P.BEFORE_TRANSFER,
-        TRANSFER,
-        RESTORE,
+        enums.DRPlanStages.TRANSFER,
+        enums.DRPlanStages.RESTORE,
         _P.AFTER_RESTORE,
-        BOOT,
+        enums.DRPlanStages.BOOT,
         _P.BEFORE_CHECKS,
-        CHECKS,
+        enums.DRPlanStages.CHECKS,
         _P.BEFORE_TEARDOWN,
-        TEARDOWN,
+        enums.DRPlanStages.TEARDOWN,
     ),
     enums.DRGateOperations.FAILBACK: (
         _P.BEFORE_FREEZE,
-        FREEZE,
-        CAPTURE,
+        enums.DRPlanStages.FREEZE,
+        enums.DRPlanStages.CAPTURE,
         _P.BEFORE_TRANSFER,
-        TRANSFER,
-        RESTORE,
+        enums.DRPlanStages.TRANSFER,
+        enums.DRPlanStages.RESTORE,
         _P.AFTER_RESTORE,
-        BOOT,
+        enums.DRPlanStages.BOOT,
         _P.BEFORE_CHECKS,
-        CHECKS,
+        enums.DRPlanStages.CHECKS,
         _P.BEFORE_SWITCHOVER,
-        SWITCHOVER,
+        enums.DRPlanStages.SWITCHOVER,
         _P.BEFORE_HANDOVER,
-        HANDOVER,
+        enums.DRPlanStages.HANDOVER,
         _P.BEFORE_DECOMMISSION,
-        DECOMMISSION,
+        enums.DRPlanStages.DECOMMISSION,
     ),
 }
 
@@ -287,7 +247,10 @@ def derive(
         steps = recovery.boot_steps(spec) if manifest is not None else []
     except manifest_module.ManifestError as e:
         steps = []
-        findings += [_finding(UNSUPPORTED, ERROR, problem) for problem in e.problems]
+        findings += [
+            _finding(enums.DRPlanFindingCodes.UNSUPPORTED, ERROR, problem)
+            for problem in e.problems
+        ]
     estimates, boot_estimates = (
         _estimates(manifest, descriptor, rto_seconds, measured) if steps else ({}, [])
     )
@@ -320,7 +283,7 @@ def derive(
         if item in by_position:
             add_slot(item, str(SLOT_LABELS[item]))
             add_gates(item, by_position[item])
-        elif item == BOOT:
+        elif item == enums.DRPlanStages.BOOT:
             _boot(
                 steps,
                 by_position,
@@ -372,7 +335,7 @@ def _boot(
                 deepest = max((step["level"] for step in steps), default=0)
                 findings.append(
                     _finding(
-                        MISSING_LEVEL,
+                        enums.DRPlanFindingCodes.MISSING_LEVEL,
                         WARNING,
                         ngettext(
                             "The boot has %(deepest)s level, not %(level)s: "
@@ -438,7 +401,7 @@ def _boot(
             if not roles and steps and any(gate.is_enabled for gate in found):
                 findings.append(
                     _finding(
-                        NO_ROLES,
+                        enums.DRPlanFindingCodes.NO_ROLES,
                         INFO,
                         _(
                             "The components have no roles: the before-applications "
@@ -452,7 +415,7 @@ def _boot(
             add_step(
                 _step(
                     f"boot-{index + 1}",
-                    BOOT,
+                    enums.DRPlanStages.BOOT,
                     boot_estimates[index] if index < len(boot_estimates) else None,
                     level=step["level"],
                     phase=step["phase"],
@@ -487,14 +450,17 @@ def _level_conflicts(steps, applications_gates) -> list[dict]:
     if len(conflicts) > 1:
         others = ", ".join(n for _level, n in conflicts[1:])
         message += " " + _("The same holds for %(others)s.") % {"others": others}
-    return [_finding(LEVEL_CONFLICT, ERROR, message, gate) for gate in enabled]
+    return [
+        _finding(enums.DRPlanFindingCodes.LEVEL_CONFLICT, ERROR, message, gate)
+        for gate in enabled
+    ]
 
 
 def _rto_findings(total, rto, operation_gates) -> list[dict]:
     if total > rto:
         return [
             _finding(
-                OVER_RTO,
+                enums.DRPlanFindingCodes.OVER_RTO,
                 WARNING,
                 _("The steps alone take about %(total)s, more than the RTO of %(rto)s.")
                 % {
@@ -508,7 +474,7 @@ def _rto_findings(total, rto, operation_gates) -> list[dict]:
         if gate.is_enabled and total + gate.timeout_seconds > rto:
             findings.append(
                 _finding(
-                    TIMEOUT_OVER_RTO,
+                    enums.DRPlanFindingCodes.TIMEOUT_OVER_RTO,
                     WARNING,
                     _(
                         "A recovery that waits at gate %(gate)s until its "
@@ -550,7 +516,7 @@ def _people_findings(environment, operation_gates) -> list[dict]:
             if approvers < needed:
                 findings.append(
                     _finding(
-                        NO_APPROVER,
+                        enums.DRPlanFindingCodes.NO_APPROVER,
                         ERROR,
                         ngettext(
                             "Gate %(gate)s needs %(needed)s DR approver; the "
@@ -574,7 +540,7 @@ def _people_findings(environment, operation_gates) -> list[dict]:
             if approvers < needed:
                 findings.append(
                     _finding(
-                        NO_CUSTODIAN,
+                        enums.DRPlanFindingCodes.NO_CUSTODIAN,
                         ERROR,
                         ngettext(
                             "Gate %(gate)s needs %(needed)s custodian to "
@@ -620,11 +586,14 @@ def plan_for(
         recovery.measure(environment, package),
     )
     reason = _availability(environment, policy, operation)
-    findings = [_finding(UNSUPPORTED, ERROR, problem) for problem in problems]
+    findings = [
+        _finding(enums.DRPlanFindingCodes.UNSUPPORTED, ERROR, problem)
+        for problem in problems
+    ]
     if reason:
         findings.append(
             _finding(
-                UNSUPPORTED,
+                enums.DRPlanFindingCodes.UNSUPPORTED,
                 INFO if operation == enums.DRGateOperations.FAILBACK else WARNING,
                 reason,
             )

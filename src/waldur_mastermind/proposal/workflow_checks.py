@@ -75,6 +75,7 @@ from waldur_mastermind.proposal.enums import (
     ScheduleSources,
     StepKinds,
     TransitionModes,
+    WorkflowActors,
     WorkflowPhases,
     WorkflowStepOutcomes,
     contribution_outcomes_for_step,
@@ -98,14 +99,14 @@ CALL_REVIEWER_POOL = "reviewer_pool"
 
 # Evaluator role eligibility -> the description actor holding the call role.
 ELIGIBILITY_ACTORS = {
-    ProposalRoleEligibility.CALL_MANAGER: wd.CALL_MANAGER,
-    ProposalRoleEligibility.CALL_REVIEWER: wd.REVIEWER,
-    ProposalRoleEligibility.CALL_PANEL_MEMBER: wd.PANEL_MEMBER,
+    ProposalRoleEligibility.CALL_MANAGER: WorkflowActors.CALL_MANAGER,
+    ProposalRoleEligibility.CALL_REVIEWER: WorkflowActors.REVIEWER,
+    ProposalRoleEligibility.CALL_PANEL_MEMBER: WorkflowActors.PANEL_MEMBER,
 }
 ELIGIBILITY_HOLDERS = {
-    wd.CALL_MANAGER: "call managers",
-    wd.REVIEWER: "reviewers",
-    wd.PANEL_MEMBER: "panel members",
+    WorkflowActors.CALL_MANAGER: "call managers",
+    WorkflowActors.REVIEWER: "reviewers",
+    WorkflowActors.PANEL_MEMBER: "panel members",
 }
 PANEL_CHAIR_ELIGIBILITY = "panel:chair"
 PANEL_MEMBER_ELIGIBILITY = "panel:member"
@@ -914,7 +915,7 @@ def completer_unholdable(context):
         if (
             completer == ResponsibleRoles.PANEL_CHAIR
             and context.live is not None
-            and not context.holders(wd.PANEL_CHAIR)
+            and not context.holders(WorkflowActors.PANEL_CHAIR)
         ):
             findings.append(
                 context.finding(
@@ -2075,7 +2076,7 @@ def empty_reviewer_pool(context):
         for s in context.enabled
         if s["contributors"]["source"] == ContributorSources.ASSIGNED_REVIEWERS
     ]
-    if not uses or context.holders(wd.REVIEWER):
+    if not uses or context.holders(WorkflowActors.REVIEWER):
         return []
     if models.CallReviewerPool.objects.filter(call=context.call).exists():
         return []

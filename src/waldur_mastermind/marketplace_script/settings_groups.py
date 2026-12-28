@@ -7,8 +7,6 @@ from typing import Any
 from waldur_core.configuration.groups import SettingsGroup, setting
 from waldur_mastermind.marketplace_script.enums import DeploymentOptions
 
-SCRIPT_RUN_MODE_CHOICES = DeploymentOptions.choices
-
 
 @dataclass(frozen=True)
 class ScriptSettings(
@@ -21,7 +19,7 @@ class ScriptSettings(
 
     script_run_mode: str = setting(
         default=DeploymentOptions.DOCKER.value,
-        choices=SCRIPT_RUN_MODE_CHOICES,
+        choices=DeploymentOptions.choices,
         help_text='Type of jobs deployment. Valid values: "docker" for simple docker deployment, "k8s" for Kubernetes-based one',
     )
     script_pull_min_interval: int = setting(

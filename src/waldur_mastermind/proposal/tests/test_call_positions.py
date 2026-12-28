@@ -172,7 +172,7 @@ class CallPositionsTest(test.APITestCase):
             call=self.call,
             reviewer=factories.ReviewerProfileFactory(user=self.user),
         )
-        self.assertEqual(self.positions(), list(call_positions.CallPosition.ALL))
+        self.assertEqual(self.positions(), list(call_positions.CallPosition.values))
 
     def test_positions_on_an_archived_call_do_not_count(self):
         self.assign_rapporteur(self.user)
@@ -249,7 +249,7 @@ class CallPositionsQueryCountTest(test.APITestCase):
         with CaptureQueriesContext(connection) as queries:
             self.assertEqual(
                 call_positions.positions_of(self.user),
-                list(call_positions.CallPosition.ALL),
+                list(call_positions.CallPosition.values),
             )
         return len(queries)
 
@@ -271,7 +271,7 @@ class CallPositionsQueryCountTest(test.APITestCase):
         with CaptureQueriesContext(connection) as many:
             response = self.client.get(ME_URL)
         self.assertEqual(
-            response.data["call_positions"], list(call_positions.CallPosition.ALL)
+            response.data["call_positions"], list(call_positions.CallPosition.values)
         )
         # The rest of users/me lists the user's roles, which a pool place
         # grants on each call, and reads each role's scope; only the query of

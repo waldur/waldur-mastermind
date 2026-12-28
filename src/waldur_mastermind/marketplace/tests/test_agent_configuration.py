@@ -18,7 +18,11 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.catalog.serializers import (
     ExportImportOfferingSerializer,
 )
-from waldur_mastermind.marketplace.enums import BASIC_OFFERING, SITE_AGENT_OFFERING
+from waldur_mastermind.marketplace.enums import (
+    BASIC_OFFERING,
+    SITE_AGENT_OFFERING,
+    AgentSecretRequirements,
+)
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace_site_agent import config_builder
@@ -1480,18 +1484,18 @@ class SecretRequirementTest(test.APITestCase):
     def test_requirements(self):
         requirement = agent_configuration.secret_requirement
         self.assertEqual(
-            requirement(self.SCHEMA, "token"), agent_configuration.REQUIRED
+            requirement(self.SCHEMA, "token"), AgentSecretRequirements.REQUIRED
         )
         self.assertEqual(
-            requirement(self.SCHEMA, "optional_token"), agent_configuration.OPTIONAL
+            requirement(self.SCHEMA, "optional_token"), AgentSecretRequirements.OPTIONAL
         )
         self.assertEqual(
             requirement(self.SCHEMA, "ldap.bind_password"),
-            agent_configuration.REQUIRED_WITH_PARENT,
+            AgentSecretRequirements.REQUIRED_WITH_PARENT,
         )
         self.assertEqual(
             requirement(self.SCHEMA, "required_ldap.bind_password"),
-            agent_configuration.REQUIRED,
+            AgentSecretRequirements.REQUIRED,
         )
 
     def test_wrapped_ref_is_followed(self):
@@ -1504,7 +1508,7 @@ class SecretRequirementTest(test.APITestCase):
 
         self.assertEqual(
             agent_configuration.secret_requirement(schema, "ldap.bind_password"),
-            agent_configuration.REQUIRED,
+            AgentSecretRequirements.REQUIRED,
         )
 
     def _secret_settings(self, plugins):
@@ -1533,7 +1537,7 @@ class SecretRequirementTest(test.APITestCase):
                 (
                     "ldap-roles",
                     "required_ldap.bind_password",
-                    agent_configuration.REQUIRED,
+                    AgentSecretRequirements.REQUIRED,
                 )
             ],
         )

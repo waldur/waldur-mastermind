@@ -24,6 +24,7 @@ from waldur_mastermind.proposal import workflow_description as wd
 from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     ProposalStates,
+    StatusLabelAudiences,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
 )
@@ -482,7 +483,7 @@ class AudienceFallbackTest(SimpleTestCase):
             }
         }
         self.assertEqual(
-            status_labels.configured(step, status_labels.CALL_TEAM),
+            status_labels.configured(step, StatusLabelAudiences.CALL_TEAM),
             {
                 "active": "Under Assessment ({submitted})",
                 "completed": "Assessed",
@@ -490,13 +491,15 @@ class AudienceFallbackTest(SimpleTestCase):
             },
         )
         self.assertEqual(
-            status_labels.configured(step, status_labels.OFFERING_TEAM)["outcomes"],
+            status_labels.configured(step, StatusLabelAudiences.OFFERING_TEAM)[
+                "outcomes"
+            ],
             {"accepted": "Feasible", "rejected": "Rejected"},
         )
         self.assertEqual(
             status_labels.configured(
                 {"status_labels": {"call_team": {"active": "Mine"}}},
-                status_labels.EVALUATORS,
+                StatusLabelAudiences.EVALUATORS,
             ),
             {},
         )
@@ -675,7 +678,7 @@ class SharedPlaceholderFixtureTest(SimpleTestCase):
                 pathlib.Path(__file__).parent / "status_label_placeholders.json"
             ).read_text()
         )
-        self.assertEqual(fixture["audiences"], list(status_labels.AUDIENCES))
+        self.assertEqual(fixture["audiences"], list(StatusLabelAudiences.values))
         self.assertEqual(fixture["placeholders"], list(status_labels.PLACEHOLDERS))
         for case in fixture["cases"]:
             with self.subTest(case=case):

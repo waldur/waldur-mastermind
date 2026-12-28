@@ -7,8 +7,6 @@ from waldur_core.configuration.rules import SettingKind
 from waldur_core.core.enums import UserAttributes
 from waldur_mastermind.proposal.enums import ProposalConfigurableFields
 
-PROPOSAL_CONFIGURABLE_FIELD_CHOICES = ProposalConfigurableFields.choices
-
 
 @dataclass(frozen=True)
 class ProposalSettings(
@@ -30,13 +28,13 @@ class ProposalSettings(
     )
     default_proposal_required_fields: tuple[str, ...] = setting(
         default=("project_summary",),
-        choices=PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
+        choices=ProposalConfigurableFields.choices,
         help_text="Project details fields a new call requires by default. Applied when the "
         "call is created; changing this never alters an existing call.",
     )
     default_proposal_hidden_fields: tuple[str, ...] = setting(
         default=(),
-        choices=PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
+        choices=ProposalConfigurableFields.choices,
         help_text="Project details fields a new call does not ask for at all. Applied when "
         "the call is created; changing this never alters an existing call. "
         "Contact emails are not asked for unless listed as required.",

@@ -2221,10 +2221,7 @@ class MissingOfferingUserSerializer(serializers.Serializer):
     """A member expected to hold an account on the offering who has none."""
 
     kind = serializers.ChoiceField(
-        choices=[
-            account_warnings.MissingAccountKinds.MISSING,
-            account_warnings.MissingAccountKinds.WAITING_FOR_CONSENT,
-        ],
+        choices=account_warnings.MissingAccountKinds.choices,
         help_text=(
             "missing: Waldur should have created the account. "
             "waiting_for_consent: the user has not accepted the offering's terms "
@@ -2285,11 +2282,7 @@ class MissingOfferingUserSerializer(serializers.Serializer):
 
 class OfferingLevelWarningSerializer(serializers.Serializer):
     code = serializers.ChoiceField(
-        choices=[
-            account_warnings.OfferingLevelWarnings.USERNAMES_NOT_GENERATED,
-            account_warnings.OfferingLevelWarnings.USERNAMES_DISABLED,
-            account_warnings.OfferingLevelWarnings.AGENT_DISCONNECTED,
-        ],
+        choices=account_warnings.OfferingLevelWarnings.choices,
         help_text=(
             "usernames_not_generated: the username policy is service_provider "
             "and accounts have waited longer than OFFERING_USER_STUCK_AFTER_HOURS "
@@ -2316,11 +2309,7 @@ class ResourceWarningSerializer(serializers.Serializer):
     project_name = serializers.CharField(source="resource.project.name")
     codes = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=[
-                account_warnings.ResourceWarnings.NO_BACKEND_ID,
-                account_warnings.ResourceWarnings.MEMBER_ACCESS_RESTRICTED,
-                account_warnings.ResourceWarnings.NOT_SYNCED,
-            ]
+            choices=account_warnings.ResourceWarnings.choices
         ),
         help_text=(
             "no_backend_id: the site agent leaves the resource out of membership "

@@ -17,6 +17,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.common import utils as common_utils
 from waldur_mastermind.marketplace_openstack import views as marketplace_views
 from waldur_openstack import executors, models, serializers, tasks
+from waldur_openstack.enums import EtherTypes
 from waldur_openstack.tests.helpers import override_openstack_settings
 
 from . import factories, fixtures
@@ -368,7 +369,7 @@ class TenantCreateTest(BaseTenantActionsTest):
             self.assertTrue(rules.exists(), name)
             self.assertEqual(
                 {(rule.ethertype, rule.cidr) for rule in rules},
-                {(models.SecurityGroupRule.IPv4, "0.0.0.0/0")},
+                {(EtherTypes.IPV4, "0.0.0.0/0")},
                 name,
             )
 
@@ -439,8 +440,8 @@ class TenantCreateTest(BaseTenantActionsTest):
                 for rule in tenant.security_groups.get(name="ssh").rules.all()
             },
             {
-                (models.SecurityGroupRule.IPv4, "0.0.0.0/0"),
-                (models.SecurityGroupRule.IPv6, "::/0"),
+                (EtherTypes.IPV4, "0.0.0.0/0"),
+                (EtherTypes.IPV6, "::/0"),
             },
         )
 
@@ -452,14 +453,12 @@ class TenantCreateTest(BaseTenantActionsTest):
             ipv4 = {
                 (rule.protocol, rule.from_port, rule.to_port)
                 for rule in rules
-                if rule.ethertype == models.SecurityGroupRule.IPv4
-                and rule.cidr == "0.0.0.0/0"
+                if rule.ethertype == EtherTypes.IPV4 and rule.cidr == "0.0.0.0/0"
             }
             ipv6 = {
                 (rule.protocol, rule.from_port, rule.to_port)
                 for rule in rules
-                if rule.ethertype == models.SecurityGroupRule.IPv6
-                and rule.cidr == "::/0"
+                if rule.ethertype == EtherTypes.IPV6 and rule.cidr == "::/0"
             }
             self.assertTrue(ipv4, name)
             self.assertEqual(len(ipv4) + len(ipv6), len(rules), name)

@@ -44,6 +44,7 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.models import Customer, Project
 from waldur_core.users.models import PermissionRequest
 from waldur_core.users.utils import get_manageable_permission_requests
+from waldur_mastermind.chat.enums import PendingActionKinds, UncheckedReasons
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_orders,
@@ -75,39 +76,10 @@ from waldur_mastermind.marketplace.orders.filters import (
 from waldur_mastermind.proposal import my_tasks
 from waldur_mastermind.proposal.models import Call, Proposal
 
-CONSUMER_ORDER = "consumer_order"
-PROVIDER_ORDER = "provider_order"
-JOIN_REQUEST = "join_request"
-PROPOSAL_TASK = "proposal_task"
-EXPIRING_ROLE = "expiring_role"
-OVERDUE_INVOICE = "overdue_invoice"
-
-KINDS = (
-    CONSUMER_ORDER,
-    PROVIDER_ORDER,
-    JOIN_REQUEST,
-    PROPOSAL_TASK,
-    EXPIRING_ROLE,
-    OVERDUE_INVOICE,
-)
-
-# Why a kind was not checked, or checked only in part.
-CONCEALED = "concealed"
-TOKEN_PERMISSION = "token_permission"
-TOKEN_PERMISSION_PARTIAL = "token_permission_partial"
-TOKEN_BOUND = "token_bound"
-
-_REASON_TEXT = {
-    CONCEALED: "hidden by a portal setting",
-    TOKEN_PERMISSION: "the access token lacks the permission",
-    TOKEN_PERMISSION_PARTIAL: "checked only in part, the access token lacks a permission",
-    TOKEN_BOUND: "the access token is bound to particular objects",
-}
-
 # The drawer leaves out an order section where these are on for the user.
-_CONCEALED_BY = {
-    CONSUMER_ORDER: "marketplace.conceal_pending_consumer_orders",
-    PROVIDER_ORDER: "marketplace.conceal_pending_provider_orders",
+_CONCEALED_BY: dict[str, str] = {
+    PendingActionKinds.CONSUMER_ORDER: "marketplace.conceal_pending_consumer_orders",
+    PendingActionKinds.PROVIDER_ORDER: "marketplace.conceal_pending_provider_orders",
 }
 
 # The permissions a token must carry for each kind, as REST asks them of the
@@ -115,17 +87,17 @@ _CONCEALED_BY = {
 # carries: a join request is reviewed with the create permission of the
 # invitation's scope, and an expiring role changed with the update permission of
 # its organization or project.
-_TOKEN_PERMISSIONS = {
-    CONSUMER_ORDER: [PermissionEnum.APPROVE_ORDER],
-    PROVIDER_ORDER: [PermissionEnum.APPROVE_ORDER],
+_TOKEN_PERMISSIONS: dict[str, list[PermissionEnum] | None] = {
+    PendingActionKinds.CONSUMER_ORDER: [PermissionEnum.APPROVE_ORDER],
+    PendingActionKinds.PROVIDER_ORDER: [PermissionEnum.APPROVE_ORDER],
     # Those of the scope types the caller holds roles on (_join_request_permissions).
-    JOIN_REQUEST: None,
-    PROPOSAL_TASK: [PermissionEnum.LIST_PROPOSALS],
-    EXPIRING_ROLE: [
+    PendingActionKinds.JOIN_REQUEST: None,
+    PendingActionKinds.PROPOSAL_TASK: [PermissionEnum.LIST_PROPOSALS],
+    PendingActionKinds.EXPIRING_ROLE: [
         PermissionEnum.UPDATE_CUSTOMER_PERMISSION,
         PermissionEnum.UPDATE_PROJECT_PERMISSION,
     ],
-    OVERDUE_INVOICE: [PermissionEnum.LIST_INVOICES],
+    PendingActionKinds.OVERDUE_INVOICE: [PermissionEnum.LIST_INVOICES],
 }
 
 DEFAULT_EXPIRING_WITHIN_DAYS = 30
@@ -159,7 +131,7 @@ ITEM_SCHEMA = obj(
 OUTPUT_SCHEMA = obj(
     {
         "items": array(ITEM_SCHEMA),
-        "counts": obj({kind: INTEGER for kind in KINDS}),
+        "counts": obj({kind: INTEGER for kind in PendingActionKinds.values}),
         "omitted_kinds": array(obj({"kind": STRING, "reason": STRING})),
         "total": INTEGER,
         "expiring_within_days": INTEGER,
@@ -207,7 +179,7 @@ def _orders(access: AccessContext, kind: str):
     # The orders REST lists to the caller, network rules included: an order is
     # hidden with its resource (filter_orders_by_resource_visibility).
     base = accessible_orders(access)
-    if kind == CONSUMER_ORDER:
+    if kind == PendingActionKinds.CONSUMER_ORDER:
         qs = filter_orders_awaiting_consumer_approval(
             base, access.user, staff_sees_all=False
         )
@@ -267,7 +239,7 @@ def _join_requests(access: AccessContext):
             summary = "Review a request to join the organization."
         items.append(
             _item(
-                JOIN_REQUEST,
+                PendingActionKinds.JOIN_REQUEST,
                 permission_request.uuid.hex,
                 summary,
                 customer=invitation.customer,
@@ -311,7 +283,7 @@ def _proposal_tasks(access: AccessContext):
         proposal = task.proposal
         items.append(
             _item(
-                PROPOSAL_TASK,
+                PendingActionKinds.PROPOSAL_TASK,
                 # The task's own key: one proposal can hold several tasks.
                 task.key,
                 task.needed_label + ".",
@@ -392,7 +364,7 @@ def _expiring_roles(access: AccessContext, days: int):
             summary = "A role in the project ends on {date}."
         items.append(
             _item(
-                EXPIRING_ROLE,
+                PendingActionKinds.EXPIRING_ROLE,
                 role.uuid.hex,
                 summary.format(date=role.expiration_time.date().isoformat()),
                 customer=customer,
@@ -410,7 +382,7 @@ def _overdue_invoices(access: AccessContext):
     count = qs.count()
     items = [
         _item(
-            OVERDUE_INVOICE,
+            PendingActionKinds.OVERDUE_INVOICE,
             invoice.uuid.hex,
             f"Invoice {invoice.number} for {invoice.year}-{invoice.month:02d} "
             f"is past its due date {invoice.due_date.isoformat()}.",
@@ -469,15 +441,15 @@ def _omission(access: AccessContext, kind: str) -> str | None:
     """Why ``kind`` is not checked, or checked only in part; None when it is
     checked in full."""
     if kind in _CONCEALED_BY and features.is_enabled(_CONCEALED_BY[kind], access.user):
-        return CONCEALED
+        return UncheckedReasons.CONCEALED
     if access.pat is None:
         return None
     # REST narrows a bound token to its bindings object by object. The rules
     # here ask for the caller's scopes all at once, so they cannot keep to a
     # binding, and leave the kinds out rather than reach past it.
     if access.token_is_bound:
-        return TOKEN_BOUND
-    if kind == JOIN_REQUEST:
+        return UncheckedReasons.TOKEN_BOUND
+    if kind == PendingActionKinds.JOIN_REQUEST:
         # A staff token reviews any request before a create permission is
         # asked (can_manage_permission_request), as on REST.
         if has_staff_access(access.request):
@@ -490,9 +462,9 @@ def _omission(access: AccessContext, kind: str) -> str | None:
         needed = cast("list[PermissionEnum]", _TOKEN_PERMISSIONS[kind])
     held = [p for p in needed if access.holds_token_permission(p)]
     if not held:
-        return TOKEN_PERMISSION
+        return UncheckedReasons.TOKEN_PERMISSION
     if len(held) < len(needed):
-        return TOKEN_PERMISSION_PARTIAL
+        return UncheckedReasons.TOKEN_PERMISSION_PARTIAL
     return None
 
 
@@ -521,7 +493,10 @@ class ListMyPendingActionsTool(BaseTool):
                 "properties": {
                     "kinds": {
                         "type": "array",
-                        "items": {"type": "string", "enum": list(KINDS)},
+                        "items": {
+                            "type": "string",
+                            "enum": list(PendingActionKinds.values),
+                        },
                         "description": "Only these kinds of items. Default: all.",
                     },
                     "expiring_within_days": {
@@ -564,19 +539,19 @@ class ListMyPendingActionsTool(BaseTool):
 
         kinds = arguments.get("kinds")
         if kinds is None:
-            kinds = list(KINDS)
+            kinds = list(PendingActionKinds.values)
         if not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds):
             return {
                 "type": "validation_error",
                 "summary": "kinds must be a list of strings.",
             }
-        unknown = [k for k in kinds if k not in KINDS]
+        unknown = [k for k in kinds if k not in PendingActionKinds.values]
         if unknown:
             return {
                 "type": "validation_error",
                 "summary": (
                     f"Unknown kind: {', '.join(unknown)}. Valid kinds: "
-                    f"{', '.join(KINDS)}."
+                    f"{', '.join(PendingActionKinds.values)}."
                 ),
             }
 
@@ -596,24 +571,27 @@ class ListMyPendingActionsTool(BaseTool):
                 ),
             }
 
-        counts = dict.fromkeys(KINDS, 0)
+        counts = dict.fromkeys(PendingActionKinds.values, 0)
         omitted = []
         items = []
-        for kind in KINDS:
+        for kind in PendingActionKinds.values:
             if kind not in kinds:
                 continue
             reason = _omission(access, kind)
             if reason:
                 omitted.append({"kind": kind, "reason": reason})
-                if reason != TOKEN_PERMISSION_PARTIAL:
+                if reason != UncheckedReasons.TOKEN_PERMISSION_PARTIAL:
                     continue
-            if kind in (CONSUMER_ORDER, PROVIDER_ORDER):
+            if kind in (
+                PendingActionKinds.CONSUMER_ORDER,
+                PendingActionKinds.PROVIDER_ORDER,
+            ):
                 count, kind_items = _orders(access, kind)
-            elif kind == JOIN_REQUEST:
+            elif kind == PendingActionKinds.JOIN_REQUEST:
                 count, kind_items = _join_requests(access)
-            elif kind == PROPOSAL_TASK:
+            elif kind == PendingActionKinds.PROPOSAL_TASK:
                 count, kind_items = _proposal_tasks(access)
-            elif kind == EXPIRING_ROLE:
+            elif kind == PendingActionKinds.EXPIRING_ROLE:
                 count, kind_items = _expiring_roles(access, days)
             else:
                 count, kind_items = _overdue_invoices(access)
@@ -627,7 +605,11 @@ class ListMyPendingActionsTool(BaseTool):
         total = sum(counts.values())
         truncated = total > len(items)
         if total:
-            parts = [f"{counts[k]} {_kind_label(k)}" for k in KINDS if counts[k]]
+            parts = [
+                f"{counts[k]} {_kind_label(k)}"
+                for k in PendingActionKinds.values
+                if counts[k]
+            ]
             summary = f"{total} item{'s' if total != 1 else ''} waiting on you: "
             summary += ", ".join(parts) + "."
             if truncated:
@@ -643,7 +625,7 @@ class ListMyPendingActionsTool(BaseTool):
             summary += (
                 " Not checked in full: "
                 + "; ".join(
-                    f"{_kind_label(o['kind'])} ({_REASON_TEXT[o['reason']]})"
+                    f"{_kind_label(o['kind'])} ({UncheckedReasons(o['reason']).label})"
                     for o in omitted
                 )
                 + "."

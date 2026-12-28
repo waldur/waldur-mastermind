@@ -13,6 +13,10 @@ class Statuses(models.TextChoices):
     REJECTED = "rejected", _("Rejected")
 
 
+KINDS = (("a", "A"), ("b", "B"))
+KIND_KEYS = ("a", "b")
+
+
 # ok: plain-choices-class
 class Colors(TextChoices):
     RED = "red", "Red"
@@ -77,6 +81,24 @@ class OrderSerializer(serializers.Serializer):
     computed = serializers.ChoiceField(choices=[(s, s) for s in Statuses.values])
     # ok: literal-choices
     dynamic = serializers.ChoiceField(choices=[])
+    # ruleid: named-choices
+    named = serializers.ChoiceField(choices=KINDS, required=False)
+    # ruleid: named-choices
+    named_in_a_module = serializers.ChoiceField(choices=constants.KINDS)
+    # ruleid: named-choices
+    named_in_a_class = serializers.ChoiceField(choices=models.Order.KINDS)
+    # ruleid: named-choices
+    wrapped = serializers.ChoiceField(choices=list(KIND_KEYS))
+    # ok: named-choices
+    from_enum = serializers.ChoiceField(choices=Statuses.choices)
+    # ok: named-choices
+    from_enum_in_a_module = serializers.ChoiceField(choices=enums.Statuses.choices)
+    # ok: named-choices
+    values = serializers.ChoiceField(choices=Statuses.values)
+    # ok: named-choices
+    subset = serializers.ChoiceField(
+        choices=[c for c in Statuses.choices if c[0] in KIND_KEYS]
+    )
 
 
 class OrderFilter(django_filters.FilterSet):
@@ -89,3 +111,5 @@ class OrderFilter(django_filters.FilterSet):
 def add_arguments(parser):
     # ok: literal-choices
     parser.add_argument("--format", choices=["json", "yaml"])
+    # ok: named-choices
+    parser.add_argument("--kind", choices=KIND_KEYS)

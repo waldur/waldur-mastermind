@@ -49,16 +49,6 @@ class ListAttribute(AttributeType):
             raise ValidationError(_("These values are not available."))
 
 
-ATTRIBUTE_TYPES = (
-    ("boolean", "boolean"),
-    ("string", "string"),
-    ("text", "text"),
-    ("integer", "integer"),
-    ("choice", "choice"),
-    ("list", "list"),
-)
-
-
 #: Attribute types whose values are picked from the attribute's options.
 OPTION_ATTRIBUTE_TYPES = ("choice", "list")
 

@@ -6,6 +6,12 @@ from django.core.validators import MinValueValidator
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.common.enums import (
+    OptionGroups,
+    ResourceReferenceStates,
+    TransformCases,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,15 +42,6 @@ class StorageFolderManagerField(serializers.Serializer):
 
 
 RESOURCE_REFERENCE_FIELD_TYPE = "resource_reference"
-RESOURCE_REFERENCE_SCOPE_PROJECT = "project"
-RESOURCE_REFERENCE_SCOPE_ORGANIZATION = "organization"
-RESOURCE_REFERENCE_SCOPES = (
-    (RESOURCE_REFERENCE_SCOPE_PROJECT, "Project"),
-    (RESOURCE_REFERENCE_SCOPE_ORGANIZATION, "Organization"),
-)
-# Resource states a reference may accept, as the API names them. Terminated
-# resources are gone and cannot be referred to.
-RESOURCE_REFERENCE_STATES = ("Creating", "OK", "Erred", "Updating", "Terminating")
 RESOURCE_REFERENCE_DEFAULT_STATES = ("OK",)
 # Per reference input, so that one order cannot list a whole organization.
 RESOURCE_REFERENCE_MAX_COUNT = 100
@@ -77,7 +74,7 @@ def read_resource_reference_config(option):
     states = [
         label
         for label in (states if isinstance(states, list) else [])
-        if label in RESOURCE_REFERENCE_STATES
+        if label in ResourceReferenceStates.values
     ] or list(RESOURCE_REFERENCE_DEFAULT_STATES)
     return {
         "offering_uuids": offering_uuids,
@@ -150,12 +147,6 @@ RELEASE_FIELD_TYPE = "release"
 
 # What each option type accepts, takes and stores is declared on its
 # OptionType (waldur_mastermind.marketplace.option_registry).
-
-# How a visible_if rule reads the option it refers to: "in" shows the option
-# when that one has one of the rule's values, "not_empty" when it has any.
-VISIBLE_IF_OPERATOR_IN = "in"
-VISIBLE_IF_OPERATOR_NOT_EMPTY = "not_empty"
-VISIBLE_IF_OPERATORS = (VISIBLE_IF_OPERATOR_IN, VISIBLE_IF_OPERATOR_NOT_EMPTY)
 
 
 def split_visible_if_field(field, options):
@@ -243,33 +234,13 @@ class OptionPatternValidator:
             raise serializers.ValidationError(self.message)
 
 
-# Option types whose value can be rewritten before it is stored.
-TRANSFORM_CASES = ("lower", "upper")
-
-# Groups an offering's order inputs fall into, in the order the order form
-# shows them, one step each. An input without a group, or with one Waldur
-# does not know (options imported unvalidated), is in the main group.
-OPTION_GROUP_MAIN = "main"
-OPTION_GROUPS = (
-    (OPTION_GROUP_MAIN, "Main"),
-    ("compute", "Cluster / Compute"),
-    ("networking", "Networking"),
-    ("access", "Access configuration"),
-    ("storage", "Storage & backups"),
-    ("addons", "Add-ons"),
-    ("credentials", "Credentials"),
-    ("security", "Security & compliance"),
-    ("support", "Contacts & support"),
-    ("billing", "Billing & contract"),
-    ("advanced", "Advanced"),
-)
-OPTION_GROUP_KEYS = tuple(key for key, _ in OPTION_GROUPS)
+OPTION_GROUP_KEYS = tuple(OptionGroups.values)
 
 
 def get_option_group(option):
     """The group an order input is shown in; main when it names none."""
     group = option.get("group") if isinstance(option, dict) else None
-    return group if group in OPTION_GROUP_KEYS else OPTION_GROUP_MAIN
+    return group if group in OPTION_GROUP_KEYS else OptionGroups.MAIN
 
 
 def order_by_option_group(options, keys):
@@ -319,9 +290,9 @@ def transform_option_value(transform, value):
     """
     value = strip_option_affixes(transform, value)
     case = transform.get("case")
-    if case == "lower":
+    if case == TransformCases.LOWER:
         value = value.lower()
-    elif case == "upper":
+    elif case == TransformCases.UPPER:
         value = value.upper()
     return "{}{}{}".format(
         transform.get("prefix") or "", value, transform.get("suffix") or ""

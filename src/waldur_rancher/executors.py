@@ -8,7 +8,7 @@ from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User
-from waldur_rancher.enums import AGENT_ROLE, SERVER_ROLE
+from waldur_rancher.enums import NodeRoles
 
 from . import models, tasks
 
@@ -69,8 +69,8 @@ class ClusterCreateExecutor(core_executors.CreateExecutor):
         _tasks = []
         # Schedule all the nodes to be created in parallel
         # TODO: need to validate once controlled deployment is working
-        server_nodes = nodes.filter(role=SERVER_ROLE)
-        agent_nodes = nodes.filter(role=AGENT_ROLE)
+        server_nodes = nodes.filter(role=NodeRoles.SERVER)
+        agent_nodes = nodes.filter(role=NodeRoles.AGENT)
 
         # Create the server nodes in parallel
         for node in server_nodes:

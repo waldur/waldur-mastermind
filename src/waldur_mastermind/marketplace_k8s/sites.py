@@ -31,11 +31,12 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace_k8s.constants import (
     K8S_CLUSTER_CONFIG_FIELD_TYPE,
-    K8S_INFRASTRUCTURE_CUSTOMER_VPC,
-    K8S_INFRASTRUCTURE_PROVIDER_FIXED,
-    K8S_NODE_CONFIGURATION_WORKERS_PER_SITE,
-    K8S_TOPOLOGY_CUSTOMER_CHOICE,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
+)
+from waldur_mastermind.marketplace_k8s.enums import (
+    K8sInfrastructureModes,
+    K8sNodeConfigurationModes,
+    K8sTopologyModes,
 )
 from waldur_openstack import models as openstack_models
 
@@ -125,12 +126,14 @@ def _site_offerings(customer):
 def is_provider_fixed(default_configs) -> bool:
     return (default_configs or {}).get(
         "infrastructure_mode"
-    ) == K8S_INFRASTRUCTURE_PROVIDER_FIXED
+    ) == K8sInfrastructureModes.PROVIDER_FIXED
 
 
 def allowed_topologies(default_configs) -> list[str]:
-    mode = (default_configs or {}).get("topology_mode") or K8S_TOPOLOGY_CUSTOMER_CHOICE
-    if mode == K8S_TOPOLOGY_CUSTOMER_CHOICE:
+    mode = (default_configs or {}).get(
+        "topology_mode"
+    ) or K8sTopologyModes.CUSTOMER_CHOICE
+    if mode == K8sTopologyModes.CUSTOMER_CHOICE:
         return list(K8S_TOPOLOGY_DATACENTER_COUNTS)
     return [mode]
 
@@ -493,7 +496,7 @@ def check_cluster_sites(value, option):
 def is_customer_vpc(default_configs) -> bool:
     return (default_configs or {}).get(
         "infrastructure_mode"
-    ) == K8S_INFRASTRUCTURE_CUSTOMER_VPC
+    ) == K8sInfrastructureModes.CUSTOMER_VPC
 
 
 def _picked(value):
@@ -627,7 +630,7 @@ def _resolve_cluster_vpcs(value, project, default_configs, enforce_limits=True):
 def is_workers_per_site(default_configs) -> bool:
     return (default_configs or {}).get(
         "node_configuration_mode"
-    ) == K8S_NODE_CONFIGURATION_WORKERS_PER_SITE
+    ) == K8sNodeConfigurationModes.WORKERS_PER_SITE
 
 
 def _sites_customer_picks(default_configs) -> bool:
@@ -760,7 +763,8 @@ def check_k8s_clusters(options, attributes, project, enforce_limits=True):
             continue
         # The order's own node configuration, not the offering's of today.
         workers_per_site = (
-            value.get("node_configuration") == K8S_NODE_CONFIGURATION_WORKERS_PER_SITE
+            value.get("node_configuration")
+            == K8sNodeConfigurationModes.WORKERS_PER_SITE
         )
         customer_vpc = is_customer_vpc(default_configs)
         if not customer_vpc and not workers_per_site:

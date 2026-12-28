@@ -22,9 +22,8 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 from .. import enums, models
 from .. import permissions as environment_permissions
-from . import durations, gates, preflight, protection, recovery, timeline, validation
+from . import durations, gates, preflight, protection, timeline, validation
 from . import manifest as manifest_module
-from . import plan as dr_plan
 from . import timing as dr_timing
 
 # Who may add a package store or a DR profile: whoever may change the
@@ -349,7 +348,7 @@ class DRServiceSerializer(serializers.Serializer):
 
 class DRProtectionStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
-        choices=[(status, status) for status in protection.STATUSES],
+        choices=enums.DRProtectionStatuses.choices,
         help_text="ok: the newest package is younger than the RPO; stale: it "
         "is older, or there is none; none: no RPO is declared.",
     )
@@ -623,24 +622,22 @@ class DRRequestSerializer(serializers.Serializer):
 class DRProgressDetailSerializer(serializers.Serializer):
     component = serializers.CharField(required=False)
     artifact = serializers.CharField(required=False)
-    step = serializers.ChoiceField(
-        choices=[(step, step) for step in enums.DRSteps.ALL], required=False
-    )
+    step = serializers.ChoiceField(choices=enums.DRSteps.choices, required=False)
     bytesDone = serializers.IntegerField(required=False)
     bytesTotal = serializers.IntegerField(required=False)
     itemsDone = serializers.IntegerField(required=False)
     itemsTotal = serializers.IntegerField(required=False)
     # Why a failed or aborted operation stopped (DRIM §9.7).
     cause = serializers.ChoiceField(
-        choices=[(c, c) for c in enums.DRFailureCauses.ALL], required=False
+        choices=enums.DRFailureCauses.choices, required=False
     )
     gate = serializers.CharField(required=False)
     profile = serializers.CharField(required=False)
     resource = serializers.ChoiceField(
-        choices=[(r, r) for r in enums.DRFailureResources.ALL], required=False
+        choices=enums.DRFailureResources.choices, required=False
     )
     limit = serializers.ChoiceField(
-        choices=[(r, r) for r in enums.DRFailureLimits.ALL], required=False
+        choices=enums.DRFailureLimits.choices, required=False
     )
     incident = serializers.CharField(required=False)
 
@@ -655,10 +652,10 @@ class DRFailureReferencesSerializer(serializers.Serializer):
     gate = serializers.CharField(required=False)
     profile = serializers.CharField(required=False)
     resource = serializers.ChoiceField(
-        choices=[(r, r) for r in enums.DRFailureResources.ALL], required=False
+        choices=enums.DRFailureResources.choices, required=False
     )
     limit = serializers.ChoiceField(
-        choices=[(r, r) for r in enums.DRFailureLimits.ALL], required=False
+        choices=enums.DRFailureLimits.choices, required=False
     )
     incident = serializers.CharField(required=False)
 
@@ -668,7 +665,7 @@ class DRFailureSerializer(serializers.Serializer):
 
     reason_code = serializers.CharField()
     cause = serializers.ChoiceField(
-        choices=[(c, c) for c in enums.DRFailureCauses.ALL], allow_null=True
+        choices=enums.DRFailureCauses.choices, allow_null=True
     )
     detail = DRFailureReferencesSerializer()
 
@@ -984,7 +981,7 @@ class DREventRequestSerializer(serializers.Serializer):
     protocolVersion = serializers.CharField()
     taskId = serializers.CharField(required=False)
     seq = serializers.IntegerField(min_value=0, max_value=2**31 - 1)
-    event = serializers.ChoiceField(choices=[(e, e) for e in enums.DREvents.ALL])
+    event = serializers.ChoiceField(choices=enums.DREvents.choices)
     emittedAt = serializers.CharField(required=False)
     state = serializers.CharField(required=False)
     stage = serializers.CharField(required=False)
@@ -1079,7 +1076,7 @@ class DRManifestSerializer(serializers.Serializer):
 class DRPreflightRowSerializer(serializers.Serializer):
     area = serializers.CharField()
     item = serializers.CharField()
-    support = serializers.ChoiceField(choices=[(s, s) for s in preflight.SUPPORT_ORDER])
+    support = serializers.ChoiceField(choices=enums.DRSupportLevels.choices)
     why = serializers.CharField()
     status = serializers.CharField()
     evidence = serializers.CharField(allow_blank=True)
@@ -1242,7 +1239,7 @@ class DRPublicStatusSerializer(serializers.Serializer):
     rpo = serializers.CharField(allow_null=True)
     rto = serializers.CharField(allow_null=True)
     protection_status = serializers.ChoiceField(
-        choices=[(status, status) for status in protection.STATUSES]
+        choices=enums.DRProtectionStatuses.choices
     )
     last_backup_at = serializers.DateTimeField(allow_null=True)
     last_validation = DRPublicValidationSerializer(allow_null=True)
@@ -1258,11 +1255,11 @@ class DRRecoveryStageSerializer(serializers.Serializer):
     title = serializers.CharField()
     components = serializers.ListField(child=serializers.CharField())
     estimate_seconds = serializers.IntegerField()
-    basis = serializers.ChoiceField(choices=[(b, b) for b in recovery.BASES])
+    basis = serializers.ChoiceField(choices=enums.DRRecoveryBases.choices)
     notes = serializers.ListField(child=serializers.CharField())
     gate = serializers.CharField(allow_null=True, help_text="A gate stage's gate id.")
     phase = serializers.ChoiceField(
-        choices=[(p, p) for p in recovery.PHASES],
+        choices=enums.DRRecoveryPhases.choices,
         allow_null=True,
         help_text="A boot stage's phase: infrastructure boots before the "
         "before-applications gates, applications after them. Null for other "
@@ -1272,7 +1269,7 @@ class DRRecoveryStageSerializer(serializers.Serializer):
 
 
 class DRRecoveryGapSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=[(k, k) for k in recovery.GAP_KINDS])
+    kind = serializers.ChoiceField(choices=enums.DRRecoveryGapKinds.choices)
     subject = serializers.CharField(allow_blank=True)
     detail = serializers.CharField()
 
@@ -1301,7 +1298,7 @@ class DRRecoveryPlanSerializer(serializers.Serializer):
 
 
 class DRPlanFindingSerializer(serializers.Serializer):
-    code = serializers.ChoiceField(choices=[(c, c) for c in dr_plan.FINDING_CODES])
+    code = serializers.ChoiceField(choices=enums.DRPlanFindingCodes.choices)
     severity = serializers.ChoiceField(choices=FindingSeverities.choices)
     message = serializers.CharField()
     gate = serializers.CharField(
@@ -1581,7 +1578,7 @@ class DRPlanRowSerializer(serializers.Serializer):
         help_text="A step's key (freeze, capture, transfer, restore, boot-<n>, "
         "checks, switchover, handover, teardown, decommission) or gate:<uuid>."
     )
-    stage = serializers.ChoiceField(choices=[(s, s) for s in dr_plan.STAGES])
+    stage = serializers.ChoiceField(choices=enums.DRPlanStages.choices)
     title = serializers.CharField()
     level = serializers.IntegerField(
         allow_null=True,
@@ -1589,7 +1586,7 @@ class DRPlanRowSerializer(serializers.Serializer):
         "gate's level.",
     )
     phase = serializers.ChoiceField(
-        choices=[(p, p) for p in recovery.PHASES],
+        choices=enums.DRRecoveryPhases.choices,
         allow_null=True,
         help_text="A boot step's phase; null without component roles.",
     )

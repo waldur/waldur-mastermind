@@ -14,9 +14,9 @@ import uuid
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.common.enums import ResourceReferenceScopes
 from waldur_mastermind.common.serializers import (
     RESOURCE_REFERENCE_FIELD_TYPE,
-    RESOURCE_REFERENCE_SCOPE_ORGANIZATION,
     read_resource_reference_config,
 )
 from waldur_mastermind.marketplace.enums import ResourceStates
@@ -83,7 +83,7 @@ def accepted_resources(option, project, provider=None, user=None):
     )
     if provider is not None:
         queryset = queryset.filter(offering__customer=provider)
-    if config["scope"] == RESOURCE_REFERENCE_SCOPE_ORGANIZATION:
+    if config["scope"] == ResourceReferenceScopes.ORGANIZATION:
         queryset = queryset.filter(project__customer_id=project.customer_id)
     else:
         queryset = queryset.filter(project=project)
@@ -140,7 +140,7 @@ def resolve_references(option, value, project, provider=None, user=None):
                 % {
                     "uuid": value_uuid,
                     "scope": _("organization")
-                    if config["scope"] == RESOURCE_REFERENCE_SCOPE_ORGANIZATION
+                    if config["scope"] == ResourceReferenceScopes.ORGANIZATION
                     else _("project"),
                 }
             )

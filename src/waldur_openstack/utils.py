@@ -14,6 +14,7 @@ from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.utils import check_pat_binding_on_path
+from waldur_openstack.enums import FederatedUserFields, FederatedUserMatches
 from waldur_openstack.models import (
     CustomerOpenStack,
     ExternalNetwork,
@@ -494,16 +495,6 @@ FEDERATED_ADMIN_ROLES = frozenset({RoleEnum.PROJECT_ADMIN, RoleEnum.PROJECT_MANA
 # custom role. Other custom roles may be view-only, so they grant nothing.
 FEDERATED_MEMBER_ROLES = FEDERATED_ADMIN_ROLES | {RoleEnum.PROJECT_MEMBER}
 
-# Waldur user fields that can identify a user in the federated Keystone domain.
-# preferred_username is not a User field: it is the identity provider's claim,
-# persisted to User.details when listed in the provider's extra_fields.
-FEDERATED_USER_PREFERRED_USERNAME = "preferred_username"
-FEDERATED_USER_FIELDS = (
-    "username",
-    "email",
-    "civil_number",
-    FEDERATED_USER_PREFERRED_USERNAME,
-)
 FEDERATED_OPTION_NAMES = (
     "federated_user_domain",
     "federated_member_role",
@@ -513,14 +504,6 @@ FEDERATED_OPTION_NAMES = (
     "federated_registration_method",
     "federated_idp_id",
     "federated_protocol_id",
-)
-FEDERATED_USER_MATCH_ID = "id"
-FEDERATED_USER_MATCH_NAME = "name"
-FEDERATED_USER_MATCH_FEDERATION = "federation"
-FEDERATED_USER_MATCHES = (
-    FEDERATED_USER_MATCH_ID,
-    FEDERATED_USER_MATCH_NAME,
-    FEDERATED_USER_MATCH_FEDERATION,
 )
 
 
@@ -542,13 +525,13 @@ def get_federated_user_identifier(user, settings) -> str | None:
     if registration_method and user.registration_method != registration_method:
         return None
     field = settings.get_option("federated_user_field")
-    if field == FEDERATED_USER_PREFERRED_USERNAME:
+    if field == FederatedUserFields.PREFERRED_USERNAME:
         value = (user.details or {}).get(field)
     else:
         value = getattr(user, field, None)
     if not value:
         return None
-    if settings.get_option("federated_user_match") == FEDERATED_USER_MATCH_ID:
+    if settings.get_option("federated_user_match") == FederatedUserMatches.ID:
         try:
             return uuid.UUID(value).hex
         except ValueError:

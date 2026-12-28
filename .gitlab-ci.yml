@@ -244,7 +244,7 @@ Run Semgrep:
     # skips the largest files after five seconds a rule and still passes.
     - >-
       semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off
-      --exclude-rule semgrep.literal-choices --exclude-rule semgrep.plain-choices-class
+      --exclude-rule semgrep.literal-choices --exclude-rule semgrep.named-choices --exclude-rule semgrep.plain-choices-class
       --error src/
     - python scripts/check_nosemgrep.py src/
     - python -m pytest -o addopts= --noconftest scripts/tests/test_check_enum_baseline.py

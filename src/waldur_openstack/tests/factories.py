@@ -14,6 +14,7 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.core.tests.types import BaseMetaFactory
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_openstack import models
+from waldur_openstack.enums import ServerGroupPolicies
 
 
 class SettingsFactory(structure_factories.ServiceSettingsFactory):
@@ -425,7 +426,7 @@ class ServerGroupFactory(
 
     name = factory.Sequence(lambda n: "server_group%s" % n)
     backend_id = factory.Sequence(lambda n: "backend_id_%s" % n)
-    policy = models.ServerGroup.AFFINITY
+    policy = ServerGroupPolicies.AFFINITY
     state = CoreStates.OK
     service_settings = factory.SubFactory(SettingsFactory)
     project = factory.SubFactory(structure_factories.ProjectFactory)

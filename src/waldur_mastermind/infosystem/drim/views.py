@@ -260,7 +260,7 @@ class InfosystemEnvironmentDRMixin(_ViewSetHost):
                         {
                             "area": "manifest",
                             "item": _("infosystem"),
-                            "support": "unsupported",
+                            "support": enums.DRSupportLevels.UNSUPPORTED,
                             "why": problem,
                             "status": "verified",
                             "evidence": "",

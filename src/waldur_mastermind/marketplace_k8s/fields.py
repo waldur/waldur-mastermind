@@ -8,23 +8,22 @@ from waldur_mastermind.common.cidr import (
     MAX_DOMAIN_LENGTH,
     parse_network,
 )
+from waldur_mastermind.marketplace_k8s.enums import (
+    K8sEgressDestinationTypes,
+    K8sNodeConfigurationModes,
+    K8sRuleProtocols,
+    K8sTopologyModes,
+)
 
 from .constants import (
-    K8S_EGRESS_DESTINATION_CIDR,
-    K8S_EGRESS_DESTINATION_DOMAIN,
-    K8S_EGRESS_DESTINATION_TYPES,
     K8S_INGRESS_RULE_KEYS,
-    K8S_NODE_CONFIGURATION_NODE_GROUPS,
-    K8S_NODE_CONFIGURATION_WORKERS_PER_SITE,
-    K8S_RULE_PROTOCOLS,
-    K8S_TOPOLOGY_CUSTOMER_CHOICE,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
 )
 
 
 def validate_egress_destination(destination_type, destination):
     """Raise a ValidationError unless ``destination`` is a valid value of its type."""
-    if destination_type == K8S_EGRESS_DESTINATION_CIDR:
+    if destination_type == K8sEgressDestinationTypes.CIDR:
         try:
             # Host bits are tolerated: a rule may name a single host's network.
             parse_network(destination, strict=False)
@@ -60,7 +59,9 @@ class K8sEgressRuleSerializer(serializers.Serializer):
         help_text=_("A client-side row id, kept as given. Ignored by the server."),
     )
     name = serializers.CharField(max_length=255)
-    destination_type = serializers.ChoiceField(choices=K8S_EGRESS_DESTINATION_TYPES)
+    destination_type = serializers.ChoiceField(
+        choices=K8sEgressDestinationTypes.choices
+    )
     destination = serializers.CharField(
         max_length=MAX_DOMAIN_LENGTH,
         help_text=_(
@@ -69,7 +70,7 @@ class K8sEgressRuleSerializer(serializers.Serializer):
         ),
     )
     protocol = serializers.ChoiceField(
-        choices=K8S_RULE_PROTOCOLS,
+        choices=K8sRuleProtocols.choices,
         required=False,
         allow_null=True,
         allow_blank=True,
@@ -145,7 +146,8 @@ class K8sEgressRulesField(serializers.ListField):
                 _("This offering does not accept egress rules.")
             )
         if not self.egress_domain_rules_allowed and any(
-            rule["destination_type"] == K8S_EGRESS_DESTINATION_DOMAIN for rule in rules
+            rule["destination_type"] == K8sEgressDestinationTypes.DOMAIN
+            for rule in rules
         ):
             raise serializers.ValidationError(
                 _("This offering accepts network (CIDR) egress destinations only.")
@@ -212,7 +214,8 @@ class K8sConfigField(serializers.DictField):
     def __init__(self, *args, **kwargs):
         self.default_configs = kwargs.pop("default_configs", None) or {}
         self.topology_mode = (
-            self.default_configs.get("topology_mode") or K8S_TOPOLOGY_CUSTOMER_CHOICE
+            self.default_configs.get("topology_mode")
+            or K8sTopologyModes.CUSTOMER_CHOICE
         )
         super().__init__(*args, **kwargs)
 
@@ -278,18 +281,18 @@ class K8sConfigField(serializers.DictField):
         no Longhorn. Values without datacenters are left alone."""
         mode = (
             self.default_configs.get("node_configuration_mode")
-            or K8S_NODE_CONFIGURATION_NODE_GROUPS
+            or K8sNodeConfigurationModes.NODE_GROUPS
         )
         marker = value.get("node_configuration")
-        if mode != K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
-            if marker == K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+        if mode != K8sNodeConfigurationModes.WORKERS_PER_SITE:
+            if marker == K8sNodeConfigurationModes.WORKERS_PER_SITE:
                 raise serializers.ValidationError(
                     {"node_configuration": _("This offering takes node groups.")}
                 )
             return
         # Every value is checked: without datacenters a value would name no
         # sites to check the workers against.
-        if marker != K8S_NODE_CONFIGURATION_WORKERS_PER_SITE:
+        if marker != K8sNodeConfigurationModes.WORKERS_PER_SITE:
             raise serializers.ValidationError(
                 {
                     "node_configuration": _(
@@ -379,11 +382,11 @@ class K8sConfigField(serializers.DictField):
                     + ", ".join(K8S_TOPOLOGY_DATACENTER_COUNTS)
                     + "."
                 )
-            if self.topology_mode not in (K8S_TOPOLOGY_CUSTOMER_CHOICE, topology):
+            if self.topology_mode not in (K8sTopologyModes.CUSTOMER_CHOICE, topology):
                 raise serializers.ValidationError(
                     f'This offering does not allow the "{topology}" cluster topology.'
                 )
-        elif self.topology_mode != K8S_TOPOLOGY_CUSTOMER_CHOICE:
+        elif self.topology_mode != K8sTopologyModes.CUSTOMER_CHOICE:
             topology = self.topology_mode
 
         datacenters = value.get("datacenters")

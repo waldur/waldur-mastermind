@@ -22,6 +22,7 @@ from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
+    GlauthGroupKinds,
     ResourceStates,
     RobotAccountStates,
 )
@@ -431,7 +432,7 @@ def _compute_role_groups(offering, *, resource_filter=None):
                         customer_slug=customer_slug,
                         project_slug=project_slug,
                     ),
-                    kind="resource_role",
+                    kind=GlauthGroupKinds.RESOURCE_ROLE,
                 )
             )
 
@@ -453,7 +454,7 @@ def _compute_role_groups(offering, *, resource_filter=None):
                             rp_uuid_short=rp_uuid[:8],
                             project_name=rp.name or "",
                         ),
-                        kind="resource_project_role",
+                        kind=GlauthGroupKinds.RESOURCE_PROJECT_ROLE,
                     )
                 )
 
@@ -1148,7 +1149,7 @@ def build_glauth_tree(offering, *, resource_filter=None):
                 {
                     "gid": int(primarygroup),
                     "name": ou.username,
-                    "kind": "personal",
+                    "kind": GlauthGroupKinds.PERSONAL,
                     "scope": {
                         "type": "user",
                         "uuid": ou.user.uuid.hex,
@@ -1274,7 +1275,7 @@ def _provider_project_groups_for_offering(
             {
                 "gid": int(gid),
                 "name": group.name,
-                "kind": "provider_project",
+                "kind": GlauthGroupKinds.PROVIDER_PROJECT,
                 "scope": {
                     "type": "project",
                     "uuid": project.uuid.hex,
@@ -1384,7 +1385,7 @@ def render_glauth_toml(offering, *, resource_filter=None) -> str:
         # Per-user personal groups are already emitted by
         # generate_glauth_records_for_offering_users above; the tree carries them
         # only so the JSON view can show them. Skip here to avoid double-emitting.
-        if group.get("kind") == "personal":
+        if group.get("kind") == GlauthGroupKinds.PERSONAL:
             continue
         groups.append(
             {

@@ -1,10 +1,11 @@
 from waldur_auth_social.settings_groups import PROVIDER_CHOICES
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.core.enums import (
-    GENDER_CHOICES,
     CoreStates,
+    FeatureScopes,
     FindingSeverities,
     FontFamilies,
+    Genders,
     IdentityDeactivationPolicies,
     LoginPageLayouts,
     ReauthenticationAction,
@@ -15,35 +16,51 @@ from waldur_core.core.enums import (
     TableGrowthPeriods,
     UserAttributes,
 )
-from waldur_core.core.features import SCOPES as FEATURE_SCOPES
 from waldur_core.logging.enums import ObservableObjectType, QueueKind
 from waldur_core.onboarding.enums import VerificationStatus
 from waldur_core.onboarding.settings_groups import ONBOARDING_VALIDATION_CHOICES
 from waldur_core.permissions.enums import TYPE_MAP
 from waldur_core.structure.enums import SshKeyTypes, Weekdays
 from waldur_core.users.enums import InvitationState, MicroAppModes, ScimMatchAttributes
-from waldur_mastermind.chat.enums import FeedbackCategory
+from waldur_mastermind.chat.enums import AssistantEnabledRoles, FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
-from waldur_mastermind.chat.settings_groups import AI_ASSISTANT_ENABLED_ROLES_CHOICES
-from waldur_mastermind.common.enums import Units
-from waldur_mastermind.infosystem import availability as infosystem_availability
+from waldur_mastermind.common.enums import (
+    IpsecDhGroups,
+    IpsecEncryptionAlgorithms,
+    IpsecIntegrityAlgorithms,
+    IpVersions,
+    OptionGroups,
+    ResourceReferenceScopes,
+    ResourceReferenceStates,
+    SecretSources,
+    TransformCases,
+    Units,
+)
+from waldur_mastermind.feedback import enums as feedback_enums
 from waldur_mastermind.infosystem import enums as infosystem_enums
 from waldur_mastermind.invoices.enums import (
     CompensateIn,
     CreditTransactionChannel,
     PolicyPeriods,
 )
-from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.enums import (
     AccountScopes,
     AccountSettingSources,
+    AgentComponentFields,
+    AttributeTypes,
     BillingModes,
+    GlauthGroupKinds,
     MarketplaceCardStyles,
     MarketplaceLayoutModes,
+    OfferingMergeAreas,
+    OfferingMergeEffects,
     OfferingReleaseStatuses,
     OfferingStates,
     OfferingUserStates,
-    OrderFlowChoices,
+    OfferingVisibilityModes,
+    OrderFlowActors,
+    OrderFlowSteps,
+    OrderFlowTerminals,
     OrderStates,
     OrderTypes,
     PosixIdSources,
@@ -60,26 +77,24 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     SiteAgentDeliveryProblems,
     SpendingLimitPeriods,
+    SupportBackendType,
     SwitchBillingModes,
-)
-from waldur_mastermind.marketplace.offering_merge import (
-    coverage as offering_merge_coverage,
 )
 from waldur_mastermind.marketplace.settings_groups import (
     OFFERING_TYPE_CHOICES,
-    OFFERING_VISIBILITY_CHOICES,
-    SUPPORT_BACKEND_CHOICES,
+)
+from waldur_mastermind.marketplace_k8s.enums import (
+    K8sLoadBalancerModes,
+    K8sNodeConfigurationModes,
 )
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
-from waldur_mastermind.marketplace_script.settings_groups import SCRIPT_RUN_MODE_CHOICES
+from waldur_mastermind.marketplace_script.enums import DeploymentOptions
 from waldur_mastermind.marketplace_site_agent.enums import (
     AgentHealthProblems,
     AgentServiceState,
     LogLevel,
 )
-from waldur_mastermind.matrix_chat.settings_groups import (
-    MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
-)
+from waldur_mastermind.matrix_chat.enums import ExternalLoginMethods
 from waldur_mastermind.policy.structures import PolicyGates
 from waldur_mastermind.proposal.enums import (
     ApplicantVisibilityTimings,
@@ -98,6 +113,7 @@ from waldur_mastermind.proposal.enums import (
     MatchingAlgorithms,
     NonWorkingDayKinds,
     PickApprovalStates,
+    ProposalConfigurableFields,
     ProposalFieldStates,
     ProposalReviewerSuggestionStatuses,
     ProposalStates,
@@ -120,18 +136,20 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepOutcomes,
     WorkflowVersionReasons,
 )
-from waldur_mastermind.proposal.settings_groups import (
-    PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
-)
 from waldur_mastermind.support.enums import IssueStatusTypes, ZammadArticleTypes
-from waldur_openportal.settings_groups import OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES
-from waldur_openstack.enums import Ipv6Modes, RbacPolicyDirections
+from waldur_openportal.enums import MembershipSyncModes
+from waldur_openstack.enums import (
+    Ipv6Modes,
+    LoadBalancerProtocols,
+    RbacPolicyDirections,
+    SecurityGroupRuleDirections,
+)
 from waldur_rancher.enums import (
-    RANCHER_TEMPLATE_QUESTION_TYPE,
-    ROLE_CHOICES,
-    CatalogScopeTypeChoices,
+    CatalogScopeTypes,
     KeycloakUserGroupMembershipState,
+    NodeRoles,
     RoleScopeType,
+    TemplateQuestionTypes,
 )
 from waldur_sram import enums as sram_enums
 
@@ -183,15 +201,13 @@ SPECTACULAR_SETTINGS = {
         "DRValidationVerdictEnum": infosystem_enums.DRValidationVerdicts,
         # Infosystem availability: why a component does not count toward the
         # service, and why one on the path is a single point of failure.
-        "AvailabilityStatusEnum": list(infosystem_availability.STATUSES),
-        "AvailabilityMethodEnum": list(infosystem_availability.METHODS),
-        "AvailabilityExclusionReasonEnum": list(
-            infosystem_availability.EXCLUSION_REASONS
-        ),
-        "SinglePointOfFailureReasonEnum": list(infosystem_availability.SPOF_REASONS),
+        "AvailabilityStatusEnum": infosystem_enums.AvailabilityStatuses,
+        "AvailabilityMethodEnum": infosystem_enums.AvailabilityMethods,
+        "AvailabilityExclusionReasonEnum": infosystem_enums.AvailabilityExclusionReasons,
+        "SinglePointOfFailureReasonEnum": infosystem_enums.SinglePointOfFailureReasons,
         "DRCheckVerdictEnum": infosystem_enums.DRCheckVerdicts,
         "DRValidationLevelEnum": infosystem_enums.DRValidationLevels,
-        "DRProtectionStatusEnum": list(infosystem_enums.DRProtectionStatuses.ALL),
+        "DRProtectionStatusEnum": infosystem_enums.DRProtectionStatuses,
         # Recovery gates: their kind and position, and a run's state, on the
         # gates, operations and commands.
         "DRGateKindEnum": infosystem_enums.DRGateKinds,
@@ -200,11 +216,11 @@ SPECTACULAR_SETTINGS = {
         # Why an operation failed (DRIM §9.7), who wrote a timeline event, and
         # the boot phase of a recovery plan's stage: named so that the SDKs do
         # not get a bare CauseEnum, ResourceEnum or LimitEnum.
-        "DRFailureCauseEnum": list(infosystem_enums.DRFailureCauses.ALL),
-        "DRFailureResourceEnum": list(infosystem_enums.DRFailureResources.ALL),
-        "DRFailureLimitEnum": list(infosystem_enums.DRFailureLimits.ALL),
+        "DRFailureCauseEnum": infosystem_enums.DRFailureCauses,
+        "DRFailureResourceEnum": infosystem_enums.DRFailureResources,
+        "DRFailureLimitEnum": infosystem_enums.DRFailureLimits,
         "DREventSourceEnum": infosystem_enums.DREventSources,
-        "DRRecoveryPhaseEnum": list(infosystem_enums.DRRecoveryPhases.ALL),
+        "DRRecoveryPhaseEnum": infosystem_enums.DRRecoveryPhases,
         # The operation a gate stops, a plan row's type (a step or a gate,
         # also a recovery plan stage's kind) and a plan finding's severity
         # (drim/plan.py).
@@ -231,13 +247,13 @@ SPECTACULAR_SETTINGS = {
             "waldur_core.structure.models.ProjectBillingVisibility"
         ),
         # A feature flag's scope, in the flag metadata and a user's flags.
-        "FeatureScopeEnum": list(FEATURE_SCOPES),
+        "FeatureScopeEnum": FeatureScopes,
         # A micro-app setting's mode, on the setting and a user's apps.
         "MicroAppModeEnum": MicroAppModes.choices,
         # The offering order-flow description: its steps, lanes and exits.
-        "OrderFlowStepKeyEnum": list(OrderFlowChoices.STEPS),
-        "OrderFlowActorEnum": list(OrderFlowChoices.ACTORS),
-        "OrderFlowTerminalKeyEnum": list(OrderFlowChoices.TERMINALS),
+        "OrderFlowStepKeyEnum": OrderFlowSteps,
+        "OrderFlowActorEnum": OrderFlowActors,
+        "OrderFlowTerminalKeyEnum": OrderFlowTerminals,
         # Offering releases: on the release, the offering's plugin options
         # and a resource's release targets.
         "OfferingReleaseStatusEnum": OfferingReleaseStatuses.choices,
@@ -293,34 +309,32 @@ SPECTACULAR_SETTINGS = {
         "CreditTransactionChannelEnum": CreditTransactionChannel,
         # Shared by the Constance setting and the credentials response, so the
         # SDK gets one named type instead of a generic MethodEnum.
-        "MatrixExternalLoginMethodEnum": MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
+        "MatrixExternalLoginMethodEnum": ExternalLoginMethods,
         # A rule's "project_field" would otherwise take ProjectFieldEnum, the
         # name of the projects endpoints' field selector.
         "SramProjectRuleField": sram_enums.ProjectField.choices,
         "SramProjectRuleMatch": sram_enums.MatchType.choices,
         "SramProjectRuleSourceKind": sram_enums.SourceKind.choices,
         # An offering option transform's "case"; would otherwise be a generic
-        # CaseEnum. A path, so settings do not import the serializers module.
-        "OptionTransformCase": "waldur_mastermind.common.serializers.TRANSFORM_CASES",
-        "OptionGroupEnum": "waldur_mastermind.common.serializers.OPTION_GROUPS",
-        "ResourceReferenceScopeEnum": "waldur_mastermind.common.serializers.RESOURCE_REFERENCE_SCOPES",
-        "ResourceReferenceStateEnum": "waldur_mastermind.common.serializers.RESOURCE_REFERENCE_STATES",
+        # CaseEnum.
+        "OptionTransformCase": TransformCases,
+        "OptionGroupEnum": OptionGroups,
+        "ResourceReferenceScopeEnum": ResourceReferenceScopes,
+        "ResourceReferenceStateEnum": ResourceReferenceStates,
         # Shared by the load balancer and firewall modes; named as before.
-        "LoadBalancerModeEnum": "waldur_mastermind.marketplace_k8s.serializers.K8S_LOAD_BALANCER_MODES",
-        "NodeConfigurationModeEnum": "waldur_mastermind.marketplace_k8s.constants.K8S_NODE_CONFIGURATION_MODES",
+        "LoadBalancerModeEnum": K8sLoadBalancerModes,
+        "NodeConfigurationModeEnum": K8sNodeConfigurationModes,
         # A component field an agent configuration import may set; would
-        # otherwise be the generic FieldEnum. A path, as above.
-        "AgentComponentFieldEnum": (
-            "waldur_mastermind.marketplace.site_agent.agent_import_serializers."
-            "COMPARED_COMPONENT_FIELDS"
-        ),
+        # otherwise be the generic FieldEnum.
+        "AgentComponentFieldEnum": AgentComponentFields,
         # Where a role sits on an offering's resources: the agent's membership
         # sync report and the identity-provider role listing share it. Keeps
         # the name the sync report's enum already had in the SDKs; without it
-        # both would get a numbered ScopeTypeEnum. A path, as above.
+        # both would get a numbered ScopeTypeEnum. A path, because the
+        # module loads models.
         "MemberSyncStatusEntryScopeTypeEnum": (
-            "waldur_mastermind.marketplace.resources.serializers."
-            "RESOURCE_ROLE_SCOPE_TYPES"
+            "waldur_mastermind.marketplace.resource_projects.models."
+            "ResourceMemberSyncStatus.ScopeTypes"
         ),
         "RoleType": TYPE_MAP.keys(),
         "InvitationState": InvitationState.values,
@@ -351,10 +365,10 @@ SPECTACULAR_SETTINGS = {
         "RequestedOfferingStates": RequestedOfferingStates.choices,
         "RoundStatus": RoundStatuses.values,
         "RequestTypes": OrderTypes.labels,
-        "RancherTemplateQuestionType": RANCHER_TEMPLATE_QUESTION_TYPE,
+        "RancherTemplateQuestionType": TemplateQuestionTypes,
         "RancherRoleScopeType": RoleScopeType,
         "KeycloakUserGroupMembershipState": KeycloakUserGroupMembershipState,
-        "RancherCatalogScopeType": CatalogScopeTypeChoices,
+        "RancherCatalogScopeType": CatalogScopeTypes.values,
         "ResourceApiKeyState": ResourceApiKeyStates.values,
         "ResourceApiKeyAction": ResourceApiKeyActions.choices,
         "RobotAccountStates": RobotAccountStates.labels,
@@ -364,12 +378,12 @@ SPECTACULAR_SETTINGS = {
         "QuestionTypeEnum": checklist_enums.QuestionTypes.choices,
         "SurveyQuestionTypeEnum": "waldur_mastermind.feedback.questions.SURVEY_QUESTION_TYPES",
         "FeedbackReportStateEnum": "waldur_mastermind.feedback.models.REPORT_STATES",
-        "FeedbackExportAuthorEnum": "waldur_mastermind.feedback.exports.AUTHOR_CHOICES",
-        "FeedbackExportOrganizationsEnum": "waldur_mastermind.feedback.exports.ORGANIZATION_CHOICES",
-        "FeedbackExportCommentEnum": "waldur_mastermind.feedback.exports.COMMENT_CHOICES",
-        "FeedbackExportScreenshotsEnum": "waldur_mastermind.feedback.exports.SCREENSHOT_CHOICES",
-        "FeedbackExportTimestampsEnum": "waldur_mastermind.feedback.exports.TIMESTAMP_CHOICES",
-        "FeedbackExportTriageFieldEnum": "waldur_mastermind.feedback.exports.OPTIONAL_TRIAGE_FIELDS",
+        "FeedbackExportAuthorEnum": feedback_enums.ExportAuthorModes,
+        "FeedbackExportOrganizationsEnum": feedback_enums.ExportOrganizationModes,
+        "FeedbackExportCommentEnum": feedback_enums.ExportCommentModes,
+        "FeedbackExportScreenshotsEnum": feedback_enums.ExportScreenshotModes,
+        "FeedbackExportTimestampsEnum": feedback_enums.ExportTimestampModes,
+        "FeedbackExportTriageFieldEnum": feedback_enums.ExportTriageFields,
         "ServiceAccountState": ServiceAccountState.labels,
         "OfferingUserState": OfferingUserStates.labels,
         # Where a user's account lives: the ServiceProvider column and the
@@ -386,7 +400,7 @@ SPECTACULAR_SETTINGS = {
         "OnboardingVerificationStatus": VerificationStatus.values,
         "AgentServiceState": AgentServiceState.labels,
         # Rename Rancher role enum to avoid conflict with permissions RoleEnum
-        "RancherNodeRoleEnum": ROLE_CHOICES,
+        "RancherNodeRoleEnum": NodeRoles,
         # Matching algorithm choices
         "MatchingAlgorithm": MatchingAlgorithms.choices,
         # COI severity levels
@@ -420,9 +434,7 @@ SPECTACULAR_SETTINGS = {
         # same way; name the set once so drf-spectacular does not emit a
         # collision-suffixed Kind<n>Enum for the second one.
         "QueueKindEnum": QueueKind,
-        "GlauthGroupKind": (
-            "waldur_mastermind.marketplace.posix.serializers.GLAUTH_GROUP_KIND_CHOICES"
-        ),
+        "GlauthGroupKind": GlauthGroupKinds,
         # GLAuth uid_source and gid_source share the same choice set; give it a
         # single enum name so drf-spectacular doesn't emit clashing
         # Uid/GidSourceEnum names for the identical choices.
@@ -430,9 +442,9 @@ SPECTACULAR_SETTINGS = {
         # A merge preview entry's area and effect. "Area" and "Effect" are
         # words another serializer could easily want; name these two sets after
         # what they classify so the SDK's names stay put.
-        "OfferingMergeAreaEnum": offering_merge_coverage.AREAS,
-        "OfferingMergeEffectEnum": offering_merge_coverage.EFFECTS,
-        "GenderEnum": GENDER_CHOICES,
+        "OfferingMergeAreaEnum": OfferingMergeAreas,
+        "OfferingMergeEffectEnum": OfferingMergeEffects,
+        "GenderEnum": Genders,
         "InjectionSeverityEnum": SeverityLevel,
         "FeedbackCategoryEnum": FeedbackCategory.choices,
         "GrowthPeriodEnum": TableGrowthPeriods,
@@ -445,62 +457,56 @@ SPECTACULAR_SETTINGS = {
         "PolicyPeriodEnum": PolicyPeriods,
         "UserAttributeEnum": UserAttributes.choices,
         # Shared by the two DEFAULT_PROPOSAL_*_FIELDS settings.
-        "ProposalConfigurableFieldEnum": PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
+        "ProposalConfigurableFieldEnum": ProposalConfigurableFields,
         "OfferingTypeEnum": OFFERING_TYPE_CHOICES,
         "OnboardingValidationEnum": ONBOARDING_VALIDATION_CHOICES,
         # The other Constance settings with choices. Without an entry here a
         # setting's enum is named after its key, e.g. "SIDEBARSTYLEEnum".
-        "AiAssistantEnabledRolesEnum": AI_ASSISTANT_ENABLED_ROLES_CHOICES,
+        "AiAssistantEnabledRolesEnum": AssistantEnabledRoles,
         "DefaultIdpEnum": PROVIDER_CHOICES,
         "FontFamilyEnum": FontFamilies.choices,
         "IdentityDeactivationPolicyEnum": IdentityDeactivationPolicies.choices,
         "LoginPageLayoutEnum": LoginPageLayouts.choices,
         "MarketplaceCardStyleEnum": MarketplaceCardStyles.choices,
         "MarketplaceLayoutModeEnum": MarketplaceLayoutModes.choices,
-        "OfferingVisibilityModeEnum": OFFERING_VISIBILITY_CHOICES,
-        "OpenPortalMembershipSyncModeEnum": OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES,
+        "OfferingVisibilityModeEnum": OfferingVisibilityModes,
+        "OpenPortalMembershipSyncModeEnum": MembershipSyncModes,
         "OperatorReportDayOfWeekEnum": Weekdays.choices,
         "ReportingScreenEnum": ReportingScreens.choices,
         "ScimUserMatchAttributeEnum": ScimMatchAttributes.choices,
-        "ScriptRunModeEnum": SCRIPT_RUN_MODE_CHOICES,
+        "ScriptRunModeEnum": DeploymentOptions,
         "ServiceAccessModeEnum": ServiceAccessModes.choices,
         "SidebarStyleEnum": SidebarStyles.choices,
         "SshKeyTypeEnum": SshKeyTypes.choices,
         # Also the backend of a support issue, user, priority and the like.
-        "SupportBackendTypeEnum": SUPPORT_BACKEND_CHOICES,
+        "SupportBackendTypeEnum": SupportBackendType,
         "ZammadArticleTypeEnum": ZammadArticleTypes.choices,
         # Protocol fields - avoid collision between Pool/Listener (TCP/UDP) and SecurityGroupRule (tcp/udp/icmp)
         # Pool and Listener share the same TCP/UDP choices - use single enum name to avoid duplication
         # Lazy import path (no waldur_openstack.models at settings load — AppRegistryNotReady)
-        "LoadBalancerProtocolEnum": "waldur_openstack.models.PROTOCOL_CHOICES",
+        "LoadBalancerProtocolEnum": LoadBalancerProtocols,
         # SecurityGroupRule.protocol is free-form: "tcp", "udp", "icmp", "" or any
         # IANA protocol number 0-255 — too large for an enum.
         # Marketplace attribute type (string, integer, boolean, choice, list, etc.)
-        "AttributeTypeEnum": ATTRIBUTE_TYPES,
+        "AttributeTypeEnum": AttributeTypes,
         # Three distinct ``direction`` enum sources need explicit names so
         # drf-spectacular doesn't fall back to opaque hash-suffixed
         # ``DirectionXxxEnum`` names that change on every schema regen:
         #  - SecurityGroupRule field (ingress / egress)
         #  - NetworkRBACPolicy filter param (outbound / inbound / all)
         #  - NetworkRBACPolicy serializer field (outbound / inbound)
-        "SecurityGroupRuleDirectionEnum": (
-            "waldur_openstack.models.BaseSecurityGroupRule.DIRECTIONS"
-        ),
+        "SecurityGroupRuleDirectionEnum": SecurityGroupRuleDirections,
         "RbacPolicyDirectionFilterEnum": (
             "waldur_openstack.filters.NetworkRBACPolicyFilter.DIRECTION_CHOICES"
         ),
         "RbacPolicyDirectionEnum": RbacPolicyDirections,
         # Network options (cidr, ipsec_vpn_config): their policies and values.
-        "CidrIpVersionEnum": "waldur_mastermind.common.cidr.IP_VERSIONS",
-        "IpsecEncryptionEnum": (
-            "waldur_mastermind.common.ipsec.IPSEC_ENCRYPTION_ALGORITHMS"
-        ),
-        "IpsecIntegrityEnum": (
-            "waldur_mastermind.common.ipsec.IPSEC_INTEGRITY_ALGORITHMS"
-        ),
-        "IpsecDhGroupEnum": "waldur_mastermind.common.ipsec.IPSEC_DH_GROUPS",
+        "CidrIpVersionEnum": IpVersions,
+        "IpsecEncryptionEnum": IpsecEncryptionAlgorithms,
+        "IpsecIntegrityEnum": IpsecIntegrityAlgorithms,
+        "IpsecDhGroupEnum": IpsecDhGroups,
         # Who sets a secret option's value, in its policy and in its status.
-        "OptionSecretSourceEnum": "waldur_mastermind.common.secrets.SECRET_SOURCES",
+        "OptionSecretSourceEnum": SecretSources,
     },
     "VERSION": None,
 }

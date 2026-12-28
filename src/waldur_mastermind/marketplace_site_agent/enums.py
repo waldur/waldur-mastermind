@@ -51,3 +51,29 @@ class ResourceSyncStatuses(models.TextChoices):
     BEHIND = "behind", _("Behind")
     STALLED = "stalled", _("Stalled")
     NOT_SERVED = "not_served", _("Not served")
+
+
+class ConfigChangeSections(models.TextChoices):
+    """Sections of a change, in the order changes are listed."""
+
+    OFFERING = "offering"
+    ROLE = "role"
+    SETTING = "setting"
+    BACKEND_SETTING = "backend_setting"
+    COMPONENT = "component"
+    POLICY = "policy"
+
+
+class ConfigChangeKinds(models.TextChoices):
+    ADDED = "added"
+    REMOVED = "removed"
+    CHANGED = "changed"
+
+
+class AgentProcessModes(models.TextChoices):
+    """The modes a site agent process runs in (waldur_site_agent AgentMode)."""
+
+    ORDER_PROCESS = "order_process"
+    REPORT = "report"
+    MEMBERSHIP_SYNC = "membership_sync"
+    EVENT_PROCESS = "event_process"

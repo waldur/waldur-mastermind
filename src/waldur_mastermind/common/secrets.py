@@ -6,15 +6,10 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.logging.sentry import register_secret_value
+from waldur_mastermind.common.enums import SecretSources
 
 SECRET_FIELD_TYPE = "secret"
 
-SECRET_SOURCE_CUSTOMER = "customer"
-SECRET_SOURCE_PROVIDER = "provider"
-SECRET_SOURCES = (
-    (SECRET_SOURCE_CUSTOMER, "The customer enters it"),
-    (SECRET_SOURCE_PROVIDER, "The provider or its site agent sets it"),
-)
 SECRET_DEFAULT_MIN_LENGTH = 1
 SECRET_DEFAULT_MAX_LENGTH = 4096
 SECRET_MAX_LENGTH_CAP = 65536
@@ -44,12 +39,12 @@ class SecretPolicy:
 
     def __init__(self, configs=None):
         configs = configs or {}
-        self.source = configs.get("secret_source") or SECRET_SOURCE_CUSTOMER
+        self.source = configs.get("secret_source") or SecretSources.CUSTOMER
         reveal = configs.get("customer_can_reveal")
         self.customer_can_reveal = (
             bool(reveal)
             if reveal is not None
-            else self.source == SECRET_SOURCE_PROVIDER
+            else self.source == SecretSources.PROVIDER
         )
         self.min_length = configs.get("min_length") or SECRET_DEFAULT_MIN_LENGTH
         self.max_length = min(
@@ -60,7 +55,7 @@ class SecretPolicy:
 
     @property
     def customer_sets(self):
-        return self.source == SECRET_SOURCE_CUSTOMER
+        return self.source == SecretSources.CUSTOMER
 
     def clean(self, value):
         """Check a secret value without ever echoing it; returns it unchanged."""
@@ -104,7 +99,7 @@ class SecretPolicySerializer(serializers.Serializer):
     """The rules of a secret option (its default_configs)."""
 
     secret_source = serializers.ChoiceField(
-        choices=SECRET_SOURCES,
+        choices=SecretSources.choices,
         required=False,
         help_text=_(
             "Who sets the secret: the customer (when ordering, or later) or the "

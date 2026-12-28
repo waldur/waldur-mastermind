@@ -41,7 +41,6 @@ from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_mode, managers, plugins
-from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.catalog.plugin_options import ProviderAccountOptions
 from waldur_mastermind.marketplace.catalog.settings_groups import OfferingSettings
@@ -49,6 +48,7 @@ from waldur_mastermind.marketplace.enums import (
     MAX_LIMIT_DECIMAL_PLACES,
     AccountScopes,
     AccountSettingSources,
+    AttributeTypes,
     BillingModes,
     BillingTypes,
     CategoryColumnWidget,
@@ -491,7 +491,7 @@ class Attribute(TimeStampedModel, core_models.UuidMixin):
     section = models.ForeignKey(
         on_delete=models.CASCADE, to=Section, related_name="attributes"
     )
-    type = models.CharField(max_length=255, choices=ATTRIBUTE_TYPES)
+    type = models.CharField(max_length=255, choices=AttributeTypes.choices)
     required = models.BooleanField(
         default=False, help_text=_("A value must be provided for the attribute.")
     )

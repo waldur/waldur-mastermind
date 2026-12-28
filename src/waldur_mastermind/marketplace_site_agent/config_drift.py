@@ -32,6 +32,10 @@ from typing import Any, cast
 from django.utils import timezone
 
 from waldur_mastermind.marketplace_site_agent import config_builder, models
+from waldur_mastermind.marketplace_site_agent.enums import (
+    ConfigChangeKinds,
+    ConfigChangeSections,
+)
 
 ROLE_KEYS = ("backend_type", *config_builder.ROLE_FIELDS)
 OFFERING_KEYS = ("name",)
@@ -39,19 +43,6 @@ BACKEND_SETTINGS = "backend_settings"
 BACKEND_COMPONENTS = "backend_components"
 POLICY_SETTINGS = "policy_settings"
 
-# Sections of a change, in the order changes are listed.
-OFFERING = "offering"
-ROLE = "role"
-SETTING = "setting"
-BACKEND_SETTING = "backend_setting"
-COMPONENT = "component"
-POLICY = "policy"
-SECTIONS = (OFFERING, ROLE, SETTING, BACKEND_SETTING, COMPONENT, POLICY)
-
-ADDED = "added"
-REMOVED = "removed"
-CHANGED = "changed"
-CHANGE_KINDS = (ADDED, REMOVED, CHANGED)
 
 # How long a version no agent reports is kept after it was last served.
 KEEP_UNREPORTED_FOR = datetime.timedelta(days=1)
@@ -60,9 +51,6 @@ KEEP_UNREPORTED_FOR = datetime.timedelta(days=1)
 REFRESH_SERVED_AFTER = datetime.timedelta(hours=1)
 # A report not renewed for this long is of a process that no longer runs.
 FORGET_REPORTS_AFTER = datetime.timedelta(days=7)
-
-# The modes a site agent process runs in (waldur_site_agent AgentMode).
-AGENT_MODES = ("order_process", "report", "membership_sync", "event_process")
 
 
 def _hash(value: Any) -> str:
@@ -87,7 +75,7 @@ def _flat_hashes(settings: Any, prefix: str = "") -> dict[str, str]:
 def digest(offering_config: dict[str, Any]) -> dict[str, Any]:
     """The redacted digest of an offering block as site_agent_config serves it."""
     result: dict[str, Any] = {
-        OFFERING: {
+        ConfigChangeSections.OFFERING: {
             key: _hash(offering_config[key])
             for key in OFFERING_KEYS
             if key in offering_config
@@ -137,10 +125,10 @@ def _kind(old: dict, new: dict, key: str) -> str | None:
     if key not in old and key not in new:
         return None
     if key not in old:
-        return ADDED
+        return ConfigChangeKinds.ADDED
     if key not in new:
-        return REMOVED
-    return CHANGED if old[key] != new[key] else None
+        return ConfigChangeKinds.REMOVED
+    return ConfigChangeKinds.CHANGED if old[key] != new[key] else None
 
 
 def _keyed_changes(section: str, old: dict, new: dict) -> list[dict[str, Any]]:
@@ -154,7 +142,11 @@ def _keyed_changes(section: str, old: dict, new: dict) -> list[dict[str, Any]]:
 
 def diff(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
     """What changed between two digests: keys only, and role backends by name."""
-    changes = _keyed_changes(OFFERING, old.get(OFFERING, {}), new.get(OFFERING, {}))
+    changes = _keyed_changes(
+        ConfigChangeSections.OFFERING,
+        old.get(ConfigChangeSections.OFFERING, {}),
+        new.get(ConfigChangeSections.OFFERING, {}),
+    )
 
     old_roles, new_roles = old.get("roles", {}), new.get("roles", {})
     for key in ROLE_KEYS:
@@ -162,7 +154,7 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
         if kind:
             changes.append(
                 _change(
-                    ROLE,
+                    ConfigChangeSections.ROLE,
                     key,
                     kind,
                     old_backend=old_roles.get(key),
@@ -170,9 +162,11 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
                 )
             )
 
-    changes += _keyed_changes(SETTING, old.get("settings", {}), new.get("settings", {}))
     changes += _keyed_changes(
-        BACKEND_SETTING,
+        ConfigChangeSections.SETTING, old.get("settings", {}), new.get("settings", {})
+    )
+    changes += _keyed_changes(
+        ConfigChangeSections.BACKEND_SETTING,
         old.get("backend_settings", {}),
         new.get("backend_settings", {}),
     )
@@ -183,18 +177,24 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
     )
     for name in sorted(set(old_components) | set(new_components)):
         kind = _kind(old_components, new_components, name)
-        if kind == CHANGED:
+        if kind == ConfigChangeKinds.CHANGED:
             fields = [
                 change["key"]
                 for change in _keyed_changes(
-                    COMPONENT, old_components[name], new_components[name]
+                    ConfigChangeSections.COMPONENT,
+                    old_components[name],
+                    new_components[name],
                 )
             ]
-            changes.append(_change(COMPONENT, name, kind, fields=fields))
+            changes.append(
+                _change(ConfigChangeSections.COMPONENT, name, kind, fields=fields)
+            )
         elif kind:
-            changes.append(_change(COMPONENT, name, kind))
+            changes.append(_change(ConfigChangeSections.COMPONENT, name, kind))
 
-    changes += _keyed_changes(POLICY, old.get("policy", {}), new.get("policy", {}))
+    changes += _keyed_changes(
+        ConfigChangeSections.POLICY, old.get("policy", {}), new.get("policy", {})
+    )
     return changes
 
 

@@ -3,6 +3,7 @@ import logging
 import re
 import textwrap
 from decimal import Decimal
+from enum import Enum
 from typing import cast
 
 import yaml
@@ -18,9 +19,8 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.exceptions import ServiceBackendError
+from waldur_mastermind.common.enums import OptionGroups
 from waldur_mastermind.common.serializers import (
-    OPTION_GROUP_MAIN,
-    OPTION_GROUPS,
     get_option_group,
     order_by_option_group,
 )
@@ -117,8 +117,14 @@ class TicketYamlDumper(yaml.SafeDumper):
         style = '"' if any(char in data for char in YAML_LINE_BREAKS) else None
         return self.represent_scalar("tag:yaml.org,2002:str", data, style=style)
 
+    def represent_enum(self, data):
+        # An order that is not reloaded may hold an enum member, set as a
+        # field's default. It reads as its value, as it does in the database.
+        return self.represent_data(data.value)
+
 
 TicketYamlDumper.add_representer(str, TicketYamlDumper.represent_str)
+TicketYamlDumper.add_multi_representer(Enum, TicketYamlDumper.represent_enum)
 
 
 class DeskMarkup:
@@ -412,8 +418,8 @@ def format_create_description(order):
     # Group headings only when the offering uses groups beyond the main one,
     # so a ticket of an offering without groups reads as before.
     groups = {get_option_group(option_specs.get(key)) for key in keys}
-    show_groups = groups != {OPTION_GROUP_MAIN} and bool(groups)
-    group_labels = dict(OPTION_GROUPS)
+    show_groups = groups != {OptionGroups.MAIN} and bool(groups)
+    group_labels = dict(OptionGroups.choices)
     current_group = None
     for key in keys:
         group = get_option_group(option_specs.get(key))

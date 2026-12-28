@@ -41,6 +41,7 @@ from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 # backends" section of CLAUDE.md.
 from waldur_mastermind.support.enums import (
     JIRA_WEBHOOK_EVENT_MAP,
+    AtlassianAuthMethods,
     SupportWebhookEvent,
 )
 from waldur_mastermind.support.settings_groups import AtlassianSettings
@@ -2102,17 +2103,6 @@ class SmaxWebHookReceiverSerializer(serializers.Serializer):
 # ==========================================
 
 
-ATLASSIAN_AUTH_METHOD_CHOICES = [
-    ("api_token", "API Token (Cloud)"),
-    ("personal_access_token", "Personal Access Token (Server)"),
-    ("basic", "Basic Authentication"),
-    (
-        "oauth2_client_credentials",
-        "OAuth 2.0 client credentials (Cloud service account)",
-    ),
-]
-
-
 class AtlassianCredentialsSerializer(serializers.Serializer):
     """Serializer for Atlassian credentials - accepts temporary credentials."""
 
@@ -2123,7 +2113,7 @@ class AtlassianCredentialsSerializer(serializers.Serializer):
         "API gateway URL.",
     )
     auth_method = serializers.ChoiceField(
-        choices=ATLASSIAN_AUTH_METHOD_CHOICES,
+        choices=AtlassianAuthMethods.choices,
         required=True,
         help_text="Authentication method to use",
     )
@@ -2153,7 +2143,7 @@ class AtlassianCredentialsSerializer(serializers.Serializer):
     def validate(self, attrs):
         auth_method = attrs.get("auth_method")
 
-        if auth_method == "api_token":
+        if auth_method == AtlassianAuthMethods.API_TOKEN:
             if not attrs.get("email") or not attrs.get("token"):
                 raise serializers.ValidationError(
                     {
@@ -2161,12 +2151,12 @@ class AtlassianCredentialsSerializer(serializers.Serializer):
                         "token": "Token is required for API Token authentication",
                     }
                 )
-        elif auth_method == "personal_access_token":
+        elif auth_method == AtlassianAuthMethods.PERSONAL_ACCESS_TOKEN:
             if not attrs.get("personal_access_token"):
                 raise serializers.ValidationError(
                     {"personal_access_token": "Personal Access Token is required"}
                 )
-        elif auth_method == "basic":
+        elif auth_method == AtlassianAuthMethods.BASIC:
             if not attrs.get("username") or not attrs.get("password"):
                 raise serializers.ValidationError(
                     {
@@ -2174,7 +2164,7 @@ class AtlassianCredentialsSerializer(serializers.Serializer):
                         "password": "Password is required for Basic authentication",
                     }
                 )
-        elif auth_method == "oauth2_client_credentials":
+        elif auth_method == AtlassianAuthMethods.OAUTH2_CLIENT_CREDENTIALS:
             if not attrs.get("client_id") or not attrs.get("client_secret"):
                 raise serializers.ValidationError(
                     {
@@ -2288,7 +2278,7 @@ class AtlassianCurrentSettingsSerializer(serializers.Serializer):
     ATLASSIAN_USERNAME = serializers.CharField(allow_blank=True)
     ATLASSIAN_OAUTH2_CLIENT_ID = serializers.CharField(allow_blank=True)
     auth_method = serializers.ChoiceField(
-        choices=ATLASSIAN_AUTH_METHOD_CHOICES, allow_null=True
+        choices=AtlassianAuthMethods.choices, allow_null=True
     )
     auth_configured = serializers.BooleanField()
 

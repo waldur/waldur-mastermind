@@ -1,6 +1,7 @@
 from dataclasses import asdict
 from typing import Any
 
+from waldur_autoprovisioning.enums import ProjectActions
 from waldur_autoprovisioning.models import Rule
 from waldur_autoprovisioning.reconciliation import (
     has_provisioned_project,
@@ -8,11 +9,6 @@ from waldur_autoprovisioning.reconciliation import (
 )
 from waldur_core.core.models import _CLAIM_FALLBACK_USER_FIELDS, User
 from waldur_core.structure.models import Customer, Project
-
-PROJECT_CREATE = "create"
-PROJECT_EXISTING = "existing"
-PROJECT_NOT_RECREATED = "not_recreated"
-PROJECT_ACTIONS = (PROJECT_CREATE, PROJECT_EXISTING, PROJECT_NOT_RECREATED)
 
 
 def compute_test_match(rule: Rule, user: User) -> dict[str, Any]:
@@ -47,7 +43,7 @@ def compute_test_match(rule: Rule, user: User) -> dict[str, Any]:
         and rule.create_project
     ):
         project_action = _get_project_action(rule, user, resolution.customer)
-        if project_action == PROJECT_NOT_RECREATED and not rule.customer_role_id:
+        if project_action == ProjectActions.NOT_RECREATED and not rule.customer_role_id:
             # The project role is the only thing this rule grants, and there is
             # no project left to grant it on.
             would_provision = False
@@ -94,10 +90,10 @@ def _get_project_action(rule: Rule, user: User, customer: Customer) -> str:
     if Project.available_objects.filter(
         customer=customer, name=rule.resolve_project_name(user)
     ).exists():
-        return PROJECT_EXISTING
+        return ProjectActions.EXISTING
     if has_provisioned_project(rule, user, customer):
-        return PROJECT_NOT_RECREATED
-    return PROJECT_CREATE
+        return ProjectActions.NOT_RECREATED
+    return ProjectActions.CREATE
 
 
 def _get_unconfigured_claims(rule: Rule) -> list[str]:

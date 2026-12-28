@@ -22,6 +22,7 @@ from waldur_mastermind.common.cidr import (
     CidrOptionPolicySerializer,
     validate_cidr_policy,
 )
+from waldur_mastermind.common.enums import VisibleIfOperators
 from waldur_mastermind.common.ipsec import (
     IPSEC_POLICY_KEYS,
     IPSEC_VPN_CONFIG_FIELD_TYPE,
@@ -42,7 +43,6 @@ from waldur_mastermind.common.secrets import (
 from waldur_mastermind.common.serializers import (
     RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_FIELD_TYPE,
-    VISIBLE_IF_OPERATOR_NOT_EMPTY,
     ConditionalCascadeField,
     EmailListSerializer,
     OptionPatternValidator,
@@ -166,7 +166,7 @@ class Boolean(OptionType, name="boolean"):
     value_when_missing = False
 
     def visible_if_error(self, option, operator, keys, values):
-        if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY and not keys:
+        if operator == VisibleIfOperators.NOT_EMPTY and not keys:
             # A switch the customer never touched sends nothing, one ticked
             # and unticked sends false: the same "off" would hide the option
             # in one case and show it in the other.

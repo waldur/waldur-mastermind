@@ -20,6 +20,29 @@ rules:
           metavariable: $CHOICES
           regex: '(?s)^[\[(](\s|#[^\n]*\n)*(["\x27\d-]|(.*[\[(,])?(\s|#[^\n]*\n)*[\[(]\s*["\x27\d-])'
 
+  - id: named-choices
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `choices=` is a constant, not an enum. Define the set as
+      `models.TextChoices` in the app's `enums.py`, and pass its `.choices`
+      (see "Enums" in CLAUDE.md).
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern: $FIELD(..., choices=$CHOICES, ...)
+      # An option of a management command is not a field.
+      - pattern-not: $PARSER.add_argument(...)
+      # Merges the settings of the apps, choices included.
+      - pattern-not: assemble(...)
+      # A constant by name (`KINDS`, `module.KINDS`, `Order.KINDS`), also through
+      # list(), tuple(), set() or sorted(). The `.choices` of an enum passes.
+      - metavariable-regex:
+          metavariable: $CHOICES
+          regex: '^((list|tuple|set|sorted)\(\s*)?(\w+\.)*_?[A-Z][A-Z0-9_]+\s*,?\s*\)?$'
+
   - id: plain-choices-class
     languages: [python]
     severity: ERROR

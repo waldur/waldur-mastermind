@@ -28,12 +28,12 @@ from waldur_core.users.tests.factories import (
     PermissionRequestFactory,
     ProjectGroupInvitationFactory,
 )
+from waldur_mastermind.chat.enums import PendingActionKinds
 from waldur_mastermind.chat.tests.test_tool_request_rules import ASSISTANT_FOR_ALL
 from waldur_mastermind.chat.tests.utils import assert_matches_output_schema
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account import list_my_pending_actions
 from waldur_mastermind.chat.tools.account.list_my_pending_actions import (
-    KINDS,
     ListMyPendingActionsTool,
 )
 from waldur_mastermind.chat.tools.base import MAX_LIST_RESULTS
@@ -92,7 +92,9 @@ class RegistrationTest(PendingActionsTestBase):
         result = self.run_tool(self.fixture.user)
         self.assertEqual(result["data"]["total"], 0)
         self.assertEqual(result["data"]["items"], [])
-        self.assertEqual(result["data"]["counts"], dict.fromkeys(KINDS, 0))
+        self.assertEqual(
+            result["data"]["counts"], dict.fromkeys(PendingActionKinds.values, 0)
+        )
         self.assertEqual(result["summary"], "Nothing is waiting on you.")
 
     def test_unknown_kind_is_refused(self):
@@ -611,7 +613,12 @@ class TokenScopesTest(TokenAndNetworkTestBase):
     def test_signed_in_owner_has_one_of_every_kind(self):
         counts = self.counts(AccessContext(self.owner, client_ip=ALLOWED_IP))
         self.assertEqual(
-            counts, {**dict.fromkeys(KINDS, 1), "consumer_order": 1, "expiring_role": 2}
+            counts,
+            {
+                **dict.fromkeys(PendingActionKinds.values, 1),
+                "consumer_order": 1,
+                "expiring_role": 2,
+            },
         )
 
     def test_token_with_every_permission_gets_every_kind(self):
@@ -629,7 +636,7 @@ class TokenScopesTest(TokenAndNetworkTestBase):
                 )
                 counts = self.counts(access)
                 self.assertEqual(counts[kind], 0)
-                others = [k for k in KINDS if k != kind]
+                others = [k for k in PendingActionKinds.values if k != kind]
                 if kind in ("consumer_order", "provider_order"):
                     others = [k for k in others if not k.endswith("_order")]
                 self.assertTrue(all(counts[k] for k in others), counts)
@@ -648,7 +655,9 @@ class TokenScopesTest(TokenAndNetworkTestBase):
         access = AccessContext(
             self.owner, client_ip=ALLOWED_IP, pat=self.pat([PermissionEnum.LIST_ORDERS])
         )
-        self.assertEqual(self.counts(access), dict.fromkeys(KINDS, 0))
+        self.assertEqual(
+            self.counts(access), dict.fromkeys(PendingActionKinds.values, 0)
+        )
 
     def test_kinds_left_out_are_named_with_the_reason(self):
         scopes = ALL_KIND_PERMISSIONS - {
@@ -675,7 +684,8 @@ class TokenScopesTest(TokenAndNetworkTestBase):
         )
         self.assertEqual(result["data"]["total"], 0)
         self.assertEqual(
-            {o["kind"] for o in result["data"]["omitted_kinds"]}, set(KINDS)
+            {o["kind"] for o in result["data"]["omitted_kinds"]},
+            set(PendingActionKinds.values),
         )
         self.assertTrue(
             result["summary"].startswith(
@@ -738,10 +748,15 @@ class TokenScopesTest(TokenAndNetworkTestBase):
         result = self.tool.execute(
             AccessContext(self.owner, client_ip=ALLOWED_IP, pat=pat), {}
         )
-        self.assertEqual(result["data"]["counts"], dict.fromkeys(KINDS, 0))
+        self.assertEqual(
+            result["data"]["counts"], dict.fromkeys(PendingActionKinds.values, 0)
+        )
         self.assertEqual(
             result["data"]["omitted_kinds"],
-            [{"kind": kind, "reason": "token_bound"} for kind in KINDS],
+            [
+                {"kind": kind, "reason": "token_bound"}
+                for kind in PendingActionKinds.values
+            ],
         )
         self.assertIn("bound to particular objects", result["summary"])
 
@@ -773,7 +788,7 @@ class PortalNetworkTest(TokenAndNetworkTestBase):
                 self.assertEqual(
                     self.counts(access),
                     {
-                        **dict.fromkeys(KINDS, 0),
+                        **dict.fromkeys(PendingActionKinds.values, 0),
                         "consumer_order": 1,
                         "provider_order": 1,
                     },

@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from waldur_core.core import models
+from waldur_core.core.enums import Genders
 from waldur_core.core.validators import (
     validate_gender,
     validate_iso_3166_alpha2,
@@ -201,7 +202,7 @@ class UserExtendedProfileFieldsTest(TestCase):
 
     def test_gender_field(self):
         """Test gender field with string values."""
-        for code, label in models.GENDER_CHOICES:
+        for code, label in Genders.choices:
             self.user.gender = code
             self.user.save()
             self.user.refresh_from_db()

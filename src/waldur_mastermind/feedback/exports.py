@@ -17,28 +17,18 @@ import zipfile
 from django.utils import timezone
 
 import waldur_core
+from waldur_mastermind.feedback.enums import (
+    ExportAuthorModes,
+    ExportCommentModes,
+    ExportOrganizationModes,
+    ExportScreenshotModes,
+    ExportTimestampModes,
+)
 
 # Bigger exports are refused rather than built in the request.
 MAX_REPORTS = 500
 # Above this the zip is written to disk instead of memory.
 SPOOL_MAX_BYTES = 10 * 1024 * 1024
-
-PSEUDONYM = "pseudonym"
-DROP = "drop"
-KEEP = "keep"
-SCRUB = "scrub"
-AS_WRITTEN = "as_written"
-SHAREABLE = "shareable"
-NONE = "none"
-DATE = "date"
-DATETIME = "datetime"
-
-AUTHOR_CHOICES = (PSEUDONYM, DROP)
-ORGANIZATION_CHOICES = (PSEUDONYM, DROP, KEEP)
-COMMENT_CHOICES = (SCRUB, AS_WRITTEN)
-SCREENSHOT_CHOICES = (SHAREABLE, NONE)
-TIMESTAMP_CHOICES = (DATE, DATETIME)
-OPTIONAL_TRIAGE_FIELDS = ("internal_note", "assignee", "resolution_message")
 
 # Context values that describe the page and the browser, not the user. The
 # author's client sends them, so they are scrubbed like the comment.
@@ -91,7 +81,11 @@ def get_fields(options):
         (
             "created",
             "When the report was sent, in UTC"
-            + (" (date only)." if options["timestamps"] == DATE else "."),
+            + (
+                " (date only)."
+                if options["timestamps"] == ExportTimestampModes.DATE
+                else "."
+            ),
         ),
         ("sentiment", "Positive, negative or idea."),
         (
@@ -99,16 +93,16 @@ def get_fields(options):
             "The author's words"
             + (
                 ", with personal data replaced on a best-effort basis."
-                if options["comment"] == SCRUB
+                if options["comment"] == ExportCommentModes.SCRUB
                 else ", as written."
             ),
         ),
     ]
-    if options["author"] == PSEUDONYM:
+    if options["author"] == ExportAuthorModes.PSEUDONYM:
         fields.append(
             ("author", "The same User n stands for the same author in this export.")
         )
-    if options["organizations"] == PSEUDONYM:
+    if options["organizations"] == ExportOrganizationModes.PSEUDONYM:
         fields.append(
             (
                 "organizations",
@@ -116,7 +110,7 @@ def get_fields(options):
                 "for the same organization in this export.",
             )
         )
-    elif options["organizations"] == KEEP:
+    elif options["organizations"] == ExportOrganizationModes.KEEP:
         fields.append(("organizations", "The author's organizations."))
     fields += [
         ("state", "Triage state."),
@@ -134,7 +128,7 @@ def get_fields(options):
         fields.append(("resolution_message", "Message shown to the author."))
     if options["sentry_event_id"]:
         fields.append(("sentry_event_id", "Last error the interface reported."))
-    if options["screenshots"] == SHAREABLE:
+    if options["screenshots"] == ExportScreenshotModes.SHAREABLE:
         fields.append(
             (
                 "screenshot",
@@ -297,7 +291,7 @@ class Exporter:
         self.scrubbers = {}
 
     def get_scrubber(self, report):
-        if self.options["comment"] != SCRUB:
+        if self.options["comment"] != ExportCommentModes.SCRUB:
             return as_written
         key = (report.user_id, tuple(report.organization_names))
         if key not in self.scrubbers:
@@ -308,7 +302,7 @@ class Exporter:
         if value is None:
             return None
         value = value.astimezone(datetime.UTC)
-        if self.options["timestamps"] == DATE:
+        if self.options["timestamps"] == ExportTimestampModes.DATE:
             return value.date().isoformat()
         return value.isoformat()
 
@@ -335,7 +329,7 @@ class Exporter:
             "sentry_event_id": as_text(context.get("sentry_event_id")),
             "screenshot": screenshot,
         }
-        if options["organizations"] == PSEUDONYM:
+        if options["organizations"] == ExportOrganizationModes.PSEUDONYM:
             values["organizations"] = [
                 self.organizations(name) for name in report.organization_names
             ]
@@ -349,7 +343,7 @@ class Exporter:
 
     def read_screenshot(self, report):
         if (
-            self.options["screenshots"] != SHAREABLE
+            self.options["screenshots"] != ExportScreenshotModes.SHAREABLE
             or not report.screenshot_shareable
             or not report.screenshot
         ):
@@ -374,7 +368,7 @@ class Exporter:
             "options": self.options,
             "fields": dict(self.fields),
         }
-        if self.options["comment"] == SCRUB:
+        if self.options["comment"] == ExportCommentModes.SCRUB:
             manifest["note"] = (
                 "Personal data in the texts was replaced on a best-effort basis: "
                 "the author's own name, username and email, the organization "

@@ -10,6 +10,7 @@ from waldur_mastermind.invoices.models import PeriodMixin
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.policy.enums import SlurmLimitTypes
 from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
 from waldur_mastermind.policy.tests.factories import SlurmPeriodicUsagePolicyFactory
 
@@ -742,7 +743,7 @@ class SlurmPeriodicUsagePolicyPreviewPeriodTest(test.APITestCase):
         """A request that leaves limit_type out previews the offering's saved policy."""
         SlurmPeriodicUsagePolicyFactory(
             scope=self.offering,
-            limit_type=SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE,
+            limit_type=SlurmLimitTypes.NONE,
         )
         command_types = self._preview_command_types()
         self.assertNotIn("limits", command_types)
@@ -752,7 +753,7 @@ class SlurmPeriodicUsagePolicyPreviewPeriodTest(test.APITestCase):
         """Unsaved form values win: an explicit limit_type beats the saved one."""
         SlurmPeriodicUsagePolicyFactory(
             scope=self.offering,
-            limit_type=SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE,
+            limit_type=SlurmLimitTypes.NONE,
         )
         command_types = self._preview_command_types(limit_type="GrpTRESMins")
         self.assertIn("limits", command_types)

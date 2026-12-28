@@ -403,7 +403,7 @@ class PlanDerivationTest(SimpleTestCase):
         )
         self.assertEqual(
             [(f["code"], f["severity"], f["gate"]) for f in result["findings"]],
-            [(plan.MISSING_LEVEL, "warning", missing.uuid.hex)],
+            [(enums.DRPlanFindingCodes.MISSING_LEVEL, "warning", missing.uuid.hex)],
         )
         # A disabled one is shown but not warned about.
         missing.is_enabled = False
@@ -416,7 +416,9 @@ class PlanDerivationTest(SimpleTestCase):
         result = plan.derive(RECOVER, lab_manifest(), [found])
         rows = keys(result)
         self.assertEqual(rows.index(gate_key(found)), rows.index("boot-4") + 1)
-        self.assertEqual([f["code"] for f in result["findings"]], [plan.NO_ROLES])
+        self.assertEqual(
+            [f["code"] for f in result["findings"]], [enums.DRPlanFindingCodes.NO_ROLES]
+        )
 
     def test_a_level_that_puts_infrastructure_after_an_application_conflicts(self):
         manifest = lab_manifest()
@@ -447,7 +449,7 @@ class PlanDerivationTest(SimpleTestCase):
             result["findings"],
             [
                 {
-                    "code": plan.LEVEL_CONFLICT,
+                    "code": enums.DRPlanFindingCodes.LEVEL_CONFLICT,
                     "severity": "error",
                     "message": "cache-1 boots at level 3, after the applications "
                     "at level 2, so the gate cannot stop between them.",
@@ -464,10 +466,12 @@ class PlanDerivationTest(SimpleTestCase):
         self.assertLess(result["total_seconds"], 6 * 3600)
         self.assertEqual(
             [(f["code"], f["gate"]) for f in result["findings"]],
-            [(plan.TIMEOUT_OVER_RTO, slow.uuid.hex)],
+            [(enums.DRPlanFindingCodes.TIMEOUT_OVER_RTO, slow.uuid.hex)],
         )
         result = plan.derive(RECOVER, lab_with_roles(), [slow], descriptor(), 600)
-        self.assertEqual([f["code"] for f in result["findings"]], [plan.OVER_RTO])
+        self.assertEqual(
+            [f["code"] for f in result["findings"]], [enums.DRPlanFindingCodes.OVER_RTO]
+        )
         self.assertEqual(result["rto_seconds"], 600)
 
 
@@ -504,7 +508,7 @@ class PlanApiTest(RecoverBase):
         # confirmations.
         self.assertEqual(
             [(f["code"], f["gate"]) for f in data["findings"]],
-            [(plan.NO_APPROVER, approval.uuid.hex)],
+            [(enums.DRPlanFindingCodes.NO_APPROVER, approval.uuid.hex)],
         )
         self.assertIsNotNone(data["total_seconds"])
 
@@ -513,7 +517,10 @@ class PlanApiTest(RecoverBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertFalse(response.data["available"])
         self.assertTrue(response.data["unavailable_reason"])
-        self.assertIn(plan.UNSUPPORTED, [f["code"] for f in response.data["findings"]])
+        self.assertIn(
+            enums.DRPlanFindingCodes.UNSUPPORTED,
+            [f["code"] for f in response.data["findings"]],
+        )
         self.assertEqual(response.data["rows"][0]["key"], "freeze")
 
     def test_unavailable_without_a_dr_service_in_the_team(self):

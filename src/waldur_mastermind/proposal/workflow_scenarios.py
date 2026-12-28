@@ -37,6 +37,8 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     RequestedOfferingStates,
     ScenarioStatuses,
+    StatusLabelAudiences,
+    WorkflowActors,
     WorkflowStepInstanceStatuses,
 )
 
@@ -214,7 +216,7 @@ def evaluate_assertion(result, assertion, call_steps, views) -> dict:
         call_step = call_steps.get(key)
         if state is None or call_step is None:
             return _check(False, assertion, f"There is no step '{key}'.", step=key)
-        audience = wanted.get("audience") or status_labels.EVALUATORS
+        audience = wanted.get("audience") or StatusLabelAudiences.EVALUATORS
         role = wanted.get("role")
         if role:
             # What the role's own dashboard reads, through the real endpoint.
@@ -373,7 +375,7 @@ def run_scenario(call, scenario) -> dict:
                 previewed = dry_run.run(call, {**data, "view_as": {"role": role}})
                 views[role] = _view(
                     previewed.get("view_as"),
-                    applicant=role == workflow_description.APPLICANT,
+                    applicant=role == WorkflowActors.APPLICANT,
                 )
             except dry_run.DryRunError as error:
                 views[role] = {"error": error.message}

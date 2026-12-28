@@ -1,10 +1,11 @@
 from django.core.management.base import BaseCommand
 
-from waldur_core.core.features import FEATURES, SCOPE_DEPLOYMENT, SCOPE_USER
+from waldur_core.core.enums import FeatureScopes
+from waldur_core.core.features import FEATURES
 
 SCOPE_LABELS = {
-    SCOPE_DEPLOYMENT: "deployment (one value for the whole portal)",
-    SCOPE_USER: "user (can also be turned on for selected users by feature rules)",
+    FeatureScopes.DEPLOYMENT: "deployment (one value for the whole portal)",
+    FeatureScopes.USER: "user (can also be turned on for selected users by feature rules)",
 }
 
 

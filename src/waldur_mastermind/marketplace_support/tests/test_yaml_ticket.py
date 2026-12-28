@@ -2,12 +2,13 @@ import textwrap
 import uuid
 
 import yaml
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.tests.helpers import present
 from waldur_core.core.utils import text2html
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.common.enums import IkeVersions, IpsecDhGroups
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -33,6 +34,15 @@ def parse_text_document(description):
     """The YAML document of a ticket written for a text desk."""
     block = description.split("Request details:\n", 1)[1]
     return yaml.safe_load(textwrap.dedent(block))
+
+
+class DumpTicketYamlTest(SimpleTestCase):
+    def test_enum_members_read_as_their_values(self):
+        dumped = utils.dump_ticket_yaml(
+            {"ike_version": IkeVersions.IKEV2, "dh_group": IpsecDhGroups.MODP_2048}
+        )
+
+        self.assertEqual(dumped, "ike_version: ikev2\ndh_group: 14")
 
 
 class YamlTicketTestBase(TestCase):

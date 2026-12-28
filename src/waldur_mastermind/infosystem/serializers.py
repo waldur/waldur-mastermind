@@ -18,7 +18,6 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-from . import availability as availability_module
 from . import (
     bindings,
     dependencies,
@@ -992,7 +991,7 @@ class AvailabilityComponentSerializer(serializers.Serializer):
     required_count = serializers.IntegerField()
     sites = AvailabilitySiteSerializer(many=True)
     exclusion_reason = serializers.ChoiceField(
-        choices=availability_module.EXCLUSION_REASONS,
+        choices=enums.AvailabilityExclusionReasons.choices,
         allow_null=True,
         help_text="Why it does not count toward the service figure. Null when it does.",
     )
@@ -1000,7 +999,7 @@ class AvailabilityComponentSerializer(serializers.Serializer):
 
 class AvailabilityExcludedSerializer(serializers.Serializer):
     name = serializers.CharField()
-    reason = serializers.ChoiceField(choices=availability_module.EXCLUSION_REASONS)
+    reason = serializers.ChoiceField(choices=enums.AvailabilityExclusionReasons.choices)
 
 
 class AvailabilitySiteFactorSerializer(serializers.Serializer):
@@ -1030,7 +1029,7 @@ class AvailabilityMissingPromiseSerializer(serializers.Serializer):
 
 
 class AnalysisAvailabilitySerializer(serializers.Serializer):
-    status = serializers.ChoiceField(choices=availability_module.STATUSES)
+    status = serializers.ChoiceField(choices=enums.AvailabilityStatuses.choices)
     value = serializers.FloatField(
         allow_null=True,
         help_text="The service's availability, 0..1, when every component on "
@@ -1061,7 +1060,7 @@ class AnalysisAvailabilitySerializer(serializers.Serializer):
         "factors below 1.",
     )
     method = serializers.ChoiceField(
-        choices=availability_module.METHODS,
+        choices=enums.AvailabilityMethods.choices,
         help_text="exact: every up/down state of the sites enumerated; "
         "approximate: too many sites, the product of the components' values.",
     )
@@ -1074,7 +1073,7 @@ class AnalysisAvailabilitySerializer(serializers.Serializer):
 
 class SinglePointOfFailureSerializer(serializers.Serializer):
     name = serializers.CharField()
-    reason = serializers.ChoiceField(choices=availability_module.SPOF_REASONS)
+    reason = serializers.ChoiceField(choices=enums.SinglePointOfFailureReasons.choices)
 
 
 class AnalysisSerializer(serializers.Serializer):
@@ -2645,7 +2644,7 @@ class ServiceComponentSerializer(serializers.Serializer):
         help_text=_("Whether the caller says how much of it.")
     )
     charge = serializers.ChoiceField(
-        choices=[service_pricing.MONTHLY, service_pricing.ONE_TIME],
+        choices=enums.ServiceCharges.choices,
         help_text=_("Whether its price is billed every month or once."),
     )
     problem = serializers.CharField(required=False)

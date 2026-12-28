@@ -60,3 +60,13 @@ class ZammadArticleTypes(models.TextChoices):
     FACEBOOK_FEED_POST = "facebook feed post", "facebook feed post"
     FACEBOOK_FEED_COMMENT = "facebook feed comment", "facebook feed comment"
     TELEGRAM_PERSONAL_MESSAGE = "telegram personal-message", "telegram personal-message"
+
+
+class AtlassianAuthMethods(models.TextChoices):
+    API_TOKEN = "api_token", "API Token (Cloud)"
+    PERSONAL_ACCESS_TOKEN = "personal_access_token", "Personal Access Token (Server)"
+    BASIC = "basic", "Basic Authentication"
+    OAUTH2_CLIENT_CREDENTIALS = (
+        "oauth2_client_credentials",
+        "OAuth 2.0 client credentials (Cloud service account)",
+    )

@@ -14,6 +14,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     AccountScopes,
+    GlauthGroupKinds,
     OfferingStates,
     OfferingUserStates,
     PosixIdSources,
@@ -397,7 +398,7 @@ def build_provider_glauth(provider) -> dict:
         for group in records["groups"] + robot_records["groups"]:
             directory.add_toml_group(group["name"], group["gidnumber"])
         for group in tree["groups"]:
-            if group.get("kind") != "personal":
+            if group.get("kind") != GlauthGroupKinds.PERSONAL:
                 directory.add_toml_group(group["name"], group["gid"])
     directory.check_group_names()
     directory.check_passwords()

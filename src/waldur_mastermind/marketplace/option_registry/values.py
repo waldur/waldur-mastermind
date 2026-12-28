@@ -3,10 +3,9 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.common.enums import VisibleIfOperators
 from waldur_mastermind.common.secrets import strip_secret_options
 from waldur_mastermind.common.serializers import (
-    VISIBLE_IF_OPERATOR_IN,
-    VISIBLE_IF_OPERATOR_NOT_EMPTY,
     split_visible_if_field,
     strip_option_affixes,
     transform_option_value,
@@ -81,10 +80,10 @@ def _is_empty_option_value(value):
 
 def _visible_if_matches(option, value, rule):
     """Whether a submitted option value satisfies a visible_if rule."""
-    operator = rule.get("operator") or VISIBLE_IF_OPERATOR_IN
-    if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+    operator = rule.get("operator") or VisibleIfOperators.IN
+    if operator == VisibleIfOperators.NOT_EMPTY:
         return not _is_empty_option_value(value)
-    if operator == VISIBLE_IF_OPERATOR_IN:
+    if operator == VisibleIfOperators.IN:
         return registry.of(option).visible_if_matches(
             option, value, rule.get("values") or []
         )
@@ -124,8 +123,8 @@ def get_hidden_options(options, values):
                 result = False
             elif (
                 keys
-                and (rule.get("operator") or VISIBLE_IF_OPERATOR_IN)
-                != VISIBLE_IF_OPERATOR_IN
+                and (rule.get("operator") or VisibleIfOperators.IN)
+                != VisibleIfOperators.IN
             ):
                 # Only a rule on given values may name a key inside an option.
                 result = False

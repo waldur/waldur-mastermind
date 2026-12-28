@@ -6,6 +6,8 @@ from django.core.validators import validate_email
 from django.utils.deconstruct import deconstructible
 from django.utils.translation import gettext_lazy as _
 
+from waldur_core.media.enums import DocumentFormats
+
 # max bytes to read for file type detection
 READ_SIZE = 5 * (1024 * 1024)  # 5MB
 
@@ -170,15 +172,6 @@ DOCUMENT_FORMATS = {
     ),
     "odt": (("application/vnd.oasis.opendocument.text",), (".odt",)),
 }
-
-DOCUMENT_FORMAT_CHOICES = (
-    ("pdf", "PDF"),
-    ("png", "PNG"),
-    ("jpeg", "JPG/JPEG"),
-    ("doc", "DOC"),
-    ("docx", "DOCX"),
-    ("odt", "ODT"),
-)
 
 
 def document_validator(formats=None) -> FileTypeValidator:
@@ -379,9 +372,9 @@ def mismatched_document_message(file_format, content_format):
 
 
 def document_format_labels(formats) -> str:
-    """``formats`` as their ``DOCUMENT_FORMAT_CHOICES`` labels, for people."""
-    labels = dict(DOCUMENT_FORMAT_CHOICES)
-    return ", ".join(labels[name] for name in formats if name in labels)
+    """``formats`` as their ``DocumentFormats`` labels, for people."""
+    labels = dict(DocumentFormats.choices)
+    return ", ".join(str(labels[name]) for name in formats if name in labels)
 
 
 def validate_document_formats(value):

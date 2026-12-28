@@ -176,9 +176,9 @@ class RecoveryPlanDerivationTest(SimpleTestCase):
     def test_descriptor_basis_matches_the_throughput_arithmetic(self):
         plan = recovery.derive(lab_manifest(), descriptor())
         stages = {s["key"]: s for s in plan["stages"]}
-        self.assertEqual(stages["transfer"]["basis"], recovery.DESCRIPTOR)
-        self.assertEqual(stages["restore"]["basis"], recovery.DESCRIPTOR)
-        self.assertEqual(stages["boot-1"]["basis"], recovery.DEFAULT)
+        self.assertEqual(stages["transfer"]["basis"], enums.DRRecoveryBases.DESCRIPTOR)
+        self.assertEqual(stages["restore"]["basis"], enums.DRRecoveryBases.DESCRIPTOR)
+        self.assertEqual(stages["boot-1"]["basis"], enums.DRRecoveryBases.DEFAULT)
         gib = 150
         self.assertEqual(
             stages["transfer"]["estimate_seconds"],
@@ -198,21 +198,28 @@ class RecoveryPlanDerivationTest(SimpleTestCase):
         )
         plan = recovery.derive(lab_manifest(), None, measured=measured)
         stages = {s["key"]: s for s in plan["stages"]}
-        self.assertEqual(stages["transfer"]["basis"], recovery.MEASURED_BACKUP)
+        self.assertEqual(
+            stages["transfer"]["basis"], enums.DRRecoveryBases.MEASURED_BACKUP
+        )
         self.assertEqual(stages["transfer"]["estimate_seconds"], 500)
-        self.assertEqual(stages["boot-2"]["basis"], recovery.MEASURED_VALIDATION)
+        self.assertEqual(
+            stages["boot-2"]["basis"], enums.DRRecoveryBases.MEASURED_VALIDATION
+        )
         self.assertEqual(stages["boot-2"]["estimate_seconds"], 100)
-        self.assertEqual(stages["checks"]["basis"], recovery.MEASURED_VALIDATION)
+        self.assertEqual(
+            stages["checks"]["basis"], enums.DRRecoveryBases.MEASURED_VALIDATION
+        )
         self.assertEqual(stages["checks"]["estimate_seconds"], 90)
-        self.assertEqual(stages["restore"]["basis"], recovery.DEFAULT)
+        self.assertEqual(stages["restore"]["basis"], enums.DRRecoveryBases.DEFAULT)
 
     def test_without_anything_measured_or_declared_the_defaults_say_so(self):
         plan = recovery.derive(lab_manifest())
         stages = {s["key"]: s for s in plan["stages"]}
-        self.assertEqual(stages["transfer"]["basis"], recovery.DEFAULT)
+        self.assertEqual(stages["transfer"]["basis"], enums.DRRecoveryBases.DEFAULT)
         self.assertIn("assumed", stages["transfer"]["notes"][0])
         self.assertIn(
-            recovery.GAP_NO_TARGET_PROFILE, [gap["kind"] for gap in plan["gaps"]]
+            enums.DRRecoveryGapKinds.NO_TARGET_PROFILE,
+            [gap["kind"] for gap in plan["gaps"]],
         )
 
     def test_total_against_the_rto(self):
@@ -240,15 +247,23 @@ class RecoveryPlanDerivationTest(SimpleTestCase):
         plan = recovery.derive(lab_manifest(), descriptor())
         gaps = {(gap["kind"], gap["subject"]) for gap in plan["gaps"]}
         # db-password has custodians; tls-key does not.
-        self.assertIn((recovery.GAP_SECRET_WITHOUT_SOURCE, "tls-key"), gaps)
-        self.assertNotIn((recovery.GAP_SECRET_WITHOUT_SOURCE, "db-password"), gaps)
-        unchecked = {s for k, s in gaps if k == recovery.GAP_COMPONENT_WITHOUT_CHECKS}
+        self.assertIn((enums.DRRecoveryGapKinds.SECRET_WITHOUT_SOURCE, "tls-key"), gaps)
+        self.assertNotIn(
+            (enums.DRRecoveryGapKinds.SECRET_WITHOUT_SOURCE, "db-password"), gaps
+        )
+        unchecked = {
+            s for k, s in gaps if k == enums.DRRecoveryGapKinds.COMPONENT_WITHOUT_CHECKS
+        }
         self.assertEqual(unchecked, {"app-1", "app-2", "bastion-1"})
         # Both apps depend on the one database; the apps and webs come in
         # pairs.
-        spof = {s for k, s in gaps if k == recovery.GAP_SINGLE_POINT_OF_FAILURE}
+        spof = {
+            s for k, s in gaps if k == enums.DRRecoveryGapKinds.SINGLE_POINT_OF_FAILURE
+        }
         self.assertEqual(spof, {"db-1"})
-        self.assertNotIn(recovery.GAP_NO_TARGET_PROFILE, {k for k, _ in gaps})
+        self.assertNotIn(
+            enums.DRRecoveryGapKinds.NO_TARGET_PROFILE, {k for k, _ in gaps}
+        )
 
     def test_a_cycle_is_an_error_not_a_plan(self):
         manifest = lab_manifest()
@@ -436,8 +451,8 @@ class RecoveryPlanApiTest(GateBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(response.data["source"], "manifest")
         kinds = [gap["kind"] for gap in response.data["gaps"]]
-        self.assertIn(recovery.GAP_NO_PACKAGE, kinds)
-        self.assertIn(recovery.GAP_NO_TARGET_PROFILE, kinds)
+        self.assertIn(enums.DRRecoveryGapKinds.NO_PACKAGE, kinds)
+        self.assertIn(enums.DRRecoveryGapKinds.NO_TARGET_PROFILE, kinds)
 
         self.store_package()
         response = self.client.get(self.environment_url("dr_recovery_plan"))

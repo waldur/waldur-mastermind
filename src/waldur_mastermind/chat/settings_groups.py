@@ -8,8 +8,6 @@ from waldur_core.configuration.groups import SettingsGroup, setting
 from waldur_core.configuration.rules import SettingKind
 from waldur_mastermind.chat.enums import AssistantEnabledRoles
 
-AI_ASSISTANT_ENABLED_ROLES_CHOICES = AssistantEnabledRoles.choices
-
 
 @dataclass(frozen=True)
 class AssistantSettings(
@@ -26,7 +24,7 @@ class AssistantSettings(
     enabled_roles: str = setting(
         default=AssistantEnabledRoles.DISABLED.value,
         public=True,
-        choices=AI_ASSISTANT_ENABLED_ROLES_CHOICES,
+        choices=AssistantEnabledRoles.choices,
         help_text="Controls which user roles can access the AI Assistant. "
         "'disabled': No role-based access. "
         "'staff': Staff users only. "

@@ -9,7 +9,7 @@ portal offers a micro-app by these positions as well as by roles, so
 that is not archived, with no detail per call, in one query.
 """
 
-from django.db.models import Exists, Q
+from django.db.models import Exists, Q, TextChoices
 from rest_framework import serializers
 
 from waldur_core.core import contributions
@@ -21,7 +21,7 @@ from waldur_mastermind.proposal.enums import (
 )
 
 
-class CallPosition:
+class CallPosition(TextChoices):
     # An evaluator role on a proposal, such as lead or second rapporteur, not
     # revoked; one still waiting for the conflict-of-interest confirmation
     # counts, as confirming it is what the holder comes for. One a recorded
@@ -34,8 +34,6 @@ class CallPosition:
     # An accepted place in a call's reviewer pool, with a reviewer profile or
     # without one (a place the call's reviewer role gave).
     REVIEWER_POOL = "reviewer_pool"
-
-    ALL = (EVALUATOR_ROLE, PANEL_CHAIR, EXPERT_CONTRACT, REVIEWER_POOL)
 
 
 ARCHIVED = CallStates.ARCHIVED
@@ -87,7 +85,7 @@ def positions_of(user) -> list[str]:
             kind_of[column] = kind
     found = User.objects.filter(pk=user.pk).values(**columns).first() or {}
     held = {kind_of[column] for column, value in found.items() if value}
-    return [kind for kind in CallPosition.ALL if kind in held]
+    return [kind for kind in CallPosition.values if kind in held]
 
 
 def load_call_positions(users, ctx):
@@ -101,7 +99,7 @@ USER_CALL_POSITIONS = contributions.Contribution(
     fields={
         "call_positions": contributions.Projection(
             serializers.ListField(
-                child=serializers.ChoiceField(choices=CallPosition.ALL),
+                child=serializers.ChoiceField(choices=CallPosition.choices),
                 read_only=True,
                 help_text=(
                     "The kinds of expert position the user holds on a call that is not "

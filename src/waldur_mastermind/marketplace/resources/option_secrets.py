@@ -11,7 +11,7 @@ secret is the offering's to say (``catalog.options.secret_options``).
 from django.db import transaction
 
 from waldur_core.core import encryption
-from waldur_mastermind.common.secrets import SECRET_SOURCE_CUSTOMER
+from waldur_mastermind.common.enums import SecretSources
 from waldur_mastermind.marketplace.catalog.options.secret_options import (
     secret_options,
 )
@@ -33,7 +33,7 @@ def store_secret(resource, option_name, value, source, user=None):
     resources_log.log_resource_option_secret_set(resource, option_name, user)
 
 
-def store_submitted_secrets(resource, secrets, user, source=SECRET_SOURCE_CUSTOMER):
+def store_submitted_secrets(resource, secrets, user, source=SecretSources.CUSTOMER):
     """Store the secrets a customer sent with the option values, by option name."""
     if not secrets or resource is None:
         return

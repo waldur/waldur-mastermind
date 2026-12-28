@@ -107,7 +107,7 @@ class ServicePathTest(SimpleTestCase):
             ],
             [edge("web", "db")],
         )["availability"]
-        self.assertEqual(result["status"], av.PARTIAL)
+        self.assertEqual(result["status"], enums.AvailabilityStatuses.PARTIAL)
         self.assertIsNone(result["value"])
         self.assertAlmostEqual(result["at_most"], 0.9995 * (1 - 0.001**2))
         self.assertEqual(
@@ -126,7 +126,7 @@ class ServicePathTest(SimpleTestCase):
 
     def test_nothing_known_is_unknown(self):
         result = calc([component("db", vm("db-1", value=None))])["availability"]
-        self.assertEqual(result["status"], av.UNKNOWN)
+        self.assertEqual(result["status"], enums.AvailabilityStatuses.UNKNOWN)
         self.assertIsNone(result["at_most"])
 
     def test_soft_dependency_and_non_critical_are_excluded(self):
@@ -142,8 +142,14 @@ class ServicePathTest(SimpleTestCase):
         self.assertEqual(
             result["excluded"],
             [
-                {"name": "cache", "reason": av.SOFT_DEPENDENCY},
-                {"name": "search", "reason": av.NOT_CRITICAL},
+                {
+                    "name": "cache",
+                    "reason": enums.AvailabilityExclusionReasons.SOFT_DEPENDENCY,
+                },
+                {
+                    "name": "search",
+                    "reason": enums.AvailabilityExclusionReasons.NOT_CRITICAL,
+                },
             ],
         )
         self.assertAlmostEqual(result["value"], 0.9995 * 0.999)
@@ -161,7 +167,7 @@ class ServicePathTest(SimpleTestCase):
         # One site under all three: its factor counts once.
         self.assertAlmostEqual(result["value"], 0.9995 * 0.999**3)
         self.assertEqual(result["sites"], [{"site": "A", "value": 0.9995}])
-        self.assertEqual(result["method"], av.EXACT)
+        self.assertEqual(result["method"], enums.AvailabilityMethods.EXACT)
 
     def test_components_in_two_sites(self):
         # web in A and B, db in A only: losing B leaves web in A; losing A
@@ -222,7 +228,7 @@ class ServicePathTest(SimpleTestCase):
         result = calc(
             [component(f"c{n}", vm(f"c{n}-1", site=f"S{n}")) for n in range(count)]
         )["availability"]
-        self.assertEqual(result["method"], av.APPROXIMATE)
+        self.assertEqual(result["method"], enums.AvailabilityMethods.APPROXIMATE)
         self.assertAlmostEqual(result["value"], (0.9995 * 0.999) ** count)
         self.assertEqual(len(result["sites"]), count)
 
@@ -236,7 +242,8 @@ class ServicePathTest(SimpleTestCase):
         self.assertEqual(result["entry_points"], ["web"])
         self.assertTrue(result["entry_points_derived"])
         self.assertEqual(
-            result["excluded"], [{"name": "worker", "reason": av.OFF_PATH}]
+            result["excluded"],
+            [{"name": "worker", "reason": enums.AvailabilityExclusionReasons.OFF_PATH}],
         )
 
     def test_without_web_the_entry_points_are_what_nothing_depends_on(self):
@@ -272,7 +279,13 @@ class ServicePathTest(SimpleTestCase):
         self.assertEqual(result["path"], ["web"])
         self.assertAlmostEqual(result["value"], 0.9995 * (1 - 0.001**2))
         self.assertEqual(
-            result["excluded"], [{"name": "bastion", "reason": av.OPERATOR_ACCESS}]
+            result["excluded"],
+            [
+                {
+                    "name": "bastion",
+                    "reason": enums.AvailabilityExclusionReasons.OPERATOR_ACCESS,
+                }
+            ],
         )
         self.assertEqual(result["operator_access"]["components"], ["bastion"])
         self.assertAlmostEqual(result["operator_access"]["value"], 0.9995 * 0.9)
@@ -290,12 +303,17 @@ class ServicePathTest(SimpleTestCase):
             [edge("web", "db")],
         )
         availability = result["availability"]
-        self.assertEqual(availability["status"], av.PARTIAL)
+        self.assertEqual(availability["status"], enums.AvailabilityStatuses.PARTIAL)
         row = availability["components"][1]
         self.assertIsNone(row["value"])
         self.assertEqual(row["sites"], [])
-        self.assertEqual(row["exclusion_reason"], av.HIDDEN)
-        self.assertIn({"name": "db", "reason": av.HIDDEN}, availability["excluded"])
+        self.assertEqual(
+            row["exclusion_reason"], enums.AvailabilityExclusionReasons.HIDDEN
+        )
+        self.assertIn(
+            {"name": "db", "reason": enums.AvailabilityExclusionReasons.HIDDEN},
+            availability["excluded"],
+        )
         self.assertEqual(availability["missing_promises"], [])
         self.assertNotIn("Secret", str(result))
         self.assertIsNone(result["single_site"])
@@ -356,9 +374,18 @@ class SinglePointsOfFailureTest(SimpleTestCase):
         self.assertEqual(
             result["single_points_of_failure"],
             [
-                {"name": "is-app", "reason": av.SINGLE_SITE},
-                {"name": "is-db", "reason": av.SINGLE_COPY},
-                {"name": "is-web", "reason": av.SINGLE_SITE},
+                {
+                    "name": "is-app",
+                    "reason": enums.SinglePointOfFailureReasons.SINGLE_SITE,
+                },
+                {
+                    "name": "is-db",
+                    "reason": enums.SinglePointOfFailureReasons.SINGLE_COPY,
+                },
+                {
+                    "name": "is-web",
+                    "reason": enums.SinglePointOfFailureReasons.SINGLE_SITE,
+                },
             ],
         )
         self.assertEqual(result["single_site"], "A")
@@ -392,7 +419,7 @@ class SinglePointsOfFailureTest(SimpleTestCase):
         )
         self.assertEqual(
             result["single_points_of_failure"],
-            [{"name": "db", "reason": av.SINGLE_COPY}],
+            [{"name": "db", "reason": enums.SinglePointOfFailureReasons.SINGLE_COPY}],
         )
 
     def test_replicas_with_one_name_are_two_copies(self):

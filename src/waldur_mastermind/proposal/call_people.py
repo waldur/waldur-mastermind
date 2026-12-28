@@ -22,14 +22,14 @@ one row per person and position.
 """
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Q
+from django.db.models import Q, TextChoices
 
 from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
 from waldur_mastermind.proposal import models, proposal_roles
 
 
-class PersonKind:
+class PersonKind(TextChoices):
     CALL_ROLE = "call_role"
     PANEL_CHAIR = "panel_chair"
     PANEL_VICE_CHAIR = "panel_vice_chair"
@@ -37,23 +37,12 @@ class PersonKind:
     EVALUATOR_ROLE = "evaluator_role"
     EXPERT_CONTRACT = "expert_contract"
 
-    ALL = (
-        CALL_ROLE,
-        PANEL_CHAIR,
-        PANEL_VICE_CHAIR,
-        PANEL_MEMBER,
-        EVALUATOR_ROLE,
-        EXPERT_CONTRACT,
-    )
 
-
-class PositionScope:
+class PositionScope(TextChoices):
     CALL = "call"
     ROUND = "round"
     PANEL = "panel"
     PROPOSAL = "proposal"
-
-    ALL = (CALL, ROUND, PANEL, PROPOSAL)
 
 
 def _row(user, kind, scope_type, scope, **extra):
@@ -209,8 +198,8 @@ def _matches(user, user_uuid, search_string):
 def _sort_key(row):
     user = row["user"]
     return (
-        PersonKind.ALL.index(row["kind"]),
-        PositionScope.ALL.index(row["scope_type"]),
+        PersonKind.values.index(row["kind"]),
+        PositionScope.values.index(row["scope_type"]),
         row["scope_name"] or "",
         row["position_name"] or "",
         (user.full_name or user.username).lower(),
@@ -230,7 +219,7 @@ def people(
     name. ``panel`` keeps the panel's own seats and the evaluator roles on the
     proposals routed to it; ``evaluator_role`` keeps that role's holders
     only. Those who read the list run the call, and see all of it."""
-    kinds = set(kinds or PersonKind.ALL)
+    kinds = set(kinds or PersonKind.values)
     if evaluator_role is not None:
         kinds &= {PersonKind.EVALUATOR_ROLE}
     if panel is not None:

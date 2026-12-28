@@ -190,8 +190,8 @@ decision = serializers.ChoiceField(
 )
 ```
 
-Semgrep rejects a new class that lists `CHOICES` by hand and a literal list
-passed as `choices=` (`semgrep/enums.yaml`). The older ones are recorded in
+Semgrep rejects a new class that lists `CHOICES` by hand, and a literal list or
+a constant passed as `choices=` (`semgrep/enums.yaml`). The older ones are recorded in
 `docs/architecture/enum-baseline.json`: do not copy them, and do not add to it.
 After converting one, drop it from the baseline:
 
@@ -250,7 +250,8 @@ Commands:
 ```bash
 uvx semgrep --test --metrics=off semgrep/
 uvx semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off \
-  --exclude-rule semgrep.literal-choices --exclude-rule semgrep.plain-choices-class \
+  --exclude-rule semgrep.literal-choices --exclude-rule semgrep.named-choices \
+  --exclude-rule semgrep.plain-choices-class \
   --error src/
 uv run --no-project --with semgrep==1.189.0 python scripts/check_enum_baseline.py
 uv run python scripts/check_nosemgrep.py src/

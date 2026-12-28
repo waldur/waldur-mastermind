@@ -23,6 +23,7 @@ from decimal import Decimal
 from django.utils.translation import gettext as _
 
 from waldur_mastermind.common.utils import quantize_price
+from waldur_mastermind.infosystem.enums import ServiceCharges
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
@@ -39,9 +40,6 @@ PERIOD_MONTHS = {
     LimitPeriods.QUARTERLY: Decimal(3),
     LimitPeriods.ANNUAL: Decimal(12),
 }
-
-MONTHLY = "monthly"
-ONE_TIME = "one_time"
 
 
 class ServiceError(Exception):
@@ -108,10 +106,10 @@ def components(plan) -> list[dict]:
             # Whether the caller says how much of it: a limit or a usage.
             "quantity": billing_type in (BillingTypes.LIMIT, BillingTypes.USAGE),
             # How the component's price is billed: every month or once.
-            "charge": ONE_TIME
+            "charge": ServiceCharges.ONE_TIME
             if billing_type == BillingTypes.ONE_TIME
             or (billing_type == BillingTypes.LIMIT and period == LimitPeriods.TOTAL)
-            else MONTHLY,
+            else ServiceCharges.MONTHLY,
         }
         if billing_type in (BillingTypes.FIXED, BillingTypes.LIMIT) and factor is None:
             row["problem"] = _(
@@ -154,7 +152,7 @@ def price(plan, quantities: dict) -> dict:
             # Billed on a plan switch: not part of ordering it.
             continue
         cost = quantize_price(cost)
-        if row["charge"] == ONE_TIME:
+        if row["charge"] == ServiceCharges.ONE_TIME:
             one_time += cost
         else:
             monthly += cost

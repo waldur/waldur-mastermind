@@ -34,3 +34,61 @@ class RbacPolicyDirections(models.TextChoices):
 
     OUTBOUND = "outbound", "Outbound"
     INBOUND = "inbound", "Inbound"
+
+
+class LoadBalancerProtocols(models.TextChoices):
+    """The listener and pool protocols of Octavia with the OVN provider."""
+
+    TCP = "TCP", "TCP"
+    UDP = "UDP", "UDP"
+
+
+class LoadBalancerAlgorithms(models.TextChoices):
+    ROUND_ROBIN = "ROUND_ROBIN", "Round Robin"
+    LEAST_CONNECTIONS = "LEAST_CONNECTIONS", "Least Connections"
+    SOURCE_IP = "SOURCE_IP", "Source IP"
+    SOURCE_IP_PORT = "SOURCE_IP_PORT", "Source IP port"
+
+
+class HealthMonitorTypes(models.TextChoices):
+    """The health monitors of Octavia with the OVN provider."""
+
+    TCP = "TCP", "TCP"
+    UDP = "UDP", "UDP"
+
+
+class FederatedUserFields(models.TextChoices):
+    """Waldur user fields that can identify a user in the federated Keystone
+    domain. preferred_username is not a User field: it is the identity
+    provider's claim, persisted to User.details when listed in the provider's
+    extra_fields."""
+
+    USERNAME = "username"
+    EMAIL = "email"
+    CIVIL_NUMBER = "civil_number"
+    PREFERRED_USERNAME = "preferred_username"
+
+
+class FederatedUserMatches(models.TextChoices):
+    """What of a Keystone user is compared with the federated identifier."""
+
+    ID = "id"
+    NAME = "name"
+    FEDERATION = "federation"
+
+
+class ServerGroupPolicies(models.TextChoices):
+    AFFINITY = "affinity", "Affinity"
+    ANTI_AFFINITY = "anti-affinity", "Anti-affinity"
+    SOFT_AFFINITY = "soft-affinity", "Soft affinity"
+    SOFT_ANTI_AFFINITY = "soft-anti-affinity", "Soft anti-affinity"
+
+
+class SecurityGroupRuleDirections(models.TextChoices):
+    INGRESS = "ingress", "ingress"
+    EGRESS = "egress", "egress"
+
+
+class EtherTypes(models.TextChoices):
+    IPV4 = "IPv4", "IPv4"
+    IPV6 = "IPv6", "IPv6"

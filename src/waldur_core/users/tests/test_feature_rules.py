@@ -7,6 +7,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import features
+from waldur_core.core.enums import FeatureScopes
 from waldur_core.core.models import Feature
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
@@ -65,8 +66,8 @@ class FeatureScopeTest(BaseFeatureRuleTest):
             for section in response.data["features"]
             for item in section["items"]
         }
-        self.assertEqual(items[TARGETED], features.SCOPE_USER)
-        self.assertEqual(items[DEPLOYMENT], features.SCOPE_DEPLOYMENT)
+        self.assertEqual(items[TARGETED], FeatureScopes.USER)
+        self.assertEqual(items[DEPLOYMENT], FeatureScopes.DEPLOYMENT)
         self.assertEqual(items["deployment.enable_cookie_notice"], "deployment")
 
     def test_rule_for_deployment_scoped_flag_is_refused(self):

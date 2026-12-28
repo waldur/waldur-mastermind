@@ -29,7 +29,7 @@ from django.utils.module_loading import autodiscover_modules
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.serializers import VISIBLE_IF_OPERATOR_NOT_EMPTY
+from waldur_mastermind.common.enums import VisibleIfOperators
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
@@ -268,7 +268,7 @@ class OptionType:
         ``%(field)s``, the shown option's ``%(name)s`` and this type's
         ``%(keys)s``.
         """
-        if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+        if operator == VisibleIfOperators.NOT_EMPTY:
             # A rule on whether an option has a value: any input may control
             # it, as a whole, except one whose value is not kept with the
             # others.

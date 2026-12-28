@@ -7,6 +7,7 @@ from rest_framework import serializers
 
 from waldur_core.core import features
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.enums import FeatureScopes
 from waldur_core.core.models import User, UserDetailsMatchMixin
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import GenericRelatedField
@@ -1218,7 +1219,7 @@ class MicroAppSettingSerializer(serializers.HyperlinkedModelSerializer):
 
 class UserFeatureStateSerializer(serializers.Serializer):
     key = serializers.CharField()
-    scope = serializers.ChoiceField(choices=features.SCOPES)
+    scope = serializers.ChoiceField(choices=FeatureScopes.choices)
     enabled = serializers.BooleanField()
     # Serializer field name shadows DRF Field attribute.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]

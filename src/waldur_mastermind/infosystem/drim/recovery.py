@@ -38,25 +38,6 @@ from . import durations, gates
 from . import manifest as manifest_module
 from . import timing as dr_timing
 
-MEASURED_VALIDATION = "measured-validation"
-MEASURED_BACKUP = "measured-backup"
-DESCRIPTOR = "descriptor"
-DEFAULT = "default"
-BASES = (MEASURED_VALIDATION, MEASURED_BACKUP, DESCRIPTOR, DEFAULT)
-
-GAP_SECRET_WITHOUT_SOURCE = "secret-without-source"
-GAP_COMPONENT_WITHOUT_CHECKS = "component-without-checks"
-GAP_SINGLE_POINT_OF_FAILURE = "single-point-of-failure"
-GAP_NO_TARGET_PROFILE = "no-target-profile"
-GAP_NO_PACKAGE = "no-package"
-GAP_KINDS = (
-    GAP_SECRET_WITHOUT_SOURCE,
-    GAP_COMPONENT_WITHOUT_CHECKS,
-    GAP_SINGLE_POINT_OF_FAILURE,
-    GAP_NO_TARGET_PROFILE,
-    GAP_NO_PACKAGE,
-)
-
 # Figures used where nothing better is known; a stage resting on one says so.
 DEFAULT_TRANSFER_MBPS = 50
 DEFAULT_RESTORE_SECONDS_PER_COMPONENT = 120
@@ -70,7 +51,6 @@ GIB = 1024**3
 
 PHASE_INFRASTRUCTURE = enums.DRRecoveryPhases.INFRASTRUCTURE
 PHASE_APPLICATIONS = enums.DRRecoveryPhases.APPLICATIONS
-PHASES = enums.DRRecoveryPhases.ALL
 # The manifest roles a recovery boots after the before-applications gates.
 APPLICATION_ROLES = ("web", "application")
 
@@ -137,7 +117,7 @@ def _gate_stage(entry: dict) -> dict:
         f"gate-{entry.get('id')}",
         entry.get("title", ""),
         DEFAULT_GATE_SECONDS,
-        DEFAULT,
+        enums.DRRecoveryBases.DEFAULT,
         notes=notes,
         kind=enums.DRPlanRowTypes.GATE,
         gate=entry.get("id"),
@@ -266,8 +246,8 @@ def boot_estimate(levels, measured: Measured) -> tuple[float, str]:
         enums.DRValidationLevels.INFRASTRUCTURE
     )
     if infrastructure is not None and levels:
-        return infrastructure / len(levels), MEASURED_VALIDATION
-    return DEFAULT_BOOT_SECONDS_PER_LEVEL, DEFAULT
+        return infrastructure / len(levels), enums.DRRecoveryBases.MEASURED_VALIDATION
+    return DEFAULT_BOOT_SECONDS_PER_LEVEL, enums.DRRecoveryBases.DEFAULT
 
 
 def _application_checks(spec: dict) -> list[dict]:
@@ -289,7 +269,7 @@ def _gaps(spec: dict, levels, gate_entries) -> list[dict]:
         if secret.get("name") not in covered:
             gaps.append(
                 {
-                    "kind": GAP_SECRET_WITHOUT_SOURCE,
+                    "kind": enums.DRRecoveryGapKinds.SECRET_WITHOUT_SOURCE,
                     "subject": secret.get("name", ""),
                     "detail": _(
                         "No secret gate has custodians confirm this secret: "
@@ -306,7 +286,7 @@ def _gaps(spec: dict, levels, gate_entries) -> list[dict]:
             if name not in checked:
                 gaps.append(
                     {
-                        "kind": GAP_COMPONENT_WITHOUT_CHECKS,
+                        "kind": enums.DRRecoveryGapKinds.COMPONENT_WITHOUT_CHECKS,
                         "subject": name,
                         "detail": _(
                             "No application-level check targets it: a torn or "
@@ -329,7 +309,7 @@ def _gaps(spec: dict, levels, gate_entries) -> list[dict]:
         if len(targets) == 1:
             gaps.append(
                 {
-                    "kind": GAP_SINGLE_POINT_OF_FAILURE,
+                    "kind": enums.DRRecoveryGapKinds.SINGLE_POINT_OF_FAILURE,
                     "subject": targets[0],
                     "detail": _(
                         "%(sources)s depend on it and nothing else serves them: "
@@ -400,18 +380,18 @@ def derive(
     )
     import_rate = (throughput.get("importMBps") or {}).get("value")
     if import_rate:
-        rate, basis = import_rate, DESCRIPTOR
+        rate, basis = import_rate, enums.DRRecoveryBases.DESCRIPTOR
         note = _("%(size).1f GiB at the target's %(rate)s MB/s import rate.") % {
             "size": size / GIB,
             "rate": import_rate,
         }
     elif measured.backup_mbps:
-        rate, basis = measured.backup_mbps, MEASURED_BACKUP
+        rate, basis = measured.backup_mbps, enums.DRRecoveryBases.MEASURED_BACKUP
         note = _(
             "%(size).1f GiB at %(rate).1f MB/s, the rate the last backup moved it at."
         ) % {"size": size / GIB, "rate": measured.backup_mbps}
     else:
-        rate, basis = DEFAULT_TRANSFER_MBPS, DEFAULT
+        rate, basis = DEFAULT_TRANSFER_MBPS, enums.DRRecoveryBases.DEFAULT
         note = _(
             "%(size).1f GiB at an assumed %(rate)s MB/s: the target publishes "
             "no throughput."
@@ -434,7 +414,7 @@ def derive(
             "restore",
             _("Restore the volumes"),
             overhead,
-            DESCRIPTOR,
+            enums.DRRecoveryBases.DESCRIPTOR,
             components,
             [_("The target's fixed overhead of a restore.")],
         )
@@ -443,7 +423,7 @@ def derive(
             "restore",
             _("Restore the volumes"),
             DEFAULT_RESTORE_SECONDS_PER_COMPONENT * len(components),
-            DEFAULT,
+            enums.DRRecoveryBases.DEFAULT,
             components,
             [
                 _("An assumed %(seconds)s s per component.")
@@ -526,7 +506,7 @@ def derive(
                 "checks",
                 _("Application checks"),
                 0,
-                DEFAULT,
+                enums.DRRecoveryBases.DEFAULT,
                 notes=[
                     _(
                         "No application-level checks: nothing shows the recovered "
@@ -541,7 +521,7 @@ def derive(
                 "checks",
                 _("Application checks"),
                 application,
-                MEASURED_VALIDATION,
+                enums.DRRecoveryBases.MEASURED_VALIDATION,
                 notes=[
                     ngettext(
                         "%(count)s check, as long as the last validation's.",
@@ -558,7 +538,7 @@ def derive(
                 "checks",
                 _("Application checks"),
                 DEFAULT_CHECKS_SECONDS,
-                DEFAULT,
+                enums.DRRecoveryBases.DEFAULT,
                 notes=[
                     ngettext(
                         "%(count)s check; no validation has timed it yet.",
@@ -579,7 +559,7 @@ def derive(
             "handover",
             _("Hand over"),
             DEFAULT_HANDOVER_SECONDS,
-            DEFAULT,
+            enums.DRRecoveryBases.DEFAULT,
             notes=[_("The DNS cut-over is manual.")] if cutover.get("manual") else [],
         )
     )
@@ -594,7 +574,7 @@ def derive(
     if descriptor is None:
         result["gaps"].append(
             {
-                "kind": GAP_NO_TARGET_PROFILE,
+                "kind": enums.DRRecoveryGapKinds.NO_TARGET_PROFILE,
                 "subject": "",
                 "detail": _(
                     "No DR profile with a capability descriptor: nothing says "
@@ -612,17 +592,21 @@ def rto_row(plan: dict) -> dict | None:
         return None
     total = plan["estimate_seconds"]
     bases = sorted({stage["basis"] for stage in plan["stages"]})
-    if bases == [DEFAULT]:
-        support = "unknown"
+    if bases == [enums.DRRecoveryBases.DEFAULT]:
+        support = enums.DRSupportLevels.UNKNOWN
     else:
-        support = "faithful" if total <= rto else "unsupported"
+        support = (
+            enums.DRSupportLevels.FAITHFUL
+            if total <= rto
+            else enums.DRSupportLevels.UNSUPPORTED
+        )
     values = {"hours": total / 3600, "rto": durations.normalize(rto)}
-    if support == "unsupported":
+    if support == enums.DRSupportLevels.UNSUPPORTED:
         why = _(
             "~%(hours).1f h to recover against a declared %(rto)s: the restore "
             "cannot meet its own RTO"
         )
-    elif support == "unknown":
+    elif support == enums.DRSupportLevels.UNKNOWN:
         why = _(
             "~%(hours).1f h to recover against a declared %(rto)s: every stage "
             "rests on default figures"
@@ -712,7 +696,7 @@ def plan_for(environment, profile: models.DRProfile | None = None) -> dict:
     else:
         gaps.append(
             {
-                "kind": GAP_NO_PACKAGE,
+                "kind": enums.DRRecoveryGapKinds.NO_PACKAGE,
                 "subject": "",
                 "detail": _(
                     "No complete package yet: the plan is of the system as it "

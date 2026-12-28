@@ -10,6 +10,7 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.core import filters as core_filters
 from waldur_core.core.facets import Facet
 from waldur_core.core.filters import LooseMultipleChoiceFilter
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
 
 from . import availability, models
 from .cpu_availability import OfferingCpuRule, cpu_available_versions
@@ -21,7 +22,7 @@ class SoftwareCatalogFilter(django_filters.FilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains")
     version = django_filters.CharFilter(lookup_expr="icontains")
     catalog_type = django_filters.ChoiceFilter(
-        choices=models.SoftwareCatalog.CATALOG_TYPE_CHOICES,
+        choices=SoftwareCatalogTypes.choices,
         label="Catalog type",
         help_text="Filter by catalog type (binary_runtime, source_package, package_manager)",
     )
@@ -267,7 +268,7 @@ class SoftwarePackageFilter(OfferingSoftwareFilterMixin, django_filters.FilterSe
         help_text="Filter packages by license (e.g., GPL-3.0, MIT)",
     )
     catalog_type = django_filters.ChoiceFilter(
-        choices=models.SoftwareCatalog.CATALOG_TYPE_CHOICES,
+        choices=SoftwareCatalogTypes.choices,
         field_name="catalog__catalog_type",
         label="Catalog type",
         help_text="Filter packages by catalog type (binary_runtime, source_package, package_manager)",
@@ -466,7 +467,7 @@ class SoftwareVersionFilter(OfferingSoftwareFilterMixin, django_filters.FilterSe
         help_text="Filter versions by release date range (release_date_after, release_date_before)",
     )
     catalog_type = django_filters.ChoiceFilter(
-        choices=models.SoftwareCatalog.CATALOG_TYPE_CHOICES,
+        choices=SoftwareCatalogTypes.choices,
         field_name="package__catalog__catalog_type",
         label="Catalog type",
         help_text="Filter versions by catalog type (binary_runtime, source_package, package_manager)",
@@ -663,7 +664,7 @@ SOFTWARE_PACKAGE_FACETS = (
         "catalog_type",
         field="catalog__catalog_type",
         params=("catalog_type",),
-        labels=models.SoftwareCatalog.CATALOG_TYPE_CHOICES,
+        labels=SoftwareCatalogTypes.choices,
     ),
     Facet("category", field="categories", params=("category",), array=True),
     Facet("license", field="licenses", params=("license",), array=True),

@@ -6,8 +6,9 @@ This ensures proper enum types with all values are exported to TypeScript.
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_core.core.enums import FeatureScopes
+
 # Import enum classes from their source modules
-from waldur_core.core.features import SCOPES
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 
@@ -126,7 +127,7 @@ class FeatureItemSerializer(serializers.Serializer):
     key = serializers.CharField()
     description = serializers.CharField()
     scope = serializers.ChoiceField(
-        choices=SCOPES,
+        choices=FeatureScopes.choices,
         help_text="'deployment': one value for the whole portal. 'user': may "
         "also be turned on for selected users by feature rules.",
     )

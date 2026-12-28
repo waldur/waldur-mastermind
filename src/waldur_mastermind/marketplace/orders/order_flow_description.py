@@ -36,6 +36,10 @@ from waldur_mastermind.marketplace.enums import (
     SCRIPT_OFFERING,
     SITE_AGENT_OFFERING,
     SUPPORT_OFFERING,
+    OrdererKinds,
+    OrderFlowActors,
+    OrderFlowSteps,
+    OrderFlowTerminals,
     OrderStates,
     OrderTypes,
 )
@@ -76,26 +80,13 @@ ORDER_KINDS = (
 )
 ORDER_KINDS_MAP = {kind.key: kind for kind in ORDER_KINDS}
 
-ORDERER_ANY = "any"
-ORDERER_STAFF = "staff"
-ORDERER_ROLE = "role"
-ORDERER_PROVIDER_OWNER = "provider_owner"
-ORDERER_PROPOSAL = "proposal_allocation"
-ORDERER_SYSTEM = "system"
 ORDERER_KINDS = (
-    ORDERER_ANY,
-    ORDERER_STAFF,
-    ORDERER_ROLE,
-    ORDERER_PROVIDER_OWNER,
-    ORDERER_PROPOSAL,
+    OrdererKinds.ANY,
+    OrdererKinds.STAFF,
+    OrdererKinds.ROLE,
+    OrdererKinds.PROVIDER_OWNER,
+    OrdererKinds.PROPOSAL,
 )
-ORDERER_LABELS = {
-    ORDERER_ANY: "Anyone (all branches)",
-    ORDERER_STAFF: "Staff",
-    ORDERER_PROVIDER_OWNER: "Owner of the provider's organization",
-    ORDERER_PROPOSAL: "Proposal allocation",
-    ORDERER_SYSTEM: "Waldur (automatic)",
-}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -106,7 +97,7 @@ class Orderer:
     permissions: frozenset = frozenset()
 
     def has(self, permission) -> bool | None:
-        if self.kind == ORDERER_ANY:
+        if self.kind == OrdererKinds.ANY:
             return None
         return permission.value in self.permissions
 
@@ -120,9 +111,9 @@ def _role_permissions(name: str) -> frozenset:
 
 
 def make_orderer(kind: str, role: str | None = None) -> Orderer:
-    if kind == ORDERER_ROLE and role:
+    if kind == OrdererKinds.ROLE and role:
         return Orderer(kind, role, _role_permissions(role))
-    if kind == ORDERER_PROVIDER_OWNER:
+    if kind == OrdererKinds.PROVIDER_OWNER:
         owner = RoleEnum.CUSTOMER_OWNER.value
         return Orderer(kind, owner, _role_permissions(owner))
     return Orderer(kind)
@@ -142,7 +133,7 @@ def orderer_kinds() -> list[str]:
     return [
         kind
         for kind in ORDERER_KINDS
-        if kind != ORDERER_PROPOSAL or proposals_enabled()
+        if kind != OrdererKinds.PROPOSAL or proposals_enabled()
     ]
 
 
@@ -176,7 +167,7 @@ class SimulatedConsumerFacts:
 
     @property
     def _any(self):
-        return self.orderer.kind == ORDERER_ANY
+        return self.orderer.kind == OrdererKinds.ANY
 
     @property
     def held_for_purchase_order(self):
@@ -189,13 +180,13 @@ class SimulatedConsumerFacts:
     def placed_automatically_with_review(self):
         if self._any:
             return None
-        return self.orderer.kind == ORDERER_PROPOSAL
+        return self.orderer.kind == OrdererKinds.PROPOSAL
 
     @property
     def creator_is_staff(self):
         if self._any:
             return None
-        return self.orderer.kind in (ORDERER_STAFF, ORDERER_SYSTEM)
+        return self.orderer.kind in (OrdererKinds.STAFF, OrdererKinds.SYSTEM)
 
     @property
     def autoapprove_disabled(self):
@@ -216,7 +207,7 @@ class SimulatedConsumerFacts:
             and self.options.auto_approve_in_service_provider_projects
         ):
             return False
-        if self.orderer.kind == ORDERER_PROVIDER_OWNER:
+        if self.orderer.kind == OrdererKinds.PROVIDER_OWNER:
             return True
         # Whether the project belongs to the provider's organization.
         return None
@@ -225,9 +216,9 @@ class SimulatedConsumerFacts:
     def termination_by_provider_owner(self):
         if not self._terminate:
             return False
-        if self.orderer.kind == ORDERER_PROVIDER_OWNER:
+        if self.orderer.kind == OrdererKinds.PROVIDER_OWNER:
             return True
-        if self.orderer.kind == ORDERER_PROPOSAL:
+        if self.orderer.kind == OrdererKinds.PROPOSAL:
             return False
         # Whoever holds a role on the consumer's side may also own the
         # provider's organization.
@@ -267,8 +258,8 @@ class SimulatedProviderFacts:
     def approver_owns_provider(self):
         # Staff count as owners of every organization.
         if self.orderer_approves and self.orderer.kind in (
-            ORDERER_STAFF,
-            ORDERER_PROVIDER_OWNER,
+            OrdererKinds.STAFF,
+            OrdererKinds.PROVIDER_OWNER,
         ):
             return True
         # Anyone else -- a consumer approver, whoever accepted a proposal,
@@ -559,9 +550,9 @@ class _Describer:
         if self.kind.key == "auto_terminate":
             return (
                 self.step(
-                    "consumer_review",
+                    OrderFlowSteps.CONSUMER_REVIEW,
                     "Consumer review",
-                    "consumer",
+                    OrderFlowActors.CONSUMER,
                     "skipped",
                     "Waldur places and approves automatic terminations itself.",
                     sources=[Source("engine", "automatic_termination")],
@@ -600,9 +591,9 @@ class _Describer:
         status = {"skipped": "skipped", "required": "runs", "depends": "conditional"}
         return (
             self.step(
-                "consumer_review",
+                OrderFlowSteps.CONSUMER_REVIEW,
                 "Consumer review",
-                "consumer",
+                OrderFlowActors.CONSUMER,
                 status[verdict],
                 "Someone who may approve orders in the project approves or "
                 "rejects the order.",
@@ -636,9 +627,9 @@ class _Describer:
                 "order through its helpdesk ticket."
             )
         return self.step(
-            "provider_review",
+            OrderFlowSteps.PROVIDER_REVIEW,
             "Provider review",
-            "provider",
+            OrderFlowActors.PROVIDER,
             status[simulation.verdict],
             "Someone at the provider approves or rejects the order.",
             rules=self.rule_outcomes(simulation),
@@ -648,9 +639,9 @@ class _Describer:
 
     def project_start_step(self) -> dict:
         return self.step(
-            "project_start",
+            OrderFlowSteps.PROJECT_START,
             "Waiting for the project to start",
-            "scheduler",
+            OrderFlowActors.SCHEDULER,
             "conditional",
             "An order in a project that has not started yet waits until it does.",
             sources=[Source("project", "start_date")],
@@ -661,26 +652,26 @@ class _Describer:
         sources = [Source("constance", "ENABLE_ORDER_START_DATE")]
         if not enabled:
             return self.step(
-                "start_date",
+                OrderFlowSteps.START_DATE,
                 "Waiting for the order's start date",
-                "scheduler",
+                OrderFlowActors.SCHEDULER,
                 "skipped",
                 "Orders cannot ask for a start date on this deployment.",
                 sources=sources,
             )
         if self.kind.order_type != OrderTypes.CREATE:
             return self.step(
-                "start_date",
+                OrderFlowSteps.START_DATE,
                 "Waiting for the order's start date",
-                "scheduler",
+                OrderFlowActors.SCHEDULER,
                 "skipped",
                 "Only orders for new resources carry a start date.",
                 sources=sources,
             )
         return self.step(
-            "start_date",
+            OrderFlowSteps.START_DATE,
             "Waiting for the order's start date",
-            "scheduler",
+            OrderFlowActors.SCHEDULER,
             "conditional",
             "An order placed with a start date in the future waits for it.",
             sources=[*sources, Source("order", "start_date")],
@@ -704,9 +695,9 @@ class _Describer:
         if self.can_retry:
             notes.append("The provider can retry an erred order.")
         return self.step(
-            "execution",
+            OrderFlowSteps.EXECUTION,
             "Execution",
-            "backend",
+            OrderFlowActors.BACKEND,
             "runs",
             execution.text,
             sources=sources,
@@ -760,7 +751,11 @@ class _Describer:
         result = []
         if rejected_from:
             result.append(
-                {"key": "rejected", "from_steps": rejected_from, "retry": False}
+                {
+                    "key": OrderFlowTerminals.REJECTED,
+                    "from_steps": rejected_from,
+                    "retry": False,
+                }
             )
         canceled_from = []
         if self.can_cancel:
@@ -768,37 +763,50 @@ class _Describer:
                 key
                 for key in reached
                 if key
-                in ("consumer_review", "provider_review", "start_date", "execution")
+                in (
+                    OrderFlowSteps.CONSUMER_REVIEW,
+                    OrderFlowSteps.PROVIDER_REVIEW,
+                    OrderFlowSteps.START_DATE,
+                    OrderFlowSteps.EXECUTION,
+                )
             ]
         if self.type == BOOKING_OFFERING:
-            canceled_from = sorted(set(canceled_from) | {"execution"})
+            canceled_from = sorted(set(canceled_from) | {OrderFlowSteps.EXECUTION})
         if canceled_from:
             result.append(
-                {"key": "canceled", "from_steps": canceled_from, "retry": False}
+                {
+                    "key": OrderFlowTerminals.CANCELED,
+                    "from_steps": canceled_from,
+                    "retry": False,
+                }
             )
         result.append(
-            {"key": "erred", "from_steps": ["execution"], "retry": self.can_retry}
+            {
+                "key": OrderFlowTerminals.ERRED,
+                "from_steps": [OrderFlowSteps.EXECUTION],
+                "retry": self.can_retry,
+            }
         )
         return result
 
     def actors(self) -> list[dict]:
         return [
-            {"key": "consumer", "label": "Consumer"},
-            {"key": "provider", "label": "Service provider"},
-            {"key": "scheduler", "label": "Waldur scheduler"},
-            {"key": "backend", "label": self.execution().actor_label},
+            {"key": OrderFlowActors.CONSUMER, "label": "Consumer"},
+            {"key": OrderFlowActors.PROVIDER, "label": "Service provider"},
+            {"key": OrderFlowActors.SCHEDULER, "label": "Waldur scheduler"},
+            {"key": OrderFlowActors.BACKEND, "label": self.execution().actor_label},
         ]
 
     def orderers(self) -> list[dict]:
         result = [
-            {"kind": kind, "role": None, "label": ORDERER_LABELS[kind]}
+            {"kind": kind, "role": None, "label": OrdererKinds(kind).label}
             for kind in orderer_kinds()
-            if kind != ORDERER_ROLE
+            if kind != OrdererKinds.ROLE
         ]
         for role in orderer_roles(self.offering):
             result.append(
                 {
-                    "kind": ORDERER_ROLE,
+                    "kind": OrdererKinds.ROLE,
                     "role": role.name,
                     "label": role.description or role.name,
                 }
@@ -836,13 +844,13 @@ class _Describer:
             ]
 
         spans = {
-            "consumer_review": durations(
+            OrderFlowSteps.CONSUMER_REVIEW: durations(
                 (o["created"], o["consumer_reviewed_at"]) for o in recent
             ),
-            "provider_review": durations(
+            OrderFlowSteps.PROVIDER_REVIEW: durations(
                 (o["consumer_reviewed_at"], o["provider_reviewed_at"]) for o in recent
             ),
-            "execution": durations(
+            OrderFlowSteps.EXECUTION: durations(
                 (
                     o["provider_reviewed_at"] or o["consumer_reviewed_at"],
                     o["completed_at"],
@@ -868,15 +876,15 @@ class _Describer:
         supported, reason, _ = self.kind_support(self.kind)
         orderer = self.orderer
         if self.kind.key == "auto_terminate":
-            orderer = Orderer(ORDERER_SYSTEM)
+            orderer = Orderer(OrdererKinds.SYSTEM)
             self.orderer = orderer
         consumer_facts = SimulatedConsumerFacts(self.offering, self.kind, orderer)
         consumer, verdict = self.consumer_step(consumer_facts)
         steps = [
             self.step(
-                "placed",
+                OrderFlowSteps.PLACED,
                 "Order placed",
-                "consumer",
+                OrderFlowActors.CONSUMER,
                 "runs",
                 "The order is checked against the offering's rules when placed.",
             ),
@@ -885,7 +893,13 @@ class _Describer:
             self.provider_step(verdict),
             self.start_date_step(),
             self.execution_step(),
-            self.step("done", "Done", "backend", "runs", "The order is done."),
+            self.step(
+                OrderFlowSteps.DONE,
+                "Done",
+                OrderFlowActors.BACKEND,
+                "runs",
+                "The order is done.",
+            ),
         ]
         return {
             "offering": {
@@ -899,7 +913,7 @@ class _Describer:
             "orderer": {
                 "kind": orderer.kind,
                 "role": orderer.role,
-                "label": ORDERER_LABELS.get(orderer.kind) or orderer.role or "",
+                "label": orderer.role or OrdererKinds(orderer.kind).label,
             },
             "order_kinds": self.order_kinds(),
             "orderers": self.orderers(),
@@ -914,7 +928,7 @@ class _Describer:
 def describe(
     offering: catalog_models.Offering,
     order_kind: str = "create",
-    orderer_kind: str = ORDERER_ANY,
+    orderer_kind: str = OrdererKinds.ANY,
     role: str | None = None,
     with_stats: bool = False,
 ) -> dict:

@@ -64,32 +64,6 @@ from dataclasses import dataclass, field
 
 from . import enums
 
-# Statuses of a result.
-KNOWN = "known"
-PARTIAL = "partial"
-UNKNOWN = "unknown"
-
-# Why a component does not count toward the service figure.
-SOFT_DEPENDENCY = "soft-dependency"
-NOT_CRITICAL = "not-critical"
-OFF_PATH = "off-path"
-OPERATOR_ACCESS = "operator-access"
-HIDDEN = "hidden"
-
-STATUSES = (KNOWN, PARTIAL, UNKNOWN)
-
-# How the service figure was found: every state of the sites enumerated, or,
-# beyond MAX_ENUMERATED_SITES sites, the product of the components' values.
-EXACT = "exact"
-APPROXIMATE = "approximate"
-METHODS = (EXACT, APPROXIMATE)
-EXCLUSION_REASONS = (SOFT_DEPENDENCY, NOT_CRITICAL, OFF_PATH, OPERATOR_ACCESS, HIDDEN)
-
-# Why a component on the path is a single point of failure.
-SINGLE_COPY = "single-copy"
-SINGLE_SITE = "single-site"
-SPOF_REASONS = (SINGLE_COPY, SINGLE_SITE)
-
 # How a component's value is found.
 FROM_RESOURCES = "resources"
 FROM_PLAN = "planned"
@@ -456,9 +430,13 @@ def single_points_of_failure(
         held = {r.site for r in component.resources}
         sites |= held
         if copies < max(component.required_count, 1) + 1:
-            found.append({"name": name, "reason": SINGLE_COPY})
+            found.append(
+                {"name": name, "reason": enums.SinglePointOfFailureReasons.SINGLE_COPY}
+            )
         elif len(held) == 1:
-            found.append({"name": name, "reason": SINGLE_SITE})
+            found.append(
+                {"name": name, "reason": enums.SinglePointOfFailureReasons.SINGLE_SITE}
+            )
     single_site = next(iter(sites)) if verifiable and len(sites) == 1 else None
     return found, single_site
 
@@ -500,16 +478,16 @@ def calculate(
 
     def reason(component: Component) -> str | None:
         if component.hidden:
-            return HIDDEN
+            return enums.AvailabilityExclusionReasons.HIDDEN
         if component.name in in_path:
             return None
         if component.role == enums.ComponentRoles.ACCESS:
-            return OPERATOR_ACCESS
+            return enums.AvailabilityExclusionReasons.OPERATOR_ACCESS
         if not component.critical:
-            return NOT_CRITICAL
+            return enums.AvailabilityExclusionReasons.NOT_CRITICAL
         if component.name in reached:
-            return SOFT_DEPENDENCY
-        return OFF_PATH
+            return enums.AvailabilityExclusionReasons.SOFT_DEPENDENCY
+        return enums.AvailabilityExclusionReasons.OFF_PATH
 
     rows = []
     excluded = []
@@ -533,18 +511,18 @@ def calculate(
     known, unknown, used_sites, exact = _path_value(path, models, values)
     value = None if unknown else known
     if not path or len(unknown) == len(path):
-        status = UNKNOWN
+        status = enums.AvailabilityStatuses.UNKNOWN
     elif unknown:
-        status = PARTIAL
+        status = enums.AvailabilityStatuses.PARTIAL
     else:
-        status = KNOWN
-    at_most = known if status == PARTIAL else None
+        status = enums.AvailabilityStatuses.KNOWN
+    at_most = known if status == enums.AvailabilityStatuses.PARTIAL else None
 
     meets_target = None
     if target is not None:
-        if status == KNOWN:
+        if status == enums.AvailabilityStatuses.KNOWN:
             meets_target = known >= target
-        elif status == PARTIAL and known < target:
+        elif status == enums.AvailabilityStatuses.PARTIAL and known < target:
             # Even the known part falls short.
             meets_target = False
 
@@ -579,17 +557,21 @@ def calculate(
     return {
         "availability": {
             "status": status,
-            "value": value if status == KNOWN else None,
+            "value": value if status == enums.AvailabilityStatuses.KNOWN else None,
             "at_most": at_most,
             "target": target,
             "meets_target": meets_target,
-            "downtime": _downtime(value if status == KNOWN else None),
+            "downtime": _downtime(
+                value if status == enums.AvailabilityStatuses.KNOWN else None
+            ),
             "entry_points": entries,
             "entry_points_derived": derived,
             "limiting_component": limiting,
             "limiting_site": limiting_site,
             "sites": [{"site": name, "value": factor} for name, factor in used_sites],
-            "method": EXACT if exact else APPROXIMATE,
+            "method": enums.AvailabilityMethods.EXACT
+            if exact
+            else enums.AvailabilityMethods.APPROXIMATE,
             "components": rows,
             "path": path,
             "excluded": excluded,

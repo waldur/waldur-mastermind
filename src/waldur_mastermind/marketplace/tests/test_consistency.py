@@ -6,11 +6,12 @@ from typing import Any, cast
 from django.test import SimpleTestCase
 from rest_framework import status, test
 
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
+from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING, ConsistencyRules
 from waldur_mastermind.marketplace.offering_templates import load
 from waldur_mastermind.marketplace.site_agent import consistency
 from waldur_mastermind.marketplace.tests import factories, fixtures
@@ -100,8 +101,8 @@ class ConsistencyBasicsTest(SimpleTestCase):
         document["agent_configuration"]["backend_settings"].pop("cluster_name")
         document["plans"] = []
         findings = consistency.check_document(document)
-        self.assertEqual(findings[0]["severity"], consistency.ERROR)
-        self.assertEqual(findings[-1]["severity"], consistency.WARNING)
+        self.assertEqual(findings[0]["severity"], FindingSeverities.ERROR)
+        self.assertEqual(findings[-1]["severity"], FindingSeverities.WARNING)
         self.assertTrue(consistency.has_errors(findings))
         self.assertFalse(consistency.has_errors(found(findings, "x")))
         self.assertEqual(set(findings[0]), {"rule", "severity", "field", "message"})
@@ -117,11 +118,11 @@ class ConsistencyBasicsTest(SimpleTestCase):
         )
         findings = consistency.check_document(document)
         self.assertEqual(
-            [item["field"] for item in found(findings, consistency.RULE_SLURM_TRES)],
+            [item["field"] for item in found(findings, ConsistencyRules.SLURM_TRES)],
             [f"components.{len(document['components']) - 1}.type"],
         )
         # The generator writes SLURM's settings with defaults: none is missing.
-        self.assertEqual(found(findings, consistency.RULE_REQUIRED_SETTING), [])
+        self.assertEqual(found(findings, ConsistencyRules.REQUIRED_SETTING), [])
 
     def test_custom_backend_gets_no_rules(self):
         document = slurm_document()
@@ -148,20 +149,8 @@ class ConsistencyBasicsTest(SimpleTestCase):
         self.assertEqual(consistency.check_document(preset["document"]), [])
 
 
-class RuleListTest(SimpleTestCase):
-    def test_every_rule_is_listed(self):
-        # RULES is the API's rule enum: a rule missing from it is missing
-        # from the OpenAPI schema and the SDKs generated from it.
-        rules = {
-            value
-            for name, value in vars(consistency).items()
-            if name.startswith("RULE_")
-        }
-        self.assertEqual(rules, set(consistency.RULES))
-
-
 class SlurmTresRuleTest(SimpleTestCase):
-    rule = consistency.RULE_SLURM_TRES
+    rule = ConsistencyRules.SLURM_TRES
 
     def test_tres_names_pass(self):
         document = slurm_document()
@@ -182,8 +171,8 @@ class SlurmTresRuleTest(SimpleTestCase):
         self.assertEqual(
             [(item["severity"], item["field"]) for item in findings],
             [
-                (consistency.ERROR, "components.0.type"),
-                (consistency.ERROR, "components.1.type"),
+                (FindingSeverities.ERROR, "components.0.type"),
+                (FindingSeverities.ERROR, "components.1.type"),
             ],
         )
 
@@ -192,7 +181,7 @@ class SlurmTresRuleTest(SimpleTestCase):
         document["components"][1]["type"] = "GRES/GPU"
         findings = found(consistency.check_document(document), self.rule)
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["severity"], consistency.WARNING)
+        self.assertEqual(findings[0]["severity"], FindingSeverities.WARNING)
         self.assertIn("gres/gpu", findings[0]["message"])
 
     def test_fixed_component_may_have_any_name(self):
@@ -235,7 +224,7 @@ class SlurmTresRuleTest(SimpleTestCase):
 
 
 class SlurmBillingTypeRuleTest(SimpleTestCase):
-    rule = consistency.RULE_SLURM_BILLING_TYPE
+    rule = ConsistencyRules.SLURM_BILLING_TYPE
 
     def test_limited_billing_types_pass(self):
         self.assertEqual(
@@ -247,12 +236,12 @@ class SlurmBillingTypeRuleTest(SimpleTestCase):
         document["components"][1]["billing_type"] = "fixed"
         findings = found(consistency.check_document(document), self.rule)
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["severity"], consistency.WARNING)
+        self.assertEqual(findings[0]["severity"], FindingSeverities.WARNING)
         self.assertEqual(findings[0]["field"], "components.1.billing_type")
 
 
 class DwdiNodeComponentRuleTest(SimpleTestCase):
-    rule = consistency.RULE_DWDI_NODE_COMPONENT
+    rule = ConsistencyRules.DWDI_NODE_COMPONENT
 
     def test_node_component_passes(self):
         self.assertEqual(
@@ -267,7 +256,7 @@ class DwdiNodeComponentRuleTest(SimpleTestCase):
         findings = found(consistency.check_document(document), self.rule)
         self.assertEqual(
             [(item["severity"], item["field"]) for item in findings],
-            [(consistency.ERROR, "components")],
+            [(FindingSeverities.ERROR, "components")],
         )
 
     def test_usage_component_without_node_is_a_warning(self):
@@ -277,7 +266,7 @@ class DwdiNodeComponentRuleTest(SimpleTestCase):
         findings = found(consistency.check_document(document), self.rule)
         self.assertEqual(
             [(item["severity"], item["field"]) for item in findings],
-            [(consistency.WARNING, "components.1.type")],
+            [(FindingSeverities.WARNING, "components.1.type")],
         )
 
     def test_not_applied_to_slurm_reporting(self):
@@ -286,7 +275,7 @@ class DwdiNodeComponentRuleTest(SimpleTestCase):
 
 
 class DwdiUnitFactorReportingRuleTest(SimpleTestCase):
-    rule = consistency.RULE_DWDI_UNIT_FACTOR_REPORTING
+    rule = ConsistencyRules.DWDI_UNIT_FACTOR_REPORTING
 
     def test_set_passes(self):
         self.assertEqual(
@@ -301,7 +290,7 @@ class DwdiUnitFactorReportingRuleTest(SimpleTestCase):
             [(item["severity"], item["field"]) for item in findings],
             [
                 (
-                    consistency.ERROR,
+                    FindingSeverities.ERROR,
                     "agent_configuration.backend_components.node.unit_factor_reporting",
                 )
             ],
@@ -317,7 +306,7 @@ class DwdiUnitFactorReportingRuleTest(SimpleTestCase):
 
 
 class ClusterNameRuleTest(SimpleTestCase):
-    rule = consistency.RULE_CLUSTER_NAME
+    rule = ConsistencyRules.CLUSTER_NAME
 
     def findings(self, document):
         return [
@@ -332,7 +321,7 @@ class ClusterNameRuleTest(SimpleTestCase):
         document = slurm_document()
         document["offering"]["backend_id"] = "eiger"
         self.assertEqual(
-            self.findings(document), [(consistency.ERROR, "offering.backend_id")]
+            self.findings(document), [(FindingSeverities.ERROR, "offering.backend_id")]
         )
 
     def test_backend_id_fills_empty_cluster_name_with_roles_set(self):
@@ -354,7 +343,7 @@ class ClusterNameRuleTest(SimpleTestCase):
         document = slurm_document()
         document["agent_configuration"]["backend_settings"]["cluster_name"] = "eiger"
         self.assertEqual(
-            self.findings(document), [(consistency.ERROR, "offering.backend_id")]
+            self.findings(document), [(FindingSeverities.ERROR, "offering.backend_id")]
         )
 
     def test_empty_cluster_name_without_backend_id_is_a_warning_in_cli_mode(self):
@@ -365,10 +354,10 @@ class ClusterNameRuleTest(SimpleTestCase):
             self.findings(document),
             [
                 (
-                    consistency.WARNING,
+                    FindingSeverities.WARNING,
                     "agent_configuration.backend_settings.cluster_name",
                 ),
-                (consistency.WARNING, "offering.backend_id"),
+                (FindingSeverities.WARNING, "offering.backend_id"),
             ],
         )
 
@@ -382,10 +371,10 @@ class ClusterNameRuleTest(SimpleTestCase):
             self.findings(document),
             [
                 (
-                    consistency.ERROR,
+                    FindingSeverities.ERROR,
                     "agent_configuration.backend_settings.cluster_name",
                 ),
-                (consistency.WARNING, "offering.backend_id"),
+                (FindingSeverities.WARNING, "offering.backend_id"),
             ],
         )
 
@@ -393,8 +382,8 @@ class ClusterNameRuleTest(SimpleTestCase):
         # The generator leaves cluster_name unset for an offering with no
         # roles set, whatever its backend ID.
         for mode, severity in (
-            ("cli", consistency.WARNING),
-            ("rest", consistency.ERROR),
+            ("cli", FindingSeverities.WARNING),
+            ("rest", FindingSeverities.ERROR),
         ):
             document = slurm_document()
             configuration = document["agent_configuration"]
@@ -415,12 +404,13 @@ class ClusterNameRuleTest(SimpleTestCase):
         document = dwdi_document()
         document["offering"]["backend_id"] = None
         self.assertEqual(
-            self.findings(document), [(consistency.ERROR, "offering.backend_id")]
+            self.findings(document), [(FindingSeverities.ERROR, "offering.backend_id")]
         )
         document = slurm_document()
         document["offering"]["backend_id"] = None
         self.assertEqual(
-            self.findings(document), [(consistency.WARNING, "offering.backend_id")]
+            self.findings(document),
+            [(FindingSeverities.WARNING, "offering.backend_id")],
         )
 
     def test_dwdi_cluster_setting_scopes_dwdi_without_backend_id(self):
@@ -432,7 +422,8 @@ class ClusterNameRuleTest(SimpleTestCase):
             "alps"
         )
         self.assertEqual(
-            self.findings(document), [(consistency.WARNING, "offering.backend_id")]
+            self.findings(document),
+            [(FindingSeverities.WARNING, "offering.backend_id")],
         )
 
     def test_one_parameter_filling_both_passes(self):
@@ -470,7 +461,8 @@ class ClusterNameRuleTest(SimpleTestCase):
             }
         ]
         self.assertEqual(
-            self.findings(document), [(consistency.WARNING, "offering.backend_id")]
+            self.findings(document),
+            [(FindingSeverities.WARNING, "offering.backend_id")],
         )
 
     def test_parameter_filling_one_side_is_a_warning(self):
@@ -483,7 +475,7 @@ class ClusterNameRuleTest(SimpleTestCase):
             self.findings(document),
             [
                 (
-                    consistency.WARNING,
+                    FindingSeverities.WARNING,
                     "agent_configuration.backend_settings.cluster_name",
                 )
             ],
@@ -491,7 +483,7 @@ class ClusterNameRuleTest(SimpleTestCase):
 
 
 class SlurmQosSwapRuleTest(SimpleTestCase):
-    rule = consistency.RULE_SLURM_QOS_SWAP
+    rule = ConsistencyRules.SLURM_QOS_SWAP
     settings_path = "agent_configuration.backend_settings"
 
     def document(self, **settings):
@@ -514,7 +506,7 @@ class SlurmQosSwapRuleTest(SimpleTestCase):
         for setting in ("qos_downscaled", "qos_paused", "qos_default"):
             self.assertEqual(
                 self.findings(self.document(**{setting: "slow"})),
-                [(consistency.ERROR, f"{self.settings_path}.{setting}")],
+                [(FindingSeverities.ERROR, f"{self.settings_path}.{setting}")],
                 setting,
             )
 
@@ -536,7 +528,7 @@ class SlurmQosSwapRuleTest(SimpleTestCase):
         ]
         self.assertEqual(
             self.findings(document),
-            [(consistency.ERROR, f"{self.settings_path}.qos_paused")],
+            [(FindingSeverities.ERROR, f"{self.settings_path}.qos_paused")],
         )
 
     def test_parameter_finding_says_to_make_it_optional(self):
@@ -575,7 +567,7 @@ class SlurmQosSwapRuleTest(SimpleTestCase):
         ]
         self.assertEqual(
             self.findings(document),
-            [(consistency.ERROR, f"{self.settings_path}.qos_paused")],
+            [(FindingSeverities.ERROR, f"{self.settings_path}.qos_paused")],
         )
 
     def test_swap_setting_an_optional_parameter_with_an_empty_default_is_unset(self):
@@ -594,7 +586,7 @@ class SlurmQosSwapRuleTest(SimpleTestCase):
         # The agent treats any non-empty string as set.
         self.assertEqual(
             self.findings(self.document(qos_paused="  ")),
-            [(consistency.ERROR, f"{self.settings_path}.qos_paused")],
+            [(FindingSeverities.ERROR, f"{self.settings_path}.qos_paused")],
         )
 
     def test_legacy_plugin_options_swap_setting_is_an_error(self):
@@ -605,7 +597,7 @@ class SlurmQosSwapRuleTest(SimpleTestCase):
         document["plugin_options"] = {"qos_paused": "paused"}
         self.assertEqual(
             self.findings(document),
-            [(consistency.ERROR, "plugin_options.qos_paused")],
+            [(FindingSeverities.ERROR, "plugin_options.qos_paused")],
         )
 
     def test_offering_without_slurm_is_not_checked(self):
@@ -618,7 +610,7 @@ class SlurmQosSwapRuleTest(SimpleTestCase):
 
 
 class RequiredSettingRuleTest(SimpleTestCase):
-    rule = consistency.RULE_REQUIRED_SETTING
+    rule = ConsistencyRules.REQUIRED_SETTING
 
     def test_set_passes(self):
         self.assertEqual(
@@ -633,7 +625,7 @@ class RequiredSettingRuleTest(SimpleTestCase):
             [item["field"] for item in findings],
             ["agent_configuration.backend_settings.cscs_dwdi_api_url"],
         )
-        self.assertEqual(findings[0]["severity"], consistency.ERROR)
+        self.assertEqual(findings[0]["severity"], FindingSeverities.ERROR)
 
     def test_empty_value_is_set(self):
         # The agent checks that a setting is there; an empty prefix is one.
@@ -662,7 +654,7 @@ class RequiredSettingRuleTest(SimpleTestCase):
 
 
 class PlanPricesRuleTest(SimpleTestCase):
-    rule = consistency.RULE_PLAN_PRICES
+    rule = ConsistencyRules.PLAN_PRICES
 
     def test_complete_plan_passes(self):
         self.assertEqual(
@@ -675,7 +667,7 @@ class PlanPricesRuleTest(SimpleTestCase):
         findings = found(consistency.check_document(document), self.rule)
         self.assertEqual(
             [(item["severity"], item["field"]) for item in findings],
-            [(consistency.ERROR, "plans.0.components")],
+            [(FindingSeverities.ERROR, "plans.0.components")],
         )
         self.assertIn("gres/gpu", findings[0]["message"])
 
@@ -733,9 +725,9 @@ class CheckConfigurationEndpointTest(test.APITestCase):
         self.assertEqual(
             rules,
             {
-                (consistency.RULE_SLURM_TRES, consistency.ERROR),
-                (consistency.RULE_CLUSTER_NAME, consistency.ERROR),
-                (consistency.RULE_PLAN_PRICES, consistency.ERROR),
+                (ConsistencyRules.SLURM_TRES, FindingSeverities.ERROR),
+                (ConsistencyRules.CLUSTER_NAME, FindingSeverities.ERROR),
+                (ConsistencyRules.PLAN_PRICES, FindingSeverities.ERROR),
             },
         )
 
@@ -755,7 +747,7 @@ class CheckConfigurationEndpointTest(test.APITestCase):
             [(item["rule"], item["field"]) for item in response.data],
             [
                 (
-                    consistency.RULE_CLUSTER_NAME,
+                    ConsistencyRules.CLUSTER_NAME,
                     "agent_configuration.backend_settings.cluster_name",
                 )
             ],
@@ -806,5 +798,5 @@ class TemplateFindingsTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
             {item["rule"] for item in response.data["configuration_findings"]},
-            {consistency.RULE_SLURM_TRES},
+            {ConsistencyRules.SLURM_TRES},
         )

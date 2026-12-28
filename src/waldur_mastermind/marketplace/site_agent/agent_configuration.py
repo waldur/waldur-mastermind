@@ -30,6 +30,8 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.enums import AgentSecretRequirements, SiteAgentRoles
+
 CATALOGUE_PATH = (
     Path(__file__).resolve().parent.parent / "plugin_catalogue" / "catalogue.json"
 )
@@ -37,14 +39,9 @@ CATALOGUE_PATH = (
 # every backend.
 SUPPORTED_CATALOGUE_VERSIONS = (1, 2)
 
-ORDER_PROCESSING = "order_processing"
-MEMBERSHIP_SYNC = "membership_sync"
-REPORTING = "reporting"
-USERNAME_MANAGEMENT = "username_management"
-ROLES = (ORDER_PROCESSING, MEMBERSHIP_SYNC, REPORTING, USERNAME_MANAGEMENT)
 
 # Agent configuration key -> the role it assigns.
-ROLE_FIELDS = {f"{role}_backend": role for role in ROLES}
+ROLE_FIELDS = {f"{role}_backend": role for role in SiteAgentRoles.values}
 
 # Component fields the agent takes from the offering's own components. Setting
 # them in backend_components as well would let the two disagree. Both names of
@@ -956,12 +953,8 @@ def validate_component_types(
         )
 
 
-# How much a backend needs one of its secrets.
-REQUIRED = "required"
 # Required by the block it sits in, which is itself optional: needed only when
 # that block is configured (ldap.bind_password once there is an ldap block).
-REQUIRED_WITH_PARENT = "required_with_parent"
-OPTIONAL = "optional"
 
 
 def _resolve(schema: dict[str, Any], node: Any) -> dict[str, Any]:
@@ -997,19 +990,22 @@ def secret_requirement(schema: dict[str, Any], path: str) -> str:
         node = _resolve(schema, node)
         if segment == "*" or segment.endswith("[]"):
             # A secret inside a mapping or list of entries is needed per entry.
-            return REQUIRED_WITH_PARENT
+            return AgentSecretRequirements.REQUIRED_WITH_PARENT
         required = segment in (node.get("required") or [])
         if index == len(path.split(".")) - 1:
             if not required:
-                return OPTIONAL
-            return REQUIRED if parents_required else REQUIRED_WITH_PARENT
+                return AgentSecretRequirements.OPTIONAL
+            return (
+                AgentSecretRequirements.REQUIRED
+                if parents_required
+                else AgentSecretRequirements.REQUIRED_WITH_PARENT
+            )
         parents_required = parents_required and required
         node = (node.get("properties") or {}).get(segment, {})
-    return OPTIONAL
+    return AgentSecretRequirements.OPTIONAL
 
 
 # Stricter first: what a path needs when backends disagree.
-_REQUIREMENT_ORDER = (REQUIRED, REQUIRED_WITH_PARENT, OPTIONAL)
 
 
 def secret_settings(backend_names: Iterable[str]) -> list[tuple[str, str, str]]:
@@ -1032,9 +1028,9 @@ def secret_settings(backend_names: Iterable[str]) -> list[tuple[str, str, str]]:
                 found[path] = (name, requirement)
                 continue
             listed_under, current = found[path]
-            if _REQUIREMENT_ORDER.index(requirement) < _REQUIREMENT_ORDER.index(
-                current
-            ):
+            if AgentSecretRequirements.values.index(
+                requirement
+            ) < AgentSecretRequirements.values.index(current):
                 found[path] = (listed_under, requirement)
     return [(name, path, requirement) for path, (name, requirement) in found.items()]
 
@@ -1394,7 +1390,9 @@ def with_first_role_settings(offering, configuration):
     """
     # The agent roles; username management alone sets none of them.
     agent_roles = [
-        field for field, role in ROLE_FIELDS.items() if role != USERNAME_MANAGEMENT
+        field
+        for field, role in ROLE_FIELDS.items()
+        if role != SiteAgentRoles.USERNAME_MANAGEMENT
     ]
     current = offering.agent_configuration or {}
     if (

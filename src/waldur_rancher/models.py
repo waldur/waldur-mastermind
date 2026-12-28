@@ -17,9 +17,9 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.models import BaseResource, ServiceSettings
 from waldur_openstack import models as openstack_models
 from waldur_rancher.enums import (
-    ROLE_CHOICES,
-    CatalogScopeType,
+    CatalogScopeTypes,
     KeycloakUserGroupMembershipState,
+    NodeRoles,
     RoleScopeType,
 )
 
@@ -119,7 +119,7 @@ class Cluster(SettingsMixin, BaseResource, core_models.AvailableMixin):
 
 
 class RoleMixin(models.Model):
-    role = models.CharField(choices=ROLE_CHOICES, max_length=10, db_index=True)
+    role = models.CharField(choices=NodeRoles.choices, max_length=10, db_index=True)
 
     class Meta:
         abstract = True
@@ -274,13 +274,13 @@ class Catalog(
         return scope.get_backend()
 
     @property
-    def scope_type(self) -> CatalogScopeType:
+    def scope_type(self) -> CatalogScopeTypes:
         if isinstance(self.scope, ServiceSettings):
-            return "global"
+            return CatalogScopeTypes.GLOBAL
         elif isinstance(self.scope, Cluster):
-            return "cluster"
+            return CatalogScopeTypes.CLUSTER
         else:
-            return "project"
+            return CatalogScopeTypes.PROJECT
 
     def __str__(self):
         return self.name

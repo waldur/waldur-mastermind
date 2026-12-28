@@ -15,7 +15,7 @@ from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core import exceptions
 from waldur_core.core.countries import ISO_3166_1
-from waldur_core.core.enums import GENDER_CHOICES, CoreStates
+from waldur_core.core.enums import CoreStates, Genders
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +296,7 @@ def validate_personal_title(value):
 def validate_gender(value):
     if not value:
         return
-    valid_values = {key for key, _ in GENDER_CHOICES}
+    valid_values = set(Genders.values)
     if value not in valid_values:
         raise ValidationError(
             _("Invalid gender '%(value)s'. Allowed values are: %(allowed)s."),

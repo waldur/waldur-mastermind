@@ -67,14 +67,12 @@ STABILITY_ALPHA = ReleaseStabilities.ALPHA
 STABILITY_STABLE = ReleaseStabilities.STABLE
 # Least stable first.
 STABILITIES = RELEASE_STABILITY_ORDER
-STABILITY_CHOICES = ReleaseStabilities.choices
 _STABILITY_MARKER = re.compile(r"^(alpha|beta|rc)\d*$", re.IGNORECASE)
 
 UPGRADE_NONE = ReleaseUpgradePolicies.NONE
 UPGRADE_PATCH = ReleaseUpgradePolicies.PATCH
 UPGRADE_MINOR = ReleaseUpgradePolicies.MINOR
 UPGRADE_ANY = ReleaseUpgradePolicies.ANY
-UPGRADE_POLICY_CHOICES = ReleaseUpgradePolicies.choices
 
 RELEASE_ATTRIBUTE = "release_version"
 RESERVED_ATTRIBUTES = (RELEASE_ATTRIBUTE,)

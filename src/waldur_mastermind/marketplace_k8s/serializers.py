@@ -3,18 +3,15 @@
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace_k8s.constants import (
-    K8S_INFRASTRUCTURE_MODES,
-    K8S_NODE_CONFIGURATION_MODES,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
-    K8S_TOPOLOGY_MODES,
+)
+from waldur_mastermind.marketplace_k8s.enums import (
+    K8sInfrastructureModes,
+    K8sLoadBalancerModes,
+    K8sNodeConfigurationModes,
+    K8sTopologyModes,
 )
 from waldur_mastermind.marketplace_k8s.fields import K8sEgressRuleSerializer
-
-K8S_LOAD_BALANCER_MODES = (
-    ("required", "Always included"),
-    ("optional", "Customer chooses"),
-    ("disabled", "Not offered"),
-)
 
 
 class K8sDefaultConfigurationSerializer(serializers.Serializer):
@@ -48,7 +45,7 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         min_value=1, max_value=2000, required=False
     )
     load_balancer_mode = serializers.ChoiceField(
-        choices=K8S_LOAD_BALANCER_MODES,
+        choices=K8sLoadBalancerModes.choices,
         required=False,
         help_text="Whether clusters get a load balancer: always (required), "
         "at the customer's choice (optional) or never (disabled). "
@@ -68,14 +65,14 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         min_value=1, max_value=2000, required=False
     )
     firewall_mode = serializers.ChoiceField(
-        choices=K8S_LOAD_BALANCER_MODES,
+        choices=K8sLoadBalancerModes.choices,
         required=False,
         help_text="Whether clusters get firewall nodes: always (required), "
         "at the customer's choice (optional) or never (disabled). "
         "Treated as disabled when omitted.",
     )
     topology_mode = serializers.ChoiceField(
-        choices=K8S_TOPOLOGY_MODES,
+        choices=K8sTopologyModes.choices,
         required=False,
         help_text="Cluster topology: one site with three controllers "
         "(1-datacenter), three sites with one controller each (3-datacenter) "
@@ -99,7 +96,7 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
         "worker + storage node groups.",
     )
     node_configuration_mode = serializers.ChoiceField(
-        choices=K8S_NODE_CONFIGURATION_MODES,
+        choices=K8sNodeConfigurationModes.choices,
         required=False,
         help_text="How customers order the cluster's nodes: node groups per site "
         "(node_groups) or a number of workers used on every site with one "
@@ -188,7 +185,7 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
     )
 
     infrastructure_mode = serializers.ChoiceField(
-        choices=K8S_INFRASTRUCTURE_MODES,
+        choices=K8sInfrastructureModes.choices,
         required=False,
         help_text="Who picks the OpenStack infrastructure of each site: the "
         "customer, from the tenant offerings they can order, the VPC being "

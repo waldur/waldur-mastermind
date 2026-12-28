@@ -7,9 +7,9 @@ from waldur_mastermind.marketplace import (
     tasks as marketplace_tasks,
 )
 from waldur_mastermind.marketplace.catalog.options import derived_limits
+from waldur_mastermind.marketplace.enums import AgentComponentFields
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration,
-    agent_import_serializers,
     consistency,
 )
 from waldur_mastermind.marketplace.site_agent import (
@@ -54,7 +54,7 @@ class UsageAndSiteAgentDomainTest(SimpleTestCase):
             self.assertIs(getattr(marketplace_models, name), model)
 
         self.assertIsNotNone(agent_configuration.get_plugins)
-        self.assertIsNotNone(agent_import_serializers.COMPARED_COMPONENT_FIELDS)
+        self.assertIsNotNone(AgentComponentFields.values)
         self.assertIsNotNone(consistency.check_offering)
 
     def test_filters_serializers_views_handlers_and_tasks_reexported(self):

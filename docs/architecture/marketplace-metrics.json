@@ -87,13 +87,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 211,
+          "value": 207,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 476,
-        "public_imports": 540
+        "read_model_imports": 480,
+        "public_imports": 581
       }
     },
     "M6": {

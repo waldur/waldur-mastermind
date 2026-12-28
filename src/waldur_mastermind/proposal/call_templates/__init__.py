@@ -34,7 +34,7 @@ from waldur_mastermind.proposal import (
     tripwires,
     workflow_versions,
 )
-from waldur_mastermind.proposal.enums import WorkflowPhases
+from waldur_mastermind.proposal.enums import PresetCategories, WorkflowPhases
 
 DIRECTORY = Path(__file__).resolve().parent
 
@@ -52,7 +52,6 @@ EXCLUDED_SECTIONS = dict.fromkeys(EXCLUDED_KEYS.values(), False)
 # runs the process the template models, and where it is described. Metadata
 # only: importing a document ignores it and exporting a call never emits it.
 PRESET_KEY = "preset"
-PRESET_CATEGORIES = ("generic", "programme")
 PRESET_TEXT_FIELDS = {
     "organization": (True, 150),
     "process": (True, 150),
@@ -171,8 +170,8 @@ def check_preset(block):
             errors["category"] = "A preset of a programme is in the programme category."
     _check_text(block, text_fields, errors)
     _check_urls(block, errors)
-    if block.get("category") not in PRESET_CATEGORIES:
-        errors["category"] = f"Expected one of: {', '.join(PRESET_CATEGORIES)}."
+    if block.get("category") not in PresetCategories.values:
+        errors["category"] = f"Expected one of: {', '.join(PresetCategories.values)}."
     tags = block.get("tags", [])
     if (
         not isinstance(tags, list)
