@@ -23,6 +23,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`RowRuleMixin`](#rowrulemixin) | `waldur_core.checklist.tests.test_row_rules` | A group whose required "GPU model" column is asked only in a row whose kind... |
 | [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is... |
 | [`ChecklistEditorMixin`](#checklisteditormixin) | `waldur_core.checklist.views` | Staff reach every checklist |
+| [`SampleMixin`](#samplemixin) | `waldur_core.configuration.tests.test_field_types` | A class whose instances are single test cases |
 | [`ConstanceTableMixin`](#constancetablemixin) | `waldur_core.configuration.tests.utils` | Gives a test django-constance's settings table |
 | [`ExcludedFieldsAdminMixin`](#excludedfieldsadminmixin) | `waldur_core.core.admin` | This mixin allows to toggle display of fields in Django model admin... |
 | [`ExtraActionsMixin`](#extraactionsmixin) | `waldur_core.core.admin` | Allows to add extra actions to admin list page |
@@ -76,6 +77,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ProtectedFieldsMixin`](#protectedfieldsmixin) | `waldur_core.core.serializers` | Enforce ``Meta |
 | [`RestrictedSerializerMixin`](#restrictedserializermixin) | `waldur_core.core.serializers` | This mixin allows to specify list of fields to be rendered by serializer |
 | [`SlugSerializerMixin`](#slugserializermixin) | `waldur_core.core.serializers` | Ensures that slug is editable only by staff |
+| [`StoredChoiceMixin`](#storedchoicemixin) | `waldur_core.core.serializers` | Accepts the setting's currently stored choice too, so submitting... |
 | [`TranslatedModelSerializerMixin`](#translatedmodelserializermixin) | `waldur_core.core.serializers` | A `ModelSerializer` is just a regular `Serializer`, except that:  * A set of... |
 | [`UserClaimsValidatorMixin`](#userclaimsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_claims for serializers with a user_claims field |
 | [`UserEmailPatternsValidatorMixin`](#useremailpatternsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_email_patterns for serializers with a... |
@@ -115,6 +117,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`SshPublicKeySerializerMixin`](#sshpublickeyserializermixin) | `waldur_core.structure.serializers` | A type of `ModelSerializer` that uses hyperlinked relationships instead of... |
 | [`DashboardFeedHelpersMixin`](#dashboardfeedhelpersmixin) | `waldur_core.structure.tests.test_dashboard` | Helpers for driving the dashboard feed from throwaway providers |
 | [`ProjectMetadataTestMixin`](#projectmetadatatestmixin) | `waldur_core.structure.tests.test_project_metadata` | Shared test setup and utilities for project metadata tests |
+| [`ProjectTeamTestMixin`](#projectteamtestmixin) | `waldur_core.structure.tests.test_project_team` | Similar to TransactionTestCase, but use `transaction |
 | [`AvailabilityCheckViewMixin`](#availabilitycheckviewmixin) | `waldur_core.structure.views` | A viewset that provides default `create()`, `retrieve()`,... |
 | [`CreateRequiresProjectAdminMixin`](#createrequiresprojectadminmixin) | `waldur_core.structure.views` | Let only those who may change a resource create one |
 | [`ScopeInvitationMixin`](#scopeinvitationmixin) | `waldur_core.users.models` | Mixin for invitations scoped to a Customer with a system Role |
@@ -130,6 +133,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`DeploymentPresetsMixin`](#deploymentpresetsmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_deployment` | Built-in presets in one temporary directory and the deployment's in another,... |
 | [`PreviewTestMixin`](#previewtestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_preview` | No description available |
 | [`PresetSettingsTestMixin`](#presetsettingstestmixin) | `waldur_mastermind.demo_presets.tests.test_demo_preset_settings` | No description available |
+| [`ImportMixin`](#importmixin) | `waldur_mastermind.demo_presets.tests.test_import_structure_strict` | Imports a dict through import_structure; the output is kept in ``output`` |
 | [`MediaTestMixin`](#mediatestmixin) | `waldur_mastermind.demo_presets.tests.test_media` | No description available |
 | [`AudienceRulesMixin`](#audiencerulesmixin) | `waldur_mastermind.feedback.serializers` | Writes nested audience rules: each save replaces the owner's rules |
 | [`FeedbackTestMixin`](#feedbacktestmixin) | `waldur_mastermind.feedback.tests.test_feedback` | No description available |
@@ -276,6 +280,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ExtendedExpiryMixin`](#extendedexpirymixin) | `waldur_mastermind.proposal.tests.test_workflow` | The first evaluator given more time, past the step's deadline |
 | [`DryRunMixin`](#dryrunmixin) | `waldur_mastermind.proposal.tests.test_workflow_dry_run` | No description available |
 | [`InvitationAcceptanceMixin`](#invitationacceptancemixin) | `waldur_mastermind.proposal.views` | Mixin providing common logic for accepting/declining reviewer pool invitations |
+| [`ProviderSettingsMixin`](#providersettingsmixin) | `waldur_mastermind.support.backend` | Reads settings of the operator, those of a provider helpdesk first |
 | [`BackendNameMixin`](#backendnamemixin) | `waldur_mastermind.support.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`FileMixin`](#filemixin) | `waldur_mastermind.support.models` | Mixin to provide file-related functionality and properties |
 | [`StaffWritableFieldsMixin`](#staffwritablefieldsmixin) | `waldur_mastermind.support.serializers` | Lets staff alone change the fields in ``Meta |
@@ -514,6 +519,57 @@ only those it lets them edit; once people have answered one, only in the
 ways ``answered_changes`` allows.
 
 **Base classes:** `ModelViewSet`
+
+### SampleMixin
+
+**Module:** `waldur_core.configuration.tests.test_field_types`
+
+**Description:**
+
+A class whose instances are single test cases.
+
+By default, the test code itself should be placed in a method named
+'runTest'.
+
+If the fixture may be used for many test cases, create as
+many test methods as are needed. When instantiating such a TestCase
+subclass, specify in the constructor arguments the name of the test method
+that the instance is to execute.
+
+Test authors should subclass TestCase for their own tests. Construction
+and deconstruction of the test's environment ('fixture') can be
+implemented by overriding the 'setUp' and 'tearDown' methods respectively.
+
+If it is necessary to override the __init__ method, the base class
+__init__ method must always be called. It is important that subclasses
+should not change the signature of their __init__ method, since instances
+of the classes are instantiated automatically by parts of the framework
+in order to be run.
+
+When subclassing TestCase, you can set these attributes:
+
+- failureException: determines which exception will be raised when
+
+```python
+the instance's assertion methods fail; test methods raising this
+exception will be deemed to have 'failed' rather than 'errored'.
+```
+
+- longMessage: determines whether long messages (including repr of
+
+```python
+objects used in assert methods) will be printed on failure in *addition*
+to any explicit message passed.
+```
+
+- maxDiff: sets the maximum length of a diff in failure messages
+
+```python
+by assert methods using difflib. It is looked up as an instance
+attribute so can be configured by individual tests if required.
+```
+
+**Base classes:** `SimpleTestCase`
 
 ### ConstanceTableMixin
 
@@ -1217,6 +1273,17 @@ the hook fails at import, so the check cannot be left out.
 
 **Base classes:** `Serializer`
 
+### StoredChoiceMixin
+
+**Module:** `waldur_core.core.serializers`
+
+**Description:**
+
+Accepts the setting's currently stored choice too, so submitting an
+unchanged value retired from choices does not block other settings.
+
+**Base classes:** `Field`
+
 ### TranslatedModelSerializerMixin
 
 **Module:** `waldur_core.core.serializers`
@@ -1708,6 +1775,25 @@ two copies drift the moment that contract changes.
 
 Shared test setup and utilities for project metadata tests.
 
+### ProjectTeamTestMixin
+
+**Module:** `waldur_core.structure.tests.test_project_team`
+
+**Description:**
+
+Similar to TransactionTestCase, but use `transaction.atomic()` to achieve
+test isolation.
+
+In most situations, TestCase should be preferred to TransactionTestCase as
+it allows faster execution. However, there are some situations where using
+TransactionTestCase might be necessary (e.g. testing some transactional
+behavior).
+
+On database backends with no transaction support, TestCase behaves as
+TransactionTestCase.
+
+**Base classes:** `APITestCase`
+
 ### AvailabilityCheckViewMixin
 
 **Module:** `waldur_core.structure.views`
@@ -1857,6 +1943,14 @@ another, set as its extra directory.
 **Module:** `waldur_mastermind.demo_presets.tests.test_demo_preset_settings`
 
 **Description:** No description available.
+
+### ImportMixin
+
+**Module:** `waldur_mastermind.demo_presets.tests.test_import_structure_strict`
+
+**Description:**
+
+Imports a dict through import_structure; the output is kept in ``output``.
 
 ### MediaTestMixin
 
@@ -3306,6 +3400,14 @@ Mixin providing common logic for accepting/declining reviewer pool invitations.
 
 Used by both CallReviewerPoolViewSet and PublicReviewerInvitationViewSet
 to avoid code duplication.
+
+### ProviderSettingsMixin
+
+**Module:** `waldur_mastermind.support.backend`
+
+**Description:**
+
+Reads settings of the operator, those of a provider helpdesk first.
 
 ### BackendNameMixin
 

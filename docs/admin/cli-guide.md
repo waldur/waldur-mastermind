@@ -99,6 +99,33 @@ options:
 
 Audit Celery / RabbitMQ broker configuration for common publisher-reliability misconfigurations.
 
+## audit_role_changes
+
+Record in the audit log how role definitions changed between two moments.
+
+```yaml
+initdb runs it around the migrations and the role configuration:
+```
+
+```yaml
+waldur audit_role_changes --snapshot roles.json
+waldur migrate
+waldur audit_role_changes --compare roles.json
+```
+
+```bash
+
+usage: waldur audit_role_changes (--snapshot FILE | --compare FILE)
+                                 [--source SOURCE]
+
+options:
+  --snapshot FILE  Write the current role definitions to FILE.
+  --compare FILE   Record every difference between FILE and the current
+                   definitions.
+  --source SOURCE  What made the changes, as shown in the audit log.
+
+```
+
 ## axes_list_attempts
 
 List access attempts
@@ -552,6 +579,17 @@ options:
 
 Delete permissions from DB which are no longer in code.
 
+```bash
+
+usage: waldur drop_stale_permissions [--no-audit]
+
+options:
+  --no-audit  Do not record the changes in the audit log. For initdb, which
+              records the net change of all its steps (see
+              audit_role_changes).
+
+```
+
 ## dump_settings
 
 Dump all settings that can be changed at runtime to a YAML file.
@@ -961,13 +999,17 @@ Import roles configuration in YAML format
 
 ```bash
 
-usage: waldur import_roles [--defaults DEFAULTS] [--override OVERRIDE]
+usage: waldur import_roles [--no-audit] [--defaults DEFAULTS]
+                           [--override OVERRIDE]
                            roles_file
 
 positional arguments:
   roles_file           Specifies location of roles configuration file.
 
 options:
+  --no-audit           Do not record the changes in the audit log. For initdb,
+                       which records the net change of all its steps (see
+                       audit_role_changes).
   --defaults DEFAULTS  Roles file the deployment ships (permissions.yaml). A
                        role in roles_file that leaves out a permission this
                        file grants the same role is reported, since importing
@@ -1013,6 +1055,7 @@ waldur import_structure -i structure.json
 waldur import_structure --input structure.json --update
 waldur import_structure -i structure.json --skip-users --dry-run
 waldur import_structure -i structure.json --skip-rabbitmq-messages --skip-roles
+waldur import_structure -i structure.json --strict --dry-run
 ```
 
 ```bash
@@ -1020,7 +1063,7 @@ waldur import_structure -i structure.json --skip-rabbitmq-messages --skip-roles
 usage: waldur import_structure -i INPUT [--media-dir MEDIA_DIR] [--update]
                                [--skip-users] [--skip-roles] [--dry-run]
                                [--skip-rabbitmq-messages] [--skip-user-sync]
-                               [--protect-owned-settings]
+                               [--protect-owned-settings] [--strict]
 
 options:
   -i, --input INPUT     Path to the input JSON file.
@@ -1039,6 +1082,10 @@ options:
                         Skip settings the deployment owns: locked or
                         deployment-managed ones, secrets and settings Waldur
                         changes while it runs.
+  --strict              Import the whole file or nothing: any error rolls
+                        everything back and fails the command. With --dry-run
+                        the rows are written and rolled back, so errors only
+                        the database finds show up too.
 
 ```
 
@@ -1468,10 +1515,15 @@ drop_permissions:
 
 ```bash
 
-usage: waldur override_roles roles_file
+usage: waldur override_roles [--no-audit] roles_file
 
 positional arguments:
   roles_file  Specifies location of roles configuration file.
+
+options:
+  --no-audit  Do not record the changes in the audit log. For initdb, which
+              records the net change of all its steps (see
+              audit_role_changes).
 
 ```
 

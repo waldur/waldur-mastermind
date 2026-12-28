@@ -4222,11 +4222,11 @@ This is an automated message from {{ site_name }}. Please do not reply to this e
 <body>
     <p>Dear call manager,</p>
     <p>
-        {{ reported_by }}, {{ role_name }} of the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
+        {{ reported_by }}, {% if is_review_assignment %}asked to review{% else %}{{ role_name }} of{% endif %} the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
     </p>
     <blockquote>{{ description|linebreaksbr }}</blockquote>
     <p>
-        Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.
+        {% if is_review_assignment %}Their assignment is blocked while the conflict stands. Recuse them to keep it closed, or dismiss or waive the conflict to give it back.{% else %}Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.{% endif %}
     </p>
     <p>
         You can view the proposal here:<br>
@@ -4259,11 +4259,13 @@ Review assignments for "{{ call_name }}" expired without a response from {{ revi
 <body>
 <p>Dear {{ recipient_name }},</p>
 
-<p>{% if is_new_manager %}You are now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You stay on its team as a proposal administrator.{% endif %}</p>
+<p>{% if is_new_manager %}You are now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% elif is_previous_applicant %}{{ manager_name }} is now the manager and applicant of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You are no longer its applicant, and it no longer counts as yours.{% else %}{{ manager_name }} is now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You stay on its team as a proposal administrator.{% endif %}</p>
 
+{% if is_on_team or not is_previous_applicant %}
 <p>Open the proposal:</p>
 
 <a href="{{ proposal_url }}">{{ proposal_url }}</a>
+{% endif %}
 
 <p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
 </body>
@@ -4692,13 +4694,13 @@ This is an automated message from {{ site_name }}.
 
 Dear {{ recipient_name }},
 
-{% if is_new_manager %}You are now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You stay on its team as a proposal administrator.{% endif %}
+{% if is_new_manager %}You are now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% elif is_previous_applicant %}{{ manager_name }} is now the manager and applicant of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You are no longer its applicant, and it no longer counts as yours.{% else %}{{ manager_name }} is now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You stay on its team as a proposal administrator.{% endif %}
 
-Open the proposal:
+{% if is_on_team or not is_previous_applicant %}Open the proposal:
 
 {{ proposal_url }}
 
-This is an automated message from {{ site_name }}. Please do not reply to this email.
+{% endif %}This is an automated message from {{ site_name }}. Please do not reply to this email.
 
 ```
 
@@ -4716,11 +4718,11 @@ New proposal submitted: {{ proposal_name }}
 
 Dear call manager,
 
-{{ reported_by }}, {{ role_name }} of the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
+{{ reported_by }}, {% if is_review_assignment %}asked to review{% else %}{{ role_name }} of{% endif %} the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
 
 {{ description }}
 
-Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.
+{% if is_review_assignment %}Their assignment is blocked while the conflict stands. Recuse them to keep it closed, or dismiss or waive the conflict to give it back.{% else %}Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.{% endif %}
 
 You can view the proposal here:
 {{ proposal_url }}

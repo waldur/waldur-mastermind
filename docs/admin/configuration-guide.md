@@ -1302,6 +1302,14 @@ Verify the TLS certificate of webhook destinations, including event consumer web
 
 Human-friendly name of the Waldur deployment.
 
+#### HOMEPORT_URL
+
+**Type:** str
+
+**Default value:** <https://example.com/>
+
+It is used for rendering callback URL in HomePort
+
 #### SHORT_PAGE_TITLE
 
 **Type:** str
@@ -1325,14 +1333,6 @@ It is used as default page title if it's not specified explicitly.
 **Default value:** Your single pane of control for managing projects, teams and resources in a self-service manner.
 
 Description of the Waldur deployment.
-
-#### HOMEPORT_URL
-
-**Type:** str
-
-**Default value:** <https://example.com/>
-
-It is used for rendering callback URL in HomePort
 
 #### RANCHER_USERNAME_INPUT_LABEL
 
@@ -1361,6 +1361,14 @@ It is used in marketplace order header and UI footer.
 **Type:** str
 
 It is used in marketplace order header and UI footer.
+
+#### COUNTRIES
+
+**Type:** country_list_field
+
+**Default value:** ['AL', 'AT', 'BA', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'EU', 'FI', 'FR', 'GB', 'GE', 'GR', 'HR', 'HU', 'IE', 'IS', 'IT', 'LT', 'LU', 'LV', 'MC', 'MK', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'RS', 'SE', 'SI', 'SK', 'UA']
+
+It is used in organization creation dialog in order to limit country choices to predefined set.
 
 #### CURRENCY_NAME
 
@@ -1394,15 +1402,15 @@ Default marketplace layout mode.
 
 Default marketplace offering card style.
 
-#### COUNTRIES
-
-**Type:** country_list_field
-
-**Default value:** ['AL', 'AT', 'BA', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'EU', 'FI', 'FR', 'GB', 'GE', 'GR', 'HR', 'HU', 'IE', 'IS', 'IT', 'LT', 'LU', 'LV', 'MC', 'MK', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'RS', 'SE', 'SI', 'SK', 'UA']
-
-It is used in organization creation dialog in order to limit country choices to predefined set.
-
 ### Marketplace visibility & access
+
+#### SERVICE_ACCESS_MODE
+
+**Type:** choice_field
+
+**Default value:** both
+
+How users reach services. 'calls': only through calls for proposals, no marketplace navigation. 'marketplace': the marketplace is the single entry point; calls are reached through an offering and proposals are tracked in the user profile. 'both': marketplace and calls are browsable independently. Navigation only — the API serves the same data in every mode.
 
 #### ANONYMOUS_USER_CAN_VIEW_OFFERINGS
 
@@ -1420,20 +1428,6 @@ Allow anonymous users to see shared offerings in active, paused and archived sta
 
 Controls offering visibility for regular users. 'show_all': Show all shared offerings (current behavior). 'show_restricted_disabled': Show all but mark inaccessible as disabled. 'hide_inaccessible': Hide offerings user cannot access. 'require_membership': Hide all unless user belongs to an organization/project.
 
-#### SERVICE_ACCESS_MODE
-
-**Type:** choice_field
-
-**Default value:** both
-
-How users reach services. 'calls': only through calls for proposals, no marketplace navigation. 'marketplace': the marketplace is the single entry point; calls are reached through an offering and proposals are tracked in the user profile. 'both': marketplace and calls are browsable independently. Navigation only — the API serves the same data in every mode.
-
-#### SHOW_OFFERING_COVER_IMAGE
-
-**Type:** bool
-
-Show offering cover image as a banner above the name on the offering page.
-
 #### ENFORCE_USER_CONSENT_FOR_OFFERINGS
 
 **Type:** bool
@@ -1448,11 +1442,17 @@ If True, service providers only see offering users whose profiles have all expos
 
 #### OFFERING_USER_STUCK_AFTER_HOURS
 
-**Type:** <class 'int'>
+**Type:** int
 
 **Default value:** 24
 
 Hours after which service providers are warned about an offering user that is still waiting to be created, validated or deleted, and about a site agent resource that has not been synced.
+
+#### SHOW_OFFERING_COVER_IMAGE
+
+**Type:** bool
+
+Show offering cover image as a banner above the name on the offering page.
 
 #### ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT
 
@@ -1462,12 +1462,6 @@ If true, service provider owners and managers can manage offering lifecycle (act
 
 ### Marketplace notifications
 
-#### NOTIFY_STAFF_ABOUT_APPROVALS
-
-**Type:** bool
-
-If true, users with staff role are notified when request for order approval is generated
-
 #### NOTIFY_ABOUT_RESOURCE_CHANGE
 
 **Type:** bool
@@ -1475,6 +1469,18 @@ If true, users with staff role are notified when request for order approval is g
 **Default value:** True
 
 If true, notify users about resource changes from Marketplace perspective. Can generate duplicate events if plugins also log
+
+#### SEND_INVOICES_ON_FINALIZATION
+
+**Type:** bool
+
+Email each invoice to the organization's invoice recipients once it is finalized at month end. Invoices with a zero total are not sent; a failed send is retried hourly for a week after finalization.
+
+#### NOTIFY_STAFF_ABOUT_APPROVALS
+
+**Type:** bool
+
+If true, users with staff role are notified when request for order approval is generated
 
 #### DISABLE_SENDING_NOTIFICATIONS_ABOUT_RESOURCE_UPDATE
 
@@ -1490,12 +1496,6 @@ Disable only resource update events.
 
 Enable reminders to owners about resources of shared offerings that have not generated any cost for the last 3 months.
 
-#### SEND_INVOICES_ON_FINALIZATION
-
-**Type:** bool
-
-Email each invoice to the organization's invoice recipients once it is finalized at month end. Invoices with a zero total are not sent; a failed send is retried hourly for a week after finalization.
-
 #### RESOURCE_ENDING_EMAIL_REMINDERS
 
 **Type:** list_field
@@ -1505,6 +1505,12 @@ Email each invoice to the organization's invoice recipients once it is finalized
 Days before a resource's end date on which its project users are emailed that it is ending, for offerings without their own resource_expiration_reminders. An offering's own schedule wins over this setting; when both are empty or invalid, the email goes out 7 days and 1 day before the end. Whole days from 1 to 3650, at most 10 of them. The dashboard does not follow this setting: it uses USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS.
 
 ### Offerings & orders
+
+#### DISABLED_OFFERING_TYPES
+
+**Type:** multiple_choice_field
+
+List of offering types disabled for creation and selection.
 
 #### THUMBNAIL_SIZE
 
@@ -1528,12 +1534,6 @@ Allow uploading images for embedding in offering markdown descriptions.
 
 Maximum size in megabytes for a markdown image upload.
 
-#### DISABLED_OFFERING_TYPES
-
-**Type:** multiple_choice_field
-
-List of offering types disabled for creation and selection.
-
 #### ENABLE_ORDER_START_DATE
 
 **Type:** bool
@@ -1556,18 +1556,6 @@ Enable mock returns for the course account service
 
 ### Project
 
-#### PROJECT_END_DATE_MANDATORY
-
-**Type:** bool
-
-If true, project end date field becomes mandatory when creating or updating projects.
-
-#### AFFILIATION_REQUIRED_AT_PROJECT_CREATION
-
-**Type:** bool
-
-If true, the affiliation field is required when creating or updating projects.
-
 #### PROJECT_NAME_REGEX
 
 **Type:** str
@@ -1580,6 +1568,18 @@ Regular expression that a project name must fully match when creating or renamin
 
 Custom validation error shown when a project name does not match PROJECT_NAME_REGEX. Leave empty to use the default message.
 
+#### PROJECT_END_DATE_MANDATORY
+
+**Type:** bool
+
+If true, project end date field becomes mandatory when creating or updating projects.
+
+#### AFFILIATION_REQUIRED_AT_PROJECT_CREATION
+
+**Type:** bool
+
+If true, the affiliation field is required when creating or updating projects.
+
 #### OPENPORTAL_MEMBERSHIP_SYNC_MODE
 
 **Type:** choice_field
@@ -1589,6 +1589,20 @@ Custom validation error shown when a project name does not match PROJECT_NAME_RE
 How to add a user to a project when an OpenPortal award lists them as a member. 'invitation': create a pending invitation, so the user accepts, agrees to the terms and is provisioned locally before gaining access. 'direct': create the account if it does not exist and grant the role immediately. A pending invitation is reported back to the allocating portal as a member either way, so the award reaches a consistent state without waiting for the user to act.
 
 ### Telemetry
+
+#### CHECK_FOR_UPDATES
+
+**Type:** bool
+
+**Default value:** True
+
+If true, the version endpoint queries GitHub for the latest released Waldur version. Disable in deployments without outbound internet access to avoid failed requests to api.github.com.
+
+#### VERSION_UPDATE_NOTIFICATION_EMAILS
+
+**Type:** str
+
+Receive email update notifications: comma-separated list of email addresses that are emailed once for every new Waldur release this deployment can be upgraded to. Leave empty to send none. An address added later also receives the current release.
 
 #### TELEMETRY_URL
 
@@ -1612,20 +1626,6 @@ Telemetry service version.
 
 Random identifier sent with telemetry so reports from one deployment can be grouped. Generated on the first report; clear it to rotate.
 
-#### CHECK_FOR_UPDATES
-
-**Type:** bool
-
-**Default value:** True
-
-If true, the version endpoint queries GitHub for the latest released Waldur version. Disable in deployments without outbound internet access to avoid failed requests to api.github.com.
-
-#### VERSION_UPDATE_NOTIFICATION_EMAILS
-
-**Type:** str
-
-Receive email update notifications: comma-separated list of email addresses that are emailed once for every new Waldur release this deployment can be upgraded to. Leave empty to send none. An address added later also receives the current release.
-
 ### Custom Scripts
 
 #### SCRIPT_RUN_MODE
@@ -1635,6 +1635,14 @@ Receive email update notifications: comma-separated list of email addresses that
 **Default value:** docker
 
 Type of jobs deployment. Valid values: "docker" for simple docker deployment, "k8s" for Kubernetes-based one
+
+#### SCRIPT_PULL_MIN_INTERVAL
+
+**Type:** int
+
+**Default value:** 300
+
+Seconds a user must wait after requesting a pull of a script offering's resource before requesting another one. 0 turns the limit off.
 
 #### DOCKER_CLIENT
 
@@ -1700,14 +1708,6 @@ Timeout for execution of one Kubernetes job in seconds
 
 Local disk a script Job may use: its writable layer, logs and scratch files, as a Kubernetes quantity such as 1Gi. The kubelet evicts a pod that exceeds it, and the order fails. Empty means no limit.
 
-#### SCRIPT_PULL_MIN_INTERVAL
-
-**Type:** int
-
-**Default value:** 300
-
-Seconds a user must wait after requesting a pull of a script offering's resource before requesting another one. 0 turns the limit off.
-
 ### Notifications
 
 #### COMMON_FOOTER_TEXT
@@ -1721,6 +1721,12 @@ Common footer in txt format for all emails.
 **Type:** html_field
 
 Common footer in html format for all emails.
+
+#### NOTIFICATIONS_MATCH_BY_ADDRESS
+
+**Type:** bool
+
+Show each user, in their list of notifications, the mail sent to their address before it was recorded against their account: only mail sent since they took the address, while no other account has it, and never sensitive mail or mail that carried a secret. Mail sent to a wrong address can then be read by whoever holds that address. It trusts the addresses accounts hold, including those set by identity providers or staff without proof that the user owns the mailbox: turn it on only where every source of addresses verifies them. Turning it off deletes what users have marked as read of that mail.
 
 #### MAINTENANCE_ANNOUNCEMENT_NOTIFY_BEFORE_MINUTES
 
@@ -1737,12 +1743,6 @@ How many minutes before scheduled maintenance users should be notified.
 **Default value:** 60
 
 Minutes the announcement banner stays visible after maintenance completes
-
-#### NOTIFICATIONS_MATCH_BY_ADDRESS
-
-**Type:** bool
-
-Show each user, in their list of notifications, the mail sent to their address before it was recorded against their account: only mail sent since they took the address, while no other account has it, and never sensitive mail or mail that carried a secret. Mail sent to a wrong address can then be read by whoever holds that address. It trusts the addresses accounts hold, including those set by identity providers or staff without proof that the user owns the mailbox: turn it on only where every source of addresses verifies them. Turning it off deletes what users have marked as read of that mail.
 
 ### Links
 
@@ -1998,7 +1998,7 @@ Enable SLA deadline tracking for the basic support backend.
 
 #### WALDUR_SUPPORT_SLA_RESPONSE_HOURS
 
-**Type:** <class 'int'>
+**Type:** int
 
 **Default value:** 4
 
@@ -2006,7 +2006,7 @@ SLA deadline for first response in hours.
 
 #### WALDUR_SUPPORT_SLA_RESOLUTION_HOURS
 
-**Type:** <class 'int'>
+**Type:** int
 
 **Default value:** 24
 
@@ -2081,6 +2081,20 @@ OAuth 2.0 Access Token
 **Default value:** Bearer
 
 OAuth 2.0 Token Type
+
+#### ATLASSIAN_VERIFY_SSL
+
+**Type:** bool
+
+**Default value:** True
+
+Toggler for SSL verification
+
+#### JIRA_WEBHOOK_SHARED_SECRET
+
+**Type:** secret_field
+
+Shared secret expected in the X-Webhook-Secret header of inbound JIRA webhook deliveries. If empty, authentication is not enforced and the receiver accepts unauthenticated requests (legacy behavior). Configure your JIRA automation/webhook to send the same value to enable authentication.
 
 #### ATLASSIAN_PROJECT_ID
 
@@ -2222,14 +2236,6 @@ Should extra issue field mappings be applied
 
 Is Service Desk username the same as in Waldur
 
-#### ATLASSIAN_VERIFY_SSL
-
-**Type:** bool
-
-**Default value:** True
-
-Toggler for SSL verification
-
 #### ATLASSIAN_USE_OLD_API
 
 **Type:** bool
@@ -2241,12 +2247,6 @@ Toggler for legacy API usage.
 **Type:** bool
 
 Toggler for mapping between waldur user and service desk agents.
-
-#### JIRA_WEBHOOK_SHARED_SECRET
-
-**Type:** secret_field
-
-Shared secret expected in the X-Webhook-Secret header of inbound JIRA webhook deliveries. If empty, authentication is not enforced and the receiver accepts unauthenticated requests (legacy behavior). Configure your JIRA automation/webhook to send the same value to enable authentication.
 
 ### Zammad settings
 
@@ -2261,6 +2261,12 @@ Zammad API server URL. For example <https://localhost:8080/>
 **Type:** secret_field
 
 Authorization token.
+
+#### ZAMMAD_WEBHOOK_SHARED_SECRET
+
+**Type:** secret_field
+
+Shared secret expected in the X-Webhook-Secret header of inbound Zammad webhook deliveries. If empty, authentication is not enforced and the receiver accepts unauthenticated requests (legacy behavior).
 
 #### ZAMMAD_GROUP
 
@@ -2300,12 +2306,6 @@ Comment prefix with user info.
 
 Time in minutes. Time in minutes while comment deletion is available <https://github.com/zammad/zammad/issues/2687/>, <https://github.com/zammad/zammad/issues/3086/>
 
-#### ZAMMAD_WEBHOOK_SHARED_SECRET
-
-**Type:** secret_field
-
-Shared secret expected in the X-Webhook-Secret header of inbound Zammad webhook deliveries. If empty, authentication is not enforced and the receiver accepts unauthenticated requests (legacy behavior).
-
 ### SMAX settings
 
 #### SMAX_API_URL
@@ -2331,6 +2331,26 @@ Authorization login.
 **Type:** secret_field
 
 Authorization password.
+
+#### SMAX_VERIFY_SSL
+
+**Type:** bool
+
+**Default value:** True
+
+Toggler for SSL verification
+
+#### SMAX_CERTIFICATE
+
+**Type:** text_field
+
+Custom CA certificate (PEM format) used to verify the TLS connection to the SMAX server. When set, it overrides the default CA bundle. Ignored if SSL verification is disabled.
+
+#### SMAX_WEBHOOK_SHARED_SECRET
+
+**Type:** secret_field
+
+Shared secret expected in the X-Webhook-Secret header of inbound SMAX webhook deliveries. If empty, authentication is not enforced and the receiver accepts unauthenticated requests (legacy behavior).
 
 #### SMAX_ORGANISATION_FIELD
 
@@ -2377,26 +2397,6 @@ The maximum number of attempts to pull user from backend.
 **Type:** str
 
 Creation source name.
-
-#### SMAX_VERIFY_SSL
-
-**Type:** bool
-
-**Default value:** True
-
-Toggler for SSL verification
-
-#### SMAX_CERTIFICATE
-
-**Type:** text_field
-
-Custom CA certificate (PEM format) used to verify the TLS connection to the SMAX server. When set, it overrides the default CA bundle. Ignored if SSL verification is disabled.
-
-#### SMAX_WEBHOOK_SHARED_SECRET
-
-**Type:** secret_field
-
-Shared secret expected in the X-Webhook-Secret header of inbound SMAX webhook deliveries. If empty, authentication is not enforced and the receiver accepts unauthenticated requests (legacy behavior).
 
 ### Proposal settings
 
@@ -2468,24 +2468,6 @@ Allow automated reviewer matching: reviewer suggestions, affinity scores and gen
 
 ### ORCID integration settings
 
-#### ORCID_CLIENT_ID
-
-**Type:** str
-
-ORCID OAuth2 Client ID for reviewer profile integration.
-
-#### ORCID_CLIENT_SECRET
-
-**Type:** secret_field
-
-ORCID OAuth2 Client Secret.
-
-#### ORCID_REDIRECT_URI
-
-**Type:** url_field
-
-ORCID OAuth2 Redirect URI. Must be {HOMEPORT_URL}/orcid-callback/, the portal page that completes the connection; register the same URI with ORCID.
-
 #### ORCID_API_URL
 
 **Type:** url_field
@@ -2508,19 +2490,37 @@ ORCID OAuth Authorization URL. Use https://sandbox.orcid.org/oauth for testing.
 
 Use ORCID sandbox environment for testing. When enabled, uses sandbox URLs automatically.
 
-### Publication API settings
+#### ORCID_CLIENT_ID
 
-#### SEMANTIC_SCHOLAR_API_KEY
+**Type:** str
+
+ORCID OAuth2 Client ID for reviewer profile integration.
+
+#### ORCID_CLIENT_SECRET
 
 **Type:** secret_field
 
-Semantic Scholar API Key for publication imports. Optional but recommended for higher rate limits.
+ORCID OAuth2 Client Secret.
+
+#### ORCID_REDIRECT_URI
+
+**Type:** url_field
+
+ORCID OAuth2 Redirect URI. Must be {HOMEPORT_URL}/orcid-callback/, the portal page that completes the connection; register the same URI with ORCID.
+
+### Publication API settings
 
 #### CROSSREF_MAILTO
 
 **Type:** email_field
 
 Email address for Crossref API polite pool. Provides higher rate limits.
+
+#### SEMANTIC_SCHOLAR_API_KEY
+
+**Type:** secret_field
+
+Semantic Scholar API Key for publication imports. Optional but recommended for higher rate limits.
 
 ### S3 bucket browser
 
@@ -2565,70 +2565,6 @@ Comma-separated list of columns for users table.
 List of enabled languages
 
 ### Authentication settings
-
-#### AUTO_APPROVE_USER_TOS
-
-**Type:** bool
-
-Mark terms of services as approved for new users.
-
-#### DEFAULT_IDP
-
-**Type:** choice_field
-
-Triggers authentication flow at once.
-
-#### DEACTIVATE_USER_IF_NO_ROLES
-
-**Type:** bool
-
-Deactivate user if all roles are revoked (except staff/support)
-
-#### OIDC_BLOCK_CREATION_OF_UNINVITED_USERS
-
-**Type:** bool
-
-If true, block creation of an account on OIDC login if user email is not provided or provided and is not in the list of one of the active invitations or matching active group invitation email patterns.
-
-#### OIDC_BLOCK_CREATION_OF_UNINVITED_USERS_RESPONSE_MESSAGE
-
-**Type:** text_field
-
-**Default value:** Account creation is blocked for uninvited users.
-
-The message to show when OIDC account creation is blocked for uninvited users. URLs are rendered as clickable links; include the scheme (e.g. https://example.com) so bare URLs are linked. Public: the login-failed page reads it from the configuration for the oidc_uninvited code.
-
-#### OIDC_ALLOWED_USER_EMAIL_PATTERNS
-
-**Type:** list_field
-
-Comma-separated list of regular expressions matched against the user email, e.g. '.*@example\.com'. Only has an effect when OIDC_BLOCK_CREATION_OF_UNINVITED_USERS is enabled. When non-empty, a user whose email matches any of the patterns may sign up without an invitation, and existing users must keep matching in order to log in - except staff and support users, users holding at least one unexpired role, users with a pending invitation and users matching an autoprovisioning rule, which are always allowed. Only interactive logins are gated; background identity synchronization is not. Patterns must match the whole email and are case-insensitive. Note: values are split on commas, so a pattern cannot contain a comma - '{n,m}' quantifiers are not supported, repeat the expression instead.
-
-#### OIDC_BLOCKED_LOGIN_RESPONSE_MESSAGE
-
-**Type:** text_field
-
-**Default value:** Access to this deployment is restricted.
-
-The message to show when an existing account is refused at login because its email no longer matches OIDC_ALLOWED_USER_EMAIL_PATTERNS. Kept separate from the account creation message so a long-standing user is not told their account cannot be created. URLs are rendered as clickable links; include the scheme (e.g. https://example.com) so bare URLs are linked. Public: the login-failed page reads it from the configuration for the oidc_blocked code.
-
-#### OIDC_MATCHMAKING_BY_EMAIL
-
-**Type:** bool
-
-If true, when OIDC login fails to find a user by the primary lookup field, attempt a secondary lookup by email before creating a new user. On successful email match, the user's primary lookup field is updated to the OIDC claim value. An email the user set themselves (a self-service email change) is not matched; a login that finds only such an account is refused, and staff setting the email makes it matchable.
-
-#### OIDC_ACCESS_TOKEN_ENABLED
-
-**Type:** bool
-
-If true, OIDC complete view returns access token instead of Waldur token
-
-#### REMOTE_EDUTEAMS_REFRESH_TOKEN
-
-**Type:** secret_field
-
-Rotating OAuth2 refresh token for remote eduTEAMS API access. Automatically updated by the periodic token rotation task. If empty, falls back to REMOTE_EDUTEAMS_REFRESH_TOKEN from Django settings.
 
 #### API_TOKEN_MAX_LIFETIME_MINUTES
 
@@ -2676,19 +2612,89 @@ The window, in minutes from an address's first failed password, over which PASSW
 
 How long, in minutes, an address that reached PASSWORD_FAILURES_PER_ADDRESS_LIMIT is refused password sign-in, re-authentication with a password and the admin login.
 
-### Invitation settings
-
-#### ENABLE_STRICT_CHECK_ACCEPTING_INVITATION
+#### DEACTIVATE_USER_IF_NO_ROLES
 
 **Type:** bool
 
-If true, the email of the user accepting an invitation must match the invitation's (ignoring case), with no exceptions: staff accepting for a named user cannot bypass it with allow_email_mismatch. If false, users may accept with another address of their own, and staff accepting for a named user with a different address must pass allow_email_mismatch.
+Deactivate user if all roles are revoked (except staff/support)
+
+#### OIDC_MATCHMAKING_BY_EMAIL
+
+**Type:** bool
+
+If true, when OIDC login fails to find a user by the primary lookup field, attempt a secondary lookup by email before creating a new user. On successful email match, the user's primary lookup field is updated to the OIDC claim value. An email the user set themselves (a self-service email change) is not matched; a login that finds only such an account is refused, and staff setting the email makes it matchable.
+
+#### DEFAULT_IDP
+
+**Type:** choice_field
+
+Triggers authentication flow at once.
+
+#### AUTO_APPROVE_USER_TOS
+
+**Type:** bool
+
+Mark terms of services as approved for new users.
+
+#### OIDC_BLOCK_CREATION_OF_UNINVITED_USERS
+
+**Type:** bool
+
+If true, block creation of an account on OIDC login if user email is not provided or provided and is not in the list of one of the active invitations or matching active group invitation email patterns.
+
+#### OIDC_BLOCK_CREATION_OF_UNINVITED_USERS_RESPONSE_MESSAGE
+
+**Type:** text_field
+
+**Default value:** Account creation is blocked for uninvited users.
+
+The message to show when OIDC account creation is blocked for uninvited users. URLs are rendered as clickable links; include the scheme (e.g. https://example.com) so bare URLs are linked. Public: the login-failed page reads it from the configuration for the oidc_uninvited code.
+
+#### OIDC_ALLOWED_USER_EMAIL_PATTERNS
+
+**Type:** list_field
+
+Comma-separated list of regular expressions matched against the user email, e.g. '.*@example\.com'. Only has an effect when OIDC_BLOCK_CREATION_OF_UNINVITED_USERS is enabled. When non-empty, a user whose email matches any of the patterns may sign up without an invitation, and existing users must keep matching in order to log in - except staff and support users, users holding at least one unexpired role, users with a pending invitation and users matching an autoprovisioning rule, which are always allowed. Only interactive logins are gated; background identity synchronization is not. Patterns must match the whole email and are case-insensitive. Note: values are split on commas, so a pattern cannot contain a comma - '{n,m}' quantifiers are not supported, repeat the expression instead.
+
+#### OIDC_BLOCKED_LOGIN_RESPONSE_MESSAGE
+
+**Type:** text_field
+
+**Default value:** Access to this deployment is restricted.
+
+The message to show when an existing account is refused at login because its email no longer matches OIDC_ALLOWED_USER_EMAIL_PATTERNS. Kept separate from the account creation message so a long-standing user is not told their account cannot be created. URLs are rendered as clickable links; include the scheme (e.g. https://example.com) so bare URLs are linked. Public: the login-failed page reads it from the configuration for the oidc_blocked code.
+
+#### OIDC_ACCESS_TOKEN_ENABLED
+
+**Type:** bool
+
+If true, OIDC complete view returns access token instead of Waldur token
+
+#### REMOTE_EDUTEAMS_REFRESH_TOKEN
+
+**Type:** secret_field
+
+Rotating OAuth2 refresh token for remote eduTEAMS API access. Automatically updated by the periodic token rotation task. If empty, falls back to REMOTE_EDUTEAMS_REFRESH_TOKEN from Django settings.
+
+### Invitation settings
 
 #### INVITATION_DISABLE_MULTIPLE_ROLES
 
 **Type:** bool
 
 Do not allow a user to hold multiple roles within the same scope (project or organization). Applies to invitations, permission requests and direct role assignment. When enabled, users can still get roles in different scopes but cannot have multiple roles in the same scope.
+
+#### ONLY_ONE_PROJECT_MANAGER
+
+**Type:** bool
+
+If true, a project may have at most one active project manager (PROJECT.MANAGER).
+
+#### ENABLE_STRICT_CHECK_ACCEPTING_INVITATION
+
+**Type:** bool
+
+If true, the email of the user accepting an invitation must match the invitation's (ignoring case), with no exceptions: staff accepting for a named user cannot bypass it with allow_email_mismatch. If false, users may accept with another address of their own, and staff accepting for a named user with a different address must pass allow_email_mismatch.
 
 #### INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION
 
@@ -2697,12 +2703,6 @@ Do not allow a user to hold multiple roles within the same scope (project or org
 **Default value:** 72
 
 How many hours before a pending invitation expires its reminder email is sent. Each invitation gets at most one reminder, and none once it has expired. No reminder is sent if this is not shorter than the invitation lifetime. Set to 0 to disable reminders.
-
-#### ONLY_ONE_PROJECT_MANAGER
-
-**Type:** bool
-
-If true, a project may have at most one active project manager (PROJECT.MANAGER).
 
 #### INVITATION_ALLOWED_FIELDS
 
@@ -2713,22 +2713,6 @@ If true, a project may have at most one active project manager (PROJECT.MANAGER)
 Fields that can be provided in invitations for email personalization. These are NOT copied to user profile.
 
 ### User profile settings
-
-#### DEFAULT_OFFERING_USER_ATTRIBUTES
-
-**Type:** multiple_choice_field
-
-**Default value:** ['username', 'full_name', 'email']
-
-Default user attributes exposed to service providers (OfferingUser API) when no explicit config exists.
-
-#### DEFAULT_CALL_USER_ATTRIBUTES
-
-**Type:** multiple_choice_field
-
-**Default value:** ['username', 'full_name', 'email']
-
-Default applicant attributes exposed to call reviewers when no explicit CallApplicantVisibilityConfig exists.
 
 #### ENABLED_USER_PROFILE_ATTRIBUTES
 
@@ -2749,6 +2733,22 @@ List of user profile attributes that are mandatory.
 **Type:** bool
 
 If True, users with incomplete mandatory attributes will be blocked from most API endpoints until they complete their profile.
+
+#### DEFAULT_OFFERING_USER_ATTRIBUTES
+
+**Type:** multiple_choice_field
+
+**Default value:** ['username', 'full_name', 'email']
+
+Default user attributes exposed to service providers (OfferingUser API) when no explicit config exists.
+
+#### DEFAULT_CALL_USER_ATTRIBUTES
+
+**Type:** multiple_choice_field
+
+**Default value:** ['username', 'full_name', 'email']
+
+Default applicant attributes exposed to call reviewers when no explicit CallApplicantVisibilityConfig exists.
 
 ### Data privacy settings
 
@@ -2779,38 +2779,6 @@ Log when users access their own profile data. Disabled by default to reduce log 
 **Type:** bool
 
 Enable integration of identity provisioning in configured FreeIPA.
-
-#### FREEIPA_HOSTNAME
-
-**Type:** str
-
-**Default value:** ipa.example.com
-
-Hostname of FreeIPA server.
-
-#### FREEIPA_USERNAME
-
-**Type:** str
-
-**Default value:** admin
-
-Username of FreeIPA user with administrative privileges.
-
-#### FREEIPA_PASSWORD
-
-**Type:** secret_field
-
-**Default value:** secret
-
-Password of FreeIPA user with administrative privileges
-
-#### FREEIPA_VERIFY_SSL
-
-**Type:** bool
-
-**Default value:** True
-
-Validate TLS certificate of FreeIPA web interface / REST API
 
 #### FREEIPA_USERNAME_PREFIX
 
@@ -2843,6 +2811,38 @@ List of username that users are not allowed to select
 **Default value:** True
 
 Optionally disable creation of user groups in FreeIPA matching Waldur structure
+
+#### FREEIPA_HOSTNAME
+
+**Type:** str
+
+**Default value:** ipa.example.com
+
+Hostname of FreeIPA server.
+
+#### FREEIPA_USERNAME
+
+**Type:** str
+
+**Default value:** admin
+
+Username of FreeIPA user with administrative privileges.
+
+#### FREEIPA_PASSWORD
+
+**Type:** secret_field
+
+**Default value:** secret
+
+Password of FreeIPA user with administrative privileges
+
+#### FREEIPA_VERIFY_SSL
+
+**Type:** bool
+
+**Default value:** True
+
+Validate TLS certificate of FreeIPA web interface / REST API
 
 ### SCIM Entitlements (outbound push)
 
@@ -2916,18 +2916,6 @@ Waldur user attribute that links an inbound SCIM user to an existing account. Mu
 
 SCIM attribute holding the value matched against SCIM_USER_MATCH_WALDUR_ATTRIBUTE, e.g. userName, emails, or an extension path such as urn:mace:surf.nl:sram:scim:extension:User.eduPersonUniqueId.
 
-#### SRAM_INTEGRATION_ENABLED
-
-**Type:** bool
-
-Accept SCIM provisioning from SURF Research Access Management (SRAM) at /scim/v2/sram/. Also requires SCIM_INBOUND_ENABLED and a staff service-account token registered as the service's SCIM bearer token in SRAM.
-
-#### SRAM_PLACEHOLDER_ROLE_TEMPLATE
-
-**Type:** str
-
-Name of the organization role whose permissions SRAM placeholder roles copy. Empty gives placeholders no permissions. Placeholders are refreshed on the next push or by 'waldur sram_resync'.
-
 #### SCIM_PULL_API_URL
 
 **Type:** str
@@ -2947,6 +2935,18 @@ Bearer token for outbound SCIM pull.
 **Default value:** scim:pull
 
 Source label written to User.attribute_sources for attributes pulled from a remote SCIM directory.
+
+#### SRAM_INTEGRATION_ENABLED
+
+**Type:** bool
+
+Accept SCIM provisioning from SURF Research Access Management (SRAM) at /scim/v2/sram/. Also requires SCIM_INBOUND_ENABLED and a staff service-account token registered as the service's SCIM bearer token in SRAM.
+
+#### SRAM_PLACEHOLDER_ROLE_TEMPLATE
+
+**Type:** str
+
+Name of the organization role whose permissions SRAM placeholder roles copy. Empty gives placeholders no permissions. Placeholders are refreshed on the next push or by 'waldur sram_resync'.
 
 ### API token authentication
 
@@ -3204,14 +3204,6 @@ Let users search the bundled Waldur documentation: the AI assistant's and MCP's 
 
 ### AI assistant model
 
-#### AI_ASSISTANT_BACKEND_TYPE
-
-**Type:** str
-
-**Default value:** vllm
-
-Type of AI Assistant backend. For example: vllm, openai, ollama.
-
 #### AI_ASSISTANT_API_URL
 
 **Type:** url_field
@@ -3223,6 +3215,14 @@ Base URL for AI Assistant service API.
 **Type:** secret_field
 
 API key for authenticating with the AI Assistant service.
+
+#### AI_ASSISTANT_BACKEND_TYPE
+
+**Type:** str
+
+**Default value:** vllm
+
+Type of AI Assistant backend. For example: vllm, openai, ollama.
 
 #### AI_ASSISTANT_MODEL
 
@@ -3318,18 +3318,6 @@ Comma-separated allowlist phrases that bypass injection detection.
 
 ### AI assistant public chat
 
-#### ANONYMOUS_CHAT_USER_SLUG_SALT
-
-**Type:** secret_field
-
-Scrypt salt for per-IP user_slug derivation. Empty disables slug computation (interactions are written without it).
-
-#### ANONYMOUS_CHAT_FEEDBACK_TOKEN_SECRET
-
-**Type:** secret_field
-
-HMAC-SHA256 secret for /feedback/ anti-replay tokens. Loss of secrecy invalidates all in-flight feedback submissions.
-
 #### ANONYMOUS_CHAT_CATALOG_MAX_ENTRIES
 
 **Type:** int
@@ -3361,6 +3349,18 @@ Independent budget for the LLM judge so review can't starve user-facing traffic.
 **Default value:** 30
 
 Days of inactivity after which pseudonymous bookkeeping rows (SessionBinding, AnonymousChatBudget) are purged. Active blocks are always retained until they expire. Set to -1 to disable.
+
+#### ANONYMOUS_CHAT_USER_SLUG_SALT
+
+**Type:** secret_field
+
+Scrypt salt for per-IP user_slug derivation. Empty disables slug computation (interactions are written without it).
+
+#### ANONYMOUS_CHAT_FEEDBACK_TOKEN_SECRET
+
+**Type:** secret_field
+
+HMAC-SHA256 secret for /feedback/ anti-replay tokens. Loss of secrecy invalidates all in-flight feedback submissions.
 
 ### Software catalog general
 
@@ -3844,44 +3844,6 @@ Notify members of chat activity: in-app toasts, desktop notifications and the ch
 
 Automatically create a Matrix room for every newly created project. Off by default; existing projects are backfilled with the provision_matrix_rooms management command.
 
-#### MATRIX_HOMESERVER_URL
-
-**Type:** url_field
-
-Matrix homeserver base URL, e.g. https://matrix.example.com
-
-#### MATRIX_HOMESERVER_PUBLIC_URL
-
-**Type:** url_field
-
-Matrix homeserver URL used by browser clients. Falls back to MATRIX_HOMESERVER_URL when blank. Set this when the homeserver is reachable from servers and browsers at different addresses (e.g. a Docker-internal name vs. a public Caddy-proxied URL).
-
-#### MATRIX_HOMESERVER_DOMAIN
-
-**Type:** str
-
-Matrix homeserver domain name, e.g. matrix.example.com
-
-#### MATRIX_APPSERVICE_AS_TOKEN
-
-**Type:** secret_field
-
-Application service token for authenticating to the homeserver.
-
-#### MATRIX_APPSERVICE_HS_TOKEN
-
-**Type:** secret_field
-
-Homeserver token for authenticating webhook requests.
-
-#### MATRIX_APPSERVICE_SENDER_LOCALPART
-
-**Type:** str
-
-**Default value:** waldur-bot
-
-Localpart for the appservice bot user.
-
 #### MATRIX_TOKENS_MANAGED_BY
 
 **Type:** str
@@ -3910,7 +3872,7 @@ Days to keep Matrix room history exports, files included, before they are delete
 
 #### MATRIX_TICKET_CONTEXT_MESSAGES
 
-**Type:** <class 'int'>
+**Type:** int
 
 **Default value:** 20
 
@@ -3918,7 +3880,7 @@ How many messages the !ticket bot command reads as its context: the latest of it
 
 #### MATRIX_TICKET_DRAFT_TTL_MINUTES
 
-**Type:** <class 'int'>
+**Type:** int
 
 **Default value:** 15
 
@@ -3926,17 +3888,11 @@ Minutes a support ticket draft made by the !ticket bot command can be sent befor
 
 #### MATRIX_CHAT_MAIL_MORNING_HOUR
 
-**Type:** <class 'int'>
+**Type:** int
 
 **Default value:** 8
 
 Hour of the day, 0 to 23 in UTC, of the daily chat mail check for members at email level All: unread messages alone are mailed then.
-
-#### MATRIX_USER_REGISTRATION_SECRET
-
-**Type:** secret_field
-
-Registration token the homeserver requires for sign-up (its registration_token). With zero-touch setup it is also the homeserver's registration_shared_secret, which can create homeserver admins. Protect it like the appservice tokens.
 
 #### MATRIX_USER_ID_FORMAT
 
@@ -3959,6 +3915,50 @@ How users sign in to an external Matrix client such as Element: 'none' (Waldur o
 **Type:** str
 
 With MATRIX_EXTERNAL_LOGIN_METHOD 'oidc': the registration method of the Waldur users who sign in to Waldur through the identity provider the homeserver's single sign-on uses, i.e. that identity provider's name in Waldur, such as 'keycloak'. Waldur gives a Matrix account only to those users, because the homeserver signs in any subject of that provider to the account its claim names. While blank, no user is given a Matrix account.
+
+#### MATRIX_HOMESERVER_URL
+
+**Type:** url_field
+
+Matrix homeserver base URL, e.g. https://matrix.example.com
+
+#### MATRIX_HOMESERVER_PUBLIC_URL
+
+**Type:** url_field
+
+Matrix homeserver URL used by browser clients. Falls back to MATRIX_HOMESERVER_URL when blank. Set this when the homeserver is reachable from servers and browsers at different addresses (e.g. a Docker-internal name vs. a public Caddy-proxied URL).
+
+#### MATRIX_HOMESERVER_DOMAIN
+
+**Type:** str
+
+Matrix homeserver domain name, e.g. matrix.example.com
+
+#### MATRIX_APPSERVICE_SENDER_LOCALPART
+
+**Type:** str
+
+**Default value:** waldur-bot
+
+Localpart for the appservice bot user.
+
+#### MATRIX_APPSERVICE_AS_TOKEN
+
+**Type:** secret_field
+
+Application service token for authenticating to the homeserver.
+
+#### MATRIX_APPSERVICE_HS_TOKEN
+
+**Type:** secret_field
+
+Homeserver token for authenticating webhook requests.
+
+#### MATRIX_USER_REGISTRATION_SECRET
+
+**Type:** secret_field
+
+Registration token the homeserver requires for sign-up (its registration_token). With zero-touch setup it is also the homeserver's registration_shared_secret, which can create homeserver admins. Protect it like the appservice tokens.
 
 #### MATRIX_LIVEKIT_KEY
 
