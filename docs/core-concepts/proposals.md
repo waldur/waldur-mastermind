@@ -130,6 +130,11 @@ nothing of it.
 - **The team is frozen once the award is accepted.** Adding, removing or
   changing a team role, and inviting to the team, are refused from then on,
   staff included: the people are managed on the awarded project.
+- **An invitation rests on whoever sent it last.** Those who oversee the call
+  see, resend and cancel the invitations to its proposals' teams. One the
+  applicant made on the draft is refused once the team is frozen, until a call
+  manager or staff resends it; the role is then granted in their name. An
+  invitation edited by the applicant rests on the applicant again.
 - **Joining the team ends evaluating.** Whoever joins the team of a proposal
   they evaluate is treated as for a recorded conflict of interest: their
   evaluator role on it is revoked ("Joined the applicant team."), a review in

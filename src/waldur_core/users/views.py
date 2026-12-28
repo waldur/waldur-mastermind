@@ -52,6 +52,7 @@ from waldur_core.users.utils import (
     can_manage_invitation_with,
     get_invitation_duplicates,
     get_invitation_existing_roles,
+    invitation_authority,
     oversees_invitation_scope,
     parse_invitation_token,
     project_invitation_is_held_for_start,
@@ -173,7 +174,15 @@ class InvitationViewSet(viewsets.ModelViewSet):
             "role": invitation.role,
         }
 
-        serializer.save()
+        # An edit offers the invitation anew, on the authority of whoever
+        # makes it: one a call manager sent is not redirected by the applicant.
+        edited = any(
+            getattr(invitation, field) != value
+            for field, value in serializer.validated_data.items()
+        )
+        serializer.save(
+            **(invitation_authority(self.request, invitation) if edited else {})
+        )
 
         # Log the changes
         self._log_invitation_changes(
@@ -392,14 +401,24 @@ class InvitationViewSet(viewsets.ModelViewSet):
                 RoleChange.GRANT,
                 email=invitation.email,
             )
-            if invitation.inviter_oversees_scope:
-                invitation.inviter_oversees_scope = oversees_invitation_scope(
-                    request, invitation.scope
-                )
-                invitation.save(update_fields=["inviter_oversees_scope"])
+            self._rest_on_caller(invitation)
             invitation.state = InvitationState.PENDING
             invitation.created = timezone.now()
             reset_created = True
+        elif not invitation.inviter_oversees_scope and oversees_invitation_scope(
+            request, invitation.scope
+        ):
+            # Resent by someone who oversees the scope, it is theirs from now
+            # on. Resent by anyone else it keeps its standing: the mail is
+            # only repeated.
+            validate_role_change(
+                invitation.scope,
+                invitation.role,
+                request.user,
+                RoleChange.GRANT,
+                email=invitation.email,
+            )
+            self._rest_on_caller(invitation)
 
         # A pending invitation was already sent, so resend repeats the mail
         # and leaves it acceptable. Holding it here would take the link back
@@ -430,6 +449,12 @@ class InvitationViewSet(viewsets.ModelViewSet):
             {"detail": _("Invitation sending has been successfully scheduled.")},
             status=status.HTTP_200_OK,
         )
+
+    def _rest_on_caller(self, invitation):
+        fields = invitation_authority(self.request, invitation)
+        for field, value in fields.items():
+            setattr(invitation, field, value)
+        invitation.save(update_fields=list(fields))
 
     @extend_schema(
         summary="Cancel an invitation",

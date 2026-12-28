@@ -22,6 +22,7 @@ from waldur_core.structure.managers import (
     get_connected_customers_by_permission,
 )
 from waldur_core.users.enums import InvitationState
+from waldur_core.users.utils import overseen_invitation_scopes
 
 from . import feature_rules, models
 
@@ -36,8 +37,9 @@ class InvitationScopeFilterBackend(core_filters.GenericKeyFilterBackend):
 
 class InvitationFilterBackend(BaseFilterBackend):
     """Invitations to scopes where the caller holds the scope's create
-    permission, those of organizations where they hold INVITATION.LIST, and
-    pending ones sent to their email; staff, support and holders of
+    permission or which they oversee (a call's managers its proposals), those
+    of organizations where they hold INVITATION.LIST, and pending ones sent to
+    their email; staff, support and holders of
     INVITATION.LIST site-wide see all.
     """
 
@@ -66,6 +68,11 @@ class InvitationFilterBackend(BaseFilterBackend):
                 continue
             scopes = get_scope_ids(user, content_type, permission=permission)
             subquery |= Q(content_type=content_type, object_id__in=scopes)
+        for overseen in overseen_invitation_scopes(user):
+            subquery |= Q(
+                content_type=ContentType.objects.get_for_model(overseen.model),
+                object_id__in=overseen.values("pk"),
+            )
 
         return queryset.filter(subquery).distinct()
 

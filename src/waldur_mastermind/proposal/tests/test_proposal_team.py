@@ -22,6 +22,7 @@ from waldur_core.permissions.fixtures import ProposalRole
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users import models as users_models
+from waldur_core.users.enums import InvitationState
 from waldur_core.users.tests import factories as users_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal import permissions as proposal_permissions
@@ -385,6 +386,128 @@ class ManagerInvitationTest(ProposalTeamMixin, test.APITestCase):
         invitee, response = self._accept(invitation)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(self.proposal.has_user(invitee))
+
+    def _act(self, invitation, action, as_user):
+        self.client.force_authenticate(as_user)
+        return self.client.post(
+            users_factories.InvitationBaseFactory.get_url(invitation, action)
+        )
+
+    def _made_on_the_draft(self, state=InvitationState.PENDING):
+        """An invitation of the applicant's, the proposal submitted since."""
+        response = self._invite(ProposalRole.MEMBER, self.applicant)
+        invitation = users_models.Invitation.objects.get(uuid=response.data["uuid"])
+        invitation.state = state
+        invitation.save(update_fields=["state"])
+        self._submit_proposal()
+        return invitation
+
+    def test_one_resent_by_an_overseer_is_accepted_after_submission(self):
+        for state in (
+            InvitationState.EXPIRED,
+            InvitationState.CANCELED,
+            InvitationState.PENDING,
+        ):
+            for name in ("staff", "call_manager", "call_organizer_user"):
+                with self.subTest(state=state, by=name):
+                    overseer = (
+                        self.staff if name == "staff" else getattr(self.fixture, name)
+                    )
+                    invitation = self._made_on_the_draft(state)
+
+                    response = self._act(invitation, "send", overseer)
+                    self.assertEqual(response.status_code, status.HTTP_200_OK)
+                    invitation.refresh_from_db()
+                    invitee, response = self._accept(invitation)
+
+                    self.assertEqual(
+                        response.status_code, status.HTTP_200_OK, response.data
+                    )
+                    # The change is logged as theirs who admitted it.
+                    grant = UserRole.objects.get(scope=self.proposal, user=invitee)
+                    self.assertEqual(grant.created_by, overseer)
+                    invitee.delete()
+                    invitation.delete()
+                    self.proposal.state = ProposalStates.DRAFT
+                    self.proposal.save(update_fields=["state"])
+
+    def test_one_resent_by_the_applicant_stays_refused_after_submission(self):
+        invitation = self._made_on_the_draft()
+        response = self._act(invitation, "send", self.applicant)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        invitee, response = self._accept(invitation)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.proposal.has_user(invitee))
+
+    def test_the_applicant_does_not_revive_one_after_submission(self):
+        for state in (InvitationState.EXPIRED, InvitationState.CANCELED):
+            invitation = self._invitation(ProposalRole.MEMBER, self.applicant)
+            invitation.state = state
+            invitation.save(update_fields=["state"])
+            self._submit_proposal()
+            response = self._act(invitation, "send", self.applicant)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_the_applicant_repeating_the_mail_keeps_an_overseers_invitation(self):
+        self._submit_proposal()
+        response = self._invite(ProposalRole.MEMBER, self.fixture.call_manager)
+        invitation = users_models.Invitation.objects.get(uuid=response.data["uuid"])
+        self._act(invitation, "send", self.applicant)
+        invitee, response = self._accept(invitation)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self.proposal.has_user(invitee, ProposalRole.MEMBER))
+
+    def test_an_edit_rests_on_the_editor(self):
+        call_manager = self.fixture.call_manager
+        response = self._invite(ProposalRole.MEMBER, call_manager)
+        invitation = users_models.Invitation.objects.get(uuid=response.data["uuid"])
+        url = users_factories.InvitationBaseFactory.get_url(invitation)
+        self.client.force_authenticate(self.applicant)
+
+        # Saved as it was, it is still the call manager's.
+        self.client.patch(url, {"email": invitation.email})
+        invitation.refresh_from_db()
+        self.assertTrue(invitation.inviter_oversees_scope)
+
+        response = self.client.patch(url, {"email": "other@example.com"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        invitation.refresh_from_db()
+        self.assertFalse(invitation.inviter_oversees_scope)
+        self.assertEqual(invitation.created_by, self.applicant)
+        self._submit_proposal()
+        invitee, response = self._accept(invitation)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def _listed(self, user):
+        self.client.force_authenticate(user)
+        response = self.client.get(users_factories.InvitationBaseFactory.get_list_url())
+        return {row["uuid"] for row in response.data}
+
+    def test_overseers_see_and_cancel_the_invitations_of_their_calls_proposals(self):
+        invitation = self._invitation(ProposalRole.MEMBER, self.applicant)
+        other = factories.ProposalFactory()
+        users_models.Invitation.objects.create(
+            scope=other,
+            customer=self.proposal.project.customer,
+            role=ProposalRole.MEMBER,
+            email="other@example.com",
+            created_by=self.applicant,
+        )
+        for overseer in (self.fixture.call_manager, self.fixture.call_organizer_user):
+            self.assertEqual(self._listed(overseer), {invitation.uuid.hex})
+        for outsider in (self.fixture.reviewer_1, self.member):
+            self.assertEqual(self._listed(outsider), set())
+
+        response = self._act(invitation, "cancel", self.fixture.call_manager)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.CANCELED)
+
+    def test_a_call_manager_on_the_team_does_not_oversee_its_invitations(self):
+        self._invitation(ProposalRole.MEMBER, self.applicant)
+        call_manager = self.fixture.call_manager
+        self.proposal.add_user(call_manager, ProposalRole.MEMBER)
+        self.assertEqual(self._listed(call_manager), set())
 
     def test_reviewer_cannot_invite(self):
         response = self._invite(ProposalRole.MEMBER, self.fixture.reviewer_1)

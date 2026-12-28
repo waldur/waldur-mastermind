@@ -187,7 +187,8 @@ class Invitation(
             "A reminder sent before the invitation was last renewed does not count."
         ),
     )
-    # The inviter's authority is judged when the invitation is created. Where
+    # The inviter's authority is judged when the invitation is created, or
+    # when somebody else revives or edits it (utils.invitation_authority). Where
     # it rests on overseeing the scope (a call manager over a proposal of the
     # call), what it was then is kept here for the role change guards to read
     # on acceptance. None for invitations created before it was recorded.

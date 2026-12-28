@@ -530,6 +530,14 @@ def oversees_proposal_call(request_or_user, proposal) -> bool:
     return oversees_as_call_team(request_or_user, proposal)
 
 
+def proposals_overseen_by(user):
+    """The proposals ``oversees_proposal_call`` holds for, for querysets.
+    Staff are not special-cased: only what they manage by a role is here."""
+    return proposal_models.Proposal.objects.filter(
+        round__call__in=calls_managed_by(user)
+    ).exclude(pk__in=proposal_roles.applicant_team_proposal_ids(user))
+
+
 def manages_proposal_workflow(user, proposal) -> bool:
     """Whether ``user`` drives ``proposal`` through its call's workflow:
     ``manages_call_workflow`` on its call, never from its applicant team."""

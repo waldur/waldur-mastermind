@@ -312,15 +312,41 @@ def get_scope_link(scope_type, scope_uuid):
 # ``AppConfig.ready``; role-specific rules stay with the role change guards.
 _invitation_scope_overseers: list = []
 
+# The same rule for listing: ``scopes(user) -> QuerySet`` of the scopes the
+# user oversees.
+_overseen_invitation_scopes: list = []
 
-def register_invitation_scope_overseer(predicate) -> None:
+
+def register_invitation_scope_overseer(predicate, scopes) -> None:
     _invitation_scope_overseers.append(predicate)
+    _overseen_invitation_scopes.append(scopes)
+
+
+def overseen_invitation_scopes(user) -> list:
+    """Querysets of the scopes whose invitations ``user`` manages by
+    overseeing them, one per registered overseer."""
+    return [scopes(user) for scopes in _overseen_invitation_scopes]
 
 
 def oversees_invitation_scope(request, scope) -> bool:
     """Whether a registered overseer predicate admits the requester to
     ``scope``."""
     return any(overseer(request, scope) for overseer in _invitation_scope_overseers)
+
+
+def invitation_authority(request, invitation) -> dict:
+    """The fields that make ``invitation`` rest on the requester's authority
+    instead of its inviter's, for the role change guards to read on acceptance.
+
+    When that changes whether it rests on overseeing the scope, the requester
+    becomes the inviter: the role is granted on their authority, and its event
+    names them.
+    """
+    oversees = oversees_invitation_scope(request, invitation.scope)
+    fields: dict = {"inviter_oversees_scope": oversees}
+    if oversees != bool(invitation.inviter_oversees_scope):
+        fields["created_by"] = request.user
+    return fields
 
 
 # What can_manage_invitation_with lets through, for the API schema. Change the

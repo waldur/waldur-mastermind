@@ -207,7 +207,10 @@ class ProposalConfig(AppConfig):
         # only the resources the allocation provisioned.
         register_read_only_project_provider(managers.get_call_managed_project_ids)
         register_read_only_resource_provider(managers.get_call_allocated_resource_ids)
-        register_invitation_scope_overseer(handlers.oversees_proposal_invitations)
+        register_invitation_scope_overseer(
+            handlers.oversees_proposal_invitations,
+            permissions.proposals_overseen_by,
+        )
         # A proposal never loses its last manager to expiry either.
         register_expiration_guard(handlers.is_last_proposal_manager_role)
         # Team changes are logged once, by the generic role event, which
