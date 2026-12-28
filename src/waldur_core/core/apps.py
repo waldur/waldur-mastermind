@@ -24,6 +24,7 @@ class CoreConfig(AppConfig):
             checks,  # noqa
             db_template_cache,
             handlers,
+            settings_checks,  # noqa
         )
         from waldur_core.core.admin_widgets import install_admin_json_fields
         from waldur_core.core.health_checks import CeleryWorkersHealthCheck

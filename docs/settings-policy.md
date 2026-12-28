@@ -45,6 +45,24 @@ place — `LOGGING['loggers']['mylogger'] = {...}` — or the rest of the
 configuration is silently discarded. Logger levels that should apply to every
 deployment belong in `waldur_core/server/base_settings.py`, not here.
 
+### Startup Warnings
+
+Every `waldur` command that runs Django's system checks compares the `WALDUR_*`
+dictionaries with their declarations in `waldur_core/core/metadata.py` and in the
+plugins' `extension.py`. That includes the commands of `initdb`, so the warnings are
+in the output of the init job. To see them at any time, run `waldur check`.
+
+| ID | Meaning |
+|----|---------|
+| `waldur.settings.W001` | A key that is not declared, such as a misspelled one: nothing reads it |
+| `waldur.settings.W002` | A key that is the name of a [runtime setting](constance-settings.md): its value in the file has no effect |
+| `waldur.settings.W003` | A dictionary that lost declared keys, usually because the file assigned a whole new one |
+| `waldur.settings.W004` | A value in a plugin's dictionary whose type differs from that of the default |
+
+They never stop a deployment, and they name keys and types but not values. The
+content of nested dictionaries, such as `WALDUR_INVOICES['ISSUER_DETAILS']`, is not
+checked. A wrong type in a section of `metadata.py` is an error, `waldur.E001`.
+
 ### Frontend Features
 
 Frontend feature flags are configured through the `WALDUR_CORE` settings. See the [Features documentation](admin/features.md) for available options.
