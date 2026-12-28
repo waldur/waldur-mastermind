@@ -839,6 +839,48 @@ PAT auth should `select_related("customer", "project__customer",
 ancestor chain on every permission check, so each missed `select_related`
 multiplies into one query per ancestor per check.
 
+## Role definition history
+
+Changes to what a role means (permissions, name, description, scope, status, template)
+are recorded as events, and `GET /api/events/?role_uuid=<uuid>` lists those of one role.
+Homeport shows them under **History log** on each role in Administration → Roles. Grants
+and revocations are not included: they are in the log of the scope they apply to.
+
+| Changed by | Recorded as |
+|---|---|
+| A user, through the API (offering roles included) | That user |
+| A deployment (`initdb`), including its data migrations | `System (deployment)` |
+| `import_roles`, `override_roles` or `drop_stale_permissions` run by hand | `System (<name> command)` |
+| The SRAM sync | The account SRAM connects with, or `System (SRAM sync)` |
+
+`initdb` resets system roles to `permissions.yaml` and then re-applies the overrides, so
+it records the net change only: it snapshots the role definitions before the migrations,
+runs the commands with `--no-audit`, and compares at the end. A deployment that leaves
+every role as it was records nothing. An edit made in the UI to a system role that the
+deployment resets does show up, as a change made by the deployment. An edit made while
+the deployment runs is recorded twice: under the user who made it, and in the net change
+of the deployment.
+
+A migration cannot record its own changes. When you migrate outside `initdb`, wrap it:
+
+```bash
+waldur audit_role_changes --snapshot roles.json
+waldur migrate
+waldur audit_role_changes --compare roles.json
+```
+
+Code that changes a role outside the API should use
+`waldur_core.permissions.audit.recorded_changes`. Not recorded:
+
+- edits made directly in the database, unless they fall between the two steps above;
+- which organizations or offerings a role is available in;
+- what an `initdb` changed if it is killed before it can compare;
+- a system role created on first use;
+- roles loaded or removed by the demo tools `import_structure` and `cleanup_structure`.
+
+A role that SRAM moves to another organization is recorded as deleted in the old one and
+created in the new one, so that neither log names the other organization.
+
 ## Role hygiene report
 
 `waldur_core/permissions/hygiene.py` checks the role catalogue for names that

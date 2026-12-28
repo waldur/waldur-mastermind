@@ -17,6 +17,7 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.logging import matching, models, utils
+from waldur_core.logging.enums import ROLE_DEFINITION_EVENTS
 from waldur_core.logging.event_logger import expand_event_groups
 from waldur_core.logging.log import can_view_actor_details
 
@@ -80,6 +81,11 @@ class EventFilter(django_filters.FilterSet):
     user_uuid = core_filters.RelatedUUIDFilter(
         view_name="user-detail", method="filter_user_uuid", label="User UUID"
     )
+    role_uuid = core_filters.RelatedUUIDFilter(
+        view_name="role-detail",
+        method="filter_role_uuid",
+        label="Role UUID. Matches changes to the role's definition, not its grants.",
+    )
     auth_method = django_filters.CharFilter(
         method="filter_auth_method", label="Authentication method"
     )
@@ -134,6 +140,12 @@ class EventFilter(django_filters.FilterSet):
 
     def filter_user_uuid(self, queryset, name, value):
         return queryset.filter(context__user_uuid=value.hex)
+
+    def filter_role_uuid(self, queryset, name, value):
+        # The event types keep this on an index: role_uuid has none.
+        return queryset.filter(
+            event_type__in=ROLE_DEFINITION_EVENTS, context__role_uuid=value.hex
+        )
 
     # How an event's actor authenticated is visible to staff and support only,
     # so filtering by it must not let anyone else probe for it either.

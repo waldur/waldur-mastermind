@@ -23,10 +23,12 @@ import re
 from django.contrib.contenttypes.models import ContentType
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.permissions import audit
 from waldur_core.permissions.models import Role, RoleAvailability, UserRole
 from waldur_core.permissions.utils import (
     add_user,
     ensure_unique_role_name,
+    get_role_customers,
     validate_role_grant,
 )
 from waldur_core.structure.models import Customer
@@ -38,6 +40,8 @@ from .settings_groups import SramSettings
 logger = logging.getLogger(__name__)
 
 SOURCE_PREFIX = "sram:"
+# Names SRAM in the audit log as what changed a role.
+AUDIT_SOURCE = "SRAM sync"
 # Grants made by SRAM project rules (see rules.py).
 RULE_SOURCE_PREFIX = "sram-rule:"
 _NAME_SEGMENT_RE = re.compile(r"[^A-Za-z0-9_-]+")
@@ -94,6 +98,7 @@ def ensure_role(group: models.SramGroup, customer: Customer) -> Role:
     template = placeholder_template()
     customer_ct = _customer_ct()
     role = group.role
+    before = audit.snapshot_roles([role.pk]) if role else {}
     if role is None:
         role = Role(content_type=customer_ct, is_system_role=False)
     role.description = group.display_name
@@ -108,11 +113,19 @@ def ensure_role(group: models.SramGroup, customer: Customer) -> Role:
         content_type=customer_ct, object_id=group.customer_id
     ).exists():
         # The group moved to another organization, or the role is new.
+        if before:
+            # Neither organization may learn from its log about the other: the
+            # role is gone for the old one, and new for the one it moves to.
+            previous = next(iter(get_role_customers(role)), None)
+            audit.record_changes(before, {}, AUDIT_SOURCE, customer=previous)
+            before = {}
         _revoke(role, UserRole.objects.filter(role=role, is_active=True), group)
         availability.delete()
         RoleAvailability.objects.create(
             role=role, content_type=customer_ct, object_id=group.customer_id
         )
+    # Once the role is tied to its organization, whose feed the event goes to.
+    audit.record_changes(before, audit.snapshot_roles([role.pk]), AUDIT_SOURCE)
 
     if group.role_id != role.id:
         group.role = role
@@ -186,7 +199,9 @@ def delete_role(group: models.SramGroup) -> None:
     )
     group.role = None
     group.save(update_fields=["role"])
+    before = audit.snapshot_roles([role.pk])
     role.delete()
+    audit.record_changes(before, {}, AUDIT_SOURCE, customer=group.customer)
 
 
 def rename_roles_for_customer(customer: Customer) -> None:
@@ -196,4 +211,5 @@ def rename_roles_for_customer(customer: Customer) -> None:
         name = role_name(group, customer)
         if _COLLISION_SUFFIX_RE.sub("", group.role.name) != name:
             group.role.name = ensure_unique_role_name(name, exclude_id=group.role_id)
-            group.role.save(update_fields=["name"])
+            with audit.recorded_changes("organization slug change", [group.role.pk]):
+                group.role.save(update_fields=["name"])

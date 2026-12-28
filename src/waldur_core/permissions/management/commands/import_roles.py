@@ -1,16 +1,16 @@
 import yaml
 from django.contrib.contenttypes.models import ContentType
-from django.core.management.base import BaseCommand
 
 from waldur_core.permissions.enums import (
     GLOBAL_DENIED_PERMISSIONS,
     TEAM_VIEW_PERMISSIONS,
     TYPE_MAP,
 )
+from waldur_core.permissions.management.role_command import RoleCommand
 from waldur_core.permissions.models import Role, RolePermission
 
 
-class Command(BaseCommand):
+class Command(RoleCommand):
     help = "Import roles configuration in YAML format"
 
     def add_arguments(self, parser):
@@ -68,7 +68,7 @@ class Command(BaseCommand):
             return {value}
         return {p for p in value if isinstance(p, str)}
 
-    def handle(self, *args, **options):
+    def change_roles(self, *args, **options):
         defaults = {
             name: self.permission_set(row, "permissions")
             for name, row in self.load_role_rows(

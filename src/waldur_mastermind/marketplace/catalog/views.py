@@ -55,6 +55,7 @@ from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.models import User
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.media import utils as media_utils
+from waldur_core.permissions import audit as role_audit
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -2787,6 +2788,7 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
             content_type=offering_ct,
             object_id=offering.id,
         )
+        role_audit.record_changes({}, role_audit.snapshot_roles([role.pk]))
 
     def perform_update(self, serializer):
         offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
@@ -2794,7 +2796,8 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
             offering = catalog_models.Offering.objects.filter(id=ra.object_id).first()
             if offering:
                 self._reject_if_profile_bound(offering, "update")
-        serializer.save()
+        with role_audit.recorded_changes(role_ids=[serializer.instance.pk]):
+            serializer.save()
 
     def perform_destroy(self, instance):
         offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
@@ -2802,7 +2805,8 @@ class OfferingRoleViewSet(core_views.ActionsViewSet):
         offering_ids = availabilities.values_list("object_id", flat=True)
         for offering in catalog_models.Offering.objects.filter(id__in=offering_ids):
             self._reject_if_profile_bound(offering, "delete")
-        instance.delete()
+        with role_audit.recorded_changes(role_ids=[instance.pk]):
+            instance.delete()
 
 
 class OfferingProfileViewSet(core_views.ActionsViewSet):

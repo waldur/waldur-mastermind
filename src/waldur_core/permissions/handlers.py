@@ -65,8 +65,16 @@ def rename_clones_on_customer_slug_change(sender, instance, created, **kwargs):
             exclude_id=clone.id,
         )
         if clone.name != new_name:
+            old_name = clone.name
             clone.name = new_name
             clone.save(update_fields=["name"])
+            log_role_definition(
+                clone,
+                "Role {role_name} has been updated. Initiated by: {initiated_by}.",
+                event_type=EventType.ROLE_DEFINITION_UPDATED,
+                source="organization slug change",
+                old_name=old_name,
+            )
 
 
 def get_deactivation_reason(user: User) -> str | None:
@@ -423,8 +431,9 @@ def revoke_user_roles_on_availability_removal(sender, instance, **kwargs):
     )
 
 
-def get_initiated_by() -> str:
-    """Describe the actor behind the current request, or "System" outside one.
+def get_initiated_by(source: str = "") -> str:
+    """Describe the actor behind the current request, or "System" outside one,
+    naming the ``source`` of the change if it is known.
 
     ``CaptureEventContextMiddleware`` already put the request user into the
     thread-local event context, so role-definition events do not have to thread
@@ -433,7 +442,7 @@ def get_initiated_by() -> str:
     context = get_event_context() or {}
     username = context.get("user_username")
     if not username:
-        return "System"
+        return f"System ({source})" if source else "System"
     full_name = context.get("user_full_name")
     return f"{full_name} ({username})" if full_name else username
 
@@ -443,6 +452,7 @@ def log_role_definition(
     message: str,
     event_type: EventType,
     customer=None,
+    source: str = "",
     **extra,
 ):
     """Emit an event describing a change to what a role *means*.
@@ -450,7 +460,8 @@ def log_role_definition(
     Distinct from :func:`log`, which records changes to role *assignments* and
     is keyed on a ``UserRole``. When the role belongs to an organization the
     event is also filed in that organization's feed; a deployment-wide role has
-    no scope and lands in the global event log only.
+    no scope and lands in the global event log only. ``source`` names what made
+    the change when it was not made by a user, such as a deployment.
     """
     if customer is None and role.pk:
         # A deleted role can no longer be joined against its availability rows,
@@ -462,9 +473,11 @@ def log_role_definition(
         "role_name": role.name,
         "role_uuid": role.uuid.hex,
         "role_content_type": role.content_type.model,
-        "initiated_by": get_initiated_by(),
+        "initiated_by": get_initiated_by(source),
         **extra,
     }
+    if source:
+        event_context["change_source"] = source
     if customer:
         event_context["customer"] = customer
 
