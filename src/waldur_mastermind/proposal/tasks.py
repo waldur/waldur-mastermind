@@ -2944,8 +2944,11 @@ def notify_workflow_step_event(instance_uuid, trigger):
 
 
 @shared_task(name="waldur_mastermind.proposal.notify_proposal_manager_changed")
-def notify_proposal_manager_changed(proposal_uuid, manager_uuid, previous_uuids):
-    """Tell the new manager and the previous one a proposal was handed over."""
+def notify_proposal_manager_changed(
+    proposal_uuid, manager_uuid, previous_uuids, applicant_uuid=None
+):
+    """Tell the new manager and the previous one a proposal was handed over,
+    and its previous applicant (``applicant_uuid``) when they were neither."""
     proposal = (
         proposal_models.Proposal.objects.select_related("round__call")
         .filter(uuid=proposal_uuid)
@@ -2955,12 +2958,14 @@ def notify_proposal_manager_changed(proposal_uuid, manager_uuid, previous_uuids)
     if proposal is None or manager is None:
         return
     previous = list(User.all_objects.filter(uuid__in=previous_uuids).order_by("pk"))
-    deliver_all(proposal_manager_mails(proposal, manager, previous))
+    applicant = User.all_objects.filter(uuid=applicant_uuid).first()
+    deliver_all(proposal_manager_mails(proposal, manager, previous, applicant))
 
 
-def proposal_manager_mails(proposal, manager, previous):
+def proposal_manager_mails(proposal, manager, previous, applicant=None):
+    former = [applicant] if applicant is not None else []
     mails = []
-    for user in [manager, *previous]:
+    for user in [manager, *previous, *former]:
         if not user.is_active or not user.email or not user.notifications_enabled:
             continue
         mails.append(
@@ -2970,9 +2975,11 @@ def proposal_manager_mails(proposal, manager, previous):
                     "site_name": SiteSettings.load().site_name,
                     "recipient_name": user.full_name or user.username,
                     "is_new_manager": user == manager,
+                    "is_previous_applicant": user in former,
+                    "is_on_team": proposal_roles.is_on_applicant_team(user, proposal),
                     "manager_name": manager.full_name or manager.username,
                     "previous_manager_name": ", ".join(
-                        u.full_name or u.username for u in previous
+                        u.full_name or u.username for u in previous or former
                     ),
                     "proposal_name": proposal.name,
                     "call_name": proposal.round.call.name,

@@ -129,11 +129,19 @@ def _hand_over(proposal, call, new_manager, current_user):
     activity.log_manager_changed(
         proposal, new_manager, previous_users, previous_applicant
     )
+    # They may have managed it no longer, but lose it as its applicant.
+    applicant_uuid = (
+        previous_applicant.uuid.hex
+        if previous_applicant is not None
+        and previous_applicant not in (new_manager, *previous_users)
+        else None
+    )
     transaction.on_commit(
         lambda: tasks.notify_proposal_manager_changed.delay(
             proposal.uuid.hex,
             new_manager.uuid.hex,
             [user.uuid.hex for user in previous_users],
+            applicant_uuid,
         )
     )
 

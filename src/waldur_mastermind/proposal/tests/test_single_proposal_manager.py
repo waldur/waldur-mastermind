@@ -325,6 +325,61 @@ class HandOverTest(SingleManagerBase):
         self.assertIn("administrator", mails[self.old.email].body)
         self.assertIn(self.new.full_name, mails[self.old.email].subject)
 
+    def hand_over_from(self, manager, keep_role=None):
+        """Hand the proposal over after its applicant stopped managing it;
+        the mails by address."""
+        Notification.objects.update_or_create(
+            key="proposal.proposal_manager_changed", defaults={"enabled": True}
+        )
+        UserRole.objects.get(scope=self.proposal, user=self.old).revoke()
+        if keep_role:
+            self.proposal.add_user(self.old, keep_role)
+        if manager:
+            self.proposal.add_user(manager, ProposalRole.MANAGER)
+            # Handed over to them already: the applicant is still the old one.
+            self.proposal.created_by = self.old
+            self.proposal.save(update_fields=["created_by"])
+        mail.outbox = []
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.grant(self.new, as_user=self.staff)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(len(mail.outbox), len({m.to[0] for m in mail.outbox}))
+        return {m.to[0]: m for m in mail.outbox}
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
+    def test_a_previous_applicant_who_managed_it_no_longer_is_told(self):
+        manager = structure_factories.UserFactory()
+
+        mails = self.hand_over_from(manager)
+
+        self.assertEqual(set(mails), {self.old.email, manager.email, self.new.email})
+        told = mails[self.old.email]
+        self.assertIn("no longer its applicant", told.body)
+        self.assertNotIn("administrator", told.body)
+        self.assertIn(self.new.full_name, told.subject)
+        # Off the team, they cannot open it.
+        self.assertNotIn(self.proposal.uuid.hex, told.body)
+        self.assertNotIn(self.proposal.uuid.hex, str(told.alternatives))
+        self.assertIn("administrator", mails[manager.email].body)
+        self.assertIn(manager.full_name, mails[self.new.email].body)
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
+    def test_a_previous_applicant_still_on_the_team_is_given_the_link(self):
+        mails = self.hand_over_from(
+            structure_factories.UserFactory(), keep_role=ProposalRole.MEMBER
+        )
+
+        self.assertIn(self.proposal.uuid.hex, mails[self.old.email].body)
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
+    def test_the_previous_applicant_is_named_when_nobody_managed_it(self):
+        mails = self.hand_over_from(None)
+
+        self.assertEqual(set(mails), {self.old.email, self.new.email})
+        self.assertIn(
+            f"taking over from {self.old.full_name}", mails[self.new.email].body
+        )
+
 
 class SubmittedProposalTest(SingleManagerBase):
     def setUp(self):

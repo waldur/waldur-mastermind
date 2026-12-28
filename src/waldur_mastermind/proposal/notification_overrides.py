@@ -605,10 +605,16 @@ MAIL_TYPES = (
             _SITE,
             ("recipient_name", "The recipient's name.", "Example applicant"),
             ("is_new_manager", "Whether the recipient took it over.", True),
+            (
+                "is_previous_applicant",
+                "Whether the recipient was the applicant, but no manager any more.",
+                False,
+            ),
+            ("is_on_team", "Whether the recipient is on the proposal's team.", True),
             ("manager_name", "The new manager's name.", "Example applicant"),
             (
                 "previous_manager_name",
-                "The previous manager's name.",
+                "The previous manager's name, or the previous applicant's.",
                 "Example applicant 2",
             ),
             _PROPOSAL,
