@@ -1144,44 +1144,93 @@ def load_preset(preset_name):
     created_subdomains = 0
     skipped_domains = 0
     skipped_subdomains = 0
+    already_loaded = []
+    conflicts = []
 
     descriptions = preset.get("domain_descriptions", {})
 
     with transaction.atomic():
         for domain_code, (domain_name, subdomains) in preset["domains"].items():
             description = descriptions.get(domain_code, "")
-            domain, created = ScienceDomain.objects.get_or_create(
-                code=domain_code,
-                defaults={"name": domain_name, "description": description},
+            # Presets reuse each other's codes, so a code alone does not say
+            # that a domain is the preset's.
+            holders = list(ScienceDomain.objects.filter(code=domain_code))
+            domain = next(
+                (
+                    holder
+                    for holder in holders
+                    if holder.name.strip().casefold() == domain_name.casefold()
+                ),
+                None,
             )
-            if created:
+            if domain is None and holders:
+                conflicts.append(
+                    {
+                        "code": domain_code,
+                        "existing_name": holders[0].name,
+                        "existing_domain_code": None,
+                        "existing_domain_name": None,
+                        "preset_name": domain_name,
+                    }
+                )
+                skipped_domains += 1
+                skipped_subdomains += len(subdomains)
+                continue
+            is_loaded = domain is not None
+            loaded_subdomains = 0
+            if domain is None:
+                domain = ScienceDomain.objects.create(
+                    code=domain_code, name=domain_name, description=description
+                )
                 created_domains += 1
             else:
                 skipped_domains += 1
                 # A domain loaded before the preset had descriptions gets its
-                # description now; one an admin described, or a domain of
-                # their own under this code, is left alone.
-                if (
-                    description
-                    and not domain.description
-                    and domain.name.strip().casefold() == domain_name.casefold()
-                ):
+                # description now; one an admin described is left alone.
+                if description and not domain.description:
                     domain.description = description
                     domain.save(update_fields=["description"])
 
             for sub_code, sub_name in subdomains:
-                _, sub_created = ScienceSubDomain.objects.get_or_create(
-                    code=sub_code,
-                    defaults={"name": sub_name, "domain": domain},
+                sub_holders = list(
+                    ScienceSubDomain.objects.filter(code=sub_code).select_related(
+                        "domain"
+                    )
                 )
-                if sub_created:
+                if not sub_holders:
+                    ScienceSubDomain.objects.create(
+                        code=sub_code, name=sub_name, domain=domain
+                    )
                     created_subdomains += 1
+                    continue
+                skipped_subdomains += 1
+                if all(holder.domain_id != domain.pk for holder in sub_holders):
+                    conflicts.append(
+                        {
+                            "code": sub_code,
+                            "existing_name": sub_holders[0].name,
+                            "existing_domain_code": sub_holders[0].domain.code,
+                            "existing_domain_name": sub_holders[0].domain.name,
+                            "preset_name": sub_name,
+                        }
+                    )
                 else:
-                    skipped_subdomains += 1
+                    loaded_subdomains += 1
+
+            if is_loaded:
+                already_loaded.append(
+                    {
+                        "code": domain.code,
+                        "name": domain.name,
+                        "loaded_subdomains_count": loaded_subdomains,
+                    }
+                )
 
     return {
         "created_domains": created_domains,
         "created_subdomains": created_subdomains,
         "skipped_domains": skipped_domains,
         "skipped_subdomains": skipped_subdomains,
+        "already_loaded": already_loaded,
+        "conflicts": conflicts,
     }

@@ -379,6 +379,203 @@ class ScienceDomainPresetTest(test.APITestCase):
         self.assertEqual(response.data["created_subdomains"], 0)
         self.assertEqual(response.data["skipped_domains"], 7)
         self.assertEqual(response.data["skipped_subdomains"], 24)
+        self.assertEqual(response.data["conflicts"], [])
+
+    def test_oecd_preset_adds_nothing_under_cscs_domains(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        before = set(
+            models.ScienceSubDomain.objects.values_list("uuid", "name", "domain_id")
+        )
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "oecd_fos_2007"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(
+            set(
+                models.ScienceSubDomain.objects.values_list("uuid", "name", "domain_id")
+            ),
+            before,
+        )
+        self.assertEqual(response.data["created_domains"], 0)
+        self.assertEqual(response.data["created_subdomains"], 0)
+        self.assertEqual(response.data["skipped_domains"], 6)
+        self.assertEqual(response.data["skipped_subdomains"], 43)
+
+    def test_domains_whose_code_has_another_name_are_reported(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "oecd_fos_2007"})
+        self.assertEqual(
+            [conflict["code"] for conflict in response.data["conflicts"]],
+            ["1", "2", "3", "4", "5", "6"],
+        )
+        self.assertEqual(
+            response.data["conflicts"][0],
+            {
+                "code": "1",
+                "existing_name": "Physics",
+                "existing_domain_code": None,
+                "existing_domain_name": None,
+                "preset_name": "Natural Sciences",
+            },
+        )
+
+    def test_domains_already_loaded_are_listed_apart_from_the_conflicts(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        models.ScienceDomain.objects.filter(code="1").update(name="Ours")
+        models.ScienceSubDomain.objects.filter(code="2.1").delete()
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(
+            [conflict["code"] for conflict in response.data["conflicts"]], ["1"]
+        )
+        self.assertEqual(
+            [domain["code"] for domain in response.data["already_loaded"]],
+            ["2", "3", "4", "5", "6", "7"],
+        )
+        self.assertEqual(
+            response.data["already_loaded"][0],
+            {
+                "code": "2",
+                "name": "Chemistry & Materials",
+                "loaded_subdomains_count": 4,
+            },
+        )
+
+    def test_new_domains_are_not_listed_as_already_loaded(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["already_loaded"], [])
+
+    def test_conflicting_sub_domain_is_not_counted_as_already_loaded(self):
+        factories.ScienceDomainFactory(code="1", name="Physics")
+        other = factories.ScienceDomainFactory(code="X", name="Other")
+        factories.ScienceSubDomainFactory(domain=other, code="1.1", name="Theirs")
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(
+            response.data["already_loaded"],
+            [{"code": "1", "name": "Physics", "loaded_subdomains_count": 0}],
+        )
+
+    def test_domain_with_the_same_code_and_name_gets_its_missing_sub_domains(self):
+        own = factories.ScienceDomainFactory(code="1", name=" physics")
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["conflicts"], [])
+        self.assertEqual(response.data["created_domains"], 6)
+        self.assertEqual(
+            set(own.subdomains.values_list("code", flat=True)), {"1.1", "1.2", "1.3"}
+        )
+
+    def test_domain_is_matched_by_name_among_several_with_its_code(self):
+        other = factories.ScienceDomainFactory(code="1", name="Natural Sciences")
+        own = factories.ScienceDomainFactory(code="1", name="Physics")
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["conflicts"], [])
+        self.assertEqual(own.subdomains.count(), 3)
+        self.assertEqual(other.subdomains.count(), 0)
+
+    def test_cscs_preset_after_oecd_adds_only_the_domain_with_a_free_code(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "oecd_fos_2007"})
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["created_domains"], 1)
+        self.assertEqual(response.data["created_subdomains"], 1)
+        self.assertEqual(
+            [conflict["code"] for conflict in response.data["conflicts"]],
+            ["1", "2", "3", "4", "5", "6"],
+        )
+
+    def test_sub_domains_whose_code_is_under_another_domain_are_reported(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        models.ScienceDomain.objects.filter(code="1").update(code="P1")
+        own = factories.ScienceDomainFactory(code="1", name="Natural Sciences")
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "oecd_fos_2007"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(
+            set(own.subdomains.values_list("code", flat=True)),
+            {"1.4", "1.5", "1.6", "1.7"},
+        )
+        self.assertEqual(
+            [conflict["code"] for conflict in response.data["conflicts"]],
+            ["1.1", "1.2", "1.3", "2", "3", "4", "5", "6"],
+        )
+        self.assertEqual(
+            response.data["conflicts"][0],
+            {
+                "code": "1.1",
+                "existing_name": models.ScienceSubDomain.objects.get(code="1.1").name,
+                "existing_domain_code": "P1",
+                "existing_domain_name": "Physics",
+                "preset_name": "Mathematics",
+            },
+        )
+        self.assertEqual(response.data["created_subdomains"], 4)
+        self.assertEqual(response.data["skipped_subdomains"], 39)
+
+    def test_sub_domain_code_held_several_times_is_reported_once(self):
+        other = factories.ScienceDomainFactory(code="X", name="Other")
+        for name in ("First", "Second"):
+            factories.ScienceSubDomainFactory(domain=other, code="1.1", name=name)
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(
+            [conflict["code"] for conflict in response.data["conflicts"]], ["1.1"]
+        )
+
+    def test_sub_domain_of_the_preset_domain_is_no_conflict_if_held_elsewhere_too(self):
+        other = factories.ScienceDomainFactory(code="X", name="Other")
+        factories.ScienceSubDomainFactory(domain=other, code="1.1", name="A first")
+        own = factories.ScienceDomainFactory(code="1", name="Physics")
+        factories.ScienceSubDomainFactory(domain=own, code="1.1", name="Z last")
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["conflicts"], [])
+        self.assertEqual(
+            response.data["already_loaded"][0]["loaded_subdomains_count"], 1
+        )
+
+    def test_sub_domains_already_under_another_presets_domain_are_left_there(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        physics = models.ScienceDomain.objects.get(code="1")
+        factories.ScienceSubDomainFactory(
+            domain=physics, code="1.4", name="Chemical sciences"
+        )
+        before = set(
+            models.ScienceSubDomain.objects.values_list("uuid", "name", "domain_id")
+        )
+        for preset in ("oecd_fos_2007", "cscs"):
+            response = self.client.post(LOAD_PRESET_URL, {"preset": preset})
+            self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(
+            set(
+                models.ScienceSubDomain.objects.values_list("uuid", "name", "domain_id")
+            ),
+            before,
+        )
+
+    def test_renamed_sub_domain_of_a_preset_domain_is_kept(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        models.ScienceSubDomain.objects.filter(code="1.1").update(name="Ours")
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertEqual(response.data["conflicts"], [])
+        self.assertEqual(response.data["created_subdomains"], 0)
+        self.assertEqual(
+            response.data["already_loaded"][0]["loaded_subdomains_count"], 3
+        )
+        self.assertEqual(models.ScienceSubDomain.objects.get(code="1.1").name, "Ours")
 
     def test_staff_can_load_erc_preset(self):
         self.client.force_authenticate(user=self.fixture.staff)
@@ -466,7 +663,19 @@ class ScienceDomainPresetTest(test.APITestCase):
         own.refresh_from_db()
         self.assertEqual(own.name, "Our mathematics")
         self.assertEqual(own.description, "")
-        self.assertEqual(own.subdomains.count(), 18)
+        self.assertEqual(own.subdomains.count(), 0)
+        self.assertEqual(
+            response.data["conflicts"],
+            [
+                {
+                    "code": "PE1",
+                    "existing_name": "Our mathematics",
+                    "existing_domain_code": None,
+                    "existing_domain_name": None,
+                    "preset_name": "Mathematics",
+                }
+            ],
+        )
 
     def test_erc_preset_describes_each_panel_by_its_scope(self):
         preset = SCIENCE_DOMAIN_PRESETS["erc"]

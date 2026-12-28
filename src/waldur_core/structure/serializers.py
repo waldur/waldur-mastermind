@@ -410,11 +410,65 @@ class LoadScienceDomainPresetSerializer(serializers.Serializer):
         preset.choices = list(SCIENCE_DOMAIN_PRESETS.keys())
 
 
+class ScienceDomainPresetConflictSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    existing_name = serializers.CharField(
+        help_text=(
+            "Name of the domain or sub-domain that already holds the code, the "
+            "first by name if several do."
+        )
+    )
+    existing_domain_code = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "Code of the domain the existing sub-domain is under. Null when the "
+            "conflict is about a domain."
+        ),
+    )
+    existing_domain_name = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "Name of the domain the existing sub-domain is under. Null when the "
+            "conflict is about a domain."
+        ),
+    )
+    preset_name = serializers.CharField(
+        help_text="Name the preset gives to the domain or sub-domain with this code."
+    )
+
+
+class ScienceDomainPresetLoadedDomainSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    name = serializers.CharField()
+    loaded_subdomains_count = serializers.IntegerField(
+        help_text=(
+            "Number of the preset's sub-domains the domain already had, matched "
+            "by code whatever their names."
+        )
+    )
+
+
 class LoadScienceDomainPresetResponseSerializer(serializers.Serializer):
     created_domains = serializers.IntegerField()
     created_subdomains = serializers.IntegerField()
     skipped_domains = serializers.IntegerField()
     skipped_subdomains = serializers.IntegerField()
+    already_loaded = ScienceDomainPresetLoadedDomainSerializer(
+        many=True,
+        help_text=(
+            "Skipped because the portal already had them: the domains with the "
+            "code and the name the preset gives them."
+        ),
+    )
+    conflicts = ScienceDomainPresetConflictSerializer(
+        many=True,
+        help_text=(
+            "Skipped because something else holds the code: a domain, with all "
+            "its sub-domains, when a domain with another name does, and a "
+            "sub-domain when one under another domain does. A sub-domain the "
+            "same domain has under another name is skipped but not listed."
+        ),
+    )
 
 
 def project_read_only_only_ids(ctx, project_ids) -> set:
