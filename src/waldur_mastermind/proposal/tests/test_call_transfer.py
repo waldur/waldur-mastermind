@@ -6,8 +6,10 @@ import yaml
 from ddt import data, ddt
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework import status, test
+from rest_framework.exceptions import ValidationError
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import utils as checklist_utils
@@ -500,6 +502,73 @@ class CallTransferTest(test.APITestCase):
         self.assertIn("call.reference_code", response.data)
 
 
+class RefusalMessageTest(SimpleTestCase):
+    """The errors name what they are about by its position in the document."""
+
+    document = {
+        "call": {"name": "Autumn call"},
+        "proposal_roles": [{"key": "chair"}],
+        "workflow_steps": [
+            {"key": "check", "name": "Check"},
+            {
+                "key": "panel",
+                "name": "Panel meeting",
+                "description": "Long text",
+                "notification_rules": [{"trigger": "step_started"}],
+                "input_steps": ["check"],
+            },
+        ],
+        "checklists": [{"name": "Report", "questions": [{"description": "Q" * 90}]}],
+    }
+
+    def message(self, detail):
+        return call_transfer.refusal_message(self.document, ValidationError(detail))
+
+    def test_names_the_step_and_the_field(self):
+        self.assertEqual(
+            self.message({"workflow_steps[1]": {"round_scoped": ["No cut-off."]}}),
+            "Panel meeting → Round scoped: No cut-off.",
+        )
+
+    def test_leaves_out_what_names_no_field(self):
+        self.assertEqual(
+            self.message({"workflow_steps[0]": {"non_field_errors": ["Refused."]}}),
+            "Check: Refused.",
+        )
+
+    def test_shortens_a_long_question(self):
+        self.assertEqual(
+            self.message({"checklists[0].questions[0]": ["Refused."]}),
+            f"Report → {'Q' * 59}…: Refused.",
+        )
+
+    def test_names_the_list_of_an_entry_without_a_name(self):
+        self.assertEqual(
+            self.message({"proposal_roles[0].name": "This field is required."}),
+            "Proposal roles → Name: This field is required.",
+        )
+        # Not to be read as a setting of the step itself.
+        self.assertEqual(
+            self.message(
+                {"workflow_steps[1].notification_rules[0].is_enabled": ["No."]}
+            ),
+            "Panel meeting → Notification rules → Is enabled: No.",
+        )
+        self.assertEqual(
+            self.message({"workflow_steps[1].input_steps[0]": "No such step."}),
+            "Panel meeting → Input steps: No such step.",
+        )
+
+    def test_names_a_part_of_the_call(self):
+        self.assertEqual(
+            self.message({"call": {"external_url": ["Enter a valid URL."]}}),
+            "Call → External url: Enter a valid URL.",
+        )
+
+    def test_a_message_about_nothing_in_particular_stands_alone(self):
+        self.assertEqual(self.message("Refused."), "Refused.")
+
+
 class CallTransferSectionFlagsTest(test.APITestCase):
     def test_every_section_has_an_export_and_an_import_flag(self):
         export_flags = {
@@ -696,6 +765,99 @@ class CallTransferFormsTest(test.APITestCase):
         again = self.imported_call(exported)
         form = again.workflow_steps.get(key="administrative_check").checklist
         self.assertEqual(form.name, f"Panel report ({again.name}, 2)")
+
+    def use_another_form(self, name):
+        """A second step form of the call."""
+        step = self.call.workflow_steps.get(key="technical_assessment")
+        step.checklist = checklist_factories.ChecklistFactory(
+            name=name, checklist_type=ChecklistTypes.WORKFLOW_STEP
+        )
+        step.save()
+
+    def form_names(self, call):
+        """The names a document gives the forms, after checking that the steps
+        name them the same way."""
+        exported = self.export(call)
+        names = {
+            step["key"]: step["checklist"]["name"]
+            for step in exported["workflow_steps"]
+            if step["checklist"]
+        }
+        self.assertCountEqual(
+            names.values(), [c["name"] for c in exported["checklists"]]
+        )
+        return names
+
+    def test_a_form_and_its_copy_in_one_call_keep_their_names(self):
+        copy_name = f"Panel report ({self.call.name})"
+        self.use_another_form(copy_name)
+        self.assertEqual(
+            self.form_names(self.call),
+            {
+                "administrative_check": "Panel report",
+                "technical_assessment": copy_name,
+            },
+        )
+        new_call = self.imported_call(self.export())
+        self.assertEqual(
+            new_call.workflow_steps.filter(checklist__isnull=False)
+            .values("checklist")
+            .distinct()
+            .count(),
+            2,
+        )
+
+    def test_the_form_made_first_may_be_the_copy(self):
+        self.form.name = f"Panel report ({self.call.name})"
+        self.form.save()
+        self.use_another_form("Panel report")
+        self.assertEqual(
+            self.form_names(self.call),
+            {
+                "administrative_check": self.form.name,
+                "technical_assessment": "Panel report",
+            },
+        )
+
+    def test_two_copies_of_a_form_are_told_apart(self):
+        self.form.name = f"Panel report ({self.call.name})"
+        self.form.save()
+        self.use_another_form(f"Panel report ({self.call.name}, 2)")
+        self.assertEqual(
+            self.form_names(self.call),
+            {
+                "administrative_check": "Panel report",
+                "technical_assessment": f"Panel report ({self.call.name}, 2)",
+            },
+        )
+
+    def test_two_forms_renamed_alike_are_numbered(self):
+        self.use_another_form("Panel report")
+        self.assertEqual(
+            self.form_names(self.call),
+            {
+                "administrative_check": "Panel report",
+                "technical_assessment": "Panel report (2)",
+            },
+        )
+        self.imported_call(self.export())
+
+    def test_a_question_reading_another_form_names_it_as_the_document_does(self):
+        copy_name = f"Panel report ({self.call.name})"
+        self.use_another_form(copy_name)
+        other = self.call.workflow_steps.get(key="technical_assessment").checklist
+        source = checklist_factories.QuestionFactory(
+            checklist=other, operator="", question_type=QuestionTypes.TEXT_INPUT
+        )
+        self.revisions.question_type = QuestionTypes.TEXT_INPUT
+        self.revisions.prefill_from = source
+        self.revisions.save()
+        form = next(
+            c for c in self.export()["checklists"] if c["name"] == "Panel report"
+        )
+        self.assertEqual(
+            form["questions"][1]["prefill_from"]["form"]["name"], copy_name
+        )
 
     def test_unused_form_name_is_kept(self):
         exported = self.export()

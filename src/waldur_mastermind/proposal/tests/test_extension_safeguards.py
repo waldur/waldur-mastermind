@@ -47,13 +47,18 @@ class ExtensionSafeguardsTest(PostAwardBase):
         self.project.end_date = LATER
         self.project.save(update_fields=["end_date"])
 
-        self._complete(
+        response = self._complete(
             self.call_manager,
             self._active(run),
             WorkflowStepOutcomes.APPROVED,
             expected=status.HTTP_400_BAD_REQUEST,
         )
 
+        self.assertEqual(
+            str(response.data["detail"]),
+            "The extension cannot be applied: The end date must be after the "
+            "project's current end, 2031-06-30.",
+        )
         run.refresh_from_db()
         self.project.refresh_from_db()
         self.assertEqual(run.state, ProposalRunStates.OPEN)

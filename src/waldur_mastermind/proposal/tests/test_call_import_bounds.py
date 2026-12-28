@@ -48,6 +48,8 @@ class ImportedComponentsTest(test.APITestCase):
             for entry in self.document["requested_offerings"]
             if entry["offering"]["name"] == offering.name
         ]
+        position = self.document["requested_offerings"].index(self.entry)
+        self.place = f"requested_offerings[{position}].offering_components[0]"
         self.staff = structure_factories.UserFactory(is_staff=True)
 
     def import_(self):
@@ -68,7 +70,7 @@ class ImportedComponentsTest(test.APITestCase):
         call, _, warnings = self.import_()
         [rule] = self.rules(call)
         self.assertEqual(rule.max_per_proposal, 5)
-        self.assertTrue(any("component rule left out" in w for w in warnings), warnings)
+        self.assertTrue(any("Component rule left out" in w for w in warnings), warnings)
 
     def test_one_pool_per_component_and_round(self):
         self.entry["offering_components"] = [
@@ -87,11 +89,29 @@ class ImportedComponentsTest(test.APITestCase):
         self.assertTrue(any("whole call" in w for w in warnings), warnings)
         self.assertTrue(any("was not imported" in w for w in warnings), warnings)
 
+    def test_a_pool_it_may_not_hold_is_left_out(self):
+        self.entry["offering_components"] = [
+            dict(COMPONENT, pools=[{"round": None, "offered_total": "-1"}])
+        ]
+        call, _, warnings = self.import_()
+        [rule] = self.rules(call)
+        self.assertFalse(rule.pools.exists())
+        self.assertIn(
+            f"{self.place}.pools[0].offered_total: Ensure this value is greater "
+            "than or equal to 0. Pool left out.",
+            warnings,
+        )
+
     def test_a_component_the_plan_does_not_price_is_left_out(self):
         self.entry["offering_components"] = [dict(COMPONENT, component_type="gpu")]
         call, _, warnings = self.import_()
         self.assertFalse(self.rules(call).exists())
-        self.assertTrue(any("component rule left out" in w for w in warnings), warnings)
+        self.assertIn(
+            f"{self.place}.component_type: "
+            "The offering's plan does not price a component of this type billed "
+            "by its limit. Component rule left out.",
+            warnings,
+        )
 
     def test_a_rule_its_resource_templates_fall_outside_of_is_left_out(self):
         self.entry["resource_templates"] = [
