@@ -7,11 +7,6 @@ from pydantic.v1 import BaseModel, Field
 from saml2.entity_category.edugain import COC
 
 
-class ExternalLink(BaseModel):
-    label: str
-    url: str
-
-
 class WaldurCore(BaseModel):
     EXTENSIONS_AUTOREGISTER: bool = Field(
         True,
@@ -112,13 +107,6 @@ class WaldurCore(BaseModel):
         "Notifications from Waldur",
         description="It is used as a subject of email emitted by event logging hook.",
     )
-    LOGGING_REPORT_DIRECTORY: str = Field(
-        "/var/log/waldur", description="Directory where log files are located."
-    )
-    LOGGING_REPORT_INTERVAL: timedelta = Field(
-        timedelta(days=7),
-        description="Files older that specified interval are filtered out.",
-    )
     EVENT_RETENTION_DAYS: int = Field(
         0,
         description="Delete events older than this many days, together with "
@@ -212,9 +200,6 @@ class WaldurCore(BaseModel):
         [],
         description="List of authentication methods for which a manual update of user details is not allowed.",
     )
-    ATTACHMENT_LINK_MAX_AGE: timedelta = Field(
-        timedelta(hours=1), description="Max age of secure token for media download."
-    )
     EMAIL_CHANGE_MAX_AGE: timedelta = Field(
         timedelta(days=1), description="Max age of change email request."
     )
@@ -239,31 +224,12 @@ class WaldurCore(BaseModel):
         None,
         description="Site ID is used by Matomo analytics application.",
     )
-    SUPPORT_PORTAL_URL: str = Field(
-        "", description="Support portal URL is rendered as a shortcut on dashboard"
-    )
-    EXTERNAL_LINKS: list[ExternalLink] = Field(
-        [],
-        description="Render external links in dropdown in header. "
-        "Each item should be object with label and url fields. "
-        'For example: {"label": "Helpdesk", "url": "`https://example.com/`"}',
-    )
     USER_MANDATORY_FIELDS: list[str] = Field(
         ["first_name", "last_name", "email"],
         description="List of user profile attributes that would be required for filling in HomePort. "
         "Note that backend will not be affected. If a mandatory field is missing in profile, "
         "a profile edit view will be forced upon user on any HomePort logged in action. "
         "Possible values are: description, email, full_name, job_title, organization, phone_number",
-    )
-    USER_REGISTRATION_HIDDEN_FIELDS: list[str] = Field(
-        [
-            "registration_method",
-            "job_title",
-            "phone_number",
-            "organization",
-        ],
-        description="List of user profile attributes that would be concealed on registration form in HomePort. "
-        "Possible values are: job_title, registration_method, phone_number",
     )
 
     INVITATION_CIVIL_NUMBER_LABEL: str = Field(
@@ -463,10 +429,7 @@ class WaldurCore(BaseModel):
             "TRANSLATION_DOMAIN",
             "MATOMO_URL_BASE",
             "MATOMO_SITE_ID",
-            "SUPPORT_PORTAL_URL",
-            "EXTERNAL_LINKS",
             "USER_MANDATORY_FIELDS",
-            "USER_REGISTRATION_HIDDEN_FIELDS",
             "INVITATION_CIVIL_NUMBER_LABEL",
             "HOMEPORT_SENTRY_DSN",
             "HOMEPORT_SENTRY_ENVIRONMENT",
@@ -483,37 +446,11 @@ class WaldurCore(BaseModel):
 
 
 class WaldurUserActions(BaseModel):
-    """Configuration for user actions notification system."""
-
-    ENABLED: bool = Field(
-        False,
-        description="Enable the user actions notification system.",
-    )
-
-    MAX_ACTIONS_PER_USER: int = Field(
-        100,
-        description="Maximum number of actions to store per user.",
-    )
-
-    DEFAULT_SILENCE_DURATION_DAYS: int = Field(
-        7,
-        description="Default number of days to silence actions when no duration is specified.",
-    )
-
-    NOTIFICATION_ENABLED: bool = Field(
-        False,
-        description="Enable daily digest notifications for user actions.",
-    )
-
-    HIGH_URGENCY_NOTIFICATION_THRESHOLD: int = Field(
-        1,
-        description="Number of high urgency actions that trigger immediate notification.",
-    )
-
-    CLEANUP_EXECUTION_HISTORY_DAYS: int = Field(
-        90,
-        description="Number of days to keep action execution history.",
-    )
+    """
+    Has no parameters: user actions are configured by the runtime settings
+    USER_ACTIONS_*. The section stays, so that an override.conf.py that assigns
+    one of its former keys does not fail with a NameError at startup.
+    """
 
 
 class WaldurAuthSocial(BaseModel):
@@ -622,18 +559,6 @@ class WaldurSlurm(BaseModel):
     ENABLED: bool = Field(
         False,
         description="Enable support for SLURM plugin in a deployment",
-    )
-    CUSTOMER_PREFIX: str = Field(
-        "waldur_customer_",
-        description="Prefix for SLURM account name corresponding to Waldur organization.",
-    )
-    PROJECT_PREFIX: str = Field(
-        "waldur_project_",
-        description="Prefix for SLURM account name corresponding to Waldur project.",
-    )
-    ALLOCATION_PREFIX: str = Field(
-        "waldur_allocation_",
-        description="Prefix for SLURM account name corresponding to Waldur allocation",
     )
     DEFAULT_LIMITS: dict[str, int] = Field(
         {
@@ -892,13 +817,6 @@ class WaldurOpenstack(BaseModel):
         ),
     )
 
-    SUBNET: dict[str, str] = Field(
-        {
-            "ALLOCATION_POOL_START": "{first_octet}.{second_octet}.{third_octet}.10",
-            "ALLOCATION_POOL_END": "{first_octet}.{second_octet}.{third_octet}.200",
-        },
-        description="Default allocation pool for auto-created internal network",
-    )
     DEFAULT_BLACKLISTED_USERNAMES: list[str] = Field(
         ["admin", "service"],
         description="Usernames that cannot be created by Waldur in OpenStack",
