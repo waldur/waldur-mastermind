@@ -40,7 +40,6 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import PermissionEnum
@@ -51,6 +50,7 @@ from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
+from waldur_mastermind.marketplace.accounts.settings_groups import AccountSettings
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.plugin_options import AccountPluginOptions
 from waldur_mastermind.marketplace.enums import (
@@ -66,6 +66,7 @@ from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 
@@ -113,7 +114,9 @@ ANNOTATION_PREFIX = "_warning_"
 
 
 def stuck_after() -> datetime.timedelta:
-    return datetime.timedelta(hours=config.OFFERING_USER_STUCK_AFTER_HOURS)
+    return datetime.timedelta(
+        hours=AccountSettings.load().offering_user_stuck_after_hours
+    )
 
 
 @dataclass(frozen=True)
@@ -493,7 +496,10 @@ def missing_accounts(offering) -> list:
         return []
 
     consented = None
-    if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS and offering.has_terms_of_service():
+    if (
+        OfferingAccessSettings.load().enforce_user_consent_for_offerings
+        and offering.has_terms_of_service()
+    ):
         consented = set(
             catalog_models.UserOfferingConsent.objects.filter(
                 offering=offering,
@@ -650,7 +656,7 @@ def resource_warnings(offering) -> list:
 def hidden_incomplete_profile_count(offering) -> int:
     """Accounts that providers do not see, because profile completeness is
     enforced and their user's profile lacks an attribute the offering exposes."""
-    if not config.ENFORCE_OFFERING_USER_PROFILE_COMPLETENESS:
+    if not AccountSettings.load().enforce_offering_user_profile_completeness:
         return 0
     return (
         accounts_models.OfferingUser.objects.filter(offering=offering)

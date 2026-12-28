@@ -1,44 +1,30 @@
+from waldur_auth_social.settings_groups import PROVIDER_CHOICES
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.core.enums import (
     GENDER_CHOICES,
     CoreStates,
     FindingSeverities,
+    FontFamilies,
+    IdentityDeactivationPolicies,
+    LoginPageLayouts,
     ReauthenticationAction,
     ReauthenticationMethod,
+    ReportingScreens,
+    ServiceAccessModes,
+    SidebarStyles,
     TableGrowthPeriods,
+    UserAttributes,
 )
 from waldur_core.core.features import SCOPES as FEATURE_SCOPES
 from waldur_core.logging.enums import ObservableObjectType, QueueKind
 from waldur_core.onboarding.enums import VerificationStatus
+from waldur_core.onboarding.settings_groups import ONBOARDING_VALIDATION_CHOICES
 from waldur_core.permissions.enums import TYPE_MAP
-from waldur_core.server.constance_settings import (
-    AI_ASSISTANT_ENABLED_ROLES_CHOICES,
-    DEACTIVATION_POLICY_CHOICES,
-    FONT_FAMILY_CHOICES,
-    LOGIN_PAGE_LAYOUT_CHOICES,
-    MARKETPLACE_CARD_STYLE_CHOICES,
-    MARKETPLACE_LAYOUT_MODE_CHOICES,
-    MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
-    OFFERING_TYPE_CHOICES,
-    OFFERING_VISIBILITY_CHOICES,
-    ONBOARDING_VALIDATION_CHOICES,
-    OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES,
-    OPERATOR_REPORT_DAY_OF_WEEK_CHOICES,
-    PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
-    PROVIDER_CHOICES,
-    REPORTING_SCREEN_CHOICES,
-    SCIM_USER_MATCH_ATTRIBUTE_CHOICES,
-    SCRIPT_RUN_MODE_CHOICES,
-    SERVICE_ACCESS_MODE_CHOICES,
-    SIDEBAR_STYLE_CHOICES,
-    SSH_KEY_TYPE_CHOICES,
-    SUPPORT_BACKEND_CHOICES,
-    USER_ATTRIBUTE_CHOICES,
-    ZAMMAD_ARTICLE_TYPE_CHOICES,
-)
-from waldur_core.users.enums import InvitationState, MicroAppModes
+from waldur_core.structure.enums import SshKeyTypes, Weekdays
+from waldur_core.users.enums import InvitationState, MicroAppModes, ScimMatchAttributes
 from waldur_mastermind.chat.enums import FeedbackCategory
 from waldur_mastermind.chat.input_guards.base import SeverityLevel
+from waldur_mastermind.chat.settings_groups import AI_ASSISTANT_ENABLED_ROLES_CHOICES
 from waldur_mastermind.common.enums import Units
 from waldur_mastermind.infosystem import availability as infosystem_availability
 from waldur_mastermind.infosystem import enums as infosystem_enums
@@ -52,6 +38,8 @@ from waldur_mastermind.marketplace.enums import (
     AccountScopes,
     AccountSettingSources,
     BillingModes,
+    MarketplaceCardStyles,
+    MarketplaceLayoutModes,
     OfferingReleaseStatuses,
     OfferingStates,
     OfferingUserStates,
@@ -77,11 +65,20 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.offering_merge import (
     coverage as offering_merge_coverage,
 )
+from waldur_mastermind.marketplace.settings_groups import (
+    OFFERING_TYPE_CHOICES,
+    OFFERING_VISIBILITY_CHOICES,
+    SUPPORT_BACKEND_CHOICES,
+)
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
+from waldur_mastermind.marketplace_script.settings_groups import SCRIPT_RUN_MODE_CHOICES
 from waldur_mastermind.marketplace_site_agent.enums import (
     AgentHealthProblems,
     AgentServiceState,
     LogLevel,
+)
+from waldur_mastermind.matrix_chat.settings_groups import (
+    MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
 )
 from waldur_mastermind.policy.structures import PolicyGates
 from waldur_mastermind.proposal.enums import (
@@ -123,7 +120,11 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepOutcomes,
     WorkflowVersionReasons,
 )
-from waldur_mastermind.support.enums import IssueStatusTypes
+from waldur_mastermind.proposal.settings_groups import (
+    PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
+)
+from waldur_mastermind.support.enums import IssueStatusTypes, ZammadArticleTypes
+from waldur_openportal.settings_groups import OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES
 from waldur_openstack.enums import Ipv6Modes, RbacPolicyDirections
 from waldur_rancher.enums import (
     RANCHER_TEMPLATE_QUESTION_TYPE,
@@ -442,8 +443,8 @@ SPECTACULAR_SETTINGS = {
         # Shared by the spending limit status of resources and of API keys.
         "SpendingLimitPeriodEnum": SpendingLimitPeriods.choices,
         "PolicyPeriodEnum": PolicyPeriods,
-        "UserAttributeEnum": USER_ATTRIBUTE_CHOICES,
-        # Shared by the two DEFAULT_PROPOSAL_*_FIELDS Constance settings.
+        "UserAttributeEnum": UserAttributes.choices,
+        # Shared by the two DEFAULT_PROPOSAL_*_FIELDS settings.
         "ProposalConfigurableFieldEnum": PROPOSAL_CONFIGURABLE_FIELD_CHOICES,
         "OfferingTypeEnum": OFFERING_TYPE_CHOICES,
         "OnboardingValidationEnum": ONBOARDING_VALIDATION_CHOICES,
@@ -451,23 +452,23 @@ SPECTACULAR_SETTINGS = {
         # setting's enum is named after its key, e.g. "SIDEBARSTYLEEnum".
         "AiAssistantEnabledRolesEnum": AI_ASSISTANT_ENABLED_ROLES_CHOICES,
         "DefaultIdpEnum": PROVIDER_CHOICES,
-        "FontFamilyEnum": FONT_FAMILY_CHOICES,
-        "IdentityDeactivationPolicyEnum": DEACTIVATION_POLICY_CHOICES,
-        "LoginPageLayoutEnum": LOGIN_PAGE_LAYOUT_CHOICES,
-        "MarketplaceCardStyleEnum": MARKETPLACE_CARD_STYLE_CHOICES,
-        "MarketplaceLayoutModeEnum": MARKETPLACE_LAYOUT_MODE_CHOICES,
+        "FontFamilyEnum": FontFamilies.choices,
+        "IdentityDeactivationPolicyEnum": IdentityDeactivationPolicies.choices,
+        "LoginPageLayoutEnum": LoginPageLayouts.choices,
+        "MarketplaceCardStyleEnum": MarketplaceCardStyles.choices,
+        "MarketplaceLayoutModeEnum": MarketplaceLayoutModes.choices,
         "OfferingVisibilityModeEnum": OFFERING_VISIBILITY_CHOICES,
         "OpenPortalMembershipSyncModeEnum": OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES,
-        "OperatorReportDayOfWeekEnum": OPERATOR_REPORT_DAY_OF_WEEK_CHOICES,
-        "ReportingScreenEnum": REPORTING_SCREEN_CHOICES,
-        "ScimUserMatchAttributeEnum": SCIM_USER_MATCH_ATTRIBUTE_CHOICES,
+        "OperatorReportDayOfWeekEnum": Weekdays.choices,
+        "ReportingScreenEnum": ReportingScreens.choices,
+        "ScimUserMatchAttributeEnum": ScimMatchAttributes.choices,
         "ScriptRunModeEnum": SCRIPT_RUN_MODE_CHOICES,
-        "ServiceAccessModeEnum": SERVICE_ACCESS_MODE_CHOICES,
-        "SidebarStyleEnum": SIDEBAR_STYLE_CHOICES,
-        "SshKeyTypeEnum": SSH_KEY_TYPE_CHOICES,
+        "ServiceAccessModeEnum": ServiceAccessModes.choices,
+        "SidebarStyleEnum": SidebarStyles.choices,
+        "SshKeyTypeEnum": SshKeyTypes.choices,
         # Also the backend of a support issue, user, priority and the like.
         "SupportBackendTypeEnum": SUPPORT_BACKEND_CHOICES,
-        "ZammadArticleTypeEnum": ZAMMAD_ARTICLE_TYPE_CHOICES,
+        "ZammadArticleTypeEnum": ZammadArticleTypes.choices,
         # Protocol fields - avoid collision between Pool/Listener (TCP/UDP) and SecurityGroupRule (tcp/udp/icmp)
         # Pool and Listener share the same TCP/UDP choices - use single enum name to avoid duplication
         # Lazy import path (no waldur_openstack.models at settings load — AppRegistryNotReady)

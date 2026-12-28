@@ -32,7 +32,6 @@ from rest_framework.settings import api_settings
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
-from waldur_core.configuration import config
 from waldur_core.core import contributions as field_contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
@@ -41,7 +40,6 @@ from waldur_core.core.enums import ReviewStates as CoreReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import DESCRIPTION_LENGTH
 from waldur_core.core.permissions import has_staff_access
-from waldur_core.core.validators import get_project_name_regex_error
 from waldur_core.core.yaml_utils import load_document
 from waldur_core.logging import models as logging_models
 from waldur_core.media import models as media_models
@@ -61,6 +59,7 @@ from waldur_core.permissions.models import Role
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer
+from waldur_core.structure.validators import get_project_name_regex_error
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
@@ -175,6 +174,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
 )
+from waldur_mastermind.proposal.settings_groups import ProposalSettings
 
 from . import (
     allocation_names,
@@ -6557,7 +6557,9 @@ class ProtectedRoundSerializer(
     def create(self, validated_data):
         # Set a default value if not provided by the user
         if "review_duration_in_days" not in validated_data:
-            validated_data["review_duration_in_days"] = config.PROPOSAL_REVIEW_DURATION
+            validated_data["review_duration_in_days"] = (
+                ProposalSettings.load().proposal_review_duration
+            )
 
         return super().create(validated_data)
 

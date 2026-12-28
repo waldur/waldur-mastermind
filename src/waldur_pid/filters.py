@@ -1,8 +1,8 @@
 import django_filters
 
-from waldur_core.configuration import config
 from waldur_core.core import filters as core_filters
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_pid import models
 
 
@@ -22,7 +22,7 @@ class OfferingReferralFilter(django_filters.FilterSet):
 
 class OfferingReferralScopeFilterBackend(core_filters.GenericKeyFilterBackend):
     def is_anonymous_allowed(self):
-        return config.ANONYMOUS_USER_CAN_VIEW_OFFERINGS
+        return OfferingAccessSettings.load().anonymous_user_can_view_offerings
 
     def get_related_models(self):
         return [catalog_models.Offering]

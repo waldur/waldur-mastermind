@@ -9,8 +9,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import decorators, response, status
 
-from waldur_core.configuration import config
-from waldur_core.configuration.models import Setting, Source
+from waldur_core.configuration.models import Source
 from waldur_core.core import views as core_views
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
@@ -19,6 +18,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
+from waldur_mastermind.waldur_arrow.settings_groups import ArrowSyncSettings
 
 from . import billing_changes, filters, models, serializers, tasks
 from .backend import (
@@ -2000,7 +2000,7 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         """
         Pause sync operations.
 
-        Can pause globally (via Constance config) or per-settings.
+        Can pause globally (for the whole site) or per-settings.
         """
         input_serializer = serializers.SyncPauseRequestSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
@@ -2011,10 +2011,9 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         result = {"paused": []}
 
         if pause_global:
-            # Pause global sync via Constance
-            Setting.objects.set(
-                "ARROW_CONSUMPTION_SYNC_ENABLED",
-                False,
+            # Pause global sync
+            ArrowSyncSettings.change(
+                {"consumption_sync_enabled": False},
                 source=Source.API,
                 user=request.user,
             )
@@ -2056,7 +2055,7 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         """
         Resume sync operations.
 
-        Can resume globally (via Constance config) or per-settings.
+        Can resume globally (for the whole site) or per-settings.
         """
         input_serializer = serializers.SyncPauseRequestSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
@@ -2067,10 +2066,9 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         result = {"resumed": []}
 
         if pause_global:
-            # Resume global sync via Constance
-            Setting.objects.set(
-                "ARROW_CONSUMPTION_SYNC_ENABLED",
-                True,
+            # Resume global sync
+            ArrowSyncSettings.change(
+                {"consumption_sync_enabled": True},
                 source=Source.API,
                 user=request.user,
             )
@@ -2124,9 +2122,7 @@ class ArrowBillingSyncViewSet(core_views.ActionsViewSet):
         )
 
         data = {
-            "global_sync_enabled": getattr(
-                config, "ARROW_CONSUMPTION_SYNC_ENABLED", False
-            ),
+            "global_sync_enabled": ArrowSyncSettings.load().consumption_sync_enabled,
             "settings_sync_enabled": settings.sync_enabled if settings else False,
             "settings_uuid": settings.uuid if settings else None,
             "last_sync_run": last_sync,

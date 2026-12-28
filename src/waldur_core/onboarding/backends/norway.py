@@ -9,8 +9,8 @@ from typing import Any, cast
 
 import requests
 
-from waldur_core.configuration import config
 from waldur_core.onboarding import enums
+from waldur_core.onboarding.settings_groups import BusinessRegisterSettings
 
 from .base import (
     CompanyRegistryBackend,
@@ -33,7 +33,7 @@ class NorwayRegisterBackend(CompanyRegistryBackend):
     """
 
     def __init__(self):
-        self.api_url = config.ONBOARDING_BREG_API_URL.rstrip("/") + "/"
+        self.api_url = BusinessRegisterSettings.load().breg_api_url.rstrip("/") + "/"
 
     @property
     def token(self):

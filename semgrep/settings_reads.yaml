@@ -1,0 +1,18 @@
+rules:
+  - id: no-config-key-reads
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Read `$KEY` through its typed group, `<Group>.load().<field>`, and write it
+      with `<Group>.change()` (#1868): `config.<KEY>` has no declared type. The
+      group is in settings_groups.py of the app that owns the setting. See
+      docs/constance-settings.md.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern: config.$KEY
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: "^[A-Z][A-Z0-9_]*$"

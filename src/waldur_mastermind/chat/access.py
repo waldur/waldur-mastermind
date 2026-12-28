@@ -8,15 +8,15 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from waldur_core.configuration import config
 from waldur_core.core import access as core_access
 from waldur_mastermind.chat.enums import AssistantEnabledRoles
+from waldur_mastermind.chat.settings_groups import AssistantSettings
 
 
 def role_refusal(user):
     """Why AI_ASSISTANT_ENABLED_ROLES keeps ``user`` from the assistant, or
     None if it lets them in."""
-    enabled_roles = config.AI_ASSISTANT_ENABLED_ROLES
+    enabled_roles = AssistantSettings.load().enabled_roles
     if enabled_roles == AssistantEnabledRoles.DISABLED:
         return _("AI Assistant is not available.")
     if enabled_roles == AssistantEnabledRoles.STAFF:

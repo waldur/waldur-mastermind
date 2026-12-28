@@ -5,7 +5,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import models as django_models
 from django.db.models import Exists, OuterRef, Q
 
-from waldur_core.configuration import config
 from waldur_core.core import managers as core_managers
 from waldur_core.core.models import User
 from waldur_core.core.utils import is_uuid_like
@@ -27,6 +26,7 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OfferingVisibilityModes,
 )
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 if TYPE_CHECKING:
     # The querysets name them only in strings, which ruff does not read.
@@ -227,7 +227,7 @@ class OfferingQuerySet(django_models.QuerySet["Offering"]):
         queryset = self.filter(state__in=[OfferingStates.ACTIVE, OfferingStates.PAUSED])
 
         if user.is_anonymous:
-            if not config.ANONYMOUS_USER_CAN_VIEW_OFFERINGS:
+            if not OfferingAccessSettings.load().anonymous_user_can_view_offerings:
                 return self.none()
             else:
                 return self._exclude_restricted_offerings(
@@ -261,10 +261,8 @@ class OfferingQuerySet(django_models.QuerySet["Offering"]):
 
         # catalog.pat_catalog.shared_offerings_q narrows this for a token
         # bound to organizations by the same modes: change the two together.
-        visibility_mode = getattr(
-            config,
-            "RESTRICTED_OFFERING_VISIBILITY_MODE",
-            OfferingVisibilityModes.SHOW_ALL,
+        visibility_mode = (
+            OfferingAccessSettings.load().restricted_offering_visibility_mode
         )
 
         # require_membership: user must belong to at least one org/project

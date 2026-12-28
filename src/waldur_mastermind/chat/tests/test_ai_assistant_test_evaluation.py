@@ -151,7 +151,7 @@ class TestEvaluationScoringTest(TestCase):
                 return_value={scenario.category: [scenario]},
                 side_effect=scenarios_error,
             ),
-            mock.patch(f"{_COMMAND_MODULE}.config", **config_attrs),
+            override_config(**config_attrs),
         ):
             out = mock.MagicMock()
             try:

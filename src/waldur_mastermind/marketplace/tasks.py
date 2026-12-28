@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 
 from waldur_core import _get_version
-from waldur_core.configuration import config
+from waldur_core.configuration.models import Source
 from waldur_core.core import features as core_features
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
@@ -16,6 +16,10 @@ from waldur_core.structure import tasks as structure_tasks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
+)
+from waldur_mastermind.marketplace.settings_groups import (
+    ServiceDeskSettings,
+    TelemetrySettings,
 )
 from waldur_mastermind.marketplace.software_catalog.tasks import (  # noqa: F401
     NAME_TO_CATALOG_TYPE,
@@ -39,13 +43,16 @@ def send_metrics():
         return
 
     # skip sending if setting is unset
-    if not config.TELEMETRY_URL:
+    telemetry_settings = TelemetrySettings.load()
+    if not telemetry_settings.url:
         return
 
-    deployment_id = config.TELEMETRY_DEPLOYMENT_ID
+    deployment_id = telemetry_settings.deployment_id
     if not deployment_id:
         deployment_id = uuid_mod.uuid4().hex
-        config.TELEMETRY_DEPLOYMENT_ID = deployment_id
+        TelemetrySettings.change(
+            {"deployment_id": deployment_id}, source=Source.APPLICATION
+        )
 
     deployment_type = core_utils.get_deployment_type()
     first_event = logging_models.Event.objects.order_by("created").first()
@@ -53,11 +60,12 @@ def send_metrics():
         first_event.created.strftime("%Y-%m-%d %H:%M:%S.%f%z") if first_event else None
     )
     installation_date_str = str(installation_date) if installation_date else None
+    service_desk_settings = ServiceDeskSettings.load()
     params = {
         "deployment_id": deployment_id,
         "deployment_type": deployment_type,
-        "helpdesk_backend": config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE,
-        "helpdesk_integration_status": config.WALDUR_SUPPORT_ENABLED,
+        "helpdesk_backend": service_desk_settings.active_backend_type,
+        "helpdesk_integration_status": service_desk_settings.enabled,
         "number_of_users": core_models.User.objects.filter(is_active=True).count(),
         "number_of_offerings": catalog_models.Offering.objects.filter(
             state__in=(
@@ -82,7 +90,7 @@ def send_metrics():
     }
     if installation_date_str:
         params["installation_date"] = installation_date_str
-    url = config.TELEMETRY_URL + f"v{config.TELEMETRY_VERSION}/metrics/"
+    url = telemetry_settings.url + f"v{telemetry_settings.version}/metrics/"
     try:
         response = requests.post(url, json=params, timeout=30)
     except requests.RequestException as e:

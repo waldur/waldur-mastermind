@@ -30,6 +30,7 @@ from waldur_openstack.session import (
     get_nova_client,
     recover_cached_session,
 )
+from waldur_openstack.settings_groups import OpenStackCallLogSettings
 from waldur_openstack.tasks import TenantSubresourcesPullTask
 from waldur_openstack.tests import fixtures
 
@@ -465,13 +466,10 @@ class TestTimedSession:
         patched_parent_request.return_value = response
         self._set_elapsed_ms(deterministic_clock, 5)
 
-        broken_config = mock.MagicMock()
-        type(broken_config).OPENSTACK_LOG_CALLS_ENABLED = mock.PropertyMock(
-            side_effect=RuntimeError("db unavailable")
-        )
-
         session = TimedSession()
-        with mock.patch("waldur_openstack.session.config", broken_config):
+        with mock.patch.object(
+            OpenStackCallLogSettings, "load", side_effect=RuntimeError("db unavailable")
+        ):
             with caplog.at_level(logging.INFO, logger=CALLS_LOGGER):
                 result = session.request("/v2.1/servers", "GET")
 

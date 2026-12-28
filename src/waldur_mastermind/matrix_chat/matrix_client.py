@@ -16,9 +16,13 @@ from django.db.models import Q
 from django.utils import timezone
 from markdown_it import MarkdownIt
 
-from waldur_core.configuration import config
 from waldur_core.core.clean_html import clean_html
 from waldur_core.core.models import User
+from waldur_core.core.settings_groups import SiteSettings
+from waldur_mastermind.matrix_chat.settings_groups import (
+    MatrixHomeserverSettings,
+    MatrixSettings,
+)
 
 from . import scopes
 from .enums import ExternalLoginMethods
@@ -156,32 +160,41 @@ class MatrixAdminRequired(MatrixClientError):
 def get_bot_display_name():
     # Derived from SITE_NAME so whitelabel deployments don't surface "Waldur"
     # in Matrix clients.
-    return f"{config.SITE_NAME} Bot"
+    return f"{SiteSettings.load().site_name} Bot"
 
 
 def is_homeserver_configured():
     """Whether Waldur can act on the homeserver, whether or not chat is on."""
-    return bool(config.MATRIX_HOMESERVER_URL and config.MATRIX_APPSERVICE_AS_TOKEN)
+    matrix_homeserver_settings = MatrixHomeserverSettings.load()
+    return bool(
+        matrix_homeserver_settings.homeserver_url
+        and matrix_homeserver_settings.appservice_as_token
+    )
 
 
 def is_enabled():
-    return bool(config.MATRIX_ENABLED) and is_homeserver_configured()
+    return bool(MatrixSettings.load().enabled) and is_homeserver_configured()
 
 
 def get_bot_user_id():
     """Return the bot's full Matrix user ID."""
-    localpart = config.MATRIX_APPSERVICE_SENDER_LOCALPART or "waldur-bot"
-    return f"@{localpart}:{config.MATRIX_HOMESERVER_DOMAIN}"
+    matrix_homeserver_settings = MatrixHomeserverSettings.load()
+    localpart = matrix_homeserver_settings.appservice_sender_localpart or "waldur-bot"
+    return f"@{localpart}:{matrix_homeserver_settings.homeserver_domain}"
 
 
 def _get_as_token():
     """Return the appservice token Waldur authenticates to the homeserver with."""
-    return config.MATRIX_APPSERVICE_AS_TOKEN
+    return MatrixHomeserverSettings.load().appservice_as_token
 
 
 def _get_client_params():
     """Read config values synchronously (safe from sync context) and return them."""
-    return config.MATRIX_HOMESERVER_URL, get_bot_user_id(), _get_as_token()
+    return (
+        MatrixHomeserverSettings.load().homeserver_url,
+        get_bot_user_id(),
+        _get_as_token(),
+    )
 
 
 def get_public_homeserver_url():
@@ -194,14 +207,19 @@ def get_public_homeserver_url():
     Docker-internal name (`http://tuwunel.internal:6167`) on the backend vs
     a Caddy-proxied public URL (`https://waldur.example.com`) in the browser.
     """
-    return config.MATRIX_HOMESERVER_PUBLIC_URL or config.MATRIX_HOMESERVER_URL
+    matrix_homeserver_settings = MatrixHomeserverSettings.load()
+    return (
+        matrix_homeserver_settings.homeserver_public_url
+        or matrix_homeserver_settings.homeserver_url
+    )
 
 
 def ensure_bot_user_exists():
     """Register the appservice bot user on the homeserver if it doesn't exist."""
-    homeserver_url = config.MATRIX_HOMESERVER_URL
+    matrix_homeserver_settings = MatrixHomeserverSettings.load()
+    homeserver_url = matrix_homeserver_settings.homeserver_url
     as_token = _get_as_token()
-    localpart = config.MATRIX_APPSERVICE_SENDER_LOCALPART or "waldur-bot"
+    localpart = matrix_homeserver_settings.appservice_sender_localpart or "waldur-bot"
     bot_user_id = get_bot_user_id()
 
     if not homeserver_url or not as_token:
@@ -359,7 +377,7 @@ def _create_room_request(name, alias_localpart, is_private):
 
 
 def _alias_path(alias_localpart):
-    alias = f"#{alias_localpart}:{config.MATRIX_HOMESERVER_DOMAIN}"
+    alias = f"#{alias_localpart}:{MatrixHomeserverSettings.load().homeserver_domain}"
     return f"/_matrix/client/v3/directory/room/{quote(alias, safe='')}"
 
 
@@ -494,7 +512,10 @@ def join_room_as_user(room_id, matrix_user_id):
     """
     return _run_async(
         _join_room_as_user_async(
-            config.MATRIX_HOMESERVER_URL, _get_as_token(), room_id, matrix_user_id
+            MatrixHomeserverSettings.load().homeserver_url,
+            _get_as_token(),
+            room_id,
+            matrix_user_id,
         )
     )
 
@@ -532,7 +553,10 @@ def leave_room_as_user(room_id, matrix_user_id):
         raise MatrixClientError(f"Refusing to take the bot out of {room_id}")
     return _run_async(
         _leave_room_as_user_async(
-            config.MATRIX_HOMESERVER_URL, _get_as_token(), room_id, matrix_user_id
+            MatrixHomeserverSettings.load().homeserver_url,
+            _get_as_token(),
+            room_id,
+            matrix_user_id,
         )
     )
 
@@ -1103,14 +1127,15 @@ def ensure_user_exists(waldur_user):
     # Extract localpart from the full matrix user ID (@localpart:domain)
     localpart = matrix_user_id.split(":")[0].lstrip("@")
 
-    secret = config.MATRIX_USER_REGISTRATION_SECRET
+    matrix_homeserver_settings = MatrixHomeserverSettings.load()
+    secret = matrix_homeserver_settings.user_registration_secret
     if not secret:
         raise MatrixClientError(
             "MATRIX_USER_REGISTRATION_SECRET must be configured for user provisioning"
         )
 
     homeserver_url, bot_user_id, _ = _get_client_params()
-    as_token = config.MATRIX_APPSERVICE_AS_TOKEN
+    as_token = matrix_homeserver_settings.appservice_as_token
     if not as_token:
         raise MatrixClientError(
             "MATRIX_APPSERVICE_AS_TOKEN must be configured for user provisioning"
@@ -1180,7 +1205,7 @@ def ensure_user_exists(waldur_user):
 
 def set_display_name(matrix_user_id, display_name):
     """Set the Matrix display name for a user via the appservice token."""
-    homeserver_url = config.MATRIX_HOMESERVER_URL
+    homeserver_url = MatrixHomeserverSettings.load().homeserver_url
     as_token = _get_as_token()
     if not as_token:
         return
@@ -1252,7 +1277,7 @@ def sso_reaches_other_subject(username, matrix_user_id):
     ID, as the Kelvin sign in "\u212aate" does: that ID is also the claim of the
     user kate. False when single sign-on is off.
     """
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
+    if MatrixSettings.load().external_login_method != ExternalLoginMethods.OIDC:
         return False
     if not username.isascii():
         return True
@@ -1262,7 +1287,8 @@ def sso_reaches_other_subject(username, matrix_user_id):
 def _sso_exposure(username, registration_method, matrix_user_id, shares_claim):
     """Why, with single sign-on, someone other than the user could sign in to
     the ID; None if no one could."""
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
+    matrix_settings = MatrixSettings.load()
+    if matrix_settings.external_login_method != ExternalLoginMethods.OIDC:
         return None
     if sso_reaches_other_subject(username, matrix_user_id):
         return (
@@ -1271,7 +1297,7 @@ def _sso_exposure(username, registration_method, matrix_user_id, shares_claim):
     # The homeserver signs in any subject of its own identity provider, so an
     # account named after a user who signs in to Waldur some other way, such
     # as a local or SAML user bob, belongs to whoever that provider calls bob.
-    sso_method = config.MATRIX_SSO_REGISTRATION_METHOD.strip()
+    sso_method = matrix_settings.sso_registration_method.strip()
     if not sso_method:
         return "MATRIX_SSO_REGISTRATION_METHOD is not set"
     if registration_method != sso_method:
@@ -1305,7 +1331,7 @@ def _shares_claim(waldur_user):
 def sso_exposure(waldur_user, matrix_user_id):
     """Why, with single sign-on, someone other than `waldur_user` could sign in
     to `matrix_user_id`; None if no one could, or single sign-on is off."""
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
+    if MatrixSettings.load().external_login_method != ExternalLoginMethods.OIDC:
         return None
     return _sso_exposure(
         waldur_user.username,
@@ -1318,7 +1344,7 @@ def sso_exposure(waldur_user, matrix_user_id):
 def sso_exposed_ids():
     """The provisioned Matrix IDs that, with single sign-on, someone other
     than their user could sign in to, sorted."""
-    if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
+    if MatrixSettings.load().external_login_method != ExternalLoginMethods.OIDC:
         return []
     claims = Counter(
         username.lower()
@@ -1356,8 +1382,8 @@ def _check_reachable_only_by_own_subject(waldur_user, matrix_user_id):
 
 def generate_matrix_user_id(waldur_user):
     """Generate a Matrix user ID from a Waldur user based on configured format."""
-    domain = config.MATRIX_HOMESERVER_DOMAIN
-    user_id_format = config.MATRIX_USER_ID_FORMAT
+    domain = MatrixHomeserverSettings.load().homeserver_domain
+    user_id_format = MatrixSettings.load().user_id_format
 
     if user_id_format == "uuid":
         localpart = str(waldur_user.uuid).replace("-", "")
@@ -1405,7 +1431,7 @@ def _homeserver_call(method, path, token, timeout=10, **kwargs):
     try:
         return httpx.request(
             method,
-            f"{config.MATRIX_HOMESERVER_URL}{path}",
+            f"{MatrixHomeserverSettings.load().homeserver_url}{path}",
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout,
             **kwargs,
@@ -1526,7 +1552,7 @@ def create_web_session(matrix_user_id):
         matrix_user_id,
         device_id,
         refresh_token=True,
-        display_name=f"{config.SITE_NAME} web chat",
+        display_name=f"{SiteSettings.load().site_name} web chat",
     )
     mark_web_session(matrix_user_id)
     return {
@@ -1712,7 +1738,7 @@ def get_openid_user(access_token):
     """
     try:
         response = httpx.get(
-            f"{config.MATRIX_HOMESERVER_URL}/_matrix/federation/v1/openid/userinfo",
+            f"{MatrixHomeserverSettings.load().homeserver_url}/_matrix/federation/v1/openid/userinfo",
             params={"access_token": access_token},
             timeout=10,
         )
@@ -1808,9 +1834,7 @@ def get_user_matrix_credentials(waldur_user):
     (MatrixPasswordView), and Waldur's chat drawer gets its own short-lived
     session.
     """
-    method = config.MATRIX_EXTERNAL_LOGIN_METHOD
-    if method not in ExternalLoginMethods.values:
-        raise MatrixClientError(f"Unknown login method: {method}")
+    method = MatrixSettings.load().external_login_method
 
     try:
         profile = MatrixUserProfile.objects.get(user=waldur_user, provisioned=True)

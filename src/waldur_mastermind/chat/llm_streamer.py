@@ -5,6 +5,7 @@ import queue
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from typing import Any, cast
 
 import httpx
@@ -14,7 +15,6 @@ from django.db.models import Max
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
-from waldur_core.configuration import config
 from waldur_mastermind.chat import confirmations, models, providers
 from waldur_mastermind.chat.block_schemas import (
     blocks_to_text,
@@ -25,6 +25,7 @@ from waldur_mastermind.chat.models import TokenQuota
 from waldur_mastermind.chat.parsers import StreamParser
 from waldur_mastermind.chat.prompts.rejection import TITLE_GENERATION_PROMPT
 from waldur_mastermind.chat.providers import ALLOWED_COMPLETION_KEYS
+from waldur_mastermind.chat.settings_groups import AssistantModelSettings
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.base import BaseTool
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
@@ -436,7 +437,7 @@ class LLMStreamer:
         # Anonymous visitors never get reasoning: hiding it in the UI would
         # still leave it readable in the browser's network tab.
         self._show_reasoning = user is not None and bool(
-            config.AI_ASSISTANT_SHOW_REASONING
+            AssistantModelSettings.load().show_reasoning
         )
         self._reasoning_buffer = ""
         self._reasoning_stored_chars = 0
@@ -571,14 +572,15 @@ class LLMStreamer:
 
     def _stream_completion(self, messages, include_tools=True, round_num: int = 0):
         """Open a streaming chat completion and yield SDK chunk objects."""
-        model = config.AI_ASSISTANT_MODEL
+        assistant_model_settings = AssistantModelSettings.load()
+        model = assistant_model_settings.model
         # Captured for persistence: the setting is a mutable global, so the
         # value has to be recorded now, not looked up when the row is saved.
         self.model = model
-        backend_type = config.AI_ASSISTANT_BACKEND_TYPE
-        _completion_kwargs = config.AI_ASSISTANT_COMPLETION_KWARGS
+        backend_type = assistant_model_settings.backend_type
+        _completion_kwargs = assistant_model_settings.completion_kwargs
         completion_kwargs = (
-            _completion_kwargs if isinstance(_completion_kwargs, dict) else {}
+            _completion_kwargs if isinstance(_completion_kwargs, Mapping) else {}
         )
         user_tools = get_tool_set_for_access(self.access, self.delegated)
 

@@ -2212,7 +2212,9 @@ def _viewer_state(who, user, target, discussion, call, cache=None):
     }
     oversees = _oversees(who, call, cache)
     running = (
-        target is not None and matrix_client.is_enabled() and _is_running(target, cache)
+        target is not None
+        and _memo(cache, "matrix_enabled", matrix_client.is_enabled)
+        and _is_running(target, cache)
     )
     if oversees and not running:
         return result

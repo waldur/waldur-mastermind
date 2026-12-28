@@ -12,7 +12,6 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
-from waldur_core.configuration import config
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
@@ -24,6 +23,7 @@ from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models
+from waldur_mastermind.policy.settings_groups import SlurmPolicySettings
 
 from . import resource_flags, structures, utils
 
@@ -629,7 +629,7 @@ def notify_external_user(serialized_policy):
 @shared_task(name="waldur_mastermind.policy.cleanup_slurm_evaluation_logs")
 def cleanup_slurm_evaluation_logs():
     """Delete SLURM policy evaluation log entries older than the configured retention period."""
-    retention_days = config.SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS
+    retention_days = SlurmPolicySettings.load().evaluation_log_retention_days
     cutoff_date = timezone.now() - timedelta(days=retention_days)
 
     deleted_count, _ = models.SlurmPolicyEvaluationLog.objects.filter(
@@ -684,11 +684,12 @@ def cleanup_slurm_command_history():
     of a policy keeps only its newest rows up to the cap, however recent the
     rest, so a resource whose settings change often cannot grow the table.
     """
+    slurm_policy_settings = SlurmPolicySettings.load()
     retention_days = min(
-        max(config.SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS, 1),
+        max(slurm_policy_settings.command_history_retention_days, 1),
         COMMAND_HISTORY_MAX_RETENTION_DAYS,
     )
-    max_per_resource = max(config.SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE, 1)
+    max_per_resource = max(slurm_policy_settings.command_history_max_per_resource, 1)
     history = models.SlurmCommandHistory.objects
 
     expired_count = _delete_command_history_in_batches(

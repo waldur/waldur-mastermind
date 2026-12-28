@@ -1,6 +1,8 @@
 from datetime import timedelta
 
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.waldur_arrow import settings_groups
 
 
 class ArrowExtension(WaldurExtension):
@@ -9,6 +11,10 @@ class ArrowExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_mastermind.waldur_arrow"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def django_urls():

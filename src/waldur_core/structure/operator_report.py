@@ -15,8 +15,8 @@ from io import BytesIO
 
 from django.template.loader import render_to_string
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_core.structure.settings_groups import OperatorReportSettings
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ ATTACHMENT_SHARE = 0.7
 
 
 def max_email_bytes() -> int:
-    return config.OPERATOR_REPORT_MAX_EMAIL_SIZE_MB * 1024 * 1024
+    return OperatorReportSettings.load().max_email_size_mb * 1024 * 1024
 
 
 def attachment_budget(max_bytes: int) -> int:

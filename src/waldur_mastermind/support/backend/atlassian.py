@@ -20,13 +20,18 @@ from django.utils import timezone
 from django.utils.functional import cached_property
 from requests.auth import AuthBase
 
-from waldur_core.configuration import config
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User
 from waldur_core.structure.exceptions import ServiceBackendError
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 from waldur_mastermind.support import models
+from waldur_mastermind.support.settings_groups import (
+    AtlassianConnectionSettings,
+    AtlassianSettings,
+)
 
 from . import (
+    ProviderSettingsMixin,
     SupportBackend,
     SupportBackendType,
     attachment_backend_name_for,
@@ -397,36 +402,34 @@ class CommentSynchronizer:
             current_comment.save()
 
 
-class ServiceDeskBackend(SupportBackend):
+class ServiceDeskBackend(ProviderSettingsMixin, SupportBackend):
     backend_name = SupportBackendType.ATLASSIAN
 
     def __init__(self, settings_override=None):
         self._settings_override = settings_override or {}
+        connection = self._load_settings(AtlassianConnectionSettings)
         self.settings = Settings(
-            backend_url=self._get_config("ATLASSIAN_API_URL")
-            + ("/" if not self._get_config("ATLASSIAN_API_URL").endswith("/") else ""),
-            username=self._get_config("ATLASSIAN_USERNAME"),
-            password=self._get_config("ATLASSIAN_PASSWORD"),
-            email=self._get_config("ATLASSIAN_EMAIL"),
-            token=self._get_config("ATLASSIAN_TOKEN"),
-            personal_access_token=self._get_config("ATLASSIAN_PERSONAL_ACCESS_TOKEN"),
-            oauth2_client_id=self._get_config("ATLASSIAN_OAUTH2_CLIENT_ID"),
-            oauth2_client_secret=self._get_config("ATLASSIAN_OAUTH2_CLIENT_SECRET", ""),
-            oauth2_access_token=self._get_config("ATLASSIAN_OAUTH2_ACCESS_TOKEN"),
-            oauth2_token_type=self._get_config("ATLASSIAN_OAUTH2_TOKEN_TYPE"),
+            backend_url=connection.api_url
+            + ("/" if not connection.api_url.endswith("/") else ""),
+            username=connection.username,
+            password=connection.password,
+            email=connection.email,
+            token=connection.token,
+            personal_access_token=connection.personal_access_token,
+            oauth2_client_id=connection.oauth2_client_id,
+            oauth2_client_secret=connection.oauth2_client_secret,
+            oauth2_access_token=connection.oauth2_access_token,
+            oauth2_token_type=connection.oauth2_token_type,
         )
-        self.verify = self._get_config("ATLASSIAN_VERIFY_SSL")
-        self.api_version = 2 if self._get_config("ATLASSIAN_USE_OLD_API") else 3
-
-    def _get_config(self, key, default=None):
-        """Get config value from provider settings override or Constance."""
-        if key in self._settings_override:
-            return self._settings_override[key]
-        return getattr(config, key, default)
+        self.verify = connection.verify_ssl
+        self.api_version = (
+            2 if self._load_settings(AtlassianSettings).use_old_api else 3
+        )
 
     #: Where the backend connects and with which credentials. A provider
     #: helpdesk takes all of these from the operator or none of them.
     desk_settings = ("ATLASSIAN_API_URL",)
+    connection_group = AtlassianConnectionSettings
 
     connection_settings = (
         "ATLASSIAN_API_URL",
@@ -664,15 +667,14 @@ class ServiceDeskBackend(SupportBackend):
 
     @reraise_exceptions
     def get_service_desk_id(self):
+        atlassian = self._load_settings(AtlassianSettings)
         try:
-            return int(self._get_config("ATLASSIAN_PROJECT_ID"))
+            return int(atlassian.project_id)
         except ValueError:
             try:
                 # Try Service Desk API first
                 return int(
-                    self.manager.get_service_desk_by_id(
-                        self._get_config("ATLASSIAN_PROJECT_ID")
-                    ).get("id")
+                    self.manager.get_service_desk_by_id(atlassian.project_id).get("id")
                 )
             except (ApiPermissionError, ApiError, requests.exceptions.HTTPError) as e:
                 # Fallback to Jira REST API
@@ -682,19 +684,19 @@ class ServiceDeskBackend(SupportBackend):
                     )
                     try:
                         sd_info = self._get_service_desk_by_id_fallback(
-                            self._get_config("ATLASSIAN_PROJECT_ID")
+                            atlassian.project_id
                         )
                         return int(sd_info.get("id"))
                     except Exception as fe:
                         logger.warning(f"Jira REST API fallback also failed: {fe}")
-                        project_id = self._get_config("ATLASSIAN_PROJECT_ID")
+                        project_id = atlassian.project_id
                         raise ServiceBackendError(
                             f"Service desk ID not found for key {project_id}. "
                             f"Both Service Desk API and Jira REST API failed."
                         )
                 raise
             except ValueError:
-                project_id = self._get_config("ATLASSIAN_PROJECT_ID")
+                project_id = atlassian.project_id
                 raise ServiceBackendError(
                     f"Service desk ID not found for key {project_id}."
                 )
@@ -758,7 +760,7 @@ class ServiceDeskBackend(SupportBackend):
 
         values_dict = {"summary": issue.summary, "description": issue.description}
 
-        if self._get_config("ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED"):
+        if self._load_settings(AtlassianSettings).custom_issue_field_mapping_enabled:
             logger.debug("Custom field mapping is enabled, setting custom fields")
             custom_fields = self._get_custom_fields(issue)
             values_dict.update(custom_fields)
@@ -796,36 +798,35 @@ class ServiceDeskBackend(SupportBackend):
             )
 
     def _get_custom_fields(self, issue):
+        atlassian = self._load_settings(AtlassianSettings)
         args = {}
 
         if issue.reporter:
-            args[
-                self.get_field_id_by_name(self._get_config("ATLASSIAN_REPORTER_FIELD"))
-            ] = issue.reporter.name
+            args[self.get_field_id_by_name(atlassian.reporter_field)] = (
+                issue.reporter.name
+            )
         if issue.impact:
-            args[
-                self.get_field_id_by_name(self._get_config("ATLASSIAN_IMPACT_FIELD"))
-            ] = issue.impact
+            args[self.get_field_id_by_name(atlassian.impact_field)] = issue.impact
         if issue.priority:
             args["priority"] = {"name": issue.priority}
 
         def set_custom_field(field_name, value):
-            if value and self._get_config(field_name):
-                field_id = self.get_field_id_by_name(self._get_config(field_name))
+            if value and field_name:
+                field_id = self.get_field_id_by_name(field_name)
                 if field_id:
                     args[field_id] = value
 
         if issue.customer:
-            set_custom_field("ATLASSIAN_ORGANISATION_FIELD", issue.customer.name)
+            set_custom_field(atlassian.organisation_field, issue.customer.name)
 
         if issue.project:
-            set_custom_field("ATLASSIAN_PROJECT_FIELD", issue.project.name)
+            set_custom_field(atlassian.project_field, issue.project.name)
 
         if issue.resource:
-            set_custom_field("ATLASSIAN_AFFECTED_RESOURCE_FIELD", issue.resource)
+            set_custom_field(atlassian.affected_resource_field, issue.resource)
 
         if issue.template:
-            set_custom_field("ATLASSIAN_TEMPLATE_FIELD", issue.template.name)
+            set_custom_field(atlassian.template_field, issue.template.name)
 
         return args
 
@@ -847,14 +848,15 @@ class ServiceDeskBackend(SupportBackend):
 
     @reraise_exceptions
     def create_user(self, user: User):
+        atlassian = self._load_settings(AtlassianSettings)
         logger.info(
             "Creating user in JIRA. Username: %s, Email: %s, Shared username mode: %s",
             user.username,
             user.email,
-            self._get_config("ATLASSIAN_SHARED_USERNAME"),
+            atlassian.shared_username,
         )
         # in case usernames are shared, skip lookups and create SupportCustomer if it is missing
-        if self._get_config("ATLASSIAN_SHARED_USERNAME"):
+        if atlassian.shared_username:
             try:
                 # A reverse relation, which ty does not infer.
                 user.supportcustomer  # ty: ignore[missing-attribute]
@@ -878,7 +880,7 @@ class ServiceDeskBackend(SupportBackend):
 
         while True:
             response = self._search_customers_hybrid(
-                self._get_config("ATLASSIAN_PROJECT_ID"),
+                atlassian.project_id,
                 user.email,
                 start=start,
                 limit=limit,
@@ -920,7 +922,7 @@ class ServiceDeskBackend(SupportBackend):
         """
         try:
             response = self._get_request_types_fallback(
-                self._get_config("ATLASSIAN_PROJECT_ID")
+                self._load_settings(AtlassianSettings).project_id
             )
             request_types = response.get("values", [])
         except Exception as e:
@@ -959,9 +961,9 @@ class ServiceDeskBackend(SupportBackend):
                         backend_id=backend_id,
                         defaults={
                             "name": name,
-                            "backend_name": self._get_config(
-                                "WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE"
-                            ),
+                            "backend_name": self._load_settings(
+                                ServiceDeskSettings
+                            ).active_backend_type,
                             "fields": request_type_fields,
                             "issue_type_name": request_type.get("name", "Task"),
                         },
@@ -987,7 +989,9 @@ class ServiceDeskBackend(SupportBackend):
             raise
 
     def get_issue_details(self):
-        return {"type": self._get_config("ATLASSIAN_DEFAULT_OFFERING_ISSUE_TYPE")}
+        return {
+            "type": self._load_settings(AtlassianSettings).default_offering_issue_type
+        }
 
     @reraise_exceptions
     def _add_comment(self, issue_key, body, is_internal):
@@ -1094,6 +1098,8 @@ class ServiceDeskBackend(SupportBackend):
         comment.save(update_fields=["backend_id"])
 
     def _backend_issue_to_issue(self, backend_issue, issue):
+        atlassian = self._load_settings(AtlassianSettings)
+
         def _get_field_value(field_name):
             return next(
                 (
@@ -1144,7 +1150,7 @@ class ServiceDeskBackend(SupportBackend):
         # issue.resolution_date = backend_issue.fields.resolutiondate or None
         issue.feedback_request = (
             self.get_request_feedback_field(backend_issue)
-            if self._get_config("ATLASSIAN_REQUEST_FEEDBACK_FIELD")
+            if atlassian.request_feedback_field
             else True
         )
 
@@ -1154,9 +1160,7 @@ class ServiceDeskBackend(SupportBackend):
             if backend_user:
                 return self.get_or_create_support_user(backend_user)
 
-        impact_field_id = self.get_field_id_by_name(
-            self._get_config("ATLASSIAN_IMPACT_FIELD")
-        )
+        impact_field_id = self.get_field_id_by_name(atlassian.impact_field)
         impact = _get_field_value(impact_field_id)
         if impact:
             issue.impact = impact
@@ -1203,7 +1207,7 @@ class ServiceDeskBackend(SupportBackend):
     def _backend_attachment_to_attachment(self, backend_attachment, attachment):
         attachment.created = dateutil.parser.parse(
             backend_attachment["created"].get("iso8601")
-            if not self._get_config("ATLASSIAN_USE_OLD_API")
+            if not self._load_settings(AtlassianSettings).use_old_api
             else backend_attachment["created"]
         )
         attachment.author = self.get_or_create_support_user(
@@ -1250,7 +1254,7 @@ class ServiceDeskBackend(SupportBackend):
     @reraise_exceptions
     def update_comment(self, comment):
         try:
-            if self._get_config("ATLASSIAN_USE_OLD_API"):
+            if self._load_settings(AtlassianSettings).use_old_api:
                 payload = {"body": comment.prepare_message()}
             else:
                 payload = {"body": adf_from_text(comment.prepare_message())}
@@ -1294,7 +1298,7 @@ class ServiceDeskBackend(SupportBackend):
             batch = self.manager.get(
                 f"/rest/api/{self.api_version}/user/assignable/search",
                 params={
-                    "project": self._get_config("ATLASSIAN_PROJECT_ID"),
+                    "project": self._load_settings(AtlassianSettings).project_id,
                     "maxResults": max_results,
                     "startAt": start_at,
                 },
@@ -1373,7 +1377,7 @@ class ServiceDeskBackend(SupportBackend):
     @reraise_exceptions
     def create_issue_links(self, issue, linked_issues):
         for linked_issue in linked_issues:
-            link_type = self._get_config("ATLASSIAN_LINKED_ISSUE_TYPE")
+            link_type = self._load_settings(AtlassianSettings).linked_issue_type
 
             payload = {
                 "type": {"name": link_type},
@@ -1397,7 +1401,7 @@ class ServiceDeskBackend(SupportBackend):
 
         if feedback.evaluation:
             field_name = self.get_field_id_by_name(
-                self._get_config("ATLASSIAN_SATISFACTION_FIELD")
+                self._load_settings(AtlassianSettings).satisfaction_field
             )
             kwargs = {field_name: feedback.get_evaluation_display()}
             self.manager.post(
@@ -1408,7 +1412,7 @@ class ServiceDeskBackend(SupportBackend):
     def get_request_feedback_field(self, backend_issue):
         try:
             field_name = self.get_field_id_by_name(
-                self._get_config("ATLASSIAN_REQUEST_FEEDBACK_FIELD")
+                self._load_settings(AtlassianSettings).request_feedback_field
             )
         except JiraBackendError:
             logger.warning("Field request_feedback is not defined in Jira support.")
@@ -1499,6 +1503,7 @@ class ServiceDeskBackend(SupportBackend):
         If the issue is connected to an Order, updates the Order's marketplace Resource backend_id.
         Otherwise, updates the directly connected resource's backend_id.
         """
+        atlassian = self._load_settings(AtlassianSettings)
         from waldur_mastermind.marketplace.orders import models as orders_models
         from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace.resources import (
@@ -1506,7 +1511,7 @@ class ServiceDeskBackend(SupportBackend):
         )
 
         # Only proceed if custom field mapping is enabled
-        if not self._get_config("ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED"):
+        if not atlassian.custom_issue_field_mapping_enabled:
             return
 
         # Check if issue is connected to a resource via generic foreign key
@@ -1547,9 +1552,7 @@ class ServiceDeskBackend(SupportBackend):
                 waldur_backend_id_field = self.get_field_id_by_name("waldur_backend_id")
             except JiraBackendError:
                 # Field doesn't exist, try configured fallback field ID
-                waldur_backend_id_field = self._get_config(
-                    "ATLASSIAN_WALDUR_BACKEND_ID_FIELD"
-                )
+                waldur_backend_id_field = atlassian.waldur_backend_id_field
 
             if waldur_backend_id_field and waldur_backend_id_field in fields:
                 waldur_backend_id_value = fields[waldur_backend_id_field]

@@ -7,7 +7,6 @@ from django.template import Context, Template
 from django.utils.timezone import now
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.middleware import get_skip_side_effects
@@ -37,6 +36,9 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.models import Resource
+from waldur_mastermind.marketplace.resources.settings_groups import (
+    ResourceNotificationSettings,
+)
 from waldur_mastermind.marketplace.usage import handlers as usage_handlers
 from waldur_mastermind.marketplace.usage import models as usage_models
 
@@ -457,7 +459,7 @@ def resource_has_been_changed(sender, instance: Resource, created=False, **kwarg
         scopes=resources_log.get_resource_scopes(resource),
     )
 
-    if not config.DISABLE_SENDING_NOTIFICATIONS_ABOUT_RESOURCE_UPDATE:
+    if not ResourceNotificationSettings.load().disable_sending_notifications_about_resource_update:
         transaction.on_commit(
             lambda: resources_tasks.notify_about_resource_change.delay(
                 EventType.MARKETPLACE_RESOURCE_UPDATE_SUCCEEDED, context, resource.uuid

@@ -52,6 +52,7 @@ from waldur_mastermind.chat.context_assembler import build_context
 from waldur_mastermind.chat.docs import search
 from waldur_mastermind.chat.docs.models import DocSection
 from waldur_mastermind.chat.llm_streamer import LLMStreamer
+from waldur_mastermind.chat.settings_groups import AssistantModelSettings
 from waldur_mastermind.chat.validation.turn_blocks import (
     response_text,
     tool_calls_from_blocks,
@@ -391,12 +392,13 @@ def ask_assistant(user: User, text: str) -> dict:
     turn: dict = {}
     try:
         messages = build_context(user=user, user_input=text, thread=None)
+        assistant_model_settings = AssistantModelSettings.load()
         streamer = LLMStreamer(
             messages,
-            config.AI_ASSISTANT_API_URL,
-            config.AI_ASSISTANT_API_TOKEN,
+            assistant_model_settings.api_url,
+            assistant_model_settings.api_token,
             user=user,
-            worker_timeout=config.AI_ASSISTANT_STREAM_TIMEOUT_SECONDS,
+            worker_timeout=assistant_model_settings.stream_timeout_seconds,
         )
         for _ in streamer:
             pass

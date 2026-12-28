@@ -5,7 +5,6 @@ from drf_spectacular.drainage import set_override
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.fields import NaturalChoiceField
@@ -26,6 +25,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_checks, order_flow_description
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders.settings_groups import OrderSettings
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
@@ -695,7 +695,7 @@ class OrderCreateSerializer(
         if getattr(self.context.get("view"), "swagger_fake_view", False):
             return fields
 
-        if not config.ENABLE_ORDER_START_DATE:
+        if not OrderSettings.load().enable_order_start_date:
             fields.pop("start_date", None)
         return fields
 

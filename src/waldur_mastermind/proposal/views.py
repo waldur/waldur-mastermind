@@ -49,7 +49,6 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.enums import ChecklistTypes
 from waldur_core.checklist.mixins import ReviewerChecklistMixin, UserChecklistMixin
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import models as core_models
 from waldur_core.core import pdf as core_pdf
@@ -201,6 +200,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.permissions import CALL_PERMISSION_SOURCES
+from waldur_mastermind.proposal.settings_groups import ProposalSettings
 from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
 from .managers import (
@@ -7974,7 +7974,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             round__call_id__in=managed_call_ids,
             state__in=[ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW],
         ).count()
-        due_within_days = config.PROPOSAL_DASHBOARD_REVIEWS_DUE_WITHIN_DAYS
+        due_within_days = (
+            ProposalSettings.load().proposal_dashboard_reviews_due_within_days
+        )
         reviews_due_soon = (
             models.Review.objects.filter(proposal__round__call_id__in=managed_call_ids)
             .due_within(due_within_days)

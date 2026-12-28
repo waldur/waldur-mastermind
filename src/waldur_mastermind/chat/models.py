@@ -11,7 +11,6 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
 
-from waldur_core.configuration import config
 from waldur_core.core.models import DescribableMixin, NameMixin, User, UuidMixin
 from waldur_mastermind.chat.block_schemas import blocks_to_text
 from waldur_mastermind.chat.enums import FeedbackCategory
@@ -20,6 +19,7 @@ from waldur_mastermind.chat.input_guards import (
     InputGuardResult,
     SeverityLevel,
 )
+from waldur_mastermind.chat.settings_groups import AssistantLimitSettings
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -87,17 +87,17 @@ class TokenQuota(UuidMixin, TimeStampedModel):
         "daily": (
             "daily_usage",
             "daily_limit",
-            "AI_ASSISTANT_TOKEN_LIMIT_DAILY",
+            "token_limit_daily",
         ),
         "weekly": (
             "weekly_usage",
             "weekly_limit",
-            "AI_ASSISTANT_TOKEN_LIMIT_WEEKLY",
+            "token_limit_weekly",
         ),
         "monthly": (
             "monthly_usage",
             "monthly_limit",
-            "AI_ASSISTANT_TOKEN_LIMIT_MONTHLY",
+            "token_limit_monthly",
         ),
     }
 
@@ -179,15 +179,17 @@ class TokenQuota(UuidMixin, TimeStampedModel):
         if period not in self.PERIOD_MAP:
             raise ValueError(f"Invalid period: {period}")
 
-        _, user_limit_attr, system_default_limit_attr = self.PERIOD_MAP[period]
+        _, user_limit_attr, system_limit_field = self.PERIOD_MAP[period]
 
         # Get user-specific limit first
         user_limit = self._coerce_limit(getattr(self, user_limit_attr), user_limit_attr)
         if user_limit is not None:
             return user_limit  # User-specific limit is set
 
-        system_limit = getattr(config, system_default_limit_attr, TokenLimit.UNLIMITED)
-        coerced = self._coerce_limit(system_limit, system_default_limit_attr)
+        system_limit = getattr(AssistantLimitSettings.load(), system_limit_field)
+        coerced = self._coerce_limit(
+            system_limit, AssistantLimitSettings.keys()[system_limit_field]
+        )
 
         if coerced is None:
             return TokenLimit.UNLIMITED
@@ -440,7 +442,7 @@ class Message(UuidMixin, TimeStampedModel):
         null=True, blank=True, default=None
     )
 
-    # Snapshot of config.AI_ASSISTANT_MODEL at generation time. The setting is a
+    # Snapshot of AI_ASSISTANT_MODEL at generation time. The setting is a
     # single mutable global, so reading it back later would misattribute every
     # historical row after an admin switches models — same reasoning as
     # InvoiceItem storing unit_price instead of following a mutable plan.
@@ -621,7 +623,7 @@ class GlobalAssistantBudget(TimeStampedModel):
     minute_reset_last_at = models.DateTimeField(default=timezone.now)
 
     PERIOD_MAP = {
-        "daily": ("daily_token_usage", "AI_ASSISTANT_GLOBAL_DAILY_TOKEN_BUDGET"),
+        "daily": ("daily_token_usage", "global_daily_token_budget"),
     }
 
     class Meta:
@@ -691,8 +693,8 @@ class GlobalAssistantBudget(TimeStampedModel):
     def get_effective_limit(self, period: str) -> int:
         if period not in self.PERIOD_MAP:
             raise ValueError(f"Invalid period: {period}")
-        _, constance_attr = self.PERIOD_MAP[period]
-        cap = int(getattr(config, constance_attr))
+        _, limit_field = self.PERIOD_MAP[period]
+        cap = int(getattr(AssistantLimitSettings.load(), limit_field))
         return cap if cap > 0 else TokenLimit.UNLIMITED
 
     def is_period_exhausted(self, period: str) -> bool:

@@ -4,8 +4,11 @@ import openai
 from health_check.backends import BaseHealthCheckBackend
 from health_check.exceptions import ServiceUnavailable
 
-from waldur_core.configuration import config
 from waldur_mastermind.chat import providers
+from waldur_mastermind.chat.settings_groups import (
+    AssistantModelSettings,
+    AssistantSettings,
+)
 
 
 class LLMConfigurationHealthCheck(BaseHealthCheckBackend):
@@ -15,15 +18,16 @@ class LLMConfigurationHealthCheck(BaseHealthCheckBackend):
 
     def check_status(self):
         """Check that all required AI Assistant configurations are set."""
-        if not config.AI_ASSISTANT_ENABLED:
+        if not AssistantSettings.load().enabled:
             self.add_error(ServiceUnavailable("AI_ASSISTANT_ENABLED is False"))
             return
 
-        if not config.AI_ASSISTANT_API_URL:
+        assistant_model_settings = AssistantModelSettings.load()
+        if not assistant_model_settings.api_url:
             self.add_error(ServiceUnavailable("AI_ASSISTANT_API_URL not set"))
             return
 
-        if not config.AI_ASSISTANT_API_TOKEN:
+        if not assistant_model_settings.api_token:
             self.add_error(ServiceUnavailable("AI_ASSISTANT_API_TOKEN not set"))
 
     def identifier(self):
@@ -38,7 +42,8 @@ class LLMConnectivityHealthCheck(BaseHealthCheckBackend):
     def check_status(self):
         """Check connectivity to AI Assistant API endpoint."""
         try:
-            url = config.AI_ASSISTANT_API_URL
+            assistant_model_settings = AssistantModelSettings.load()
+            url = assistant_model_settings.api_url
             if not url:
                 self.add_error(
                     ServiceUnavailable("AI_ASSISTANT_API_URL not configured")
@@ -49,7 +54,7 @@ class LLMConnectivityHealthCheck(BaseHealthCheckBackend):
             # generating a completion. Works for OpenAI, vLLM, and Ollama.
             # Some providers don't implement /models; treat that as connectivity OK.
             client = openai.OpenAI(
-                api_key=config.AI_ASSISTANT_API_TOKEN,
+                api_key=assistant_model_settings.api_token,
                 base_url=url,
                 timeout=5.0,
             )
@@ -78,9 +83,10 @@ class LLMResponseHealthCheck(BaseHealthCheckBackend):
     def check_status(self):
         """Test that LLM can generate a response to a simple prompt."""
         try:
-            url = config.AI_ASSISTANT_API_URL
-            token = config.AI_ASSISTANT_API_TOKEN
-            model = config.AI_ASSISTANT_MODEL
+            assistant_model_settings = AssistantModelSettings.load()
+            url = assistant_model_settings.api_url
+            token = assistant_model_settings.api_token
+            model = assistant_model_settings.model
 
             if not url or not token:
                 self.add_error(ServiceUnavailable("LLM not configured"))
@@ -95,8 +101,8 @@ class LLMResponseHealthCheck(BaseHealthCheckBackend):
                 "messages": [{"role": "user", "content": "Reply with exactly: OK"}],
                 "stream": True,
                 **providers.completion_kwargs(
-                    config.AI_ASSISTANT_BACKEND_TYPE,
-                    config.AI_ASSISTANT_COMPLETION_KWARGS,
+                    assistant_model_settings.backend_type,
+                    assistant_model_settings.completion_kwargs,
                 ),
             }
 

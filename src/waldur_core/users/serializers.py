@@ -5,13 +5,11 @@ from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import features
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.models import User, UserDetailsMatchMixin
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import GenericRelatedField
-from waldur_core.core.validators import get_project_name_regex_error
 from waldur_core.permissions.enums import TYPE_MAP
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import (
@@ -24,6 +22,7 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure.models import Customer, OrganizationGroup, Project
 from waldur_core.structure.permissions import _get_customer
+from waldur_core.structure.validators import get_project_name_regex_error
 from waldur_core.users import (
     feature_rules,
     micro_app_config,
@@ -31,6 +30,7 @@ from waldur_core.users import (
     models,
 )
 from waldur_core.users.enums import InvitationState, MicroAppModes
+from waldur_core.users.settings_groups import UserAccountSettings
 from waldur_core.users.utils import (
     can_manage_invitation_with,
     get_invitation_duplicates,
@@ -629,7 +629,7 @@ class InvitationSerializer(BaseInvitationSerializer):
         if getattr(self.context.get("view"), "swagger_fake_view", False):
             return fields
 
-        allowed_fields = set(config.INVITATION_ALLOWED_FIELDS or [])
+        allowed_fields = set(UserAccountSettings.load().invitation_allowed_fields)
 
         for field_name in self.CONFIGURABLE_FIELDS:
             if field_name not in allowed_fields and field_name in fields:

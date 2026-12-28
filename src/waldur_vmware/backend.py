@@ -1459,8 +1459,10 @@ class VMwareBackend(ServiceBackend):
             backend_vm_id,
             nic,
             "Creating network adapter",
-            matches=lambda device: self._backing_identity(device.backing)
-            == self._backing_identity(backing),
+            matches=lambda device: (
+                self._backing_identity(device.backing)
+                == self._backing_identity(backing)
+            ),
         )
 
     def _backing_identity(self, backing):
@@ -1751,8 +1753,10 @@ class VMwareBackend(ServiceBackend):
             file_operation=vim.vm.device.VirtualDeviceSpec.FileOperation.create,
             # A unit number is unique on its controller, so it tells this disk
             # apart from one a concurrent order attached to the same VM.
-            matches=lambda device: device.controllerKey == controller.key
-            and device.unitNumber == unit_number,
+            matches=lambda device: (
+                device.controllerKey == controller.key
+                and device.unitNumber == unit_number
+            ),
         )
 
         disk.backend_id = backend_id

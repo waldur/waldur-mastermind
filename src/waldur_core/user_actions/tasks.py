@@ -7,9 +7,10 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import InterfaceError, OperationalError
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
+from waldur_core.core.settings_groups import SiteSettings
+from waldur_core.user_actions.settings_groups import UserActionsSettings
 
 from . import models, providers
 
@@ -45,7 +46,7 @@ def update_user_actions(provider_action_type=None, user_uuid=None):
     If user_uuid is provided, only update actions for that specific user.
     """
     # Check if user actions system is enabled
-    if not config.USER_ACTIONS_ENABLED:
+    if not UserActionsSettings.load().enabled:
         logger.info("User actions system is disabled, skipping action updates")
         return
 
@@ -292,7 +293,7 @@ def cleanup_expired_silenced_actions():
 def cleanup_old_action_executions(days_to_keep=None):
     """Clean up old action execution records"""
     if days_to_keep is None:
-        days_to_keep = config.USER_ACTIONS_EXECUTION_RETENTION_DAYS
+        days_to_keep = UserActionsSettings.load().execution_retention_days
     cutoff_date = timezone.now() - timedelta(days=days_to_keep)
 
     old_executions = models.UserActionExecution.objects.filter(
@@ -423,7 +424,7 @@ def send_user_action_notification(user_uuid):
         "user": user,
         "action_count": user.action_count,
         "high_urgency_count": high_urgency_count,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "actions_url": core_utils.format_homeport_link("profile/"),
     }
 
@@ -438,7 +439,8 @@ def send_user_action_notification(user_uuid):
 def send_action_digest_notifications():
     """Send daily digest notifications to users with pending actions"""
     # Check if user actions system is enabled
-    if not config.USER_ACTIONS_ENABLED:
+    user_actions_settings = UserActionsSettings.load()
+    if not user_actions_settings.enabled:
         logger.info("User actions system is disabled, skipping digest notifications")
         return 0
 
@@ -452,8 +454,8 @@ def send_action_digest_notifications():
         .filter(action_count__gt=0)
     )
 
-    notification_threshold = config.USER_ACTIONS_NOTIFICATION_THRESHOLD
-    check_high_urgency = config.USER_ACTIONS_HIGH_URGENCY_NOTIFICATION
+    notification_threshold = user_actions_settings.notification_threshold
+    check_high_urgency = user_actions_settings.high_urgency_notification
 
     digest_count = 0
     for user in users_with_actions:
@@ -476,7 +478,7 @@ def send_action_digest_notifications():
                 "user": user,
                 "action_count": user.action_count,
                 "high_urgency_count": high_urgency_count,
-                "site_name": config.SITE_NAME,
+                "site_name": SiteSettings.load().site_name,
                 "actions_url": core_utils.format_homeport_link("profile/"),
             }
 

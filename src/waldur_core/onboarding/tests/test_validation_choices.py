@@ -1,7 +1,7 @@
 from django.test import SimpleTestCase
 
 from waldur_core.onboarding import enums
-from waldur_core.server.constance_settings import ONBOARDING_VALIDATION_CHOICES
+from waldur_core.onboarding.settings_groups import ONBOARDING_VALIDATION_CHOICES
 
 
 class OnboardingValidationChoicesTest(SimpleTestCase):

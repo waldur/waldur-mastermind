@@ -694,7 +694,7 @@ resolves the instructions string by precedence:
 The text is interpolated with `str.format_map(_SafeFormatDict(...))`
 (`src/waldur_mastermind/chat/context_assembler.py:19`), which means:
 
-- `{assistant_name}` → `config.AI_ASSISTANT_NAME`
+- `{assistant_name}` → `AI_ASSISTANT_NAME`
 - `{organization}` → `config.SITE_NAME`
 - Any other `{placeholder}` is preserved literally — operators don't
   have to escape curly braces in FAQ snippets or example JSON.

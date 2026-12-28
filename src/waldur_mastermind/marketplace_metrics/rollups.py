@@ -33,7 +33,7 @@ from django.db import connection, transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from waldur_core.configuration import config
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums, models, retention
 
@@ -198,7 +198,7 @@ def longest_window_in_use():
     longest = models.OfferingMetric.objects.exclude(
         state=enums.OfferingMetricStates.ARCHIVED
     ).aggregate(longest=Max("definition__late_data_days"))["longest"]
-    return max(longest or 0, config.METRICS_LATE_DATA_DAYS)
+    return max(longest or 0, MetricsSettings.load().late_data_days)
 
 
 def recompute_since(now=None, default=None):
@@ -245,7 +245,7 @@ def roll_up(since=None, whole_window=False):
     bounds = {
         "now": started,
         "default_raw_days": default.raw_days,
-        "global_days": config.METRICS_LATE_DATA_DAYS,
+        "global_days": MetricsSettings.load().late_data_days,
     }
     scheduled = since is None and not whole_window
     with transaction.atomic():

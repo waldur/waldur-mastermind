@@ -2,11 +2,10 @@
 Tests for OfferingUserAttributeConfig - per-offering user attribute exposure.
 """
 
-from unittest import mock
-
 from django.test import SimpleTestCase
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -121,15 +120,13 @@ class OfferingUserAttributeConfigModelTest(test.APITestCase):
         """Test that get_exposed_fields_for_offering falls back to Constance default."""
         # No config created for this offering
 
-        with mock.patch(
-            "waldur_mastermind.marketplace.catalog.models.constance_config"
-        ) as mock_config:
-            mock_config.DEFAULT_OFFERING_USER_ATTRIBUTES = [
+        with override_config(
+            DEFAULT_OFFERING_USER_ATTRIBUTES=[
                 "username",
                 "email",
                 "organization",
             ]
-
+        ):
             exposed = (
                 models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
                     self.offering
@@ -142,11 +139,7 @@ class OfferingUserAttributeConfigModelTest(test.APITestCase):
         """Test hardcoded fallback when Constance is not configured."""
         # No config created for this offering
 
-        with mock.patch(
-            "waldur_mastermind.marketplace.catalog.models.constance_config"
-        ) as mock_config:
-            mock_config.DEFAULT_OFFERING_USER_ATTRIBUTES = None
-
+        with override_config(DEFAULT_OFFERING_USER_ATTRIBUTES=[]):
             exposed = (
                 models.OfferingUserAttributeConfig.get_exposed_fields_for_offering(
                     self.offering
@@ -431,10 +424,7 @@ class OfferingTermsOfServiceCollectedAttributesTest(test.APITestCase):
             is_active=True,
         )
 
-        with mock.patch(
-            "waldur_mastermind.marketplace.catalog.models.constance_config"
-        ) as mock_config:
-            mock_config.DEFAULT_OFFERING_USER_ATTRIBUTES = ["username", "email"]
+        with override_config(DEFAULT_OFFERING_USER_ATTRIBUTES=["username", "email"]):
             collected = tos.collected_attributes
 
         self.assertEqual(collected, ["username", "email"])

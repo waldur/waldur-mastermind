@@ -33,8 +33,8 @@ from typing import TYPE_CHECKING, cast
 from django.core.cache import cache
 from django.db import transaction
 
-from waldur_core.configuration import config
 from waldur_mastermind.chat.docs.models import DocAudience, DocKind, DocSection
+from waldur_mastermind.chat.settings_groups import AssistantSettings
 
 if TYPE_CHECKING:
     from django.contrib.postgres.fields import ArrayField
@@ -85,7 +85,7 @@ def invalidate_cache() -> None:
 def search_enabled() -> bool:
     """Whether documentation search is offered: a corpus is loaded and
     DOCS_SEARCH_ENABLED is on."""
-    return bool(config.DOCS_SEARCH_ENABLED) and is_available()
+    return bool(AssistantSettings.load().docs_search_enabled) and is_available()
 
 
 class CorpusError(ValueError):

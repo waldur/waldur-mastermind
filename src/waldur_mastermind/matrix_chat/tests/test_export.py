@@ -16,6 +16,7 @@ from django.test import TestCase, override_settings
 from nio import Event
 from nio.exceptions import EncryptionError
 
+from waldur_core.configuration.testing import override_config
 from waldur_mastermind.matrix_chat import bot, bot_export, bot_state, models, tasks
 from waldur_mastermind.matrix_chat.crypto import cross_signing, export_files
 from waldur_mastermind.matrix_chat.tests import fixtures
@@ -497,9 +498,8 @@ class BotExportTest(TestCase):
 
         with (
             mock.patch.object(bot_export, "RoomExporter", exporter),
-            mock.patch("waldur_mastermind.matrix_chat.bot.config") as config,
+            override_config(MATRIX_EXPORT_MEDIA=export_media),
         ):
-            config.MATRIX_EXPORT_MEDIA = export_media
             async_to_sync(self.bot.export)(claimed)
         self.export.refresh_from_db()
 
@@ -753,7 +753,7 @@ class ExportQueueTest(TestCase):
         )
 
 
-@mock.patch("waldur_mastermind.matrix_chat.tasks.config")
+@override_config(MATRIX_HISTORY_EXPORT_ENABLED=True)
 @mock.patch("waldur_mastermind.matrix_chat.tasks.matrix_client")
 class DisableRoomExportTest(TestCase):
     def setUp(self):
@@ -761,9 +761,8 @@ class DisableRoomExportTest(TestCase):
         self.room.state = models.RoomStates.DISABLING
         self.room.save()
 
-    def _disable(self, mock_client, mock_config, running=True, outcome=None):
+    def _disable(self, mock_client, running=True, outcome=None):
         mock_client.is_enabled.return_value = True
-        mock_config.MATRIX_HISTORY_EXPORT_ENABLED = True
 
         def finish(export, timeout_seconds):
             if outcome is not None:
@@ -784,17 +783,15 @@ class DisableRoomExportTest(TestCase):
         self.room.refresh_from_db()
         return wait
 
-    def test_the_room_is_archived_once_exported(self, mock_client, mock_config):
-        wait = self._disable(
-            mock_client, mock_config, outcome=models.ExportStates.COMPLETED
-        )
+    def test_the_room_is_archived_once_exported(self, mock_client):
+        wait = self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         self.assertEqual(self.room.state, models.RoomStates.ARCHIVED)
         (export,) = self.room.exports.all()
         self.assertEqual(export.export_type, models.ExportTypes.ON_DELETION)
         wait.assert_called_once_with(export, tasks.EXPORT_WAIT_SECONDS)
 
-    def test_no_running_bot_leaves_the_room_unarchived(self, mock_client, mock_config):
-        wait = self._disable(mock_client, mock_config, running=False)
+    def test_no_running_bot_leaves_the_room_unarchived(self, mock_client):
+        wait = self._disable(mock_client, running=False)
         wait.assert_not_called()
         self.assertEqual(self.room.state, models.RoomStates.ERROR)
         self.assertIn("bot is not running", self.room.error_message)
@@ -802,30 +799,28 @@ class DisableRoomExportTest(TestCase):
         (export,) = self.room.exports.all()
         self.assertEqual(export.state, models.ExportStates.PENDING)
 
-    def test_a_failed_export_leaves_the_room_unarchived(self, mock_client, mock_config):
-        self._disable(mock_client, mock_config, outcome=models.ExportStates.FAILED)
+    def test_a_failed_export_leaves_the_room_unarchived(self, mock_client):
+        self._disable(mock_client, outcome=models.ExportStates.FAILED)
         self.assertEqual(self.room.state, models.RoomStates.ERROR)
         self.assertIn("Not in room", self.room.error_message)
 
-    def test_an_export_not_done_in_time_leaves_the_room_unarchived(
-        self, mock_client, mock_config
-    ):
-        self._disable(mock_client, mock_config, outcome=None)
+    def test_an_export_not_done_in_time_leaves_the_room_unarchived(self, mock_client):
+        self._disable(mock_client, outcome=None)
         self.assertEqual(self.room.state, models.RoomStates.ERROR)
         self.assertIn("in time", self.room.error_message)
 
     def test_an_export_the_bot_finished_meanwhile_is_used_not_asked_again(
-        self, mock_client, mock_config
+        self, mock_client
     ):
         # The bot was down at the first attempt and made the export later.
-        self._disable(mock_client, mock_config, running=False)
+        self._disable(mock_client, running=False)
         (export,) = self.room.exports.all()
         models.MatrixHistoryExport.objects.filter(pk=export.pk).update(
             state=models.ExportStates.COMPLETED
         )
         self.room.begin_disabling()
         self.room.save()
-        wait = self._disable(mock_client, mock_config)
+        wait = self._disable(mock_client)
         wait.assert_not_called()
         self.assertEqual(self.room.state, models.RoomStates.ARCHIVED)
         self.assertEqual(self.room.exports.count(), 1)
@@ -839,11 +834,9 @@ class DisableRoomExportTest(TestCase):
         self.room.begin_disabling()
         self.room.save(update_fields=["state", "closing_export"])
 
-    def test_a_disable_after_a_retried_room_exports_again(
-        self, mock_client, mock_config
-    ):
+    def test_a_disable_after_a_retried_room_exports_again(self, mock_client):
         # The bot is down: the room goes to error with its export pending.
-        self._disable(mock_client, mock_config, running=False)
+        self._disable(mock_client, running=False)
         (old,) = self.room.exports.all()
         # Staff retry the room instead, and the bot makes the old export later.
         self.room.retry_creating()
@@ -854,17 +847,13 @@ class DisableRoomExportTest(TestCase):
         )
         # Weeks later, it is disabled again: everything since must be exported.
         self._redisable_from_active()
-        wait = self._disable(
-            mock_client, mock_config, outcome=models.ExportStates.COMPLETED
-        )
+        wait = self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         wait.assert_called_once()
         self.assertEqual(self.room.state, models.RoomStates.ARCHIVED)
         self.assertEqual(self.room.exports.count(), 2)
         self.assertNotEqual(wait.call_args.args[0].pk, old.pk)
 
-    def test_a_reactivated_room_drops_a_left_over_export(
-        self, mock_client, mock_config
-    ):
+    def test_a_reactivated_room_drops_a_left_over_export(self, mock_client):
         # A second disable task left its export on the room after the first
         # one archived it.
         stale = models.MatrixHistoryExport.objects.create(
@@ -879,22 +868,18 @@ class DisableRoomExportTest(TestCase):
         self.room.save()
         self._redisable_from_active()
         self.assertIsNone(self.room.closing_export)
-        wait = self._disable(
-            mock_client, mock_config, outcome=models.ExportStates.COMPLETED
-        )
+        wait = self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         self.assertNotEqual(wait.call_args.args[0].pk, stale.pk)
 
-    def test_a_disable_retried_from_error_keeps_its_export(
-        self, mock_client, mock_config
-    ):
-        self._disable(mock_client, mock_config, running=False)
+    def test_a_disable_retried_from_error_keeps_its_export(self, mock_client):
+        self._disable(mock_client, running=False)
         (export,) = self.room.exports.all()
         self.room.begin_disabling()
         self.room.save(update_fields=["state", "closing_export"])
         self.room.refresh_from_db()
         self.assertEqual(self.room.closing_export, export)
 
-    def _disable_while(self, mock_client, mock_config, meanwhile, outcome):
+    def _disable_while(self, mock_client, meanwhile, outcome):
         """Disable the room while ``meanwhile(room)`` happens to it during the
         wait for its export, which then ends as ``outcome``."""
 
@@ -907,7 +892,6 @@ class DisableRoomExportTest(TestCase):
             return outcome
 
         mock_client.is_enabled.return_value = True
-        mock_config.MATRIX_HISTORY_EXPORT_ENABLED = True
         with (
             mock.patch.object(tasks.bot_state, "is_bot_running", return_value=True),
             mock.patch.object(tasks.bot_state, "wait_until_sent", return_value=True),
@@ -917,11 +901,10 @@ class DisableRoomExportTest(TestCase):
         self.room.refresh_from_db()
 
     def test_a_failure_after_another_disable_archived_the_room_leaves_it(
-        self, mock_client, mock_config
+        self, mock_client
     ):
         self._disable_while(
             mock_client,
-            mock_config,
             lambda rooms: rooms.update(state=models.RoomStates.ARCHIVED),
             models.ExportStates.FAILED,
         )
@@ -929,11 +912,10 @@ class DisableRoomExportTest(TestCase):
         self.assertEqual(self.room.error_message, "")
 
     def test_an_export_finished_after_another_disable_failed_archives(
-        self, mock_client, mock_config
+        self, mock_client
     ):
         self._disable_while(
             mock_client,
-            mock_config,
             lambda rooms: rooms.update(
                 state=models.RoomStates.ERROR, error_message="the other attempt"
             ),
@@ -944,7 +926,7 @@ class DisableRoomExportTest(TestCase):
         self.assertIsNone(self.room.closing_export)
 
     def test_an_export_finished_after_a_retry_moved_on_does_not_archive(
-        self, mock_client, mock_config
+        self, mock_client
     ):
         # Another attempt fails; staff retry the room, its creation fails too;
         # then this attempt's export completes.
@@ -956,17 +938,13 @@ class DisableRoomExportTest(TestCase):
             rooms.update(state=models.RoomStates.ERROR, error_message="creation failed")
 
         modified = self.room.modified
-        self._disable_while(
-            mock_client, mock_config, meanwhile, models.ExportStates.COMPLETED
-        )
+        self._disable_while(mock_client, meanwhile, models.ExportStates.COMPLETED)
         self.assertEqual(self.room.state, models.RoomStates.ERROR)
         self.assertEqual(self.room.error_message, "creation failed")
         self.assertIsNone(self.room.closing_export)
         self.assertGreaterEqual(self.room.modified, modified)
 
-    def test_an_export_is_not_left_on_a_room_retried_meanwhile(
-        self, mock_client, mock_config
-    ):
+    def test_an_export_is_not_left_on_a_room_retried_meanwhile(self, mock_client):
         # This attempt still sees the room disabling; staff have retried it to
         # creating since, before the attempt records its export.
         room = models.MatrixRoom.objects.get(pk=self.room.pk)
@@ -989,21 +967,19 @@ class DisableRoomExportTest(TestCase):
         self.room.refresh_from_db()
         return self.room.modified
 
-    def test_archiving_marks_the_room_modified(self, mock_client, mock_config):
+    def test_archiving_marks_the_room_modified(self, mock_client):
         before = self._holding(models.ExportStates.COMPLETED)
-        self._disable(mock_client, mock_config)
+        self._disable(mock_client)
         self.assertEqual(self.room.state, models.RoomStates.ARCHIVED)
         self.assertGreater(self.room.modified, before)
 
-    def test_failing_marks_the_room_modified(self, mock_client, mock_config):
+    def test_failing_marks_the_room_modified(self, mock_client):
         before = self._holding(models.ExportStates.PENDING)
-        self._disable(mock_client, mock_config, running=False)
+        self._disable(mock_client, running=False)
         self.assertEqual(self.room.state, models.RoomStates.ERROR)
         self.assertGreater(self.room.modified, before)
 
-    def test_a_disable_after_a_failed_reprovision_exports_again(
-        self, mock_client, mock_config
-    ):
+    def test_a_disable_after_a_failed_reprovision_exports_again(self, mock_client):
         old = models.MatrixHistoryExport.objects.create(
             room=self.room,
             export_type=models.ExportTypes.ON_DELETION,
@@ -1022,15 +998,11 @@ class DisableRoomExportTest(TestCase):
         self.room.save()
         self.room.begin_disabling()
         self.room.save(update_fields=["state", "closing_export"])
-        wait = self._disable(
-            mock_client, mock_config, outcome=models.ExportStates.COMPLETED
-        )
+        wait = self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         wait.assert_called_once()
         self.assertNotEqual(wait.call_args.args[0].pk, old.pk)
 
-    def test_every_way_back_to_an_active_room_drops_the_export(
-        self, mock_client, mock_config
-    ):
+    def test_every_way_back_to_an_active_room_drops_the_export(self, mock_client):
         old = models.MatrixHistoryExport.objects.create(
             room=self.room, export_type=models.ExportTypes.ON_DELETION
         )
@@ -1045,33 +1017,29 @@ class DisableRoomExportTest(TestCase):
                 getattr(self.room, transition)()
                 self.assertIsNone(self.room.closing_export)
 
-    def test_a_failed_export_is_asked_again(self, mock_client, mock_config):
-        self._disable(mock_client, mock_config, outcome=models.ExportStates.FAILED)
+    def test_a_failed_export_is_asked_again(self, mock_client):
+        self._disable(mock_client, outcome=models.ExportStates.FAILED)
         self.room.begin_disabling()
         self.room.save()
-        self._disable(mock_client, mock_config, outcome=models.ExportStates.COMPLETED)
+        self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         self.assertEqual(self.room.state, models.RoomStates.ARCHIVED)
         self.assertEqual(self.room.exports.count(), 2)
 
-    def test_the_next_disable_after_a_reactivation_exports_again(
-        self, mock_client, mock_config
-    ):
-        self._disable(mock_client, mock_config, outcome=models.ExportStates.COMPLETED)
+    def test_the_next_disable_after_a_reactivation_exports_again(self, mock_client):
+        self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         self.room.reactivate()
         self.room.save()
         self.room.begin_disabling()
         self.room.save()
-        self._disable(mock_client, mock_config, outcome=models.ExportStates.COMPLETED)
+        self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         self.assertEqual(self.room.state, models.RoomStates.ARCHIVED)
         self.assertEqual(self.room.exports.count(), 2)
 
-    def test_disabling_again_waits_for_the_export_already_asked_for(
-        self, mock_client, mock_config
-    ):
-        self._disable(mock_client, mock_config, running=False)
+    def test_disabling_again_waits_for_the_export_already_asked_for(self, mock_client):
+        self._disable(mock_client, running=False)
         self.room.begin_disabling()
         self.room.save()
-        self._disable(mock_client, mock_config, outcome=models.ExportStates.COMPLETED)
+        self._disable(mock_client, outcome=models.ExportStates.COMPLETED)
         self.assertEqual(self.room.state, models.RoomStates.ARCHIVED)
         self.assertEqual(self.room.exports.count(), 1)
 
@@ -1210,12 +1178,9 @@ class PageTest(TestCase):
 
 
 @mock.patch("waldur_mastermind.matrix_chat.tasks.matrix_client")
-@mock.patch("waldur_mastermind.matrix_chat.tasks.config")
+@override_config(MATRIX_HISTORY_EXPORT_ENABLED=True)
 class PeriodicExportTest(TestCase):
-    def test_a_room_with_an_export_waiting_gets_no_other(
-        self, mock_config, mock_client
-    ):
-        mock_config.MATRIX_HISTORY_EXPORT_ENABLED = True
+    def test_a_room_with_an_export_waiting_gets_no_other(self, mock_client):
         mock_client.is_enabled.return_value = True
         room = fixtures.MatrixChatFixture().matrix_room
         with mock.patch.object(tasks, "export_room_history") as task:

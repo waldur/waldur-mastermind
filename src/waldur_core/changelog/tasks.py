@@ -17,10 +17,10 @@ from waldur_core.changelog.utils import (
     get_pending_versions,
     select_new_entries,
 )
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
+from waldur_core.core.settings_groups import SiteSettings, UpdateCheckSettings
 from waldur_core.media.validators import parse_email_list
 
 logger = logging.getLogger(__name__)
@@ -233,7 +233,9 @@ def send_version_update_notification():
     # Keyed by the lowercased address, the form recorded per release.
     recipients = {
         address.lower(): address
-        for address in parse_email_list(config.VERSION_UPDATE_NOTIFICATION_EMAILS)
+        for address in parse_email_list(
+            UpdateCheckSettings.load().version_update_notification_emails
+        )
     }
     if not recipients:
         return
@@ -277,7 +279,7 @@ def send_version_update_notification():
         return
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "current_version": __version__,
         "latest_version": latest_version,
         "helm_upgrade_url": HELM_UPGRADE_URL,

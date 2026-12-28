@@ -14,8 +14,10 @@ from django.core.validators import URLValidator
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.software_catalog.settings_groups import (
+    SoftwareCatalogSettings,
+)
 
 from . import availability, models, push, tasks
 
@@ -188,7 +190,7 @@ class SoftwareCatalogPushSerializer(serializers.Serializer):
         # Bound the payload before validating its entries one by one.
         packages = data.get("packages") if isinstance(data, dict) else None
         if isinstance(packages, list):
-            limit = config.SOFTWARE_CATALOG_PUSH_MAX_ENTRIES
+            limit = SoftwareCatalogSettings.load().push_max_entries
             if push.count_payload_entries(packages) > limit:
                 raise serializers.ValidationError(
                     {
@@ -310,7 +312,7 @@ class SetSoftwareAvailabilitySerializer(serializers.Serializer):
 
     def to_internal_value(self, data):
         items = data.get("items") if isinstance(data, dict) else None
-        limit = config.SOFTWARE_CATALOG_PUSH_MAX_ENTRIES
+        limit = SoftwareCatalogSettings.load().push_max_entries
         if isinstance(items, list) and len(items) > limit:
             raise serializers.ValidationError(
                 {"items": _("More than %(limit)s items.") % {"limit": limit}}

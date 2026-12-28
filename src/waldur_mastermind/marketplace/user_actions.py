@@ -7,7 +7,6 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum
 from waldur_core.permissions.models import UserRole
@@ -27,11 +26,13 @@ from waldur_core.user_actions.providers import (
     register_dashboard_provider,
     register_provider,
 )
+from waldur_core.user_actions.settings_groups import UserActionsSettings
 from waldur_mastermind.marketplace.catalog.utils import (
     ACCESS_WAITS_ON_CONSENT_Q,
     get_offering_expiration_reminders,
     offerings_used_by_user_q,
 )
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 from .catalog.models import Offering, OfferingTermsOfService, UserOfferingConsent
 from .enums import OrderStates, ResourceStates
@@ -48,7 +49,7 @@ class PendingOrderProvider(BaseActionProvider):
 
     def get_actions_for_user(self, user: User) -> list[dict[str, Any]]:
         """Find orders pending approval for configurable hours (default 24)"""
-        pending_hours = config.USER_ACTIONS_PENDING_ORDER_HOURS
+        pending_hours = UserActionsSettings.load().pending_order_hours
         cutoff = timezone.now() - timedelta(hours=pending_hours)
 
         # Same scopes the approve action accepts: the project, its
@@ -220,12 +221,9 @@ class ExpiringResourceProvider(BaseActionProvider):
             return reminders
 
         # Fall back to the global default setting
-        default_reminders = config.USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS
-        if default_reminders and isinstance(default_reminders, list):
-            try:
-                return sorted([int(r) for r in default_reminders], reverse=True)
-            except (ValueError, TypeError):
-                pass
+        default_reminders = UserActionsSettings.load().default_expiration_reminders
+        if default_reminders:
+            return sorted(default_reminders, reverse=True)
 
         # Ultimate fallback
         return [30, 14, 7, 1]
@@ -599,7 +597,7 @@ class DashboardTOSAcceptanceProvider(BaseDashboardProvider):
         # The prompt has to name the same audience the enforcement does:
         # without ENFORCE_USER_CONSENT_FOR_OFFERINGS nothing waits on consent,
         # and staff and support never consent.
-        if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+        if not OfferingAccessSettings.load().enforce_user_consent_for_offerings:
             return []
         if user.is_staff or user.is_support:
             return []

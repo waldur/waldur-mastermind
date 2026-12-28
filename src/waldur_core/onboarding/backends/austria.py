@@ -10,8 +10,8 @@ from typing import Any, cast
 
 import requests
 
-from waldur_core.configuration import config
 from waldur_core.onboarding import enums
+from waldur_core.onboarding.settings_groups import BusinessRegisterSettings
 
 from .base import (
     CompanyRegistryBackend,
@@ -44,8 +44,9 @@ class AustriaRegisterBackend(CompanyRegistryBackend):
     """
 
     def __init__(self):
-        self.api_url = config.ONBOARDING_WICO_API_URL.rstrip("/") + "/"
-        self.token = config.ONBOARDING_WICO_TOKEN
+        business_register_settings = BusinessRegisterSettings.load()
+        self.api_url = business_register_settings.wico_api_url.rstrip("/") + "/"
+        self.token = business_register_settings.wico_token
 
     def get(self, path, params=None):
         path = path.lstrip("/")

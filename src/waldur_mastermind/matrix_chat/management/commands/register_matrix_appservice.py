@@ -2,11 +2,11 @@ import os
 
 from django.core.management.base import BaseCommand, CommandError
 
-from waldur_core.configuration import config
 from waldur_mastermind.matrix_chat import appservice_registration
 from waldur_mastermind.matrix_chat.appservice_registration import (
     AppserviceRegistrationError,
 )
+from waldur_mastermind.matrix_chat.settings_groups import MatrixHomeserverSettings
 
 
 def _env(name):
@@ -109,13 +109,17 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        homeserver_url = options["homeserver_url"] or config.MATRIX_HOMESERVER_URL
+        matrix_homeserver_settings = MatrixHomeserverSettings.load()
+        homeserver_url = (
+            options["homeserver_url"] or matrix_homeserver_settings.homeserver_url
+        )
         if not homeserver_url:
             raise CommandError(
                 "No homeserver URL: pass --homeserver-url or set MATRIX_HOMESERVER_URL."
             )
         registration_token = (
-            options["registration_token"] or config.MATRIX_USER_REGISTRATION_SECRET
+            options["registration_token"]
+            or matrix_homeserver_settings.user_registration_secret
         )
         for name, setting in (
             ("registration_token", "MATRIX_USER_REGISTRATION_SECRET"),
@@ -141,7 +145,7 @@ class Command(BaseCommand):
             )
             enrolment = appservice_registration.register_appservice_on_homeserver(
                 homeserver_url=homeserver_url,
-                homeserver_domain=config.MATRIX_HOMESERVER_DOMAIN,
+                homeserver_domain=matrix_homeserver_settings.homeserver_domain,
                 registration=registration,
                 registration_token=registration_token,
                 admin_token=options["admin_token"] or _env("MATRIX_ADMIN_TOKEN"),
@@ -173,7 +177,7 @@ class Command(BaseCommand):
                 )
             )
         bot_user_id = appservice_registration.bot_user_id_for(
-            registration, config.MATRIX_HOMESERVER_DOMAIN
+            registration, matrix_homeserver_settings.homeserver_domain
         )
         if enrolment.bot_made_admin:
             self.stdout.write(

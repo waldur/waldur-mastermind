@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework import test
 
+from waldur_core.configuration.testing import override_config
 from waldur_kubernetes.exceptions import KubernetesException
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace_script.tasks import (
@@ -110,24 +111,23 @@ class CleanupOrphanedK8sResourcesTest(TestCase):
         cm.metadata.creation_timestamp = creation_timestamp
         return cm
 
-    @patch("waldur_mastermind.marketplace_script.tasks.config")
-    def test_skips_when_not_kubernetes_mode(self, mock_config):
-        mock_config.SCRIPT_RUN_MODE = DeploymentOptions.DOCKER.value
+    @override_config(SCRIPT_RUN_MODE=DeploymentOptions.DOCKER.value)
+    def test_skips_when_not_kubernetes_mode(self):
         with patch(
             "waldur_mastermind.marketplace_script.tasks.kubernetes_backend.KubernetesBackend"
         ) as mock_backend_cls:
             cleanup_orphaned_k8s_resources()
             mock_backend_cls.assert_not_called()
 
-    @patch("waldur_mastermind.marketplace_script.tasks.config")
+    @override_config(
+        SCRIPT_RUN_MODE=DeploymentOptions.KUBERNETES.value,
+        K8S_CONFIG_PATH="/fake/kubeconfig",
+        K8S_NAMESPACE="test-namespace",
+    )
     @patch(
         "waldur_mastermind.marketplace_script.tasks.kubernetes_backend.KubernetesBackend"
     )
-    def test_deletes_old_jobs_not_recent(self, mock_backend_cls, mock_config):
-        mock_config.SCRIPT_RUN_MODE = DeploymentOptions.KUBERNETES.value
-        mock_config.K8S_CONFIG_PATH = "/fake/kubeconfig"
-        mock_config.K8S_NAMESPACE = "test-namespace"
-
+    def test_deletes_old_jobs_not_recent(self, mock_backend_cls):
         now = timezone.now()
         old_job = self._make_job("old-job", now - timedelta(hours=2))
         recent_job = self._make_job("recent-job", now - timedelta(minutes=30))
@@ -143,15 +143,15 @@ class CleanupOrphanedK8sResourcesTest(TestCase):
             "old-job", "test-namespace"
         )
 
-    @patch("waldur_mastermind.marketplace_script.tasks.config")
+    @override_config(
+        SCRIPT_RUN_MODE=DeploymentOptions.KUBERNETES.value,
+        K8S_CONFIG_PATH="/fake/kubeconfig",
+        K8S_NAMESPACE="test-namespace",
+    )
     @patch(
         "waldur_mastermind.marketplace_script.tasks.kubernetes_backend.KubernetesBackend"
     )
-    def test_deletes_old_config_maps(self, mock_backend_cls, mock_config):
-        mock_config.SCRIPT_RUN_MODE = DeploymentOptions.KUBERNETES.value
-        mock_config.K8S_CONFIG_PATH = "/fake/kubeconfig"
-        mock_config.K8S_NAMESPACE = "test-namespace"
-
+    def test_deletes_old_config_maps(self, mock_backend_cls):
         now = timezone.now()
         old_cm = self._make_config_map("old-cm", now - timedelta(hours=2))
 
@@ -166,17 +166,15 @@ class CleanupOrphanedK8sResourcesTest(TestCase):
             "old-cm", "test-namespace"
         )
 
-    @patch("waldur_mastermind.marketplace_script.tasks.config")
+    @override_config(
+        SCRIPT_RUN_MODE=DeploymentOptions.KUBERNETES.value,
+        K8S_CONFIG_PATH="/fake/kubeconfig",
+        K8S_NAMESPACE="test-namespace",
+    )
     @patch(
         "waldur_mastermind.marketplace_script.tasks.kubernetes_backend.KubernetesBackend"
     )
-    def test_continues_after_per_resource_deletion_failure(
-        self, mock_backend_cls, mock_config
-    ):
-        mock_config.SCRIPT_RUN_MODE = DeploymentOptions.KUBERNETES.value
-        mock_config.K8S_CONFIG_PATH = "/fake/kubeconfig"
-        mock_config.K8S_NAMESPACE = "test-namespace"
-
+    def test_continues_after_per_resource_deletion_failure(self, mock_backend_cls):
         now = timezone.now()
         old_job1 = self._make_job("old-job-1", now - timedelta(hours=3))
         old_job2 = self._make_job("old-job-2", now - timedelta(hours=2))
@@ -194,14 +192,15 @@ class CleanupOrphanedK8sResourcesTest(TestCase):
 
         self.assertEqual(mock_backend.delete_job_from_k8s.call_count, 2)
 
-    @patch("waldur_mastermind.marketplace_script.tasks.config")
+    @override_config(
+        SCRIPT_RUN_MODE=DeploymentOptions.KUBERNETES.value,
+        K8S_CONFIG_PATH="/fake/kubeconfig",
+        K8S_NAMESPACE="test-namespace",
+    )
     @patch(
         "waldur_mastermind.marketplace_script.tasks.kubernetes_backend.KubernetesBackend"
     )
-    def test_skips_when_backend_init_fails(self, mock_backend_cls, mock_config):
-        mock_config.SCRIPT_RUN_MODE = DeploymentOptions.KUBERNETES.value
-        mock_config.K8S_CONFIG_PATH = "/fake/kubeconfig"
-        mock_config.K8S_NAMESPACE = "test-namespace"
+    def test_skips_when_backend_init_fails(self, mock_backend_cls):
         mock_backend_cls.side_effect = KubernetesException("kubeconfig unavailable")
 
         # Should not raise; task exits early without touching the backend
@@ -209,17 +208,15 @@ class CleanupOrphanedK8sResourcesTest(TestCase):
 
         mock_backend_cls.assert_called_once()
 
-    @patch("waldur_mastermind.marketplace_script.tasks.config")
+    @override_config(
+        SCRIPT_RUN_MODE=DeploymentOptions.KUBERNETES.value,
+        K8S_CONFIG_PATH="/fake/kubeconfig",
+        K8S_NAMESPACE="test-namespace",
+    )
     @patch(
         "waldur_mastermind.marketplace_script.tasks.kubernetes_backend.KubernetesBackend"
     )
-    def test_continues_to_config_maps_if_job_list_fails(
-        self, mock_backend_cls, mock_config
-    ):
-        mock_config.SCRIPT_RUN_MODE = DeploymentOptions.KUBERNETES.value
-        mock_config.K8S_CONFIG_PATH = "/fake/kubeconfig"
-        mock_config.K8S_NAMESPACE = "test-namespace"
-
+    def test_continues_to_config_maps_if_job_list_fails(self, mock_backend_cls):
         now = timezone.now()
         old_cm = self._make_config_map("old-cm", now - timedelta(hours=2))
 

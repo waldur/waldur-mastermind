@@ -19,11 +19,13 @@ from django.template.loader import get_template
 from django.utils import timezone
 from markdownify import markdownify
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.core.utils import broadcast_mail, text2html
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
+from waldur_mastermind.support.settings_groups import SmaxConnectionSettings
 
 from . import backend, models
 from .utils import (
@@ -42,7 +44,7 @@ logger = logging.getLogger(__name__)
 @shared_task(name="waldur_mastermind.support.pull_support_users")
 def pull_support_users():
     """Pull support users from the active support backend."""
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         return
 
     backend.get_active_backend().pull_support_users()
@@ -51,7 +53,7 @@ def pull_support_users():
 @shared_task(name="waldur_mastermind.support.pull_priorities")
 def pull_priorities():
     """Pull priority levels from the active support backend."""
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         return
 
     backend.get_active_backend().pull_priorities()
@@ -85,8 +87,9 @@ def send_comment_added_notification(serialized_comment):
     is_system_comment = False
 
     if (
-        config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE == backend.SupportBackendType.SMAX
-        and comment.author.name == config.SMAX_LOGIN
+        ServiceDeskSettings.load().active_backend_type
+        == backend.SupportBackendType.SMAX
+        and comment.author.name == SmaxConnectionSettings.load().login
     ):
         is_system_comment = True
 
@@ -146,10 +149,11 @@ def _notify_helpdesk_about_comment(
     # `broadcast_mail` consults only the Notification row, where `_send_email`
     # checks this as well. Without it a deployment with support switched off
     # would still mail its whole staff roster.
-    if not config.WALDUR_SUPPORT_ENABLED:
+    service_desk_settings = ServiceDeskSettings.load()
+    if not service_desk_settings.enabled:
         return
 
-    if config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE != backend.SupportBackendType.BASIC:
+    if service_desk_settings.active_backend_type != backend.SupportBackendType.BASIC:
         # Atlassian, Zammad and SMAX show the comment to their own agents.
         return
 
@@ -221,7 +225,7 @@ def _send_email(
     extra_context=None,
     notification_key=None,
 ):
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         return
 
     # Since support email notifications are sent out through this function rather that broadcast_email()
@@ -252,7 +256,7 @@ def _send_email(
         "issue_url": core_utils.format_homeport_link(
             "support/issue/{uuid}/", uuid=issue.uuid
         ),
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "issue": issue,
     }
 
@@ -387,7 +391,7 @@ def sync_feedback(serialized_feedback):
 @shared_task(name="waldur_mastermind.support.sync_request_types")
 def sync_request_types():
     """Synchronize request types from the active support backend."""
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         return
 
     active_backend = backend.get_active_backend()
@@ -1272,7 +1276,10 @@ def notify_ticket_escalated(issue_id, reason):
 
     logger.info("Issue %s has been escalated. Reason: %s", issue.key, reason)
 
-    if config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE != backend.SupportBackendType.BASIC:
+    if (
+        ServiceDeskSettings.load().active_backend_type
+        != backend.SupportBackendType.BASIC
+    ):
         return
 
     recipients = get_helpdesk_personnel_recipients()
@@ -1501,7 +1508,7 @@ def retry_attachment_forwarding():
     until it has had ``MAX_PUSH_ATTEMPTS`` pushes, and is then given up as
     ``ERRED`` and noted on the processing log of the routed ticket.
     """
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         return
     if not models.Issue.objects.filter(
         Q(parent_issue__isnull=False) | Q(provider_helpdesk__isnull=False)
@@ -1553,7 +1560,7 @@ def retry_attachment_forwarding():
 @shared_task(name="waldur_mastermind.support.check_sla_breaches")
 def check_sla_breaches():
     """Mark issues as SLA-breached if deadlines have passed."""
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         return
 
     now = timezone.now()
@@ -1573,7 +1580,7 @@ def check_sla_breaches():
 @shared_task(name="waldur_mastermind.support.check_sla_warnings")
 def check_sla_warnings():
     """Log warnings for issues approaching SLA deadlines."""
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         return
 
     now = timezone.now()

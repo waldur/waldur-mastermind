@@ -78,6 +78,10 @@ class DeclarationTest(SimpleTestCase):
         with self.assertRaises(ValueError):
             setting(default=5, min_value=10, max_value=5, help_text="Size")
 
+    def test_a_secret_setting_cannot_have_a_validator(self):
+        with self.assertRaises(TypeError):
+            setting(default="", secret=True, validator=print, help_text="Token")
+
     def test_unsupported_type_and_bad_choice_default_fail_at_startup(self):
         @dataclass(frozen=True)
         class FloatGroup(SettingsGroup, slug="f", fieldset="F", prefix="F_"):
@@ -186,8 +190,40 @@ class StoreTest(TestCase):
         self.assertEqual(getattr(config, KEY), 365)
 
     def test_settings_outside_groups_have_no_rule(self):
-        Setting.objects.set("OPERATOR_REPORT_MAX_EMAIL_SIZE_MB", 0, source=Source.CLI)
-        self.assertEqual(config.OPERATOR_REPORT_MAX_EMAIL_SIZE_MB, 0)
+        with override_settings(
+            CONSTANCE_CONFIG={**settings.CONSTANCE_CONFIG, "UNGROUPED": ("", "Text")}
+        ):
+            Setting.objects.set("UNGROUPED", 5, source=Source.CLI)
+            self.assertEqual(config.UNGROUPED, 5)
+
+
+class ValidatorTest(TestCase):
+    """A check declared as a function, on a setting that has one."""
+
+    KEY = "VERSION_UPDATE_NOTIFICATION_EMAILS"
+
+    def test_a_value_it_refuses_is_not_stored(self):
+        with self.assertRaises(SettingRefused) as refused:
+            Setting.objects.set(self.KEY, "ops@example.com, ops", source=Source.CLI)
+        self.assertIn("Invalid email address: ops", str(refused.exception))
+        self.assertFalse(Setting.objects.filter(key=self.KEY).exists())
+
+    def test_a_value_it_accepts_is_stored(self):
+        Setting.objects.set(self.KEY, "ops@example.com", source=Source.CLI)
+        self.assertEqual(getattr(config, self.KEY), "ops@example.com")
+
+    def test_a_stored_value_it_refuses_does_not_block_other_settings(self):
+        Setting.objects.create(key=self.KEY, value="ops", source=Source.API)
+        user = UserFactory(is_staff=True)
+        client = APIClient()
+        client.force_authenticate(user)
+        response = client.post(
+            "/api/override-settings/",
+            {self.KEY: "ops", "SITE_NAME": "Portal"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(config.SITE_NAME, "Portal")
 
 
 @override_settings(CONFIGURATION_IN_MEMORY=True)

@@ -23,6 +23,15 @@ LOGIN_PROVIDERS: tuple[str, ...] = (
 )
 
 
+class ServiceAccessModes(models.TextChoices):
+    """How an applicant reaches services. Governs navigation and entry points only;
+    the API keeps serving everything in every mode."""
+
+    CALLS_ONLY = "calls", "Calls only"
+    MARKETPLACE_ONLY = "marketplace", "Marketplace only"
+    BOTH = "both", "Marketplace and calls"
+
+
 class IdentityDeactivationPolicies(models.TextChoices):
     """When a user whom identity sources vouch for is deactivated."""
 
@@ -175,3 +184,140 @@ class LogoutFailureCode(models.TextChoices):
     SAML2_NOT_LOGGED_IN = "saml2_not_logged_in"
     SAML2_LOGOUT_WRONG_SESSION = "saml2_logout_wrong_session"
     SAML2_LOGOUT_INVALID = "saml2_logout_invalid"
+
+
+class UserAttributes(models.TextChoices):
+    """The user profile fields a deployment can switch on, require or share."""
+
+    USERNAME = "username", "Username"
+    REGISTRATION_METHOD = "registration_method", "Registration method"
+    FIRST_NAME = "first_name", "First name"
+    LAST_NAME = "last_name", "Last name"
+    FULL_NAME = "full_name", "Full name"
+    EMAIL = "email", "Email"
+    PHONE_NUMBER = "phone_number", "Phone number"
+    ORGANIZATION = "organization", "Organization"
+    JOB_TITLE = "job_title", "Job title"
+    AFFILIATIONS = "affiliations", "Affiliations"
+    GENDER = "gender", "Gender"
+    PERSONAL_TITLE = "personal_title", "Personal title"
+    BIRTH_DATE = "birth_date", "Birth date"
+    PLACE_OF_BIRTH = "place_of_birth", "Place of birth"
+    ADDRESS = "address", "Address"
+    COUNTRY_OF_RESIDENCE = "country_of_residence", "Country of residence"
+    NATIONALITY = "nationality", "Nationality"
+    NATIONALITIES = "nationalities", "Nationalities"
+    ORGANIZATION_COUNTRY = "organization_country", "Organization country"
+    ORGANIZATION_TYPE = "organization_type", "Organization type"
+    ORGANIZATION_REGISTRY_CODE = (
+        "organization_registry_code",
+        "Organization registry code",
+    )
+    ORGANIZATION_VAT_CODE = "organization_vat_code", "Organization VAT code"
+    ORGANIZATION_ADDRESS = "organization_address", "Organization address"
+    EDUPERSON_ASSURANCE = "eduperson_assurance", "Eduperson assurance"
+    CIVIL_NUMBER = "civil_number", "Civil number"
+    IDENTITY_SOURCE = "identity_source", "Identity source"
+    ACTIVE_ISDS = "active_isds", "Active identity sources"
+    UID_NUMBER = "uid_number", "UID number"
+    PRIMARY_GID = "primary_gid", "Primary GID"
+
+
+class ReportingScreens(models.TextChoices):
+    """The reports in the reporting section of HomePort."""
+
+    # Resources
+    RESOURCE_USAGE = "resource-usage", "Resources: Usage"
+    USER_USAGE = "user-usage", "Resources: Usage by user"
+    QUOTAS = "quotas", "Resources: Quotas"
+    USAGE_MONITORING = "usage-monitoring", "Resources: Usage monitoring"
+    USAGE_TRENDS = "usage-trends", "Resources: Usage trends"
+    ORGANIZATION_SUMMARY = "organization-summary", "Resources: Organization summary"
+    PROJECT_DETAIL = "project-detail", "Resources: Project detail"
+    RESOURCES_GEOGRAPHY = "resources-geography", "Resources: Geographic distribution"
+    PROJECT_CLASSIFICATION = (
+        "project-classification",
+        "Resources: Project classification",
+    )
+    USAGE_BY_CUSTOMER = "usage-by-customer", "Resources: Usage by customer"
+    USAGE_BY_ORG_TYPE = "usage-by-org-type", "Resources: Usage by organization type"
+    USAGE_BY_CREATOR = "usage-by-creator", "Resources: Usage by creator"
+    PROJECTS_BY_AFFILIATED_ORGANIZATION = (
+        "projects-by-affiliated-organization",
+        "Resources: Projects by affiliated organization",
+    )
+    # Proposals
+    CALL_REPORTS = "call-reports", "Proposals: Call reports"
+    # Provider
+    CAPACITY = "capacity", "Provider: Capacity"
+    PROVIDER_OVERVIEW = "provider-overview", "Provider: Provider overview"
+    PROVIDER_REVENUE = "provider-revenue", "Provider: Provider revenue"
+    PROVIDER_ORDERS = "provider-orders", "Provider: Provider orders"
+    PROVIDER_RESOURCES = "provider-resources", "Provider: Provider resources"
+    PROVIDER_CUSTOMERS = "provider-customers", "Provider: Provider customers"
+    PROVIDER_OFFERINGS = "provider-offerings", "Provider: Provider offerings"
+    OPENSTACK_INSTANCES = "openstack-instances", "Provider: OpenStack instances"
+    OFFERING_USAGE = "offering-usage", "Provider: Offering component usage"
+    # Users
+    USER_ANALYTICS = "user-analytics", "Users: Analytics"
+    USER_DEMOGRAPHICS = "user-demographics", "Users: Demographics"
+    USER_ORGANIZATIONS = "user-organizations", "Users: Organizations"
+    USER_AFFILIATIONS = "user-affiliations", "Users: Affiliations"
+    USER_ROLES = "user-roles", "Users: Role distribution"
+    # Financial
+    GROWTH = "growth", "Financial: Growth"
+    REVENUE = "revenue", "Financial: Monthly revenue"
+    PRICELIST = "pricelist", "Financial: Pricelist"
+    ORDERS = "orders", "Financial: Orders"
+    OFFERING_COSTS = "offering-costs", "Financial: Offering costs"
+    # Operations
+    MAINTENANCE_OVERVIEW = "maintenance-overview", "Operations: Maintenance overview"
+    PROVISIONING_STATS = "provisioning-stats", "Operations: Provisioning statistics"
+
+
+class SidebarStyles(models.TextChoices):
+    """How HomePort draws its sidebar."""
+
+    PRIMARY = "primary", "Primary"
+    ACCENT = "accent", "Dark primary"
+    ACCENT_LIGHT = "accent-light", "Light primary"
+    DARK = "dark", "Dark"
+    LIGHT = "light", "Light"
+    AUTO = "auto", "Match theme"
+
+
+class FontFamilies(models.TextChoices):
+    """The fonts HomePort ships."""
+
+    INTER = "Inter", "Inter"
+    MAVEN_PRO = "Maven Pro", "Maven Pro"
+
+
+class LoginPageLayouts(models.TextChoices):
+    """How HomePort lays out the login page."""
+
+    SPLIT_SCREEN = "split-screen", "Split-screen"
+    CENTERED_CARD = "centered-card", "Centered-card"
+    MINIMAL = "minimal", "Minimal"
+    FULL_HERO = "full-hero", "Full-hero"
+    GRADIENT = "gradient", "Gradient"
+    STACKED = "stacked", "Stacked"
+    RIGHT_SPLIT = "right-split", "Right-split"
+    GLASSMORPHISM = "glassmorphism", "Glassmorphism"
+    NEUMORPHISM = "neumorphism", "Neumorphism"
+    ANIMATED_GRADIENT = "animated-gradient", "Animated-gradient"
+    VIDEO_BACKGROUND = "video-background", "Video-background"
+    BOTTOM_SHEET = "bottom-sheet", "Bottom-sheet"
+    TABBED = "tabbed", "Tabbed"
+    WIZARD = "wizard", "Wizard"
+    STATS = "stats", "Stats"
+    NEWS = "news", "News"
+    CAROUSEL = "carousel", "Carousel"
+    LOGO_WATERMARK = "logo-watermark", "Logo-watermark"
+    BRAND_PATTERN = "brand-pattern", "Brand-pattern"
+    DUOTONE = "duotone", "Duotone"
+    DIAGONAL = "diagonal", "Diagonal"
+    TIME_BASED = "time-based", "Time-based"
+    SEASONAL = "seasonal", "Seasonal"
+    WEATHER = "weather", "Weather"
+    CHRISTMAS = "christmas", "Christmas"

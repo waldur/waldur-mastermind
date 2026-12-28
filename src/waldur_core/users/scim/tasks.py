@@ -5,7 +5,6 @@ from celery import shared_task
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.core.utils import chunks
 from waldur_core.permissions.models import UserRole
@@ -15,6 +14,7 @@ from waldur_core.users.scim.client import ScimClient, ScimError
 from waldur_core.users.scim.constants import (
     DEFAULT_SCIM_RECONCILIATION_SCHEDULE_HOURS,
 )
+from waldur_core.users.settings_groups import ScimPushSettings
 
 logger = logging.getLogger(__name__)
 
@@ -44,25 +44,12 @@ def check_user_needs_entitlement(user: User) -> bool:
     return roles.exists()
 
 
-def is_scim_configured() -> bool:
-    return bool(
-        config.SCIM_API_URL and config.SCIM_URN_NAMESPACE and config.SCIM_API_KEY
-    )
-
-
-def get_scim_client() -> ScimClient | None:
-    if not config.SCIM_API_URL:
-        logger.warning("SCIM_API_URL is not configured, skipping.")
-        return None
+def get_scim_client(push: ScimPushSettings) -> ScimClient:
     return ScimClient(
-        config.SCIM_API_URL,
-        api_key=config.SCIM_API_KEY,
+        push.api_url,
+        api_key=push.api_key,
         timeout=DEFAULT_SCIM_REQUEST_TIMEOUT,
     )
-
-
-def get_scim_namespace() -> str | None:
-    return config.SCIM_URN_NAMESPACE
 
 
 def offering_enables_scim_entitlements(offering) -> bool:
@@ -233,9 +220,8 @@ def get_users_for_reconciliation():
 
 @shared_task(name="waldur_core.users.scim.sync_user_entitlements")
 def sync_user_entitlements(user_uuid: str) -> None:
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED:
-        return
-    if not is_scim_configured():
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
     try:
         user = User.all_objects.get(uuid=user_uuid)
@@ -243,25 +229,18 @@ def sync_user_entitlements(user_uuid: str) -> None:
             logger.warning("Warning, SCIM user %s is not active.", user.uuid)
     except User.DoesNotExist:
         return
-    client = get_scim_client()
-    urn_namespace = get_scim_namespace()
-    if not client or not urn_namespace:
-        return
-    sync_user(user, client, urn_namespace)
+    client = get_scim_client(push)
+    sync_user(user, client, push.urn_namespace)
 
 
 @shared_task(name="waldur_core.users.scim.sync_user_batch_entitlements")
 def sync_user_batch_entitlements(user_uuids: list[str]) -> None:
     """Process a batch of users for SCIM entitlement synchronization."""
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED:
-        return
-    if not is_scim_configured():
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
 
-    client = get_scim_client()
-    urn_namespace = get_scim_namespace()
-    if not client or not urn_namespace:
-        return
+    client = get_scim_client(push)
 
     for user_uuid in user_uuids:
         try:
@@ -269,14 +248,15 @@ def sync_user_batch_entitlements(user_uuids: list[str]) -> None:
         except User.DoesNotExist:
             logger.warning("SCIM user %s not found, skipping.", user_uuid)
             continue
-        sync_user(user, client, urn_namespace)
+        sync_user(user, client, push.urn_namespace)
 
 
 @shared_task(name="waldur_core.users.scim.sync_recent_entitlements")
 def sync_recent_entitlements() -> None:
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED:
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled:
         return
-    if not is_scim_configured():
+    if not push.is_configured:
         logger.warning("SCIM is enabled but not configured, skipping.")
         return
 
@@ -302,9 +282,8 @@ def sync_recent_entitlements() -> None:
 @shared_task(name="waldur_core.users.scim.sync_users_for_offering_endpoint")
 def sync_users_for_offering_endpoint(offering_uuid: str) -> None:
     """Sync SCIM entitlements for all eligible users of an offering."""
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED:
-        return
-    if not is_scim_configured():
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
 
     provider = scim_hooks.get_scim_offering_provider()
@@ -347,9 +326,8 @@ def sync_users_for_offering_endpoint(offering_uuid: str) -> None:
 
 @shared_task(name="waldur_core.users.scim.sync_all_entitlements")
 def sync_all_entitlements() -> None:
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED:
-        return
-    if not is_scim_configured():
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
 
     user_ids = (

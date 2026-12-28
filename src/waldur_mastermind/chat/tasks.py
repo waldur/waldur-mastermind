@@ -7,7 +7,6 @@ from django.db import transaction
 from django.db.models import Exists, Max, OuterRef, Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_mastermind.chat import confirmations
 from waldur_mastermind.chat.anonymous import models as anonymous_models
 from waldur_mastermind.chat.anonymous.judge import (
@@ -23,6 +22,11 @@ from waldur_mastermind.chat.models import (
     AnonymousChatInteraction,
     ChatSession,
     TokenQuota,
+)
+from waldur_mastermind.chat.settings_groups import (
+    AssistantConversationSettings,
+    AssistantModelSettings,
+    PublicChatSettings,
 )
 
 logger = logging.getLogger(__name__)
@@ -71,7 +75,7 @@ def cleanup_old_chat_sessions():
 
     Returns a dict with status and deleted_count.
     """
-    retention_days = config.AI_ASSISTANT_SESSION_RETENTION_DAYS
+    retention_days = AssistantConversationSettings.load().session_retention_days
 
     if retention_days <= 0:
         logger.info(
@@ -146,7 +150,7 @@ def cleanup_anonymous_chat_artifacts():
     rows have separate retention managed via
     ``AI_ASSISTANT_SESSION_RETENTION_DAYS``.
     """
-    retention_days = config.ANONYMOUS_CHAT_ARTIFACT_RETENTION_DAYS
+    retention_days = PublicChatSettings.load().artifact_retention_days
 
     if retention_days < 0:
         logger.info(
@@ -219,13 +223,14 @@ def review_completed_sessions():
     JSON-parse failures skip the row (can be retried next pass) so a
     transient model glitch doesn't corrupt the feedback table.
     """
-    if not config.ANONYMOUS_CHAT_REVIEW_ENABLED:
+    public_chat_settings = PublicChatSettings.load()
+    if not public_chat_settings.review_enabled:
         logger.info(
             "Anonymous chat review skipped: ANONYMOUS_CHAT_REVIEW_ENABLED=False"
         )
         return {"status": "disabled", "reviewed": 0}
 
-    review_budget = config.ANONYMOUS_CHAT_REVIEW_DAILY_TOKEN_BUDGET
+    review_budget = public_chat_settings.review_daily_token_budget
     cutoff = timezone.now() - timedelta(hours=_REVIEW_AFTER_HOURS)
     batch_size = _REVIEW_BATCH_SIZE
 
@@ -333,7 +338,7 @@ def review_completed_sessions():
                     "llm_reviewed_at": timezone.now(),
                     "llm_judge_input_tokens": response.input_tokens,
                     "llm_judge_output_tokens": response.output_tokens,
-                    "llm_judge_model": config.AI_ASSISTANT_MODEL,
+                    "llm_judge_model": AssistantModelSettings.load().model,
                 },
             )
 

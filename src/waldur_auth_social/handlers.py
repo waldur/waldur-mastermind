@@ -2,7 +2,7 @@ from urllib.parse import urlencode
 
 from waldur_auth_social.models import IdentityProvider
 from waldur_auth_social.revocation import RevocationReason, forget_oauth_tokens
-from waldur_core.configuration import config
+from waldur_auth_social.settings_groups import SignInSettings
 from waldur_core.core import public_settings_cache
 from waldur_core.core.utils import format_homeport_link
 
@@ -24,9 +24,10 @@ def get_oidc_logout_url(authentication_method: str) -> str | None:
             "client_id": idp.client_id,
         }
         return f"{idp.logout_url}?{urlencode(params)}"
-    if config.OIDC_DEFAULT_LOGOUT_URL:
+    sign_in_settings = SignInSettings.load()
+    if sign_in_settings.default_logout_url:
         # Fallback to default logout URL if IdentityProvider doesn't support OIDC logout
-        return config.OIDC_DEFAULT_LOGOUT_URL
+        return sign_in_settings.default_logout_url
     return None
 
 

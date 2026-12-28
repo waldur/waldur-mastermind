@@ -1,7 +1,6 @@
-from unittest import mock
-
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models
@@ -54,14 +53,13 @@ class CallApplicantVisibilityConfigModelTest(test.APITestCase):
 
     def test_get_exposed_fields_for_call_falls_back_to_constance(self):
         # No config exists for this call.
-        with mock.patch(
-            "waldur_mastermind.marketplace.catalog.models.constance_config"
-        ) as mock_config:
-            mock_config.DEFAULT_CALL_USER_ATTRIBUTES = [
+        with override_config(
+            DEFAULT_CALL_USER_ATTRIBUTES=[
                 "username",
                 "email",
                 "organization",
             ]
+        ):
             exposed = models.CallApplicantVisibilityConfig.get_exposed_fields_for_call(
                 self.call
             )
@@ -69,10 +67,7 @@ class CallApplicantVisibilityConfigModelTest(test.APITestCase):
 
     def test_get_exposed_fields_for_call_hardcoded_fallback(self):
         # No config and no Constance value — falls back to the hardcoded list.
-        with mock.patch(
-            "waldur_mastermind.marketplace.catalog.models.constance_config"
-        ) as mock_config:
-            mock_config.DEFAULT_CALL_USER_ATTRIBUTES = None
+        with override_config(DEFAULT_CALL_USER_ATTRIBUTES=[]):
             exposed = models.CallApplicantVisibilityConfig.get_exposed_fields_for_call(
                 self.call
             )

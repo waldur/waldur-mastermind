@@ -2,11 +2,11 @@
 
 Waldur keeps the settings administrators change at runtime in its own settings store, `waldur_core.configuration`: changes made in the UI, the API or the Django admin take effect without restarting the application. A setting that was never changed has no stored row and reads as its default. The store replaced django-constance and keeps its setting definitions, so the names below still carry the `CONSTANCE_` prefix.
 
-Code reads a setting through its typed group (`PatSettings.load().enabled`), or through `from waldur_core.configuration import config` (`config.SITE_NAME`) while it has none. Tests change one with `waldur_core.configuration.testing.override_config`.
+Code reads a setting through its typed group (`PatSettings.load().enabled`). Semgrep refuses `config.<KEY>` outside tests. `getattr(config, key)` stays for code that looks a setting up by a computed name. Tests change one with `waldur_core.configuration.testing.override_config`.
 
 ## Typed groups
 
-New settings are declared in a **settings group**: a frozen dataclass in `settings_groups.py` of the app that owns them. The settings in `constance_settings.py` move to groups app by app; a test refuses new ones there.
+Settings are declared in a **settings group**: a frozen dataclass in `settings_groups.py` of the app that owns them. `constance_settings.py` holds the order of the sections and the field types; a test refuses a setting there.
 
 ```python
 @dataclass(frozen=True)
@@ -23,14 +23,16 @@ class PatSettings(
 ```
 
 - The key of a setting is the prefix and the field name in upper case: `PAT_MAX_LIFETIME_DAYS`.
-- `secret=True` encrypts the stored value and hides it in API responses and in the group's `repr()`. `public=True` serves the setting to everyone in `/api/configuration/`. `choices` makes a string a selection from a list.
+- `secret=True` encrypts the stored value and hides it in API responses and in the group's `repr()`. `public=True` serves the setting to everyone in `/api/configuration/`. `choices` makes a string a selection from a list. See [Field types](#field-types).
 - `min_value` and `max_value` limit a whole number. See [Rules](#rules).
-- `fieldset` is the title of the settings section. Several groups may share one. HomePort looks sections up by title, so do not change it.
+- `fieldset` is the title of the settings section. Several groups may share one, and a setting that belongs in another section names it: `setting(..., fieldset="VAT")`. HomePort looks sections up by title, so do not change it.
+- `prefix` is what most keys of the group have in common. A setting without it names its key: `currency_name: str = setting(key="CURRENCY_NAME", ...)`. The prefix is empty if the keys have nothing in common, or if a field would be unclear without it, and then a field is the key in lower case.
+- Group settings by topic, not by section or reader: add a setting to the group that covers its topic. A test refuses a group of one or two settings next to other groups of the module, unless `SMALL_GROUPS` in `test_declarations.py` names it. Name one there if no other group covers its topic; do not put unrelated settings together to avoid it.
 - A group belongs to the lowest layer that reads it, or `tach` rejects the import.
-- An extension returns its groups from `WaldurExtension.settings_groups()`. Groups of `waldur_core` apps are listed in `base_settings.py`.
+- `declared_in(settings_groups)` collects the groups of a module. An extension returns them from `WaldurExtension.settings_groups()`; for `waldur_core` apps `base_settings.py` names the modules.
 - `settings_groups.py` is imported while Django settings load, so it must not import models.
 
-`base_settings.py` builds `CONSTANCE_CONFIG`, its choices, fieldsets and public settings from the groups and from `constance_settings.py`. Startup fails if a key is declared twice or two groups share a slug.
+`base_settings.py` builds `CONSTANCE_CONFIG`, its choices, fieldsets and public settings from the groups. Startup fails if a key is declared twice or two groups share a slug.
 
 ```python
 pat = PatSettings.load()  # all fields, in one query
@@ -42,54 +44,62 @@ PatSettings.change(
 )
 ```
 
-`load()` returns a snapshot: call it where the values are needed and do not keep it. Tests still use `override_config(PAT_ENABLED=True)`.
+`load()` returns a snapshot: call it where the values are needed and do not keep it. A list is a tuple and a dictionary a read-only mapping there, so do not test them with `isinstance(value, list)`. Tests still use `override_config(PAT_ENABLED=True)`.
 
-### Rules
+### Field types
 
-The declared type, choices and limits are the rule of a setting. `Setting.objects.set()` applies it, so it holds for every writer: the settings API, the Django admin, `override_settings`, `PatSettings.change()` and `config.<KEY> = value`. A refused value raises `SettingRefused`, which an API endpoint returns as a 400 for that setting. `override_settings` reports the setting, skips it and applies the rest of the file.
+The annotation of a field, with `choices` or `kind`, decides its field type: how the setting is edited and which type `/api/metadata/settings/` reports.
 
-- Only a new value is checked. A value stored before the limit was added keeps working, writing the same value again is accepted, and other settings can still be saved.
-- `None`, which resets a setting to its default in Python writes (`Setting.objects.set()`, `PatSettings.change()`, `config.<KEY> = None`), is always accepted.
-- Startup fails if a default breaks its own rule.
-- `override_config` in tests is not checked.
-- Settings that are not in a group have no rule. Those that need checks have them in `ConstanceSettingsSerializer` and `SettingsForm`; move a check to the group when its setting is converted.
-
-A new limit can make a deployment file lose a value it has always set, so name it in the commit message, from which the changelog is written.
-
-Images, dictionaries, lists and other types that need their own field cannot be declared in a group yet; they and the settings not converted so far are described below.
-
-## Configuration Structure
-
-Settings that are not in a group are defined in `src/waldur_core/server/constance_settings.py` within the `CONSTANCE_CONFIG` dictionary.
-
-Each setting is a **3-element tuple** of basic metadata, and a separate `CONSTANCE_CONFIG_CHOICES` dictionary holds enum options:
-
-### 1. Basic Configuration (`CONSTANCE_CONFIG`)
+| Annotation | Field type |
+|---|---|
+| `bool`, `int`, `str` | told from the default |
+| `str` with `choices` | `choice_field` |
+| `str` with `secret=True` | `secret_field` |
+| `str` with `kind=SettingKind.URL`, `EMAIL`, `COLOR`, `HTML`, `MARKDOWN`, `TEXT`, `NON_EMPTY` or `ISSUE_KEY_PREFIX` | the one of that kind, such as `url_field` |
+| `tuple[str, ...]`, `tuple[int, ...]` | `list_field` |
+| `tuple[str, ...]` with `choices` | `multiple_choice_field` |
+| `tuple[str, ...]` with `kind=SettingKind.COUNTRY_LIST` | `country_list_field` |
+| `Mapping[str, Any]`, `Mapping[str, str]` | `dict_field` |
+| `tuple[Mapping[str, Any], ...]` | `json_list_field` |
+| `str` with `kind=SettingKind.IMAGE` | `image_field` |
+| `Mapping[str, str]` with `kind=SettingKind.MULTILINGUAL_IMAGE` | `multilingual_image_field` |
 
 ```python
-"SETTING_KEY": (
-    default_value,
-    "Description of the setting.",
-    "field_type"
+docs_url: str = setting(default="", kind=SettingKind.URL, help_text="...")
+reminders: tuple[int, ...] = setting(default=(7, 1), help_text="...")
+run_options: Mapping[str, Any] = setting(default={"mem_limit": "512m"}, help_text="...")
+```
+
+Import `Mapping` from `collections.abc`. Startup fails for any other annotation.
+
+Choices come from a `TextChoices` in `enums.py` of the app, and a default is the `.value` of a member:
+
+```python
+sidebar_style: str = setting(
+    default=SidebarStyles.DARK.value, choices=SidebarStyles.choices, help_text="..."
 )
 ```
 
-1.  **Default Value**: The initial value (and type if field type is not specified).
-2.  **Description**: A human-readable description (used for tooltips and help text).
-3.  **Field Type**: A string identifying the UI component and backend validator to use.
+If a setting takes a value that is not a member, such as an empty or a former one, add it to the choices of that setting and not to the enum: `[("", "Not configured"), *Providers.choices]`.
 
-### 2. Enum Choices (`CONSTANCE_CONFIG_CHOICES`)
+- A snapshot has its own copy of a list or a dictionary, so changing it changes neither the stored value nor the default. The outer level is read-only; call `dict()` on it where a library needs a real dictionary. `config.<KEY>` still returns a plain `list` or `dict`.
+- Numbers of a `tuple[int, ...]` that arrive as text, as from the Django admin, are stored as numbers.
+- An item of a stored list or dictionary that does not have the declared type, or is no longer among the choices, is left out of the snapshot and logged once.
+- If an empty list lifts a restriction, as in `SSH_KEY_ALLOWED_TYPES`, declare it with `empty_allows_all=True`. A stored list without a single usable item then reads as the default, not as empty.
+- An image is held as the path it is stored under, and a multilingual image as a path for each language. An upload is saved first, and its path is what the rule checks. A language without an image is not stored.
 
-To provide options for `choice_field` or `multiple_choice_field`, add an entry to `CONSTANCE_CONFIG_CHOICES`:
+### Rules
 
-```python
-CONSTANCE_CONFIG_CHOICES = {
-    "SETTING_KEY": [
-        ("value1", "Label 1"),
-        ("value2", "Label 2"),
-    ],
-}
-```
+The declared type, choices, kind and limits are the rule of a setting. `Setting.objects.set()` applies it, so it holds for every writer: the settings API, the Django admin, `override_settings`, `PatSettings.change()` and `config.<KEY> = value`. A refused value raises `SettingRefused`, which an API endpoint returns as a 400 for that setting. `override_settings` reports the setting, skips it and applies the rest of the file.
+
+- Only a new value is checked. A value stored before the limit was added keeps working, writing the same value again is accepted, and other settings can still be saved.
+- `None`, which resets a setting to its default in Python writes (`Setting.objects.set()`, `PatSettings.change()`, `config.<KEY> = None`), is always accepted.
+- An email address, a URL, an issue key prefix and a text that must not be empty are checked. A color is checked by the settings API only, because the Django admin has always taken any text for it.
+- Startup fails if a default breaks its own rule.
+- A check that none of these can express is a `validator`: a function that raises Django's `ValidationError`, such as `validate_notification_emails`. A secret setting cannot have one, because the message may quote the value.
+- `override_config` in tests is not checked.
+
+A new limit can make a deployment file lose a value it has always set, so name it in the commit message, from which the changelog is written.
 
 ## Custom Field Types
 
@@ -107,72 +117,6 @@ Waldur implements several custom field types to enhance the configuration experi
 | `image_field` | Image upload. | File Upload | No |
 | `secret_field` | Sensitive data (masked in UI). | Password Input | No |
 | `non_empty_field` | String that may be changed but not blanked out. | Text Input | No |
-
-## Practical Examples
-
-### 1. Simple String Setting
-By default, if only a default value and description are provided, it is treated as a string or boolean based on the default value's type.
-
-```python
-"SITE_NAME": ("Waldur", "Human-friendly name of the Waldur deployment."),
-```
-
-### 2. Single Choice Enum
-Use `choice_field` and define choices in `CONSTANCE_CONFIG_CHOICES`.
-
-```python
-SIDEBAR_STYLE_CHOICES = [
-    ("primary", "Primary"),
-    ("dark", "Dark"),
-    ("light", "Light"),
-]
-
-# In CONSTANCE_CONFIG
-"SIDEBAR_STYLE": (
-    "dark",
-    "Style of sidebar.",
-    "choice_field",
-),
-
-# In CONSTANCE_CONFIG_CHOICES
-CONSTANCE_CONFIG_CHOICES = {
-    "SIDEBAR_STYLE": SIDEBAR_STYLE_CHOICES,
-}
-```
-
-### 3. Multiple Choice Enum
-Use `multiple_choice_field` for settings that accept a list of predefined options.
-
-```python
-USER_ATTRIBUTE_CHOICES = [
-    ("username", "Username"),
-    ("full_name", "Full name"),
-    ("email", "Email"),
-]
-
-# In CONSTANCE_CONFIG
-"DEFAULT_OFFERING_USER_ATTRIBUTES": (
-    ["username", "full_name"],
-    "Default user attributes exposed to service providers.",
-    "multiple_choice_field",
-),
-
-# In CONSTANCE_CONFIG_CHOICES
-CONSTANCE_CONFIG_CHOICES = {
-    "DEFAULT_OFFERING_USER_ATTRIBUTES": USER_ATTRIBUTE_CHOICES,
-}
-```
-
-### 4. Dictionary Configuration
-Use `dict_field` for complex settings. In the UI, this will be rendered with a JSON editor.
-
-```python
-"CUSTOM_MESSAGE_TEMPLATES": (
-    {"welcome": "Hello {name}!"},
-    "Custom templates for automated messages.",
-    "dict_field",
-),
-```
 
 ## Where a value comes from
 

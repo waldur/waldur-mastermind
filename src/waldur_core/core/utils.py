@@ -51,10 +51,9 @@ from rest_framework.serializers import ValidationError
 from rest_framework.settings import api_settings
 from urllib3 import exceptions
 
-from waldur_core.configuration import config
 from waldur_core.core import hooks as core_hooks
 from waldur_core.core.clean_html import clean_rendered_html
-from waldur_core.core.settings_groups import PatSettings
+from waldur_core.core.settings_groups import PatSettings, SessionSettings, SiteSettings
 
 if TYPE_CHECKING:
     from django.template.backends.django import Template as DjangoTemplate
@@ -362,8 +361,9 @@ def build_email(
         headers=headers,
     )
 
-    footer_text = config.COMMON_FOOTER_TEXT
-    footer_html = config.COMMON_FOOTER_HTML
+    site_settings = SiteSettings.load()
+    footer_text = site_settings.common_footer_text
+    footer_html = site_settings.common_footer_html
     if footer_text != "" or footer_html != "":
         email.body += f"\n\n{footer_text}"
 
@@ -1121,7 +1121,7 @@ def decode_jwt_token(encoded_data, api_secret_code=None):
 def get_api_token_max_lifetime() -> int | None:
     """The longest API token lifetime, in seconds, a non-staff user may have;
     None when there is no limit."""
-    minutes = config.API_TOKEN_MAX_LIFETIME_MINUTES
+    minutes = SessionSettings.load().api_token_max_lifetime_minutes
     return minutes * 60 if minutes > 0 else None
 
 
@@ -1177,7 +1177,7 @@ def format_homeport_link(format_str="", **kwargs):
     # HOMEPORT_URL is typed in by an operator, with or without the trailing
     # slash, and some paths start with one: glued together as they are, the
     # link lost its slash or got two.
-    link = config.HOMEPORT_URL.rstrip("/") + "/" + format_str.lstrip("/")
+    link = SiteSettings.load().homeport_url.rstrip("/") + "/" + format_str.lstrip("/")
     return link.format(**kwargs)
 
 

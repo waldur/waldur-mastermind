@@ -491,21 +491,51 @@ class CourseAccountState(models.IntegerChoices):
 MAX_LIMIT_DECIMAL_PLACES = 2
 
 
-SUPPORT_OFFERING = "Support.OfferingTemplate"
-BOOKING_OFFERING = "Marketplace.Booking"
-BASIC_OFFERING = "Marketplace.Basic"
-OPENSTACK_TENANT_OFFERING = "OpenStack.Tenant"
-OPENSTACK_INSTANCE_OFFERING = "OpenStack.Instance"
-OPENSTACK_VOLUME_OFFERING = "OpenStack.Volume"
-RANCHER_OFFERING = "Marketplace.Rancher"
-VMWARE_VM_OFFERING = "VMware.VirtualMachine"
-REMOTE_OFFERING = "Waldur.RemoteOffering"
-SCRIPT_OFFERING = "Marketplace.Script"
+class SupportBackendType(models.TextChoices):
+    """Kinds of service desk. Here because telemetry reports the one in use."""
+
+    BASIC = "basic", "Basic"
+    ATLASSIAN = "atlassian", "Atlassian"
+    ZAMMAD = "zammad", "Zammad"
+    SMAX = "smax", "SMAX"
+
+
+class OfferingTypes(models.TextChoices):
+    """Every offering type a plugin registers: one missing here cannot be disabled."""
+
+    SUPPORT = "Support.OfferingTemplate", "Support"
+    BOOKING = "Marketplace.Booking", "Booking"
+    BASIC = "Marketplace.Basic", "Basic"
+    OPENSTACK_TENANT = "OpenStack.Tenant", "OpenStack Tenant"
+    OPENSTACK_INSTANCE = "OpenStack.Instance", "OpenStack Instance"
+    OPENSTACK_VOLUME = "OpenStack.Volume", "OpenStack Volume"
+    RANCHER = "Marketplace.Rancher", "Rancher"
+    VMWARE_VM = "VMware.VirtualMachine", "VMware Virtual Machine"
+    REMOTE = "Waldur.RemoteOffering", "Remote Offering"
+    SCRIPT = "Marketplace.Script", "Script"
+    SITE_AGENT = "Marketplace.SiteAgent", "Site Agent"
+    OPENPORTAL = "Marketplace.OpenPortal", "OpenPortal"
+    OPENPORTAL_REMOTE = "Marketplace.OpenPortalRemote", "OpenPortal Remote"
+    LEXIS = "LEXIS", "LEXIS"
+
+
+# The same types as plain strings.
+SUPPORT_OFFERING = OfferingTypes.SUPPORT.value
+BOOKING_OFFERING = OfferingTypes.BOOKING.value
+BASIC_OFFERING = OfferingTypes.BASIC.value
+OPENSTACK_TENANT_OFFERING = OfferingTypes.OPENSTACK_TENANT.value
+OPENSTACK_INSTANCE_OFFERING = OfferingTypes.OPENSTACK_INSTANCE.value
+OPENSTACK_VOLUME_OFFERING = OfferingTypes.OPENSTACK_VOLUME.value
+RANCHER_OFFERING = OfferingTypes.RANCHER.value
+VMWARE_VM_OFFERING = OfferingTypes.VMWARE_VM.value
+REMOTE_OFFERING = OfferingTypes.REMOTE.value
+SCRIPT_OFFERING = OfferingTypes.SCRIPT.value
+# The plugin has been removed; old resources and invoices keep the type.
 SLURM_OFFERING = "SlurmInvoices.SlurmPackage"
-SITE_AGENT_OFFERING = "Marketplace.SiteAgent"
-OPENPORTAL_OFFERING = "Marketplace.OpenPortal"
-OPENPORTAL_REMOTE_OFFERING = "Marketplace.OpenPortalRemote"
-LEXIS_OFFERING = "LEXIS"
+SITE_AGENT_OFFERING = OfferingTypes.SITE_AGENT.value
+OPENPORTAL_OFFERING = OfferingTypes.OPENPORTAL.value
+OPENPORTAL_REMOTE_OFFERING = OfferingTypes.OPENPORTAL_REMOTE.value
+LEXIS_OFFERING = OfferingTypes.LEXIS.value
 
 
 class OfferingVisibilityModes(models.TextChoices):
@@ -720,3 +750,20 @@ class UsernameGenerationPolicy(models.TextChoices):
     FREEIPA = "freeipa"
     # The username from an external identity provider.
     IDENTITY_CLAIM = "identity_claim"
+
+
+class MarketplaceLayoutModes(models.TextChoices):
+    """How HomePort lays out the marketplace."""
+
+    CLASSIC = "classic", "Classic"
+    SIDEBAR = "sidebar", "Sidebar"
+    CAROUSEL = "carousel", "Carousel"
+
+
+class MarketplaceCardStyles(models.TextChoices):
+    """How HomePort draws an offering in the marketplace."""
+
+    COMPACT = "compact", "Compact"
+    DETAILED = "detailed", "Detailed"
+    LIST = "list", "List"
+    MINIMAL = "minimal", "Minimal"

@@ -14,11 +14,14 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
-from waldur_core.configuration import config
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Project
+from waldur_mastermind.matrix_chat.settings_groups import (
+    MatrixHomeserverSettings,
+    MatrixSettings,
+)
 
 from . import (
     asks,
@@ -265,9 +268,7 @@ def _create_locked_room(room):
 
             room.room_id = room_id
             if alias_was_set:
-                room.room_alias = (
-                    f"#{alias_localpart}:{config.MATRIX_HOMESERVER_DOMAIN}"
-                )
+                room.room_alias = f"#{alias_localpart}:{MatrixHomeserverSettings.load().homeserver_domain}"
             room.set_active()
             room.save(update_fields=["room_id", "room_alias", "state"])
 
@@ -1506,7 +1507,7 @@ def disable_room(room_uuid, delete_history=False, reason="", export_history=None
 
     export_first = export_history is True and not delete_history
     if export_history is None:
-        export_history = config.MATRIX_HISTORY_EXPORT_ENABLED
+        export_history = MatrixSettings.load().history_export_enabled
     exported = False
     export = None
     if export_first:
@@ -1626,7 +1627,7 @@ def periodic_history_export():
     (resync_scope_rooms_nightly)."""
     close_rooms_of_ended_scopes()
     resync_scope_rooms_nightly()
-    if not config.MATRIX_HISTORY_EXPORT_ENABLED:
+    if not MatrixSettings.load().history_export_enabled:
         return
     # The export task does nothing without Matrix, so every row queued here
     # would stay pending.
@@ -1655,7 +1656,7 @@ def cleanup_old_history_exports():
     Exports are full copies of the history, made daily, and keep messages
     that were redacted in the room afterwards.
     """
-    retention_days = config.MATRIX_HISTORY_EXPORT_RETENTION_DAYS
+    retention_days = MatrixSettings.load().history_export_retention_days
     if retention_days <= 0:
         return
     cutoff = timezone.now() - timedelta(days=retention_days)

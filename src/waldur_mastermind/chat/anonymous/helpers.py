@@ -12,7 +12,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.db import DatabaseError
 from django.db.models import Q
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import BrandingSettings, SiteSettings
 from waldur_mastermind.chat import prompt_context
 from waldur_mastermind.chat.anonymous import models as anonymous_models
 from waldur_mastermind.chat.anonymous.catalog import build_catalog_summary
@@ -20,6 +20,11 @@ from waldur_mastermind.chat.anonymous.persona import ANONYMOUS_SYSTEM_PROMPT
 from waldur_mastermind.chat.context_assembler import (
     EXCLUDED_SEVERITIES,
     blocks_to_llm_messages,
+)
+from waldur_mastermind.chat.settings_groups import (
+    AssistantConversationSettings,
+    AssistantSettings,
+    PublicChatSettings,
 )
 from waldur_mastermind.chat.tools.marketplace.helpers import offerings_queryset_for
 from waldur_mastermind.chat.tools.registry import tool_registry
@@ -32,7 +37,7 @@ def compute_user_slug(ip_address: str) -> str:
     if not ip_address:
         return ""
 
-    salt = (config.ANONYMOUS_CHAT_USER_SLUG_SALT or "").strip()
+    salt = (PublicChatSettings.load().user_slug_salt or "").strip()
     if not salt:
         return ""
 
@@ -58,7 +63,7 @@ def compute_feedback_token(
     """HMAC-SHA256(secret, uuid + session + ip). Empty string when any input or the configured secret is missing."""
     if not (interaction_uuid and session_id and ip_address):
         return ""
-    secret = (config.ANONYMOUS_CHAT_FEEDBACK_TOKEN_SECRET or "").strip()
+    secret = (PublicChatSettings.load().feedback_token_secret or "").strip()
     if not secret:
         return ""
     return hmac.new(
@@ -85,7 +90,7 @@ def verify_feedback_token(
 
 def build_domain_context() -> str:
     """Dynamic context injected into the persona so the assistant adapts to any deployment's marketplace shape."""
-    site_description = (config.SITE_DESCRIPTION or "").strip()
+    site_description = (BrandingSettings.load().site_description or "").strip()
     category_titles = prompt_context.anonymous_categories()
     description_part = site_description or "the marketplace catalog"
     if category_titles:
@@ -163,7 +168,7 @@ def build_session_history(session_id: str) -> list[dict]:
     Filter mirrors auth ``_get_thread_messages``: PII-redacted turns survive (their persisted
     text is already safe), MEDIUM+ injection turns are excluded.
     """
-    limit = config.AI_ASSISTANT_HISTORY_LIMIT
+    limit = AssistantConversationSettings.load().history_limit
     if not isinstance(limit, int) or limit <= 0:
         return []
 
@@ -193,8 +198,8 @@ def build_anonymous_messages(
     scenarios measure the exact prompt production serves.
     """
     system_prompt = ANONYMOUS_SYSTEM_PROMPT.format(
-        assistant_name=config.AI_ASSISTANT_NAME,
-        organization=config.SITE_NAME,
+        assistant_name=AssistantSettings.load().name,
+        organization=SiteSettings.load().site_name,
         domain_context=build_domain_context(),
         tools=tool_registry.get_tools_prompt(ANONYMOUS_TOOLS),
         catalog=build_catalog_summary(),

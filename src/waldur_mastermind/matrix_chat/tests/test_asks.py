@@ -272,8 +272,9 @@ class RecordEventsTest(TestCase):
             for i in range(5)
         ]
 
-        # The mail type, joined members, already recorded asks, one insert.
-        with self.assertNumQueries(4):
+        # Three reads of settings; the mail type, joined members, already recorded
+        # asks, one insert.
+        with self.assertNumQueries(7):
             self.assertEqual(self._record(*events), 5)
 
     def test_cleanup_deletes_rows_older_than_the_retention(self):

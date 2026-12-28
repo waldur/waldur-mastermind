@@ -18,61 +18,34 @@ from __future__ import annotations
 
 import re
 
-from django.core.exceptions import FieldDoesNotExist
-from django.db.models import CharField, EmailField, TextField
+from django.core.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
-from waldur_core.core.user_attributes import get_enabled_profile_attributes
 from waldur_core.users.enums import ScimMatchAttributes
 from waldur_core.users.scim.server.exceptions import ScimError
+from waldur_core.users.settings_groups import ScimInboundSettings
+from waldur_core.users.validators import validate_scim_match_attribute
 
 DEFAULT_WALDUR_ATTRIBUTE = ScimMatchAttributes.USERNAME.value
 DEFAULT_SCIM_ATTRIBUTE = "userName"
 CASE_INSENSITIVE_FIELDS = {ScimMatchAttributes.USERNAME, ScimMatchAttributes.EMAIL}
 
 
-def is_matchable_field(name: str) -> bool:
-    """A concrete single-value text column on ``User``."""
-    try:
-        field = User._meta.get_field(name)
-    except FieldDoesNotExist:
-        return False
-    return field.concrete and isinstance(field, (CharField, EmailField, TextField))
-
-
-def validate_waldur_attribute(name: str) -> None:
-    """Raise ``ValueError`` unless ``name`` may be used for matching."""
-    if name == DEFAULT_WALDUR_ATTRIBUTE:
-        return
-    if name not in ScimMatchAttributes.values:
-        raise ValueError(
-            f"{name!r} cannot identify a user; use one of "
-            f"{', '.join(ScimMatchAttributes.values)}."
-        )
-    if not is_matchable_field(name):
-        raise ValueError(f"{name!r} is not a text attribute of a Waldur user.")
-    if name not in get_enabled_profile_attributes():
-        raise ValueError(
-            f"{name!r} is not an enabled user attribute "
-            "(see ENABLED_USER_PROFILE_ATTRIBUTES)."
-        )
-
-
 def waldur_attribute() -> str:
-    name = config.SCIM_USER_MATCH_WALDUR_ATTRIBUTE or DEFAULT_WALDUR_ATTRIBUTE
+    name = ScimInboundSettings.load().match_waldur_attribute
     try:
-        validate_waldur_attribute(name)
-    except ValueError as exc:
-        # The Django admin writes Constance without the API's validation, and
-        # the enabled attributes can change later. Refuse rather than match on
-        # a field nobody meant.
-        raise ScimError(503, f"SCIM_USER_MATCH_WALDUR_ATTRIBUTE: {exc}")
+        validate_scim_match_attribute(name)
+    except ValidationError as exc:
+        # The enabled attributes can change after the setting was written. Refuse
+        # rather than match on a field that is no longer kept up to date.
+        raise ScimError(503, f"SCIM_USER_MATCH_WALDUR_ATTRIBUTE: {exc.messages[0]}")
     return name
 
 
 def scim_attribute() -> str:
-    return (config.SCIM_USER_MATCH_SCIM_ATTRIBUTE or DEFAULT_SCIM_ATTRIBUTE).strip()
+    return (
+        ScimInboundSettings.load().match_scim_attribute or DEFAULT_SCIM_ATTRIBUTE
+    ).strip()
 
 
 def _resolve_path(body: dict, path: str):

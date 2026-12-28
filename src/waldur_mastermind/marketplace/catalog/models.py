@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
@@ -22,7 +22,6 @@ from netfields import CidrAddressField, NetManager
 
 import waldur_core.media.mixins
 from waldur_core.checklist.enums import ChecklistTypes
-from waldur_core.configuration import config as constance_config
 from waldur_core.core import fields as core_fields
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
@@ -45,6 +44,7 @@ from waldur_mastermind.marketplace import billing_mode, managers, plugins
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.catalog.plugin_options import ProviderAccountOptions
+from waldur_mastermind.marketplace.catalog.settings_groups import OfferingSettings
 from waldur_mastermind.marketplace.enums import (
     MAX_LIMIT_DECIMAL_PLACES,
     AccountScopes,
@@ -1270,7 +1270,6 @@ class UserAttributeConfigBase(TimeStampedModel, core_models.UuidMixin):
 
     # Subclasses override to wire up the generic resolver.
     SCOPE_RELATED_NAME: str = ""  # OneToOne reverse accessor name on the scope object
-    DEFAULT_CONSTANCE_KEY: str = "DEFAULT_OFFERING_USER_ATTRIBUTES"
     DEFAULT_FALLBACK = ("username", "full_name", "email")
     # Convention: every personal-data toggle on this base is named expose_<attr>.
     EXPOSE_PREFIX = "expose_"
@@ -1360,9 +1359,9 @@ class UserAttributeConfigBase(TimeStampedModel, core_models.UuidMixin):
     ) -> list[str]:
         """Get exposed fields for a scope object (offering, call, ...).
 
-        Falls back to the subclass-configured Constance key, then to the
+        Falls back to get_configured_attributes() of the subclass, then to the
         hardcoded DEFAULT_FALLBACK. When iterating many scopes, pre-fetch the
-        Constance value once and pass it as default_attributes to avoid
+        configured value once and pass it as default_attributes to avoid
         repeated DB lookups.
         """
         if not cls.SCOPE_RELATED_NAME:
@@ -1374,22 +1373,23 @@ class UserAttributeConfigBase(TimeStampedModel, core_models.UuidMixin):
         if config is not None:
             return config.get_exposed_fields()
         if default_attributes is not None:
-            return default_attributes
-        return getattr(constance_config, cls.DEFAULT_CONSTANCE_KEY) or list(
-            cls.DEFAULT_FALLBACK
-        )
+            return list(default_attributes)
+        return cls.get_default_exposed_fields()
+
+    @classmethod
+    def get_configured_attributes(cls) -> Sequence[str]:
+        """The deployment's default for scopes without a config row."""
+        raise NotImplementedError
 
     @classmethod
     def get_default_exposed_fields(cls) -> list[str]:
-        """Return the Constance-derived list of attribute names exposed by default."""
-        return getattr(constance_config, cls.DEFAULT_CONSTANCE_KEY) or list(
-            cls.DEFAULT_FALLBACK
-        )
+        """Return the configured list of attribute names exposed by default."""
+        return list(cls.get_configured_attributes() or cls.DEFAULT_FALLBACK)
 
     @classmethod
     def get_default_exposure_flags(cls) -> dict[str, bool]:
         """Return {expose_<attr>: bool} for every expose_* field on the model,
-        with values derived from the subclass's Constance default. Used to seed
+        with values derived from the subclass's configured default. Used to seed
         a freshly-created config row so unspecified booleans don't fall back to
         model-level default=True values silently.
         """
@@ -1408,7 +1408,6 @@ class OfferingUserAttributeConfig(UserAttributeConfigBase):
     """
 
     SCOPE_RELATED_NAME = "user_attribute_config"
-    DEFAULT_CONSTANCE_KEY = "DEFAULT_OFFERING_USER_ATTRIBUTES"
 
     offering = models.OneToOneField(
         Offering,
@@ -1427,6 +1426,10 @@ class OfferingUserAttributeConfig(UserAttributeConfigBase):
     @classmethod
     def get_url_name(cls):
         return "marketplace-offering-user-attribute-config"
+
+    @classmethod
+    def get_configured_attributes(cls) -> Sequence[str]:
+        return OfferingSettings.load().default_offering_user_attributes
 
     @classmethod
     def get_exposed_fields_for_offering(

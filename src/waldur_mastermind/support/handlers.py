@@ -5,11 +5,11 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Q
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.models import Customer, Project
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 from waldur_mastermind.support.models import Issue
 
 from . import backend, models, tasks
@@ -201,7 +201,10 @@ def send_issue_created_notification(
     if not instance.key or not instance.tracker.has_changed("key"):
         return
 
-    if config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE != backend.SupportBackendType.BASIC:
+    if (
+        ServiceDeskSettings.load().active_backend_type
+        != backend.SupportBackendType.BASIC
+    ):
         return
 
     if instance.provider_helpdesk_id:
@@ -384,7 +387,7 @@ def dispatch_routing_on_issue_create(
     2. Resource attachment — operator connects a resource to an existing
        issue that had no resource, enabling provider routing.
     """
-    if not config.WALDUR_SUPPORT_PROVIDER_ROUTING_ENABLED:
+    if not ServiceDeskSettings.load().provider_routing_enabled:
         return
 
     # Skip child issues (already routed)

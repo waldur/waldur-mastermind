@@ -12,7 +12,6 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
 from rest_framework.request import Request
 
-from waldur_core.configuration import config
 from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
@@ -31,8 +30,10 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_connected_customers,
 )
+from waldur_core.structure.settings_groups import OrganizationSettings
 from waldur_mastermind.common.mixins import PRICE_DECIMAL_PLACES, PRICE_MAX_DIGITS
 from waldur_mastermind.common.utils import quantize_price
+from waldur_mastermind.invoices.settings_groups import InvoiceSettings
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
@@ -2110,7 +2111,7 @@ CUSTOMER_POLICY_CREDIT = contributions.Contribution(
 CUSTOMER_AFFILIATE_LINKS = contributions.Contribution(
     key="invoices.affiliate_links",
     load=load_affiliate_links,
-    visible=lambda ctx: config.AFFILIATES_ENABLED,
+    visible=lambda ctx: InvoiceSettings.load().affiliates_enabled,
     fields={
         "has_affiliate_links": contributions.Projection(
             serializers.BooleanField(read_only=True), default=False
@@ -2121,7 +2122,7 @@ CUSTOMER_AFFILIATE_LINKS = contributions.Contribution(
 CUSTOMER_VAT = contributions.Contribution(
     key="invoices.customer_vat",
     load=vat.load_customer_vat,
-    visible=lambda ctx: config.VAT_TAXATION_ENABLED,
+    visible=lambda ctx: OrganizationSettings.load().vat_taxation_enabled,
     fields={
         "vat_percent": contributions.Projection(
             serializers.DecimalField(

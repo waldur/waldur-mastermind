@@ -9,9 +9,11 @@ from decimal import Decimal
 from unittest.mock import MagicMock, Mock, patch
 
 import openai
+from django.test import TestCase
 from django.utils import timezone
 from rest_framework import test as drf_test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.core.tests.helpers import ApiTestCaseHost, present
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.chat.llm_streamer import (
@@ -71,8 +73,7 @@ class _LLMStreamerTestBase(ApiTestCaseHost):
 
     def setUp(self):
         super().setUp()
-        config_patcher = patch(
-            "waldur_mastermind.chat.llm_streamer.config",
+        self._configure(
             AI_ASSISTANT_MODEL="test-model",
             AI_ASSISTANT_API_URL="https://example.com/v1",
             AI_ASSISTANT_API_TOKEN="tok",
@@ -81,9 +82,8 @@ class _LLMStreamerTestBase(ApiTestCaseHost):
             AI_ASSISTANT_BACKEND_TYPE="generic",
             AI_ASSISTANT_COMPLETION_KWARGS={},
             AI_ASSISTANT_SHOW_REASONING=False,
+            AI_ASSISTANT_STREAM_TIMEOUT_SECONDS=120,
         )
-        self.mock_config = config_patcher.start()
-        self.addCleanup(config_patcher.stop)
         # The full role tool sets: whether an HPC endpoint is allowed is
         # read from the database, which these tests do not use.
         hpc_patcher = patch(
@@ -91,6 +91,11 @@ class _LLMStreamerTestBase(ApiTestCaseHost):
         )
         hpc_patcher.start()
         self.addCleanup(hpc_patcher.stop)
+
+    def _configure(self, **values):
+        override = override_config(**values)
+        override.enable()
+        self.addCleanup(override.disable)
 
     def _make_streamer(self, chunks, messages=None, user=None, enabled_tools=None):
         streamer = LLMStreamer(
@@ -1142,11 +1147,11 @@ class LLMStreamerErrorMessagesTest(_LLMStreamerTestBase, unittest.TestCase):
         self.assertTrue(streamer.error)
 
 
-class LLMStreamerCompletionKwargsTest(unittest.TestCase):
+class LLMStreamerCompletionKwargsTest(TestCase):
     """Test the layered kwargs system in _stream_completion."""
 
-    def _make_streamer_with_config(self, mock_config):
-        """Construct a streamer inside an active config patch so self.model is set correctly."""
+    def _make_configured_streamer(self):
+        """Construct a streamer under the settings in force, so self.model is set correctly."""
         streamer = LLMStreamer(
             [{"role": "user", "content": "hi"}],
             "https://example.com/v1",
@@ -1165,13 +1170,12 @@ class LLMStreamerCompletionKwargsTest(unittest.TestCase):
 
     def test_default_provider_kwargs_ollama(self):
         """backend=ollama, AI_ASSISTANT_COMPLETION_KWARGS={} => temperature=0.7, top_p=0.8."""
-        with patch(
-            "waldur_mastermind.chat.llm_streamer.config",
+        with override_config(
             AI_ASSISTANT_MODEL="test-model",
             AI_ASSISTANT_BACKEND_TYPE="ollama",
             AI_ASSISTANT_COMPLETION_KWARGS={},
-        ) as mock_config:
-            streamer = self._make_streamer_with_config(mock_config)
+        ):
+            streamer = self._make_configured_streamer()
             kwargs = self._call_and_get_kwargs(streamer)
 
         self.assertEqual(kwargs["temperature"], 0.7)
@@ -1181,13 +1185,12 @@ class LLMStreamerCompletionKwargsTest(unittest.TestCase):
 
     def test_default_provider_kwargs_vllm(self):
         """backend=vllm, AI_ASSISTANT_COMPLETION_KWARGS={} => includes presence_penalty and extra_body."""
-        with patch(
-            "waldur_mastermind.chat.llm_streamer.config",
+        with override_config(
             AI_ASSISTANT_MODEL="test-model",
             AI_ASSISTANT_BACKEND_TYPE="vllm",
             AI_ASSISTANT_COMPLETION_KWARGS={},
-        ) as mock_config:
-            streamer = self._make_streamer_with_config(mock_config)
+        ):
+            streamer = self._make_configured_streamer()
             kwargs = self._call_and_get_kwargs(streamer)
 
         self.assertEqual(kwargs["temperature"], 0.7)
@@ -1198,13 +1201,12 @@ class LLMStreamerCompletionKwargsTest(unittest.TestCase):
 
     def test_override_merges_with_provider(self):
         """backend=vllm, AI_ASSISTANT_COMPLETION_KWARGS={"temperature": 0.5} => temperature=0.5 + rest of vllm defaults."""
-        with patch(
-            "waldur_mastermind.chat.llm_streamer.config",
+        with override_config(
             AI_ASSISTANT_MODEL="test-model",
             AI_ASSISTANT_BACKEND_TYPE="vllm",
             AI_ASSISTANT_COMPLETION_KWARGS={"temperature": 0.5},
-        ) as mock_config:
-            streamer = self._make_streamer_with_config(mock_config)
+        ):
+            streamer = self._make_configured_streamer()
             kwargs = self._call_and_get_kwargs(streamer)
 
         self.assertEqual(kwargs["temperature"], 0.5)
@@ -1213,13 +1215,12 @@ class LLMStreamerCompletionKwargsTest(unittest.TestCase):
 
     def test_unknown_provider_uses_fallback(self):
         """backend='custom_provider', AI_ASSISTANT_COMPLETION_KWARGS={} => FALLBACK_DEFAULTS applied."""
-        with patch(
-            "waldur_mastermind.chat.llm_streamer.config",
+        with override_config(
             AI_ASSISTANT_MODEL="test-model",
             AI_ASSISTANT_BACKEND_TYPE="custom_provider",
             AI_ASSISTANT_COMPLETION_KWARGS={},
-        ) as mock_config:
-            streamer = self._make_streamer_with_config(mock_config)
+        ):
+            streamer = self._make_configured_streamer()
             kwargs = self._call_and_get_kwargs(streamer)
 
         self.assertEqual(kwargs["temperature"], 0.7)
@@ -1228,13 +1229,12 @@ class LLMStreamerCompletionKwargsTest(unittest.TestCase):
 
     def test_protected_keys_ignored(self):
         """AI_ASSISTANT_COMPLETION_KWARGS with protected keys are ignored and a warning is logged."""
-        with patch(
-            "waldur_mastermind.chat.llm_streamer.config",
+        with override_config(
             AI_ASSISTANT_MODEL="real-model",
             AI_ASSISTANT_BACKEND_TYPE="ollama",
             AI_ASSISTANT_COMPLETION_KWARGS={"model": "evil-model", "temperature": 0.5},
-        ) as mock_config:
-            streamer = self._make_streamer_with_config(mock_config)
+        ):
+            streamer = self._make_configured_streamer()
             with patch("waldur_mastermind.chat.llm_streamer.logger") as mock_logger:
                 kwargs = self._call_and_get_kwargs(streamer)
 
@@ -1246,13 +1246,12 @@ class LLMStreamerCompletionKwargsTest(unittest.TestCase):
 
     def test_empty_override(self):
         """AI_ASSISTANT_COMPLETION_KWARGS={} => pure provider defaults, no extra keys."""
-        with patch(
-            "waldur_mastermind.chat.llm_streamer.config",
+        with override_config(
             AI_ASSISTANT_MODEL="test-model",
             AI_ASSISTANT_BACKEND_TYPE="openai",
             AI_ASSISTANT_COMPLETION_KWARGS={},
-        ) as mock_config:
-            streamer = self._make_streamer_with_config(mock_config)
+        ):
+            streamer = self._make_configured_streamer()
             kwargs = self._call_and_get_kwargs(streamer)
 
         self.assertEqual(kwargs["temperature"], 0.7)
@@ -2507,7 +2506,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.mock_config.AI_ASSISTANT_SHOW_REASONING = True
+        self._configure(AI_ASSISTANT_SHOW_REASONING=True)
         self.user = Mock(id=1, username="testuser")
 
     def _run(self, rounds, user=None, enabled_tools=()):
@@ -2650,7 +2649,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
         self.assertNotIn({"k": "markdown", "c": "Let me check that."}, output)
 
     def test_setting_off_keeps_text_before_a_tool_call_in_the_answer(self):
-        self.mock_config.AI_ASSISTANT_SHOW_REASONING = False
+        self._configure(AI_ASSISTANT_SHOW_REASONING=False)
         output = self._run_with_text_before_a_tool(self.user)
 
         self.assertNotIn("narration", [e.get("k") for e in output])
@@ -2663,7 +2662,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
         self.assertIn({"k": "markdown", "c": "Let me check that."}, output)
 
     def test_setting_off_streams_text_without_holding_it_back(self):
-        self.mock_config.AI_ASSISTANT_SHOW_REASONING = False
+        self._configure(AI_ASSISTANT_SHOW_REASONING=False)
         streamer = LLMStreamer(
             _messages(), "https://example.com/v1", "dummy-token", user=self.user
         )
@@ -2895,7 +2894,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
         self.assertIn("plan", text)
 
     def test_setting_off_gives_logged_in_users_the_anonymous_behaviour(self):
-        self.mock_config.AI_ASSISTANT_SHOW_REASONING = False
+        self._configure(AI_ASSISTANT_SHOW_REASONING=False)
         streamer, output = self._run(
             [[_make_chunk(reasoning="secret plan"), _make_chunk(content="Hello")]],
             user=self.user,
@@ -3062,7 +3061,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
 
 class LLMStreamerReasoningPersistenceTest(_LLMStreamerTestBase, drf_test.APITestCase):
     def test_reasoning_is_saved_with_its_duration_but_not_searchable(self):
-        self.mock_config.AI_ASSISTANT_SHOW_REASONING = True
+        self._configure(AI_ASSISTANT_SHOW_REASONING=True)
         user = structure_factories.UserFactory()
         session = ChatSession.objects.create(user=user)
         thread = ThreadSession.objects.create(chat_session=session, name="test")
@@ -3089,7 +3088,7 @@ class LLMStreamerReasoningPersistenceTest(_LLMStreamerTestBase, drf_test.APITest
         self.assertEqual(assistant.search_text, "Hello")
 
     def test_error_after_reasoning_only_drops_the_placeholder(self):
-        self.mock_config.AI_ASSISTANT_SHOW_REASONING = True
+        self._configure(AI_ASSISTANT_SHOW_REASONING=True)
         user = structure_factories.UserFactory()
         session = ChatSession.objects.create(user=user)
         thread = ThreadSession.objects.create(chat_session=session, name="test")
@@ -3118,7 +3117,7 @@ class LLMStreamerReasoningPersistenceTest(_LLMStreamerTestBase, drf_test.APITest
         self.assertFalse(Message.objects.filter(pk=placeholder.pk).exists())
 
     def test_error_after_a_tool_keeps_the_reply(self):
-        self.mock_config.AI_ASSISTANT_SHOW_REASONING = True
+        self._configure(AI_ASSISTANT_SHOW_REASONING=True)
         user = structure_factories.UserFactory()
         session = ChatSession.objects.create(user=user)
         thread = ThreadSession.objects.create(chat_session=session, name="test")

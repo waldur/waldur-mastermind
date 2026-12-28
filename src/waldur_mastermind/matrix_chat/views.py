@@ -37,8 +37,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
 
-from waldur_core.configuration import config
-from waldur_core.configuration.models import Setting, Source
+from waldur_core.configuration.models import Source
 from waldur_core.core import access
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core.auth_utils import (
@@ -55,6 +54,10 @@ from waldur_core.logging.enums import EventType
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.filters import NameFilterSet
 from waldur_core.structure.models import Customer, Project
+from waldur_mastermind.matrix_chat.settings_groups import (
+    MatrixHomeserverSettings,
+    MatrixSettings,
+)
 
 from . import (
     appservice_registration,
@@ -826,7 +829,7 @@ class MatrixPasswordView(views.APIView):
     def post(self, request):
         if not matrix_client.is_enabled():
             raise Http404
-        if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.PASSWORD:
+        if MatrixSettings.load().external_login_method != ExternalLoginMethods.PASSWORD:
             return Response(
                 {"detail": "Matrix passwords are not in use on this site."},
                 status=status.HTTP_409_CONFLICT,
@@ -1498,7 +1501,7 @@ def _holds_homeserver_token(request):
     A function of its own, so the token is not among the locals of the view or
     throttle that Sentry records for an error raised later in the request.
     """
-    hs_token = config.MATRIX_APPSERVICE_HS_TOKEN
+    hs_token = MatrixHomeserverSettings.load().appservice_hs_token
     # Constant-time, as a naive `!=` leaks the token byte by byte. Bytes,
     # because compare_digest raises on non-ASCII text and anyone can send this
     # header.
@@ -1530,7 +1533,7 @@ def _is_from_homeserver(request):
     # A homeserver holding another hs_token gets a 403 on every call, and bot
     # commands and invites just stop; without this nothing on Waldur's side
     # says why.
-    if not config.MATRIX_APPSERVICE_HS_TOKEN:
+    if not MatrixHomeserverSettings.load().appservice_hs_token:
         reason = "MATRIX_APPSERVICE_HS_TOKEN is not set"
     elif not _bearer_token(request):
         reason = "no token"
@@ -1656,48 +1659,41 @@ class MatrixAppserviceSetupView(views.APIView):
         "deployment owns the tokens; see MATRIX_TOKENS_MANAGED_BY.",
     )
     def post(self, request):
-        # Both packagers re-seed Constance from their own copy of the tokens on
+        # Both packagers re-seed the settings from their own copy of the tokens on
         # every sync, so a rotation issued here would be reverted at the next
         # deploy while the homeserver went on honouring the old registration —
         # the silent half-failure this endpoint used to warn about in prose.
         # Rotation for such a deployment means rotating its secret and
         # redeploying.
-        if config.MATRIX_TOKENS_MANAGED_BY:
+        if MatrixSettings.load().tokens_managed_by:
             raise TokensManagedByDeployment()
 
         serializer = serializers.MatrixAppserviceSetupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Compute the effective config (request body + existing Constance
-        # values) and validate the whole thing BEFORE writing anything. The
-        # previous flow wrote partial values to Constance, then validated;
-        # Constance does not participate in Django transactions, so a
-        # ValidationError after a write left the admin locked into a
-        # half-configured state until they could correct it via the admin panel.
-        # Keys that MUST resolve to a non-empty value before tokens are
-        # generated.
-        required_constance_keys = {
-            "homeserver_url": "MATRIX_HOMESERVER_URL",
-            "homeserver_domain": "MATRIX_HOMESERVER_DOMAIN",
-            "user_registration_secret": "MATRIX_USER_REGISTRATION_SECRET",
+        # Check the whole effective configuration, the request with the stored
+        # values filling its gaps, before anything is written.
+        homeserver_settings = MatrixHomeserverSettings.load()
+        supplied = {
+            name: value
+            for name in ("homeserver_url", "homeserver_domain", "homeserver_public_url")
+            if (value := serializer.validated_data.get(name))
         }
-        # Optional keys that can be persisted from this endpoint but never
-        # gate setup completion.
-        optional_constance_keys = {
-            "homeserver_public_url": "MATRIX_HOMESERVER_PUBLIC_URL",
-        }
-        constance_keys = {**required_constance_keys, **optional_constance_keys}
-        effective = {
-            constance_key: serializer.validated_data.get(request_key)
-            or getattr(config, constance_key)
-            for request_key, constance_key in constance_keys.items()
-        }
+        supplied_secret = serializer.validated_data.get("user_registration_secret")
+        stored_secret = homeserver_settings.user_registration_secret
+        homeserver_domain = (
+            supplied.get("homeserver_domain") or homeserver_settings.homeserver_domain
+        )
+        setting_keys = MatrixHomeserverSettings.keys()
 
+        # The public URL is optional: it never holds the setup back.
         missing = [
-            key
-            for key, value in effective.items()
-            if not value and key in required_constance_keys.values()
+            setting_keys[name]
+            for name in ("homeserver_url", "homeserver_domain")
+            if not (supplied.get(name) or getattr(homeserver_settings, name))
         ]
+        if not (supplied_secret or stored_secret):
+            missing.append(setting_keys["user_registration_secret"])
         if missing:
             raise ValidationError(
                 {
@@ -1714,14 +1710,11 @@ class MatrixAppserviceSetupView(views.APIView):
         # Secrets are left out: a 400 for a wrong value and a 200 for the right
         # one would let a caller guess the stored secret one request at a time.
         # A supplied secret is never written over a stored one either way.
-        secret_request_keys = {"user_registration_secret"}
         conflicting = [
-            constance_key
-            for request_key, constance_key in constance_keys.items()
-            if request_key not in secret_request_keys
-            and (supplied := serializer.validated_data.get(request_key))
-            and (stored := getattr(config, constance_key))
-            and str(supplied).rstrip("/") != str(stored).rstrip("/")
+            setting_keys[name]
+            for name, value in supplied.items()
+            if (stored := getattr(homeserver_settings, name))
+            and value.rstrip("/") != stored.rstrip("/")
         ]
         if conflicting:
             raise ValidationError(
@@ -1736,16 +1729,16 @@ class MatrixAppserviceSetupView(views.APIView):
 
         sender_localpart = (
             serializer.validated_data.get("sender_localpart")
-            or config.MATRIX_APPSERVICE_SENDER_LOCALPART
+            or homeserver_settings.appservice_sender_localpart
         )
 
         # Re-validate the final values that will be interpolated into the
-        # registration regex. Values can arrive via Constance writes that
+        # registration regex. Values can arrive via writes that
         # bypass this endpoint's serializer (admin panel, prior CLI), so
         # checking them at the point of use blocks namespace-claiming
         # regexes like ".*".
         serializers.validate_sender_localpart(sender_localpart)
-        serializers.validate_homeserver_domain(effective["MATRIX_HOMESERVER_DOMAIN"])
+        serializers.validate_homeserver_domain(homeserver_domain)
 
         # Generate fresh AS/HS tokens. The dialog warns the admin that
         # re-running Setup rotates tokens and invalidates the previous
@@ -1753,21 +1746,25 @@ class MatrixAppserviceSetupView(views.APIView):
         as_token = secrets.token_hex(32)
         hs_token = secrets.token_hex(32)
 
-        def save_setting(key, value):
-            Setting.objects.set(key, value, source=Source.API, user=request.user)
-
-        with transaction.atomic():
-            # Persist any prerequisite fields the caller provided. Each key is
-            # only written when the request supplied a non-empty value —
-            # pre-configured values are never overwritten via this endpoint.
-            for request_key, constance_key in constance_keys.items():
-                value = serializer.validated_data.get(request_key)
-                if value and not getattr(config, constance_key):
-                    save_setting(constance_key, value)
-            save_setting("MATRIX_APPSERVICE_AS_TOKEN", as_token)
-            save_setting("MATRIX_APPSERVICE_HS_TOKEN", hs_token)
-            if serializer.validated_data.get("sender_localpart"):
-                save_setting("MATRIX_APPSERVICE_SENDER_LOCALPART", sender_localpart)
+        # Only what is not stored yet: Setup never overwrites a stored value.
+        changes = {
+            name: value
+            for name, value in supplied.items()
+            if not getattr(homeserver_settings, name)
+        }
+        if supplied_secret and not stored_secret:
+            changes["user_registration_secret"] = supplied_secret
+        if serializer.validated_data.get("sender_localpart"):
+            changes["appservice_sender_localpart"] = sender_localpart
+        MatrixHomeserverSettings.change(
+            {
+                **changes,
+                "appservice_as_token": as_token,
+                "appservice_hs_token": hs_token,
+            },
+            source=Source.API,
+            user=request.user,
+        )
 
         # registration["url"] must be the base Waldur URL — the homeserver
         # appends MATRIX_APPSERVICE_WEBHOOK_PATH to it when delivering events.
@@ -1783,7 +1780,7 @@ class MatrixAppserviceSetupView(views.APIView):
             as_token=as_token,
             hs_token=hs_token,
             sender_localpart=sender_localpart,
-            homeserver_domain=effective["MATRIX_HOMESERVER_DOMAIN"],
+            homeserver_domain=homeserver_domain,
         )
         registration_yaml = yaml.dump(registration, default_flow_style=False)
 
@@ -1819,8 +1816,9 @@ class MatrixAppserviceStatusView(views.APIView):
         description="Returns the current appservice configuration state.",
     )
     def get(self, request):
-        sender_localpart = config.MATRIX_APPSERVICE_SENDER_LOCALPART
-        homeserver_domain = config.MATRIX_HOMESERVER_DOMAIN
+        matrix_homeserver_settings = MatrixHomeserverSettings.load()
+        sender_localpart = matrix_homeserver_settings.appservice_sender_localpart
+        homeserver_domain = matrix_homeserver_settings.homeserver_domain
         bot_user_id = (
             f"@{sender_localpart}:{homeserver_domain}"
             if sender_localpart and homeserver_domain
@@ -1831,12 +1829,13 @@ class MatrixAppserviceStatusView(views.APIView):
 
         response_data = {
             "enabled": bool(
-                config.MATRIX_APPSERVICE_AS_TOKEN and config.MATRIX_APPSERVICE_HS_TOKEN
+                matrix_homeserver_settings.appservice_as_token
+                and matrix_homeserver_settings.appservice_hs_token
             ),
-            "as_token_configured": bool(config.MATRIX_APPSERVICE_AS_TOKEN),
-            "hs_token_configured": bool(config.MATRIX_APPSERVICE_HS_TOKEN),
+            "as_token_configured": bool(matrix_homeserver_settings.appservice_as_token),
+            "hs_token_configured": bool(matrix_homeserver_settings.appservice_hs_token),
             "sender_localpart": sender_localpart,
-            "tokens_managed_by": config.MATRIX_TOKENS_MANAGED_BY,
+            "tokens_managed_by": MatrixSettings.load().tokens_managed_by,
             "bot_user_id": bot_user_id,
             "webhook_path": webhook_path,
             "homeserver_url": matrix_client.get_public_homeserver_url(),
@@ -2013,7 +2012,8 @@ class MatrixDiagnosticsView(views.APIView):
     )
     def get(self, request):
         checks = []
-        homeserver_url = config.MATRIX_HOMESERVER_URL
+        matrix_homeserver_settings = MatrixHomeserverSettings.load()
+        homeserver_url = matrix_homeserver_settings.homeserver_url
 
         # Check 1: Homeserver URL configured
         checks.append(
@@ -2029,7 +2029,7 @@ class MatrixDiagnosticsView(views.APIView):
         # domain is the server_name used to build Matrix user IDs (@user:domain)
         # and the appservice regex, so an empty value silently breaks user
         # provisioning even when the URL is reachable.
-        homeserver_domain = config.MATRIX_HOMESERVER_DOMAIN
+        homeserver_domain = matrix_homeserver_settings.homeserver_domain
         checks.append(
             {
                 "name": "homeserver_domain_configured",
@@ -2081,7 +2081,8 @@ class MatrixDiagnosticsView(views.APIView):
         # the backend, the chat drawer fails silently. We surface that here.
         public_url = matrix_client.get_public_homeserver_url()
         public_distinct = (
-            bool(config.MATRIX_HOMESERVER_PUBLIC_URL) and public_url != homeserver_url
+            bool(matrix_homeserver_settings.homeserver_public_url)
+            and public_url != homeserver_url
         )
         checks.append(
             {
@@ -2131,7 +2132,7 @@ class MatrixDiagnosticsView(views.APIView):
 
         # Check 4: AS token configured. Show a SHA-256 fingerprint instead of a
         # token prefix so the diagnostic doesn't narrow an offline brute-force.
-        as_token = config.MATRIX_APPSERVICE_AS_TOKEN
+        as_token = matrix_homeserver_settings.appservice_as_token
         checks.append(
             {
                 "name": "as_token_configured",
@@ -2142,7 +2143,7 @@ class MatrixDiagnosticsView(views.APIView):
         )
 
         # Check 5: HS token configured
-        hs_token = config.MATRIX_APPSERVICE_HS_TOKEN
+        hs_token = matrix_homeserver_settings.appservice_hs_token
         checks.append(
             {
                 "name": "hs_token_configured",
@@ -2153,7 +2154,7 @@ class MatrixDiagnosticsView(views.APIView):
         )
 
         # Check 6: Registration secret configured
-        reg_secret = config.MATRIX_USER_REGISTRATION_SECRET
+        reg_secret = matrix_homeserver_settings.user_registration_secret
         checks.append(
             {
                 "name": "registration_secret_configured",
@@ -2420,9 +2421,10 @@ class MatrixDiagnosticsView(views.APIView):
         # from before oidc keep them.
         collisions = matrix_client.sso_exposed_ids()
         sso_ok = not collisions
-        if config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC:
+        matrix_settings = MatrixSettings.load()
+        if matrix_settings.external_login_method != ExternalLoginMethods.OIDC:
             detail = "Not using single sign-on"
-        elif not config.MATRIX_SSO_REGISTRATION_METHOD.strip():
+        elif not matrix_settings.sso_registration_method.strip():
             # Every account counts as exposed then; naming them adds nothing.
             sso_ok = False
             detail = (
@@ -2946,7 +2948,7 @@ class LiveKitTokenView(views.APIView):
             and matrix_client.is_homeserver_configured()
         ):
             raise _unavailable() from None
-        domain = config.MATRIX_HOMESERVER_DOMAIN
+        domain = MatrixHomeserverSettings.load().homeserver_domain
         # Only this homeserver's users: rooms are not federated, and only
         # their membership and devices can be checked here.
         if server_name != domain:

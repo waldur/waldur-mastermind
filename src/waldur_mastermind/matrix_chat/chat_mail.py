@@ -28,12 +28,13 @@ from django.core.cache import cache
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone, translation
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.structure.models import Project
 from waldur_mastermind.matrix_chat import matrix_client, models, unsubscribe
 from waldur_mastermind.matrix_chat.asks import ASK_RETENTION, is_mail_active
+from waldur_mastermind.matrix_chat.settings_groups import MatrixSettings
 
 logger = logging.getLogger(__name__)
 
@@ -142,12 +143,12 @@ def drop_pending(now: datetime.datetime) -> None:
 
 
 def _morning_hour() -> int:
-    hour = config.MATRIX_CHAT_MAIL_MORNING_HOUR
-    if isinstance(hour, int) and 0 <= hour <= 23:
+    hour = MatrixSettings.load().chat_mail_morning_hour
+    if 0 <= hour <= 23:
         return hour
-    # The Django admin stores settings without the API's validation, and an
-    # hour outside the day would fail every run.
-    return settings.CONSTANCE_CONFIG["MATRIX_CHAT_MAIL_MORNING_HOUR"][0]
+    # Stored before the setting had limits: an hour outside the day would fail
+    # every run.
+    return MatrixSettings().chat_mail_morning_hour
 
 
 def _morning_at(now: datetime.datetime) -> datetime.datetime:
@@ -512,7 +513,7 @@ def _context(pending, unsubscribe_token):
     kind, sender, project = _subject(pending, names)
     return {
         "user": pending.user,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "subject_kind": kind,
         "subject_sender": _one_line(sender),
         "subject_project": _one_line(project),

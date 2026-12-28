@@ -10,9 +10,9 @@ from docker.errors import ContainerError, DockerException, ImageNotFound
 from rest_framework import serializers as rf_serializers
 
 import docker
-from waldur_core.configuration import config
 from waldur_kubernetes import backend as kubernetes_backend
 from waldur_kubernetes.exceptions import KubernetesException
+from waldur_mastermind.marketplace_script.settings_groups import ScriptSettings
 
 from . import serializers
 from .enums import DeploymentOptions
@@ -85,9 +85,10 @@ def execute_script_in_docker(image, command, src, **kwargs):
     let one service provider's script read the scripts of every run taking
     place at the same time, with any credentials written into them.
     """
-    check_docker_socket_access(config.DOCKER_CLIENT)
-    client = docker.DockerClient(**config.DOCKER_CLIENT)
-    options = dict(config.DOCKER_RUN_OPTIONS)
+    script_settings = ScriptSettings.load()
+    check_docker_socket_access(script_settings.docker_client)
+    client = docker.DockerClient(**script_settings.docker_client)
+    options = dict(script_settings.docker_run_options)
     dropped = [key for key in RUN_ONLY_OPTIONS if options.pop(key, None) is not None]
     if dropped:
         logger.warning(
@@ -123,7 +124,7 @@ def execute_script_in_docker(image, command, src, **kwargs):
             )
         return str(container.logs(stdout=True, stderr=True), "utf-8")
     finally:
-        if config.DOCKER_REMOVE_CONTAINER:
+        if script_settings.docker_remove_container:
             try:
                 container.remove(force=True)
             except DockerException:
@@ -158,8 +159,9 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
     limits = {"cpu": "500m", "memory": "512Mi"}
     # Without a limit a script can fill the node's disk with files or logs.
     # Kubernetes takes the request to be the limit when only the limit is set.
-    if config.K8S_JOB_EPHEMERAL_STORAGE_LIMIT:
-        limits["ephemeral-storage"] = config.K8S_JOB_EPHEMERAL_STORAGE_LIMIT
+    script_settings = ScriptSettings.load()
+    if script_settings.k8s_job_ephemeral_storage_limit:
+        limits["ephemeral-storage"] = script_settings.k8s_job_ephemeral_storage_limit
     container = k8s.client.V1Container(
         name="runner",
         image=image,
@@ -195,7 +197,7 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
     spec = k8s.client.V1JobSpec(
         template=template,
         backoff_limit=0,  # Do not retry the job in case of failure
-        active_deadline_seconds=config.K8S_JOB_TIMEOUT,
+        active_deadline_seconds=script_settings.k8s_job_timeout,
     )
     return spec
 
@@ -214,35 +216,43 @@ def execute_script_in_k8s(image, command, src, dry_run=False, **kwargs):
     config_map_name = f"script-{run_id}"
     volume_name = f"volume-{run_id}"
 
+    script_settings = ScriptSettings.load()
     k8s_backend = kubernetes_backend.KubernetesBackend(
-        kubeconfig_file_path=config.K8S_CONFIG_PATH
+        kubeconfig_file_path=script_settings.k8s_config_path
     )
 
     config_map_data = {"script": src}
     k8s_backend.create_k8s_config_map(
-        config_map_name, config.K8S_NAMESPACE, config_map_data, labels=WALDUR_K8S_LABELS
+        config_map_name,
+        script_settings.k8s_namespace,
+        config_map_data,
+        labels=WALDUR_K8S_LABELS,
     )
 
     job_spec = construct_k8s_job_spec(image, command, volume_name, config_map_name, env)
     k8s_backend.create_k8s_job(
-        job_name, config.K8S_NAMESPACE, job_spec, labels=WALDUR_K8S_LABELS
+        job_name, script_settings.k8s_namespace, job_spec, labels=WALDUR_K8S_LABELS
     )
 
     try:
         job_succeeded = k8s_backend.wait_for_k8s_job_completion(
-            job_name, config.K8S_NAMESPACE, timeout=config.K8S_JOB_TIMEOUT
+            job_name,
+            script_settings.k8s_namespace,
+            timeout=script_settings.k8s_job_timeout,
         )
-        pod_log = k8s_backend.get_k8s_job_result(job_name, config.K8S_NAMESPACE)
+        pod_log = k8s_backend.get_k8s_job_result(
+            job_name, script_settings.k8s_namespace
+        )
     finally:
         try:
-            k8s_backend.delete_job_from_k8s(job_name, config.K8S_NAMESPACE)
+            k8s_backend.delete_job_from_k8s(job_name, script_settings.k8s_namespace)
         except Exception:
             logger.exception(
                 "Failed to delete Kubernetes Job %s during cleanup", job_name
             )
         try:
             k8s_backend.delete_config_map_from_k8s(
-                config_map_name, config.K8S_NAMESPACE
+                config_map_name, script_settings.k8s_namespace
             )
         except Exception:
             logger.exception(
@@ -305,9 +315,10 @@ def redact_data(value, secrets):
 
 
 def execute_script(image, command, src, dry_run=False, **kwargs):
-    if config.SCRIPT_RUN_MODE == DeploymentOptions.DOCKER:
+    script_settings = ScriptSettings.load()
+    if script_settings.script_run_mode == DeploymentOptions.DOCKER:
         return execute_script_in_docker(image, command, src, **kwargs)
-    if config.SCRIPT_RUN_MODE == DeploymentOptions.KUBERNETES:
+    if script_settings.script_run_mode == DeploymentOptions.KUBERNETES:
         return execute_script_in_k8s(image, command, src, dry_run=dry_run, **kwargs)
 
 
@@ -335,8 +346,9 @@ class ContainerExecutorMixin:
         environment.update(options.as_env_dict())
 
         language = options.require_language()
-        image = config.DOCKER_IMAGES.get(language)["image"]
-        command = config.DOCKER_IMAGES.get(language)["command"]
+        runner = ScriptSettings.load().docker_images[language]
+        image = runner["image"]
+        command = runner["command"]
 
         logger.debug(
             "About to execute marketplace script via Docker. "
@@ -413,7 +425,7 @@ class ContainerExecutorMixin:
         if src is None:
             raise rf_serializers.ValidationError("Script is not defined.")
 
-        command = config.DOCKER_IMAGES.get(options.language)
+        command = ScriptSettings.load().docker_images.get(options.language)
         if not command:
             raise rf_serializers.ValidationError("Docker image is not allowed.")
 

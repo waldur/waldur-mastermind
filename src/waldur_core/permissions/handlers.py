@@ -6,7 +6,6 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import User, UuidMixin
 from waldur_core.logging import event_logger
@@ -14,6 +13,7 @@ from waldur_core.logging import utils as logging_utils
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.middleware import get_event_context
 from waldur_core.permissions.models import Role, UserRole
+from waldur_core.permissions.settings_groups import RoleSettings
 from waldur_core.permissions.utils import (
     build_org_role_name,
     describe_role_event,
@@ -82,7 +82,7 @@ def get_deactivation_reason(user: User) -> str | None:
     - User is currently active
     - User is not staff or support
     """
-    if not config.DEACTIVATE_USER_IF_NO_ROLES:
+    if not RoleSettings.load().deactivate_user_if_no_roles:
         return None
 
     if not user.is_active or user.is_staff or user.is_support:
@@ -140,7 +140,7 @@ def should_reactivate_user(user: User) -> bool:
     - User was not administratively deactivated (staff override)
     - User has active roles OR has OK course accounts in active projects
     """
-    if not config.DEACTIVATE_USER_IF_NO_ROLES:
+    if not RoleSettings.load().deactivate_user_if_no_roles:
         return False
 
     if user.is_active or user.is_staff or user.is_support:

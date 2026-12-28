@@ -1,9 +1,33 @@
 from datetime import timedelta
 
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.marketplace import settings_groups
+from waldur_mastermind.marketplace.accounts import settings_groups as accounts_groups
+from waldur_mastermind.marketplace.catalog import settings_groups as catalog_groups
+from waldur_mastermind.marketplace.orders import settings_groups as orders_groups
+from waldur_mastermind.marketplace.posix import settings_groups as posix_groups
+from waldur_mastermind.marketplace.resources import settings_groups as resources_groups
+from waldur_mastermind.marketplace.software_catalog import (
+    settings_groups as software_catalog_groups,
+)
+from waldur_mastermind.marketplace.usage import settings_groups as usage_groups
 
 
 class MarketplaceExtension(WaldurExtension):
+    @staticmethod
+    def settings_groups():
+        return declared_in(
+            settings_groups,
+            accounts_groups,
+            catalog_groups,
+            orders_groups,
+            posix_groups,
+            resources_groups,
+            software_catalog_groups,
+            usage_groups,
+        )
+
     @staticmethod
     def django_app():
         return "waldur_mastermind.marketplace"

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 
-from waldur_core.configuration import config
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
 from waldur_core.core.models import User
@@ -19,6 +18,7 @@ from waldur_core.users.scim.server.mapping import (
     scim_to_waldur_payload,
     set_scim_external_id,
 )
+from waldur_core.users.settings_groups import ScimInboundSettings, ScimPullSettings
 
 logger = logging.getLogger(__name__)
 
@@ -27,18 +27,15 @@ class ScimPullConfigError(Exception):
     """Raised when SCIM_PULL_API_URL / API_KEY are not configured."""
 
 
-def is_pull_configured() -> bool:
-    return bool(config.SCIM_PULL_API_URL and config.SCIM_PULL_API_KEY)
-
-
 def build_pull_client() -> ScimPullClient:
-    if not is_pull_configured():
+    pull = ScimPullSettings.load()
+    if not pull.is_configured:
         raise ScimPullConfigError(
             "SCIM_PULL_API_URL and SCIM_PULL_API_KEY must be set in the settings."
         )
     return ScimPullClient(
-        api_url=config.SCIM_PULL_API_URL,
-        api_key=config.SCIM_PULL_API_KEY,
+        api_url=pull.api_url,
+        api_key=pull.api_key,
     )
 
 
@@ -56,7 +53,7 @@ def pull_user_attributes(
     """
     if client is None:
         client = build_pull_client()
-    source = source or config.SCIM_PULL_SOURCE_NAME or "scim:pull"
+    source = source or ScimPullSettings.load().source_name or "scim:pull"
 
     remote = client.get_user_by_username(user.username)
     if remote is None:
@@ -67,7 +64,7 @@ def pull_user_attributes(
         return set()
 
     payload = scim_to_waldur_payload(remote)
-    allowed = set(config.SCIM_INBOUND_ALLOWED_ATTRIBUTES or [])
+    allowed = set(ScimInboundSettings.load().allowed_attributes)
     changed = update_user_attributes_from_source(
         user, payload, source=source, allowed_fields=allowed
     )
@@ -91,6 +88,5 @@ __all__ = [
     "ScimError",
     "ScimPullConfigError",
     "build_pull_client",
-    "is_pull_configured",
     "pull_user_attributes",
 ]

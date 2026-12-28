@@ -45,8 +45,8 @@ class AllocationReviewTest(MembershipSyncFixture, TestCase):
 
     def setUp(self):
         super().setUp()
-        self.project_template.convert_to_credits.side_effect = (
-            lambda allocation: allocation.size
+        self.project_template.convert_to_credits.side_effect = lambda allocation: (
+            allocation.size
         )
         self.project_template.action_is_rejected.return_value = False
         self.project_template.action_needs_approval.side_effect = (
@@ -253,8 +253,8 @@ class AllocationReviewTest(MembershipSyncFixture, TestCase):
         self.assertEqual(self.managed_project.pending_allocation, D("2500"))
 
     def test_increase_over_the_maximum_refuses_only_the_increase(self):
-        self.project_template.action_is_rejected.side_effect = (
-            lambda allocation=None: (allocation or 0) > 2000
+        self.project_template.action_is_rejected.side_effect = lambda allocation=None: (
+            (allocation or 0) > 2000
         )
         new_end = TODAY + datetime.timedelta(days=60)
 
@@ -271,8 +271,8 @@ class AllocationReviewTest(MembershipSyncFixture, TestCase):
         self.assertIn("maximum credit limit", self.record.call_args.kwargs["note"])
 
     def test_increase_over_the_maximum_supersedes_a_waiting_one(self):
-        self.project_template.action_is_rejected.side_effect = (
-            lambda allocation=None: (allocation or 0) > 2000
+        self.project_template.action_is_rejected.side_effect = lambda allocation=None: (
+            (allocation or 0) > 2000
         )
         self.hold_pending()
         self.managed_project.pending_allocation = D("1500.0")

@@ -1,5 +1,4 @@
 import datetime
-from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
@@ -7,6 +6,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.onboarding.enums import VerificationStatus
@@ -308,9 +308,8 @@ class DashboardPendingActionsTest(DashboardFeedHelpersMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(list(response.data), [])
 
-    @mock.patch("waldur_core.core.user_attributes.config")
-    def test_emits_profile_incomplete_when_attributes_missing(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number"]
+    @override_config(MANDATORY_USER_ATTRIBUTES=["phone_number"])
+    def test_emits_profile_incomplete_when_attributes_missing(self):
         self.owner.phone_number = ""
         self.owner.save()
 
@@ -321,9 +320,8 @@ class DashboardPendingActionsTest(DashboardFeedHelpersMixin, test.APITestCase):
         self.assertEqual(items[0]["variant"], "info")
         self.assertIn("phone_number", items[0]["description"])
 
-    @mock.patch("waldur_core.core.user_attributes.config")
-    def test_skips_profile_item_when_complete(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number"]
+    @override_config(MANDATORY_USER_ATTRIBUTES=["phone_number"])
+    def test_skips_profile_item_when_complete(self):
         self.owner.phone_number = "+1234567890"
         self.owner.save()
 
@@ -446,9 +444,8 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
     def _legacy_items(self, response):
         return [item for item in response.data if item["uuid"] is not None]
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_queue_rows_reach_the_feed(self, mock_config):
-        mock_config.USER_ACTIONS_ENABLED = True
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_queue_rows_reach_the_feed(self):
         action = self._create_action()
 
         response = self.client.get(self.url)
@@ -459,55 +456,49 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
         self.assertEqual(items[0]["type"], "test_legacy_action")
         self.assertTrue(items[0]["can_silence"])
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_queue_is_skipped_when_disabled(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=False)
+    def test_queue_is_skipped_when_disabled(self):
         # Rows outlive the setting being turned off, so the feed has to check
         # it rather than assume an empty queue.
-        mock_config.USER_ACTIONS_ENABLED = False
         self._create_action()
 
         response = self.client.get(self.url)
         self.assertEqual(self._legacy_items(response), [])
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_silenced_rows_are_excluded(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_silenced_rows_are_excluded(self):
         # Silencing is the capability the feed gains by reusing the queue, so
         # it has to honour the same filter UserActionViewSet applies.
-        mock_config.USER_ACTIONS_ENABLED = True
         self._create_action(is_silenced=True)
 
         response = self.client.get(self.url)
         self.assertEqual(self._legacy_items(response), [])
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_temporarily_silenced_rows_are_excluded(self, mock_config):
-        mock_config.USER_ACTIONS_ENABLED = True
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_temporarily_silenced_rows_are_excluded(self):
         self._create_action(silenced_until=timezone.now() + datetime.timedelta(days=1))
 
         response = self.client.get(self.url)
         self.assertEqual(self._legacy_items(response), [])
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_expired_silence_returns_the_row(self, mock_config):
-        mock_config.USER_ACTIONS_ENABLED = True
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_expired_silence_returns_the_row(self):
         self._create_action(silenced_until=timezone.now() - datetime.timedelta(days=1))
 
         response = self.client.get(self.url)
         self.assertEqual(len(self._legacy_items(response)), 1)
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_another_users_rows_are_not_leaked(self, mock_config):
-        mock_config.USER_ACTIONS_ENABLED = True
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_another_users_rows_are_not_leaked(self):
         self._create_action(user=factories.UserFactory())
 
         response = self.client.get(self.url)
         self.assertEqual(self._legacy_items(response), [])
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_urgency_maps_to_variant(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_urgency_maps_to_variant(self):
         # UserAction.urgency is free text and the queue's own ordering sorts it
         # alphabetically, so the mapping is explicit rather than inherited.
-        mock_config.USER_ACTIONS_ENABLED = True
         for urgency, variant in (
             ("high", "error"),
             ("medium", "warning"),
@@ -519,9 +510,8 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
                 response = self.client.get(self.url)
                 self.assertEqual(self._legacy_items(response)[0]["variant"], variant)
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_route_metadata_is_carried_through(self, mock_config):
-        mock_config.USER_ACTIONS_ENABLED = True
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_route_metadata_is_carried_through(self):
         self._create_action(
             route_name="marketplace-resource-details",
             route_params={"resource_uuid": "abc"},
@@ -531,12 +521,11 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
         self.assertEqual(item["route_name"], "marketplace-resource-details")
         self.assertEqual(item["route_params"], {"resource_uuid": "abc"})
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_queue_rows_are_capped_by_the_provider(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_queue_rows_are_capped_by_the_provider(self):
         # Asserting on the provider, not the response: the view caps the feed
         # too, so a response-level assertion passes even if the provider builds
         # corrective actions for the whole backlog first.
-        mock_config.USER_ACTIONS_ENABLED = True
         for index in range(DASHBOARD_LIST_LIMIT + 5):
             self._create_action(
                 action_type=f"test_legacy_action_{index}", object_id=self.owner.id
@@ -563,13 +552,12 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
         self.assertFalse(item["can_silence"])
         self.assertEqual(item["actions"], [])
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_corrective_action_flags_serialise_as_booleans(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_corrective_action_flags_serialise_as_booleans(self):
         # api_endpoint decides whether the frontend executes the action or just
         # navigates. Serialised through a CharField it renders False as the
         # string "False", which is truthy in JS, so every navigation action
         # executed instead — including "View Resource".
-        mock_config.USER_ACTIONS_ENABLED = True
         action = self._create_action(action_type="test_corrective")
 
         class ProviderWithActions(user_action_providers.BaseActionProvider):
@@ -599,13 +587,12 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
         self.assertIs(corrective["api_endpoint"], False)
         self.assertIs(corrective["confirmation_required"], False)
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_uuids_render_in_the_same_form_as_computed_items(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_uuids_render_in_the_same_form_as_computed_items(self):
         # UserAction keeps these on plain UUIDFields, which render hyphenated,
         # while every other provider passes a StringUUID and renders bare hex.
         # A frontend deep-linking off target_uuid needs one answer, and hex is
         # the form Waldur routes on.
-        mock_config.USER_ACTIONS_ENABLED = True
         customer = self.fixture.customer
         self._create_action(
             organization_uuid=customer.uuid, resource_uuid=customer.uuid
@@ -616,12 +603,11 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
         self.assertEqual(item["target_uuid"], customer.uuid.hex)
         self.assertNotIn("-", item["customer_uuid"])
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_row_whose_target_is_gone_does_not_hide_the_queue(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_row_whose_target_is_gone_does_not_hide_the_queue(self):
         # Providers dereference the related object unguarded and the dispatcher
         # drops a whole provider when one raises, so a single row left behind
         # by a deleted object would take every queued action down with it.
-        mock_config.USER_ACTIONS_ENABLED = True
         self._create_action(action_type="test_survivor")
         doomed = self._create_action(action_type="test_orphan")
         UserAction.objects.filter(pk=doomed.pk).update(object_id=0)
@@ -651,14 +637,13 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
         types = [item["type"] for item in self._legacy_items(response)]
         self.assertIn("test_survivor", types)
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_query_count_does_not_grow_with_queue_rows(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_query_count_does_not_grow_with_queue_rows(self):
         # The feed is on the page-load path, and resolving each row's
         # GenericForeignKey is a query select_related cannot span, so without
         # the prefetch this costs a query per row. Measured on the provider
         # rather than the endpoint: the other providers do their own reads,
         # which would drown the signal this is guarding.
-        mock_config.USER_ACTIONS_ENABLED = True
         provider = LegacyUserActionDashboardProvider()
 
         def count_queries():
@@ -674,11 +659,10 @@ class DashboardLegacyQueueBridgeTest(DashboardFeedHelpersMixin, test.APITestCase
 
         self.assertEqual(count_queries(), one_row)
 
-    @mock.patch("waldur_core.user_actions.user_actions.config")
-    def test_dated_items_sort_before_undated_of_equal_severity(self, mock_config):
+    @override_config(USER_ACTIONS_ENABLED=True)
+    def test_dated_items_sort_before_undated_of_equal_severity(self):
         # The queue ordered on due_date and the feed had no tiebreak at all, so
         # merging them without one interleaves the two sources arbitrarily.
-        mock_config.USER_ACTIONS_ENABLED = True
         self._create_action(action_type="test_undated", urgency="high", due_date=None)
         self._create_action(
             action_type="test_dated",

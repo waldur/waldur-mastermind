@@ -11,14 +11,20 @@ from datetime import timedelta
 
 from django.utils.csp import CSP
 
-from waldur_core.configuration.groups import assemble
+from waldur_core.configuration.groups import assemble, declared_in
 from waldur_core.core import WaldurExtension
+from waldur_core.core import settings_groups as core_groups
 from waldur_core.core.metadata import WaldurConfiguration
-from waldur_core.core.settings_groups import PatSettings
+from waldur_core.logging import settings_groups as logging_groups
+from waldur_core.onboarding import settings_groups as onboarding_groups
+from waldur_core.permissions import settings_groups as permissions_groups
 from waldur_core.server.admin.settings import *
 from waldur_core.server.celery_settings import *
 from waldur_core.server.constance_settings import *
 from waldur_core.server.openapi_settings import *
+from waldur_core.structure import settings_groups as structure_groups
+from waldur_core.user_actions import settings_groups as user_actions_groups
+from waldur_core.users import settings_groups as users_groups
 
 encoding = locale.getpreferredencoding()
 if encoding.lower() != "utf-8":
@@ -355,7 +361,15 @@ FIELD_ENCRYPTION_KEY_FALLBACKS = [
 
 # Groups of runtime settings. waldur_core apps have no extension to return
 # theirs, so they are listed here.
-SETTINGS_GROUPS = [PatSettings]
+SETTINGS_GROUPS = declared_in(
+    core_groups,
+    logging_groups,
+    onboarding_groups,
+    permissions_groups,
+    structure_groups,
+    user_actions_groups,
+    users_groups,
+)
 
 for ext in WaldurExtension.get_extensions():
     INSTALLED_APPS += (ext.django_app(),)

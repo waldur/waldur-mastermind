@@ -31,6 +31,7 @@ from waldur_core.structure.registry import get_resource_type
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 
 # The Atlassian ServiceDesk backend imports atlassian-python-api, which eagerly
 # pulls its whole API surface (~43 modules) at import. It is one of several
@@ -42,6 +43,7 @@ from waldur_mastermind.support.enums import (
     JIRA_WEBHOOK_EVENT_MAP,
     SupportWebhookEvent,
 )
+from waldur_mastermind.support.settings_groups import AtlassianSettings
 
 from . import backend, filters, models
 from . import permissions as support_permissions
@@ -55,14 +57,13 @@ else:
 logger = logging.getLogger(__name__)
 
 
-def render_issue_template(config_name, template_name, issue):
+def render_issue_template(configured_template: str, template_name: str, issue):
     try:
         template = cast(
             DjangoTemplate, get_template("support/" + template_name + ".txt")
         ).template
     except template_exceptions.TemplateDoesNotExist:
-        raw = getattr(config, config_name)
-        template = Template(raw)
+        template = Template(configured_template)
 
     # A ticket raised for a marketplace order has the order as its resource.
     # The template names the order and its resource apart, as an order's own
@@ -586,7 +587,7 @@ class IssueSerializer(
                     }
                 )
             # if change of reporter is supported, use it
-            if config.ATLASSIAN_MAP_WALDUR_USERS_TO_SERVICEDESK_AGENTS:
+            if AtlassianSettings.load().map_waldur_users_to_servicedesk_agents:
                 reporter = models.SupportUser.objects.filter(
                     user=request_user,
                     is_active=True,
@@ -618,7 +619,7 @@ class IssueSerializer(
         description keeps the usual marks for its agents.
         """
         return bool(attrs.get("first_comment")) and (
-            config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+            ServiceDeskSettings.load().active_backend_type
             == backend.SupportBackendType.BASIC
         )
 
@@ -753,7 +754,9 @@ class IssueSerializer(
             rendered_description = validated_data.get("description", "")
         else:
             rendered_description = render_issue_template(
-                "ATLASSIAN_DESCRIPTION_TEMPLATE", "description", validated_data
+                AtlassianSettings.load().description_template,
+                "description",
+                validated_data,
             )
 
             impersonator = getattr(self.context["request"].user, "impersonator", None)
@@ -768,7 +771,7 @@ class IssueSerializer(
         # summary.txt ends with a newline, like any template file; stored as
         # is, it trailed every summary and showed in mail quoting it.
         validated_data["summary"] = render_issue_template(
-            "ATLASSIAN_SUMMARY_TEMPLATE", "summary", validated_data
+            AtlassianSettings.load().summary_template, "summary", validated_data
         ).strip()
         return super().create(validated_data)
 
@@ -1353,7 +1356,7 @@ class AttachmentSerializer(
     def validate(self, attrs):
         filename, file_extension = os.path.splitext(attrs["file"].name)
 
-        if file_extension in config.ATLASSIAN_EXCLUDED_ATTACHMENT_TYPES:
+        if file_extension in AtlassianSettings.load().excluded_attachment_types:
             raise serializers.ValidationError(_("Invalid file extension"))
 
         request = self.context["request"]
@@ -2373,7 +2376,7 @@ def load_active_helpdesks(customers, ctx):
 CUSTOMER_ACTIVE_HELPDESK = contributions.Contribution(
     key="support.active_helpdesk",
     load=load_active_helpdesks,
-    visible=lambda ctx: config.WALDUR_SUPPORT_PROVIDER_ROUTING_ENABLED,
+    visible=lambda ctx: ServiceDeskSettings.load().provider_routing_enabled,
     fields={
         "has_active_helpdesk": contributions.Projection(
             serializers.BooleanField(read_only=True), default=False

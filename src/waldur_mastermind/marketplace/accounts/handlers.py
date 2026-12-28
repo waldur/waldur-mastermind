@@ -6,13 +6,13 @@ from django.db import transaction
 from django.db.models import Q
 
 from waldur_core.checklist import models as checklist_models
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.models import Customer, Project
 from waldur_core.users.scim import tasks as scim_tasks
+from waldur_core.users.settings_groups import ScimPushSettings
 from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
@@ -769,7 +769,8 @@ def trigger_scim_sync_on_login_nodes_change(
     ``scim_login_nodes`` itself. Any other plugin-option edit leaves the
     list alone and does not sync.
     """
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED or not scim_tasks.is_scim_configured():
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
 
     if not scim_tasks.offering_enables_scim_entitlements(instance):
@@ -802,7 +803,8 @@ def trigger_scim_sync_on_offering_user_ok(
     sender, instance: OfferingUser, created=False, **kwargs
 ):
     """Trigger SCIM entitlements synchronization when OfferingUser transitions to OK with username."""
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED or not scim_tasks.is_scim_configured():
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
 
     if not scim_tasks.offering_enables_scim_entitlements(instance.offering):
@@ -823,7 +825,8 @@ def trigger_scim_sync_on_resource_ok(
     sender, instance: Resource, created=False, **kwargs
 ):
     """Trigger SCIM entitlements synchronization when resource transitions to OK."""
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED or not scim_tasks.is_scim_configured():
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
 
     if not scim_tasks.offering_enables_scim_entitlements(instance.offering):

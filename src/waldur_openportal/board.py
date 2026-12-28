@@ -8,10 +8,10 @@ import openportal
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from waldur_core.configuration import config as constance_config
 from waldur_core.core.enums import ReviewStates
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
+from waldur_openportal.settings_groups import MembershipSyncSettings
 
 from . import config, exceptions, models, utils
 from .enums import MembershipSyncModes
@@ -1406,7 +1406,7 @@ class OpenPortalBoard:
                     # whenever the user gets round to acting on it.
                     try:
                         if (
-                            constance_config.OPENPORTAL_MEMBERSHIP_SYNC_MODE
+                            MembershipSyncSettings.load().mode
                             == MembershipSyncModes.DIRECT
                         ):
                             utils.set_project_member_role(

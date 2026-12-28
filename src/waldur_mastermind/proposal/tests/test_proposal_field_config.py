@@ -43,13 +43,6 @@ class SeedingTest(test.APITestCase):
         self.assertEqual(states["description"], ProposalFieldStates.REQUIRED)
         self.assertEqual(states["supporting_documentation"], ProposalFieldStates.HIDDEN)
 
-    @override_config(DEFAULT_PROPOSAL_HIDDEN_FIELDS=["science_sub_domain"])
-    def test_a_default_naming_the_former_field_still_applies(self):
-        call = factories.CallFactory()
-
-        states = models.CallProposalFieldConfig.objects.get(call=call).get_states()
-        self.assertEqual(states["science_fields"], ProposalFieldStates.HIDDEN)
-
     def test_raising_the_installation_default_leaves_existing_calls_alone(self):
         call = factories.CallFactory()
 

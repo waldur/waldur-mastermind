@@ -5,8 +5,8 @@ from typing import cast
 from django.core.cache import cache
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_mastermind.support import models
+from waldur_mastermind.support.settings_groups import BuiltInDeskSettings
 
 from . import (
     SupportBackend,
@@ -42,10 +42,11 @@ class BasicBackend(SupportBackend):
         if not issue.status:
             issue.status = self.default_status
 
-        if config.WALDUR_SUPPORT_SLA_ENABLED:
+        built_in_desk_settings = BuiltInDeskSettings.load()
+        if built_in_desk_settings.sla_enabled:
             self._set_sla_deadlines(issue)
 
-        if config.WALDUR_SUPPORT_AUTO_ASSIGN and not issue.assignee:
+        if built_in_desk_settings.auto_assign and not issue.assignee:
             self._auto_assign(issue)
 
         issue.save()
@@ -78,21 +79,22 @@ class BasicBackend(SupportBackend):
 
         # Track first response time
         issue = comment.issue
+        built_in_desk_settings = BuiltInDeskSettings.load()
         if (
             issue.reporter_id
             and comment.author.user == issue.caller
             and issue.resolution_deadline is None
-            and config.WALDUR_SUPPORT_SLA_ENABLED
+            and built_in_desk_settings.sla_enabled
         ):
             # The caller's first reply to a ticket staff opened is the first
             # thing the desk has been asked, so the SLA clocks it was created
             # without start here.
             now = timezone.now()
             issue.first_response_deadline = now + timedelta(
-                hours=config.WALDUR_SUPPORT_SLA_RESPONSE_HOURS
+                hours=built_in_desk_settings.sla_response_hours
             )
             issue.resolution_deadline = now + timedelta(
-                hours=config.WALDUR_SUPPORT_SLA_RESOLUTION_HOURS
+                hours=built_in_desk_settings.sla_resolution_hours
             )
             issue.save(update_fields=["first_response_deadline", "resolution_deadline"])
 
@@ -225,14 +227,15 @@ class BasicBackend(SupportBackend):
         # breaching, so create_comment sets both when the caller first replies.
         if issue.reporter_id:
             return
-        response_hours = config.WALDUR_SUPPORT_SLA_RESPONSE_HOURS
-        resolution_hours = config.WALDUR_SUPPORT_SLA_RESOLUTION_HOURS
+        built_in_desk_settings = BuiltInDeskSettings.load()
+        response_hours = built_in_desk_settings.sla_response_hours
+        resolution_hours = built_in_desk_settings.sla_resolution_hours
         now = timezone.now()
         issue.first_response_deadline = now + timedelta(hours=response_hours)
         issue.resolution_deadline = now + timedelta(hours=resolution_hours)
 
     def _auto_assign(self, issue):
-        strategy = config.WALDUR_SUPPORT_AUTO_ASSIGN_STRATEGY
+        strategy = BuiltInDeskSettings.load().auto_assign_strategy
         if strategy == "round_robin":
             assignee = self._get_next_round_robin_assignee()
         else:

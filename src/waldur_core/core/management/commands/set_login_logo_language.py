@@ -4,8 +4,8 @@ from typing import cast
 from django.core.files.storage import default_storage
 from django.core.management import BaseCommand
 
-from waldur_core.configuration import config
 from waldur_core.configuration.models import Setting, Source
+from waldur_core.core.settings_groups import ImageSettings
 from waldur_core.media.utils import process_brand_image
 
 
@@ -49,9 +49,7 @@ class Command(BaseCommand):
             return
 
         # Get current multilingual settings
-        current_value = getattr(config, "LOGIN_LOGO_MULTILINGUAL", None) or {}
-        if not isinstance(current_value, dict):
-            current_value = {}
+        current_value = dict(ImageSettings.load().login_logo_multilingual)
 
         if remove:
             if language in current_value:

@@ -25,13 +25,15 @@ from waldur_auth_social.const import (
 from waldur_auth_social.exceptions import OAuthException
 from waldur_auth_social.id_token import combine_user_claims
 from waldur_auth_social.models import IdentityProvider
+from waldur_auth_social.settings_groups import ProviderTokenSettings, SignInSettings
 from waldur_autoprovisioning.models import Rule
-from waldur_core.configuration import config
+from waldur_core.configuration.models import Source
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
 from waldur_core.core.enums import GENDER_CHOICES, LoginFailureCode
 from waldur_core.core.models import SshPublicKey, User
 from waldur_core.core.service_accounts import note_service_account_sign_in
+from waldur_core.core.settings_groups import IdentityBridgeSettings, SiteSettings
 from waldur_core.core.user_attributes import (
     _field_locked,
     get_enabled_idp_sync_fields,
@@ -45,8 +47,10 @@ from waldur_core.core.validators import (
 )
 from waldur_core.permissions.handlers import reactivate_user_with_logging
 from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.settings_groups import RoleSettings
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import GroupInvitation, Invitation
+from waldur_core.users.settings_groups import UserAccountSettings
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +101,7 @@ def has_pending_invitation(email: str) -> bool:
 def matches_allowed_email_patterns(email: str | None) -> bool:
     """Whether the email is allowed by OIDC_ALLOWED_USER_EMAIL_PATTERNS."""
     return matches_access_email_pattern(
-        config.OIDC_ALLOWED_USER_EMAIL_PATTERNS or [], email
+        SignInSettings.load().allowed_user_email_patterns, email
     )
 
 
@@ -190,10 +194,11 @@ def check_login_allowed(
     moved them into the allowlist would be blocked before the sync that records
     the new address ever runs.
     """
-    if not config.OIDC_BLOCK_CREATION_OF_UNINVITED_USERS:
+    sign_in_settings = SignInSettings.load()
+    if not sign_in_settings.block_creation_of_uninvited_users:
         return
 
-    patterns = config.OIDC_ALLOWED_USER_EMAIL_PATTERNS or []
+    patterns = sign_in_settings.allowed_user_email_patterns
     if not patterns:
         return
 
@@ -227,7 +232,7 @@ def check_login_allowed(
     )
     raise OAuthException(
         identity_provider.provider,
-        config.OIDC_BLOCKED_LOGIN_RESPONSE_MESSAGE,
+        sign_in_settings.blocked_login_response_message,
         code=LoginFailureCode.OIDC_BLOCKED,
     )
 
@@ -519,7 +524,8 @@ def create_or_update_oauth_user(
     payload = get_user_payload(identity_provider, backend_user, id_token_claims)
     lookup_params = get_lookup_params(identity_provider, backend_user)
 
-    roles_claim = config.WALDUR_AUTH_SOCIAL_ROLE_CLAIM
+    sign_in_settings = SignInSettings.load()
+    roles_claim = sign_in_settings.role_claim
     roles = None
     if roles_claim:
         roles = backend_user.get(roles_claim)
@@ -559,7 +565,7 @@ def create_or_update_oauth_user(
         )
     except User.DoesNotExist:
         # Email-based failover
-        if config.OIDC_MATCHMAKING_BY_EMAIL:
+        if UserAccountSettings.load().oidc_matchmaking_by_email:
             email = payload.get("email")
             if email and identity_provider.user_field != "email":
                 matches = _find_by_email(identity_provider, email, is_interactive_login)
@@ -592,7 +598,7 @@ def create_or_update_oauth_user(
             # a group invitation, reactivate them so they can log in and accept it.
             # Without this, the user is permanently locked out: can't log in → can't
             # accept invitation → can't regain roles → stays deactivated.
-            if config.DEACTIVATE_USER_IF_NO_ROLES and user.email:
+            if RoleSettings.load().deactivate_user_if_no_roles and user.email:
                 if has_pending_invitation(user.email):
                     reactivate_user_with_logging(
                         user, reason="Pending invitation exists during OIDC login"
@@ -636,8 +642,9 @@ def create_or_update_oauth_user(
         # every sync (e.g. eduTEAMS re-uppercasing a name EFP owns:
         # "John Snow" <-> "JOHN SNOW"). Controlled by Constance:
         # FEDERATED_IDENTITY_AUTHORITATIVE_ISD + FEDERATED_IDENTITY_LOCKED_FIELDS.
-        authoritative_isd = config.FEDERATED_IDENTITY_AUTHORITATIVE_ISD
-        locked_fields = config.FEDERATED_IDENTITY_LOCKED_FIELDS or []
+        identity_bridge_settings = IdentityBridgeSettings.load()
+        authoritative_isd = identity_bridge_settings.authoritative_isd
+        locked_fields = identity_bridge_settings.locked_fields
         if (
             authoritative_isd
             and locked_fields
@@ -701,7 +708,7 @@ def create_or_update_oauth_user(
 
     else:
         # --- No user found, create new ---
-        if config.OIDC_BLOCK_CREATION_OF_UNINVITED_USERS:
+        if sign_in_settings.block_creation_of_uninvited_users:
             email = payload.get("email")
             if not email:
                 raise OAuthException(
@@ -718,7 +725,7 @@ def create_or_update_oauth_user(
             if not allowed:
                 raise OAuthException(
                     identity_provider.provider,
-                    config.OIDC_BLOCK_CREATION_OF_UNINVITED_USERS_RESPONSE_MESSAGE,
+                    sign_in_settings.block_creation_of_uninvited_users_response_message,
                     code=LoginFailureCode.OIDC_UNINVITED,
                 )
         created = True
@@ -910,7 +917,7 @@ def get_remote_eduteams_ssh_keys():
 
 def _get_current_refresh_token():
     """Return the current refresh token, preferring the runtime setting over Django settings."""
-    token = config.REMOTE_EDUTEAMS_REFRESH_TOKEN
+    token = ProviderTokenSettings.load().remote_eduteams_refresh_token
     if token:
         return token
     return settings.WALDUR_AUTH_SOCIAL.get("REMOTE_EDUTEAMS_REFRESH_TOKEN", "")
@@ -959,7 +966,10 @@ def refresh_remote_eduteams_token(force=False):
 
     new_refresh_token = response_data.get("refresh_token")
     if new_refresh_token:
-        config.REMOTE_EDUTEAMS_REFRESH_TOKEN = new_refresh_token
+        ProviderTokenSettings.change(
+            {"remote_eduteams_refresh_token": new_refresh_token},
+            source=Source.APPLICATION,
+        )
         logger.info("eduTEAMS refresh token rotated successfully.")
 
     cache.set("REMOTE_EDUTEAMS_ACCESS_TOKEN", access_token, 30 * 60)
@@ -1235,9 +1245,10 @@ def get_identity_bridge_stats(stale_threshold_days: int = 7) -> dict:
             }
         )
 
+    identity_bridge_settings = IdentityBridgeSettings.load()
     return {
-        "enabled": config.FEDERATED_IDENTITY_SYNC_ENABLED,
-        "deactivation_policy": config.FEDERATED_IDENTITY_DEACTIVATION_POLICY,
+        "enabled": identity_bridge_settings.sync_enabled,
+        "deactivation_policy": identity_bridge_settings.deactivation_policy,
         "allowed_attributes": sorted(get_federated_identity_sync_allowed_fields()),
         "total_federated_users": total_federated,
         "total_active_federated_users": total_active_federated,
@@ -1272,7 +1283,7 @@ def validate_and_get_redirect_url(
 
     # If no allowed_redirects configured, fall back to HOMEPORT_URL
     if not identity_provider.allowed_redirects:
-        return config.HOMEPORT_URL
+        return SiteSettings.load().homeport_url
 
     # If no source URL provided, use the first allowed redirect
     if not source_url:

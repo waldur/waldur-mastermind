@@ -24,7 +24,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from waldur_auth_social.utils import remove_user_from_isd
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.users.scim.server import matching
 from waldur_core.users.scim.server.auth import (
@@ -48,6 +47,7 @@ from waldur_core.users.scim.server.users_view import (
 )
 
 from . import mapping, models, organizations, sync
+from .settings_groups import SramSettings
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ class SramIntegrationEnabled(BasePermission):
         return []
 
     def has_permission(self, request, view):
-        return bool(config.SRAM_INTEGRATION_ENABLED)
+        return SramSettings.load().integration_enabled
 
 
 class SramBaseView(APIView):

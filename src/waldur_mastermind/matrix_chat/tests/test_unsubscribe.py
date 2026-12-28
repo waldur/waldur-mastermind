@@ -15,12 +15,15 @@ from urllib.parse import quote
 from django.core import signing
 from django.core.cache import cache
 from django.core.mail import EmailMessage
+from django.db import connection
 from django.test import SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from freezegun import freeze_time
 from rest_framework import status, test
 from rest_framework.throttling import ScopedRateThrottle
 
+from waldur_core.configuration.models import Setting
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.tests.helpers import override_waldur_core_settings
@@ -247,13 +250,24 @@ class UnsubscribeTest(test.APITestCase):
         # mail off.
         token = unsubscribe.mint(self._profile())
 
-        with self.assertNumQueries(0):
+        with CaptureQueriesContext(connection) as queries:
             response = self.client.get(
                 self._with_query_token(token),
                 HTTP_ACCEPT=BROWSER_ACCEPT,
                 HTTP_AUTHORIZATION="Token nonsense",
             )
 
+        # It reads the portal's address and looks nobody up.
+        settings_table = connection.ops.quote_name(Setting._meta.db_table)
+        self.assertEqual(
+            [
+                query["sql"]
+                for query in queries
+                if not query["sql"].startswith("SELECT")
+                or f"FROM {settings_table} " not in query["sql"]
+            ],
+            [],
+        )
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         # Where the mail's own footer link goes.
         self.assertEqual(

@@ -11,7 +11,6 @@ import structlog
 from django.core.cache import cache
 from django.dispatch import Signal
 
-from waldur_core.configuration import config
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import User
 from waldur_core.logging import models
@@ -28,6 +27,7 @@ from waldur_core.logging.log import (
 )
 from waldur_core.logging.middleware import get_event_context
 from waldur_core.logging.mixins import LoggableMixin
+from waldur_core.logging.settings_groups import EventDeliverySettings
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +137,10 @@ def emit(
     if get_skip_side_effects():
         return
 
-    if not config.NOTIFY_ABOUT_RESOURCE_CHANGE and event_type in RESOURCE_CHANGE_EVENTS:
+    if (
+        not EventDeliverySettings.load().notify_about_resource_change
+        and event_type in RESOURCE_CHANGE_EVENTS
+    ):
         return
 
     if not event_context:

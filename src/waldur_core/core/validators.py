@@ -13,7 +13,6 @@ from django.core.validators import URLValidator
 from django.utils.deconstruct import deconstructible
 from django.utils.translation import gettext_lazy as _
 
-from waldur_core.configuration import config
 from waldur_core.core import exceptions
 from waldur_core.core.countries import ISO_3166_1
 from waldur_core.core.enums import GENDER_CHOICES, CoreStates
@@ -41,33 +40,6 @@ def validate_uuid(value):
         return str(uuid.UUID(value))
     except (TypeError, ValueError, AttributeError):
         raise ValidationError("Invalid UUID format")
-
-
-def get_project_name_regex_error(value):
-    """Check a user-supplied project name against the configurable pattern.
-
-    Returns an error message if ``PROJECT_NAME_REGEX`` is set and the whole name
-    does not match it, otherwise ``None``. The check is intentionally applied
-    only to user-facing project create/rename paths; system-generated project
-    names (auto-provisioning, imports, proposal/Rancher composed names) are not
-    subject to it. A malformed pattern is treated as an admin misconfiguration
-    and skipped rather than blocking project creation.
-    """
-    pattern = config.PROJECT_NAME_REGEX
-    if not pattern or not value:
-        return None
-    try:
-        matches = re.fullmatch(pattern, value)
-    except re.error:
-        logger.warning(
-            "PROJECT_NAME_REGEX is not a valid regular expression: %r", pattern
-        )
-        return None
-    if matches:
-        return None
-    return config.PROJECT_NAME_REGEX_ERROR_MESSAGE or _(
-        "Project name does not match the required pattern."
-    )
 
 
 class StateValidator:

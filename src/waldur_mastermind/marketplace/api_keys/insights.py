@@ -19,7 +19,6 @@ from typing import NamedTuple
 
 from django.db.models import QuerySet
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.chart_spec import (
     MAX_SERIES,
@@ -35,6 +34,7 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.settings_groups import MarketplaceBrandingSettings
 
 from . import cost as api_key_cost
 from . import models
@@ -294,7 +294,7 @@ def build(
         reach = today + datetime.timedelta(days=math.ceil((limit - spent) / pace))
         runs_out = reach if reach <= month_end else None
 
-    currency = config.CURRENCY_NAME or "EUR"
+    currency = MarketplaceBrandingSettings.load().currency_name or "EUR"
     summary = SpendSummary(
         spent_this_month=quantize_price(spent),
         daily_pace=quantize_price(pace),

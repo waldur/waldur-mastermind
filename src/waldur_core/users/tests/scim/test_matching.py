@@ -6,6 +6,7 @@ from rest_framework import status, test
 from waldur_auth_social.const import PROVIDER_DEFAULTS, ProviderChoices
 from waldur_auth_social.models import IdentityProvider
 from waldur_auth_social.utils import create_or_update_oauth_user
+from waldur_core.configuration.models import Setting, SettingRefused, Source
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import User
 from waldur_core.structure.tests import factories as structure_factories
@@ -217,10 +218,12 @@ class MatchingEndpointTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
 
     @override_config(SCIM_USER_MATCH_WALDUR_ATTRIBUTE="first_name")
-    def test_non_identifying_attribute_is_refused_at_runtime(self):
-        structure_factories.UserFactory(first_name="alice")
+    def test_non_identifying_attribute_is_never_matched(self):
+        # No writer can store it. If it is stored anyway, it reads as the default.
+        namesake = structure_factories.UserFactory(first_name="alice")
         response = self.post(scim_user())
-        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertNotEqual(response.data["id"], namesake.uuid.hex)
 
 
 class MatchSettingValidationTest(test.APITestCase):
@@ -261,3 +264,10 @@ class MatchSettingValidationTest(test.APITestCase):
             self.url, {"SCIM_USER_MATCH_WALDUR_ATTRIBUTE": "first_name"}
         )
         self.assertEqual(response.status_code, 400)
+
+    @override_config(ENABLED_USER_PROFILE_ATTRIBUTES=[])
+    def test_every_writer_is_checked(self):
+        with self.assertRaises(SettingRefused):
+            Setting.objects.set(
+                "SCIM_USER_MATCH_WALDUR_ATTRIBUTE", "civil_number", source=Source.CLI
+            )

@@ -114,7 +114,7 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      Accessing Constance `config.*` inside `Serializer.get_fields()` without checking
+      Reading a runtime setting (`config.*`, `<Group>.load()`) inside `Serializer.get_fields()` without checking
       `swagger_fake_view` breaks OpenAPI schema generation (`waldur spectacular`),
       which runs without a database connection (see CLAUDE.md).
     paths:
@@ -129,7 +129,9 @@ rules:
       - pattern-inside: |
           def get_fields(self):
             ...
-      - pattern: config.$SETTING
+      - pattern-either:
+          - pattern: config.$SETTING
+          - pattern: $GROUP.load()
       - pattern-not-inside: |
           def get_fields(self):
             ...

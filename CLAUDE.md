@@ -214,7 +214,7 @@ uv run --no-project --with semgrep==1.189.0 python scripts/check_enum_baseline.p
 
 Repository-local Semgrep rules live in `semgrep/` (`locking.yaml`,
 `http_layer.yaml`, `services.yaml`, `drf_openapi.yaml`, `security.yaml`,
-`enums.yaml`), each with colocated `# ruleid:` / `# ok:` unit tests
+`enums.yaml`, `settings_groups.yaml`, `settings_reads.yaml`), each with colocated `# ruleid:` / `# ok:` unit tests
 (`semgrep/*.py`). They enforce:
 
 - ORM locking & transaction safety (`select_for_update(of=("self",))` with
@@ -240,6 +240,8 @@ Repository-local Semgrep rules live in `semgrep/` (`locking.yaml`,
 - Security invariants (no `.raw()`/`.extra()`/`RawSQL()`, `mark_safe()`,
   `eval()`/`exec()`, `pickle.load(s)`, `subprocess(..., shell=True)`, unsafe
   `yaml.load()`, or hardcoded `verify=False`).
+- Runtime settings read through their typed group, not `config.<KEY>`, and no
+  models in `settings_groups.py` (see `docs/constance-settings.md`).
 - One way to define an enum (see [Enums](#enums)). These two rules have a
   baseline, so `scripts/check_enum_baseline.py` runs them.
 
@@ -524,7 +526,7 @@ def get_fields(self):
         return fields  # Return ALL fields for OpenAPI schema
 
     # Now safe to access database or Constance config
-    some_config = config.MY_SETTING
+    some_config = MySettings.load().some_setting
     # ... filter fields based on config
 ```
 

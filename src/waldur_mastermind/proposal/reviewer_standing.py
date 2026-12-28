@@ -12,9 +12,9 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.permissions.utils import validate_user_restrictions
 from waldur_mastermind.proposal import enums, models
+from waldur_mastermind.proposal.settings_groups import ReviewerSettings
 
 NOT_IN_GOOD_STANDING = _(
     "This reviewer is not in good standing on the platform and cannot take on "
@@ -84,7 +84,7 @@ def admission_check(call):
 def ensure_coi_disclosed(user, call):
     """With COI_DISCLOSURE_REQUIRED on, a reviewer reviews a call's proposals
     only after a certified, current disclosure for that call."""
-    if not config.COI_DISCLOSURE_REQUIRED:
+    if not ReviewerSettings.load().coi_disclosure_required:
         return
     disclosed = models.COIDisclosureForm.objects.filter(
         reviewer__user=user,
@@ -110,19 +110,19 @@ def getattr_or_none(obj, name):
 
 
 def ensure_reviewer_profiles_enabled():
-    if not config.REVIEWER_PROFILES_ENABLED:
+    if not ReviewerSettings.load().reviewer_profiles_enabled:
         raise ValidationError(_("Reviewer profiles are turned off on this platform."))
 
 
 def ensure_automated_matching_enabled():
-    if not config.AUTOMATED_MATCHING_ENABLED:
+    if not ReviewerSettings.load().automated_matching_enabled:
         raise ValidationError(
             _("Automated reviewer matching is turned off on this platform.")
         )
 
 
 def ensure_coi_detection_enabled():
-    if not config.COI_DETECTION_ENABLED:
+    if not ReviewerSettings.load().coi_detection_enabled:
         raise ValidationError(
             _(
                 "Automated conflict of interest detection is turned off on this platform."

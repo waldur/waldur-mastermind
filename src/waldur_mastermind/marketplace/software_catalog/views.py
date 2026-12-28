@@ -12,7 +12,6 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import views as core_views
 from waldur_core.core.exceptions import IncorrectStateException
@@ -34,6 +33,10 @@ from waldur_mastermind.marketplace.software_catalog.loaders import (
     cpu_targets_for_catalog,
     detect_eessi_version,
     detect_spack_version,
+)
+from waldur_mastermind.marketplace.software_catalog.settings_groups import (
+    EessiCatalogSettings,
+    SpackCatalogSettings,
 )
 
 from . import (
@@ -172,13 +175,13 @@ class SoftwareCatalogViewSet(
                 "name": "EESSI",
                 "catalog_type": "binary_runtime",
                 "detect": detect_eessi_version,
-                "detect_args": [config.SOFTWARE_CATALOG_EESSI_API_URL],
+                "detect_args": [EessiCatalogSettings.load().api_url],
             },
             {
                 "name": "Spack",
                 "catalog_type": "source_package",
                 "detect": detect_spack_version,
-                "detect_args": [config.SOFTWARE_CATALOG_SPACK_DATA_URL],
+                "detect_args": [SpackCatalogSettings.load().data_url],
             },
         ]
 
@@ -271,9 +274,9 @@ class SoftwareCatalogViewSet(
         # 2023.06 and 2026.06). Only block when this exact version already exists.
         try:
             if name == "EESSI":
-                version = detect_eessi_version(config.SOFTWARE_CATALOG_EESSI_API_URL)
+                version = detect_eessi_version(EessiCatalogSettings.load().api_url)
             else:
-                version = detect_spack_version(config.SOFTWARE_CATALOG_SPACK_DATA_URL)
+                version = detect_spack_version(SpackCatalogSettings.load().data_url)
         except Exception as e:
             raise rf_exceptions.ValidationError(
                 f"Could not detect upstream version for {name}: {e}"

@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from waldur_core.configuration import config
+from waldur_core.onboarding.settings_groups import BusinessRegisterSettings
 
 logger = logging.getLogger(__name__)
 
@@ -374,10 +374,11 @@ def get_dnb_client() -> DnbClient:
     discards the cached token) when a config value actually changed.
     """
     global _client
-    api_url = config.ONBOARDING_DNB_API_URL
-    token_url = config.ONBOARDING_DNB_TOKEN_URL
-    client_id = config.ONBOARDING_DNB_CLIENT_ID
-    client_secret = config.ONBOARDING_DNB_CLIENT_SECRET
+    business_register_settings = BusinessRegisterSettings.load()
+    api_url = business_register_settings.dnb_api_url
+    token_url = business_register_settings.dnb_token_url
+    client_id = business_register_settings.dnb_client_id
+    client_secret = business_register_settings.dnb_client_secret
 
     if not api_url:
         raise ValueError("Dun & Bradstreet API URL is not configured")
@@ -424,10 +425,11 @@ def get_dnb_rts_client() -> DnbClient:
     so its token cache is separate from `get_dnb_client()`'s.
     """
     global _rts_client
-    api_url = config.ONBOARDING_DNB_RTS_API_URL
-    token_url = config.ONBOARDING_DNB_TOKEN_URL
-    client_id = config.ONBOARDING_DNB_CLIENT_ID
-    client_secret = config.ONBOARDING_DNB_CLIENT_SECRET
+    business_register_settings = BusinessRegisterSettings.load()
+    api_url = business_register_settings.dnb_rts_api_url
+    token_url = business_register_settings.dnb_token_url
+    client_id = business_register_settings.dnb_client_id
+    client_secret = business_register_settings.dnb_client_secret
 
     if not api_url:
         raise ValueError("Dun & Bradstreet RTS API URL is not configured")

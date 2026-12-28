@@ -18,7 +18,6 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 from rest_framework.request import Request
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.core.permissions import has_support_access
 from waldur_core.structure import models as structure_models
@@ -45,6 +44,7 @@ from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets as resource_secrets
 from waldur_mastermind.marketplace.resources import resource_checks
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_mastermind.marketplace.utils import parse_date
 
 
@@ -547,7 +547,7 @@ def run_order_checks(
     order_checks.check_order_access(order, actor, skip=skip)
     if (
         not skip & OrderCheckSkip.TERMS_OF_SERVICE
-        and config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
+        and OfferingAccessSettings.load().enforce_user_consent_for_offerings
     ):
         record_offering_consent(
             order, actor, accepting_terms_of_service, preview=preview

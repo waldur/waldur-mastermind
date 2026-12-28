@@ -37,7 +37,7 @@ from django.core.management.base import CommandError
 from django.db import close_old_connections
 from rest_framework.authtoken.models import Token
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.web_shell import assets, tickets
 
 if TYPE_CHECKING:
@@ -210,9 +210,11 @@ def describe_environment() -> dict:
     about the host or the database.
     """
     database = settings.DATABASES["default"]
+    site_settings = SiteSettings.load()
     return {
-        "site_name": config.SITE_NAME,
-        "portal": urlsplit(config.HOMEPORT_URL).netloc or config.HOMEPORT_URL,
+        "site_name": site_settings.site_name,
+        "portal": urlsplit(site_settings.homeport_url).netloc
+        or site_settings.homeport_url,
         "host": socket.gethostname(),
         "ip": primary_ip(),
         "database": "{}@{}:{}".format(

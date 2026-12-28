@@ -12,11 +12,11 @@ from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
-from waldur_core.configuration import config
 from waldur_core.core.utils import broadcast_mail, format_homeport_link, text2html
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.feedback.settings_groups import FeedbackSettings
 
 from . import audience, enums, models
 
@@ -442,7 +442,7 @@ def import_backend_ids(rows, user, dry_run=False, overwrite=False):
 
 def delete_old_screenshots():
     """Drop the screenshots of reports closed longer ago than the retention."""
-    days = config.FEEDBACK_SCREENSHOT_RETENTION_DAYS
+    days = FeedbackSettings.load().screenshot_retention_days
     if not days or days <= 0:
         return 0
     cutoff = timezone.now() - datetime.timedelta(days=days)

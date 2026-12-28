@@ -19,7 +19,7 @@ import re
 import nh3
 from django.contrib.auth.models import AnonymousUser
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_mastermind.chat.tools.output_schemas import (
     BOOLEAN,
     STRING,
@@ -28,6 +28,10 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.settings_groups import (
+    MarketplaceBrandingSettings,
+    OfferingAccessSettings,
+)
 
 _WHITESPACE_RE = re.compile(r"\s+")
 
@@ -120,7 +124,7 @@ def is_public_marketplace_enabled() -> bool:
     Used by the anonymous chat endpoint as a master switch. Authenticated
     callers are not gated by this flag — they see what their User permits.
     """
-    return bool(config.ANONYMOUS_USER_CAN_VIEW_OFFERINGS)
+    return bool(OfferingAccessSettings.load().anonymous_user_can_view_offerings)
 
 
 def is_anonymous_caller_blocked(user) -> bool:
@@ -151,7 +155,7 @@ def offerings_queryset_for(user=None):
 
 def get_homeport_url() -> str:
     """Homeport base URL with trailing slash stripped."""
-    return (config.HOMEPORT_URL or "").rstrip("/")
+    return (SiteSettings.load().homeport_url or "").rstrip("/")
 
 
 def offering_homeport_url(offering_uuid) -> str:
@@ -163,7 +167,7 @@ def _starting_price(offering):
     """Cheapest non-archived plan's unit_price formatted with currency.
 
     Returns ``"100.50 EUR"``-style strings (currency from
-    ``config.CURRENCY_NAME``, default ``"EUR"``) so the LLM doesn't
+    ``CURRENCY_NAME``, default ``"EUR"``) so the LLM doesn't
     have to splice the currency code in itself — embedding it removes
     the chance it gets dropped from the rendered table.
 
@@ -180,7 +184,7 @@ def _starting_price(offering):
     )
     if cheapest is None:
         return None
-    return f"{cheapest:.2f} {config.CURRENCY_NAME or 'EUR'}"
+    return f"{cheapest:.2f} {MarketplaceBrandingSettings.load().currency_name or 'EUR'}"
 
 
 OFFERING_MINIMAL_SCHEMA_PROPERTIES = {

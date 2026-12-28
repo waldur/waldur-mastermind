@@ -1713,8 +1713,8 @@ PROPOSAL_CONFIGURABLE_FIELDS = {
 }
 
 # Former names of configurable fields, still read where a name may come from
-# outside the database: a settings file, an exported call document or a
-# structure dump written before the rename.
+# outside the database: an exported call document or a structure dump written
+# before the rename.
 # What the shares of a submitted proposal's science fields total.
 SCIENCE_FIELDS_FULL_SHARE = 100
 

@@ -53,14 +53,16 @@ VALID_SCOPES = {"core", "plugin", "infra", "dev"}
 # `o` values for changelog-entries; "-field" sorts descending. Type and risk
 # sort by severity rather than alphabetically, version by version order.
 ENTRY_ORDERING_KEYS = {
-    "type": lambda e: ENTRY_TYPES.index(e["type"])
-    if e.get("type") in VALID_ENTRY_TYPES
-    else len(ENTRY_TYPES),
+    "type": lambda e: (
+        ENTRY_TYPES.index(e["type"])
+        if e.get("type") in VALID_ENTRY_TYPES
+        else len(ENTRY_TYPES)
+    ),
     "title": lambda e: (e.get("title") or "").lower(),
     "category": lambda e: (e.get("category") or "").lower(),
-    "risk": lambda e: RISKS.index(_entry_risk(e))
-    if _entry_risk(e) in VALID_RISKS
-    else len(RISKS),
+    "risk": lambda e: (
+        RISKS.index(_entry_risk(e)) if _entry_risk(e) in VALID_RISKS else len(RISKS)
+    ),
     "version": lambda e: parse_version(e.get("version") or "") or Version("0"),
 }
 ENTRY_ORDERING_CHOICES = [

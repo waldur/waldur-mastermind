@@ -107,12 +107,12 @@ class ExecuteScriptInK8sCleanupTest(TestCase):
         return backend
 
     @patch("waldur_mastermind.marketplace_script.utils.kubernetes_backend")
-    @patch("waldur_mastermind.marketplace_script.utils.config")
-    def test_cleanup_runs_when_wait_raises(self, mock_config, mock_kb_module):
-        mock_config.K8S_CONFIG_PATH = "/fake/kubeconfig"
-        mock_config.K8S_NAMESPACE = "test-namespace"
-        mock_config.K8S_JOB_TIMEOUT = 600
-
+    @override_config(
+        K8S_CONFIG_PATH="/fake/kubeconfig",
+        K8S_NAMESPACE="test-namespace",
+        K8S_JOB_TIMEOUT=600,
+    )
+    def test_cleanup_runs_when_wait_raises(self, mock_kb_module):
         mock_backend = self._make_k8s_backend()
         mock_backend.wait_for_k8s_job_completion.side_effect = KubernetesException(
             "Job timed out"

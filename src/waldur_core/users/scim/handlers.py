@@ -2,17 +2,15 @@
 
 from django.db import transaction
 
-from waldur_core.configuration import config
+from waldur_core.users.settings_groups import ScimPushSettings
 
 
 def schedule_user_sync(sender, instance, **kwargs):
-    if not config.SCIM_MEMBERSHIP_SYNC_ENABLED:
+    push = ScimPushSettings.load()
+    if not push.membership_sync_enabled or not push.is_configured:
         return
 
     from . import tasks
-
-    if not tasks.is_scim_configured():
-        return
 
     transaction.on_commit(
         lambda: tasks.sync_user_entitlements.delay(instance.user.uuid.hex)

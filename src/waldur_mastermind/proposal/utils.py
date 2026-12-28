@@ -18,7 +18,6 @@ from rest_framework import serializers
 from waldur_core.checklist import copying as checklist_copying
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.fields import StringUUID
 from waldur_core.core.service_access import names_calls
@@ -72,6 +71,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.managers import round_overlaps
+from waldur_mastermind.proposal.settings_groups import ProposalSettings
 
 logger = logging.getLogger(__name__)
 
@@ -2055,7 +2055,9 @@ def bulk_create_rounds(
         }
     }
     # Mirror ProtectedRoundSerializer.create()'s fallback.
-    shared_kwargs.setdefault("review_duration_in_days", config.PROPOSAL_REVIEW_DURATION)
+    shared_kwargs.setdefault(
+        "review_duration_in_days", ProposalSettings.load().proposal_review_duration
+    )
 
     created: list[proposal_models.Round] = []
     for i in range(number_of_rounds):

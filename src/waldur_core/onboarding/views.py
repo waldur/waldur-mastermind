@@ -16,12 +16,12 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.mixins import UserChecklistMixin
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import views as core_views
 from waldur_core.media.validators import parse_email_list
+from waldur_core.onboarding.settings_groups import OnboardingSettings
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
@@ -652,7 +652,7 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
 
         if not validation_method:
             verification.status = enums.VerificationStatus.ESCALATED
-            expire_delta = config.ONBOARDING_VERIFICATION_EXPIRY_HOURS
+            expire_delta = OnboardingSettings.load().verification_expiry_hours
             verification.expires_at = timezone.now() + timedelta(hours=expire_delta)
             verification.save()
 
@@ -754,7 +754,7 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
         # Staff creating it from Administration -> Onboarding have seen it, so
         # only the applicant's own creation counts as unreviewed.
         if request.user == verification.user and parse_email_list(
-            config.ONBOARDING_NOTIFICATION_EMAILS
+            OnboardingSettings.load().notification_emails
         ):
             verification_uuid = verification.uuid.hex
             queue_notification_after_commit(
@@ -859,7 +859,7 @@ class OnboardingJustificationViewSet(core_views.ActionsViewSet):
             )
             verification.save()
 
-        if parse_email_list(config.ONBOARDING_NOTIFICATION_EMAILS):
+        if parse_email_list(OnboardingSettings.load().notification_emails):
             justification_uuid = justification.uuid.hex
             queue_notification_after_commit(
                 lambda: tasks.send_justification_submitted_notification.apply_async(

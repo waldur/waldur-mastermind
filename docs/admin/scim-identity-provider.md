@@ -237,7 +237,7 @@ A provisioned user must become the same account the person gets at login, or the
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `SCIM_USER_MATCH_WALDUR_ATTRIBUTE` | `username` | Waldur field compared: `username`, `email` or `civil_number`. Anything other than `username` must be enabled in `ENABLED_USER_PROFILE_ATTRIBUTES`. The settings API rejects other values, and SCIM requests answer 503 while the setting is invalid. |
+| `SCIM_USER_MATCH_WALDUR_ATTRIBUTE` | `username` | Waldur field compared: `username`, `email` or `civil_number`. Anything other than `username` must be enabled in `ENABLED_USER_PROFILE_ATTRIBUTES`. Other values are refused. If the attribute is disabled later, SCIM requests answer 503. |
 | `SCIM_USER_MATCH_SCIM_ATTRIBUTE` | `userName` | Where the value is in the SCIM User: a top-level attribute (`userName`, `emails` = primary email), a sub-attribute (`name.givenName`), or an extension path such as `urn:mace:surf.nl:sram:scim:extension:User.eduPersonUniqueId`. |
 
 - The lookup order is `externalId`, then the configured match, then the primary email when `OIDC_MATCHMAKING_BY_EMAIL` is on.

@@ -28,8 +28,8 @@ from oauthlib.common import Request
 from oauthlib.oauth2.rfc6749 import errors
 from rest_framework.throttling import SimpleRateThrottle
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_mastermind.mcp.settings_groups import McpSettings
 
 # The only grants that act for a user who consented. client_credentials would
 # give any registered client a token without anyone's consent.
@@ -79,7 +79,7 @@ def grantable_scopes(user, scopes) -> list[str]:
 
 
 def get_resource_urls() -> list[str]:
-    return config.MCP_RESOURCE_URLS.split()
+    return McpSettings.load().resource_urls.split()
 
 
 def parse_resource(uri: str) -> tuple | None:

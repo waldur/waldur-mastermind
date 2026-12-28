@@ -15,7 +15,6 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from waldur_core.configuration import config
 from waldur_core.core import access, features
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import serializers as core_serializers
@@ -32,6 +31,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import TYPE_KEY_BY_CT
 from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.settings_groups import RoleSettings
 from waldur_core.permissions.utils import (
     RoleChange,
     has_user,
@@ -45,6 +45,7 @@ from waldur_core.structure.models import Customer, Project
 from waldur_core.users import feature_rules, filters, log, models, serializers, tasks
 from waldur_core.users import permissions as users_permissions
 from waldur_core.users.enums import InvitationState
+from waldur_core.users.settings_groups import UserAccountSettings
 from waldur_core.users.utils import (
     MANAGES_INVITATION_SCOPE,
     SIGNED_APPROVAL_LINK,
@@ -525,8 +526,9 @@ class InvitationViewSet(viewsets.ModelViewSet):
                 # opt-in on top, as a mismatch there would otherwise hide a
                 # caller that named the wrong user. A deployment that turned
                 # the strict check on allows no mismatch from anyone.
-                if config.ENABLE_STRICT_CHECK_ACCEPTING_INVITATION or (
-                    target is not None and not allow_email_mismatch
+                if (
+                    UserAccountSettings.load().enable_strict_check_accepting_invitation
+                    or (target is not None and not allow_email_mismatch)
                 ):
                     raise ValidationError(
                         _("User’s email and email of the invitation are not equal.")
@@ -539,7 +541,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
                         "invitation_email": invitation.email,
                     }
 
-            if config.INVITATION_DISABLE_MULTIPLE_ROLES:
+            if RoleSettings.load().invitation_disable_multiple_roles:
                 if UserRole.objects.filter(
                     user=user,
                     is_active=True,
@@ -836,7 +838,7 @@ class GroupInvitationViewSet(ActionsViewSet):
             raise ValidationError(_("User already has this role in the scope."))
 
         # Check if multiple roles are disabled for this scope
-        if config.INVITATION_DISABLE_MULTIPLE_ROLES:
+        if RoleSettings.load().invitation_disable_multiple_roles:
             if UserRole.objects.filter(
                 user=user,
                 is_active=True,

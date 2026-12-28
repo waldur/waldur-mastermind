@@ -146,6 +146,12 @@ from waldur_core.core.serializers import (
     VersionSerializer,
     _serialize_allowed_scopes,
 )
+from waldur_core.core.settings_groups import (
+    ImageSettings,
+    PatSettings,
+    TableGrowthSettings,
+    UpdateCheckSettings,
+)
 from waldur_core.core.tasks import sample_table_sizes
 from waldur_core.core.utils import (
     can_use_personal_access_tokens,
@@ -2012,7 +2018,7 @@ Requires support user permissions.""",
 
         tables = []
         for entry in current_qs:
-            table_data = {
+            table_data: dict[str, Any] = {
                 "table_name": entry.table_name,
                 "current_total_size": entry.total_size,
                 "current_data_size": entry.data_size,
@@ -2085,8 +2091,9 @@ Requires support user permissions.""",
 
         tables.sort(key=growth_sort_key)
 
-        weekly_threshold = config.TABLE_GROWTH_WEEKLY_THRESHOLD_PERCENT
-        monthly_threshold = config.TABLE_GROWTH_MONTHLY_THRESHOLD_PERCENT
+        table_growth_settings = TableGrowthSettings.load()
+        weekly_threshold = table_growth_settings.weekly_threshold_percent
+        monthly_threshold = table_growth_settings.monthly_threshold_percent
 
         # Build alerts for tables exceeding thresholds
         alerts = []
@@ -2160,8 +2167,7 @@ def get_whitelabeling_logo(request, logo_type, default_image=None):
 
     # Check for language-specific version (only for LOGIN_LOGO)
     if language and logo_type == "LOGIN_LOGO":
-        multilingual = getattr(config, "LOGIN_LOGO_MULTILINGUAL", None) or {}
-        file_name = multilingual.get(language)
+        file_name = ImageSettings.load().login_logo_multilingual.get(language)
 
     # Fallback to default setting
     if not file_name:
@@ -2233,7 +2239,7 @@ def get_latest_github_tag(timeout=5):
     The outcome, success or failure, is cached for 1 hour to avoid hitting
     GitHub API too frequently.
     """
-    if not config.CHECK_FOR_UPDATES:
+    if not UpdateCheckSettings.load().check_for_updates:
         # Update checks are disabled (e.g. deployments without egress). Skip the
         # outbound request to api.github.com entirely.
         return None
@@ -3371,7 +3377,7 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
         an entity where it would work. A token is still created with explicit
         scopes; a template grants nothing by itself.
         """
-        max_days = config.PAT_MAX_LIFETIME_DAYS
+        max_days = PatSettings.load().max_lifetime_days
         result = [
             {
                 "key": template.key,

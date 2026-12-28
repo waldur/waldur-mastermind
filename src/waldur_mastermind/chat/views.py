@@ -33,7 +33,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from waldur_core.configuration import config
 from waldur_core.core import access as core_access
 from waldur_core.core import filters as core_filters
 from waldur_core.core import permissions as core_permissions
@@ -43,6 +42,7 @@ from waldur_core.core.permissions import (
     has_staff_or_support_read_access,
     has_support_access,
 )
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.core.views import (
     ActionsViewSet,
     ConstanceCheckExtensionMixin,
@@ -72,6 +72,7 @@ from waldur_mastermind.chat.input_guards import (
 from waldur_mastermind.chat.llm_streamer import LLMStreamer, validate_tool_call
 from waldur_mastermind.chat.models import TokenQuota
 from waldur_mastermind.chat.prompts.rejection import build_canned_rejection
+from waldur_mastermind.chat.settings_groups import AssistantModelSettings
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.executor import ToolExecutor
 
@@ -100,14 +101,15 @@ class LLMConfigurationMixin(ConstanceCheckExtensionMixin):
         super().initial(request, *args, **kwargs)
 
         # Validate additional API settings
-        if not config.AI_ASSISTANT_API_URL:
+        assistant_model_settings = AssistantModelSettings.load()
+        if not assistant_model_settings.api_url:
             exc = rf_exceptions.APIException(
                 _("AI Assistant API URL is not configured."),
             )
             exc.status_code = status.HTTP_409_CONFLICT
             raise exc
 
-        if not config.AI_ASSISTANT_API_TOKEN:
+        if not assistant_model_settings.api_token:
             exc = rf_exceptions.APIException(
                 _("AI Assistant API token is not configured."),
             )
@@ -262,7 +264,7 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
             else:
                 llm_prompt = []
                 canned_response = build_canned_rejection(
-                    user, config.SITE_NAME, delegated
+                    user, SiteSettings.load().site_name, delegated
                 )
             # Send PII-specific warning to frontend if the block involves PII
             if detection_result.pii.pii_detections:
@@ -509,10 +511,11 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
             thread, mode, edit_message_uuid, user, stored_content, detection_result
         )
 
+        assistant_model_settings = AssistantModelSettings.load()
         streamer = LLMStreamer(
             messages=llm_prompt,
-            url=config.AI_ASSISTANT_API_URL,
-            token=config.AI_ASSISTANT_API_TOKEN,
+            url=assistant_model_settings.api_url,
+            token=assistant_model_settings.api_token,
             user=user,
             thread=thread,
             original_input=stored_content,
@@ -522,7 +525,7 @@ class ChatViewSet(LLMConfigurationMixin, viewsets.ViewSet):
             assistant_msg=assistant_placeholder,
             canned_response=canned_response,
             pii_warning=pii_warning,
-            worker_timeout=config.AI_ASSISTANT_STREAM_TIMEOUT_SECONDS,
+            worker_timeout=assistant_model_settings.stream_timeout_seconds,
             delegated=delegated,
             access=access,
             confirmation_token=confirmation_token,

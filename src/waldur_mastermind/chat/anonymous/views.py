@@ -23,7 +23,6 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from waldur_core.configuration import config
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core.exceptions import ExtensionDisabled
 from waldur_core.core.utils import get_ip_address, get_rate_limit_address
@@ -55,6 +54,10 @@ from waldur_mastermind.chat.input_guards import (
 )
 from waldur_mastermind.chat.llm_streamer import LLMStreamer
 from waldur_mastermind.chat.models import GlobalAssistantBudget, TokenQuota
+from waldur_mastermind.chat.settings_groups import (
+    AssistantModelSettings,
+    AssistantSettings,
+)
 from waldur_mastermind.chat.tools.enums import ToolName
 from waldur_mastermind.chat.tools.marketplace.helpers import (
     is_public_marketplace_enabled,
@@ -78,21 +81,23 @@ _QUOTA_EXCEEDED_MESSAGES = {
 
 
 def _check_anonymous_chat_enabled() -> None:
-    if not config.AI_ASSISTANT_ENABLED:
+    assistant_settings = AssistantSettings.load()
+    if not assistant_settings.enabled:
         raise ExtensionDisabled(
             _("The anonymous marketplace assistant is not enabled.")
         )
-    if config.AI_ASSISTANT_ENABLED_ROLES != "anonymous":
+    if assistant_settings.enabled_roles != "anonymous":
         raise ExtensionDisabled(
             _("The anonymous marketplace assistant is not enabled.")
         )
     if not is_public_marketplace_enabled():
         raise ExtensionDisabled(_("Public marketplace browsing is currently disabled."))
-    if not config.AI_ASSISTANT_API_URL:
+    assistant_model_settings = AssistantModelSettings.load()
+    if not assistant_model_settings.api_url:
         raise _missing_config(
             _("The anonymous marketplace assistant API URL is not configured.")
         )
-    if not config.AI_ASSISTANT_API_TOKEN:
+    if not assistant_model_settings.api_token:
         raise _missing_config(
             _("The anonymous marketplace assistant API token is not configured.")
         )
@@ -427,6 +432,7 @@ class MarketplaceChatViewSet(viewsets.ViewSet):
         # naturally excludes the row we're about to create.
         history = build_session_history(session_id)
 
+        assistant_model_settings = AssistantModelSettings.load()
         with transaction.atomic():
             interaction = anonymous_models.AnonymousChatInteraction.objects.create(
                 user_slug=user_slug,
@@ -452,7 +458,7 @@ class MarketplaceChatViewSet(viewsets.ViewSet):
                 # lookup would misattribute this turn after a model switch.
                 # This is the chat model — the judge reads the setting on its
                 # own path and must not overwrite it.
-                model=config.AI_ASSISTANT_MODEL,
+                model=assistant_model_settings.model,
             )
 
         feedback_token = compute_feedback_token(
@@ -465,8 +471,8 @@ class MarketplaceChatViewSet(viewsets.ViewSet):
 
         streamer = LLMStreamer(
             messages=messages,
-            url=config.AI_ASSISTANT_API_URL,
-            token=config.AI_ASSISTANT_API_TOKEN,
+            url=assistant_model_settings.api_url,
+            token=assistant_model_settings.api_token,
             user=None,
             thread=None,
             original_input=user_input_to_store,
@@ -475,7 +481,7 @@ class MarketplaceChatViewSet(viewsets.ViewSet):
                 if detection.action in (DetectionAction.REDACT, DetectionAction.WARN)
                 else None
             ),
-            worker_timeout=config.AI_ASSISTANT_STREAM_TIMEOUT_SECONDS,
+            worker_timeout=assistant_model_settings.stream_timeout_seconds,
             # Anon path = catalog browsing only. Pinning required halves
             # measured hallucination rate vs auto on qwen-class models;
             # tool-use-trained models (GPT-4, Claude) handle it gracefully

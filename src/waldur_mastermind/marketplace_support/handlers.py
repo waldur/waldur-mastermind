@@ -10,7 +10,6 @@ from django.template.backends.django import Template as DjangoTemplate
 from django.template.loader import get_template
 from django.utils import timezone, translation
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import SshPublicKey
 from waldur_core.permissions.models import UserRole
@@ -28,6 +27,7 @@ from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 from waldur_mastermind.marketplace_support import utils as marketplace_support_utils
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import models as support_models
@@ -788,10 +788,11 @@ def create_issue_if_ssh_key_added(
     if not created:
         return
 
-    if not config.WALDUR_SUPPORT_ENABLED:
-        return
-
-    if not config.ENABLE_ISSUES_FOR_USER_SSH_KEY_CHANGES:
+    service_desk_settings = ServiceDeskSettings.load()
+    if not (
+        service_desk_settings.enabled
+        and service_desk_settings.issues_for_ssh_key_changes
+    ):
         return
 
     _create_issue_for_ssh_key_change(
@@ -801,10 +802,11 @@ def create_issue_if_ssh_key_added(
 
 
 def create_issue_if_ssh_key_removed(sender, instance: SshPublicKey, **kwargs):
-    if not config.WALDUR_SUPPORT_ENABLED:
-        return
-
-    if not config.ENABLE_ISSUES_FOR_USER_SSH_KEY_CHANGES:
+    service_desk_settings = ServiceDeskSettings.load()
+    if not (
+        service_desk_settings.enabled
+        and service_desk_settings.issues_for_ssh_key_changes
+    ):
         return
 
     _create_issue_for_ssh_key_change(

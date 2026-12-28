@@ -13,10 +13,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.translation import gettext as _
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.core.service_access import names_calls
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
@@ -305,7 +305,7 @@ def notify_proposal_creator_about_carried_over_draft(
     ).first()
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_creator_name": proposal.created_by.full_name,
         "proposal_name": proposal.name,
         "call_name": proposal.round.call.name if names_calls() else "",
@@ -484,7 +484,7 @@ def proposal_state_update_mails(proposal, previous_state, new_state):
         ]
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "new_state": new_state,
         "previous_state": previous_state,
         "proposal_url": proposal_link,
@@ -579,7 +579,7 @@ def run_administrative_checks(proposal_uuid):
 def new_submission_mails(proposal):
     """The mail telling the call's managers a proposal was submitted."""
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_url": core_utils.format_homeport_link(
             "call-management/{customer_uuid}/proposals/{proposal_uuid}/",
             customer_uuid=proposal.round.call.manager.customer.uuid,
@@ -629,7 +629,7 @@ def notify_call_managers_about_round_adoption(round_uuid, user_uuid):
         return
     user = User.all_objects.filter(uuid=user_uuid).first()
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "call_name": call_round.call.name,
         "round_name": call_round.name,
         "adopted_at": call_round.adopted_at,
@@ -684,7 +684,7 @@ def round_report_mails(reports, days_left=None):
             continue
         round_step = round_reports.round_step_of(report.round, call_step)
         context = {
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
             "call_name": report.round.call.name,
             "round_name": report.round.name,
             "step_name": call_step.name or call_step.key,
@@ -725,7 +725,7 @@ def round_step_opened_mails(round_step):
         return []
     opened_by = round_step.opened_by
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "call_name": call_round.call.name,
         "round_name": call_round.name,
         "step_name": round_step.call_step.name or round_step.call_step.key,
@@ -824,7 +824,7 @@ def notify_call_managers_about_withdrawn_proposal(proposal_uuid, user_uuid, reas
     ).get(uuid=proposal_uuid)
     user = User.objects.filter(uuid=user_uuid).first()
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_url": core_utils.format_homeport_link(
             "call-management/{customer_uuid}/proposals/{proposal_uuid}/",
             customer_uuid=proposal.round.call.manager.customer.uuid,
@@ -875,7 +875,7 @@ def notify_call_managers_about_reported_conflict(coi_uuid):
         .first()
     )
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_url": core_utils.format_homeport_link(
             "call-management/{customer_uuid}/proposals/{proposal_uuid}/",
             customer_uuid=proposal.round.call.manager.customer.uuid,
@@ -947,7 +947,7 @@ def notify_call_managers_about_new_review(review_uuid):
     scale = review.proposal.round.call.review_scale
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "review_url": core_utils.format_homeport_link(
             "proposal-review/{review_uuid}/",
             review_uuid=review.uuid,
@@ -984,7 +984,7 @@ def notify_call_managers_about_rejected_review(review_uuid):
     review_counts = utils.get_proposal_review_counts(review.proposal)
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_name": review.proposal.name,
         "call_name": review.proposal.round.call.name,
         "reviewer_name": review.reviewer.full_name,
@@ -1043,7 +1043,7 @@ def notify_proposal_creator_about_cancelled_proposal(proposal_uuid, cancellation
     )
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_name": proposal.name,
         "call_name": proposal.round.call.name if names_calls() else "",
         "cancellation_date": _cancellation_moment(cancellation_date),
@@ -1104,7 +1104,7 @@ def review_assigned_mails(review):
     )
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "reviewer_name": review.reviewer.full_name,
         "call_name": review.proposal.round.call.name,
         "proposal_name": review.proposal.name,
@@ -1162,7 +1162,7 @@ def notify_reviewer_on_review_deadline_approaching():
             continue
 
         context = {
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
             "reviewer_name": review.reviewer.full_name,
             "proposal_name": review.proposal.name,
             "call_name": review.proposal.round.call.name,
@@ -1202,7 +1202,7 @@ def reviewer_decision_mails(proposal):
     )
 
     base_context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_state": proposal.state,
         "proposal_url": proposal_link,
         "proposal_name": proposal.name,
@@ -1489,7 +1489,7 @@ def offering_request_mails(requested_offering):
     steps = provider_calls.team_steps(call)
     creator = requested_offering.created_by
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "offering_name": offering.name,
         "provider_name": provider.name if provider else "",
         "call_name": call.name,
@@ -1540,7 +1540,7 @@ def notify_offering_request_decision(requested_offering_uuid):
     )
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "offering_name": requested_offering.offering.name,
         "call_name": call.name,
         "provider_name": requested_offering.offering.customer.name
@@ -1589,7 +1589,7 @@ def notify_reviewer_on_round_start():
         )
 
         base_context = {
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
             "call_name": round.call.name,
             "round_name": round.name,
             "start_date": round.start_time,
@@ -1668,7 +1668,7 @@ def notify_manager_on_round_cutoff():
         r_any = cast(Any, round_obj)  # typing workaround
 
         context = {
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
             "call_name": round_obj.call.name,
             "round_name": round_obj.name,
             "total_proposals": r_any.total_proposals,
@@ -1735,7 +1735,7 @@ def notify_proposal_creator_on_submission_deadline_approaching():
         )
 
         context = {
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
             "proposal_creator_name": proposal.created_by.full_name,
             "proposal_name": proposal.name,
             "call_name": proposal.round.call.name if names_calls() else "",
@@ -1806,7 +1806,7 @@ def reviews_completed_mails(proposal):
     )
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "proposal_name": proposal.name,
         "submitter_name": proposal.created_by.full_name
         if proposal.created_by
@@ -2180,7 +2180,7 @@ def send_assignment_batch_invitation(batch_uuid):
         )
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "reviewer_name": reviewer_name,
         "call_name": batch.call.name,
         "proposals": proposals,
@@ -2263,7 +2263,7 @@ def send_assignment_expiry_reminders():
 
                 # Send reminder notification
                 context = {
-                    "site_name": config.SITE_NAME,
+                    "site_name": SiteSettings.load().site_name,
                     "reviewer_name": reviewer_name,
                     "call_name": batch.call.name,
                     "expires_at": batch.expires_at,
@@ -2336,7 +2336,7 @@ def notify_managers_of_expired_batches():
         _, _, reviewer_name = _get_batch_reviewer_contact(batch)
 
         context = {
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
             "call_name": batch.call.name,
             "reviewer_name": reviewer_name,
             "items_count": batch.items.count(),
@@ -2420,7 +2420,7 @@ def _notify_reviewer_pool_invitation_expired(invitation):
         return
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "call_name": call.name,
         "invitee_name": invitation.invitee_name,
         "invited_at": invitation.invited_at,
@@ -2464,12 +2464,15 @@ def send_reviewer_invitation_email(pool_member_uuid, invitation_message=""):
     invitation_link = core_utils.format_homeport_link(
         f"reviewer-invitation/{pool_member.invitation_token}/"
     )
+    site_settings = SiteSettings.load()
     invited_by_name = (
-        pool_member.invited_by.full_name if pool_member.invited_by else config.SITE_NAME
+        pool_member.invited_by.full_name
+        if pool_member.invited_by
+        else site_settings.site_name
     )
 
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": site_settings.site_name,
         "call_name": pool_member.call.name,
         "invited_by_name": invited_by_name,
         "invitation_link": invitation_link,
@@ -2640,7 +2643,7 @@ def _step_event_context(
         )
     names_calls_here = names_calls() or not audience_is_applicant
     return {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "trigger": trigger,
         "step_name": instance.call_step.name or instance.step,
         "step_key": instance.call_step.key,
@@ -2867,7 +2870,7 @@ def notify_proposals(proposal_uuids, recipients, subject, body):
     ).select_related("round__call", "created_by")
     for proposal in proposals:
         context = {
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
             "subject": subject,
             "body": body,
             "audience": recipients,
@@ -2955,7 +2958,7 @@ def proposal_manager_mails(proposal, manager, previous):
             Mail(
                 "proposal_manager_changed",
                 {
-                    "site_name": config.SITE_NAME,
+                    "site_name": SiteSettings.load().site_name,
                     "recipient_name": user.full_name or user.username,
                     "is_new_manager": user == manager,
                     "manager_name": manager.full_name or manager.username,
@@ -3008,7 +3011,7 @@ def proposal_role_mails(assignment, assigned):
     if not expert_contracts.is_in_force(user, proposal.round.call, proposal.round):
         return []
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "holder_name": user.full_name or user.username,
         "role_name": assignment.role.name,
         "is_lead": assignment.is_lead,
@@ -3057,7 +3060,7 @@ def notify_expert_assignments_activated(contract_uuid, assignments):
     call = contract.call
     call_round = contract.round
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "expert_name": user.full_name or user.username,
         "call_name": call.name,
         "round_name": call_round.name if call_round else "",
@@ -3121,7 +3124,7 @@ def contribution_delegated_mails(contribution, event, recipient, actor):
     instance = contribution.proposal_step
     proposal = instance.proposal
     context = {
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "event": event,
         "recipient_name": recipient.full_name or recipient.username,
         "actor_name": (actor.full_name or actor.username) if actor else "",
@@ -3938,7 +3941,7 @@ def notify_offering_teams_on_round_start():
                 Mail(
                     "offering_round_opened",
                     {
-                        "site_name": config.SITE_NAME,
+                        "site_name": SiteSettings.load().site_name,
                         "offering_name": offering.name,
                         "call_name": call_round.call.name,
                         "round_name": call_round.name,
@@ -4037,7 +4040,7 @@ def send_offering_team_digests():
             "proposal",
             "offering_team_digest",
             {
-                "site_name": config.SITE_NAME,
+                "site_name": SiteSettings.load().site_name,
                 "recipient_name": user.full_name or user.username,
                 "slots": rows,
                 "new_count": new_count,
@@ -4090,7 +4093,7 @@ def notify_call_offering_terms_changed(requested_offering_uuid):
         Mail(
             "call_offering_terms_changed",
             {
-                "site_name": config.SITE_NAME,
+                "site_name": SiteSettings.load().site_name,
                 "offering_name": offering.name,
                 "call_name": requested_offering.call.name,
                 "changed_by": requested_offering.call.manager.customer.name,
@@ -4123,7 +4126,7 @@ def notify_award_provision_failed(awarded_resource_uuid):
         Mail(
             "award_provision_failed",
             {
-                "site_name": config.SITE_NAME,
+                "site_name": SiteSettings.load().site_name,
                 "call_name": call.name,
                 "proposal_name": item.proposal.name,
                 "offering_name": item.requested_offering.offering.name,
@@ -4200,7 +4203,7 @@ def award_conditions_mails(proposal):
             Mail(
                 "award_conditions",
                 {
-                    "site_name": config.SITE_NAME,
+                    "site_name": SiteSettings.load().site_name,
                     # A portal hiding calls from its applicants names none.
                     "call_name": call.name if names_calls() else "",
                     "proposal_name": proposal.name,
@@ -4264,7 +4267,7 @@ def notify_award_items_declined(proposal_uuid):
             Mail(
                 "award_items_declined",
                 {
-                    "site_name": config.SITE_NAME,
+                    "site_name": SiteSettings.load().site_name,
                     "call_name": call.name,
                     "proposal_name": proposal.name,
                     "offering_name": offering.name,

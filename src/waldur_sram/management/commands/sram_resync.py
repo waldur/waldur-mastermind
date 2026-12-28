@@ -1,9 +1,9 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from waldur_core.configuration import config
 from waldur_core.users.scim.server.exceptions import ScimError
 from waldur_sram import models, rules
+from waldur_sram.settings_groups import SramSettings
 from waldur_sram.views import apply_group
 
 
@@ -15,7 +15,7 @@ class Command(BaseCommand):
     )
 
     def handle(self, *args, **options):
-        if not config.SRAM_INTEGRATION_ENABLED:
+        if not SramSettings.load().integration_enabled:
             raise CommandError(
                 "SRAM_INTEGRATION_ENABLED is off: SRAM data is frozen. Enable it first."
             )

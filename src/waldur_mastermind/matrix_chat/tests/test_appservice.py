@@ -523,6 +523,28 @@ class AppserviceSetupTest(test.APITestCase):
         self.assertEqual(row.source, Source.API)
         self.assertEqual(row.updated_by, self.staff)
 
+    def test_a_locked_token_leaves_every_setting_as_it_was(self, mock_ensure):
+        Setting.objects.set(
+            "MATRIX_APPSERVICE_HS_TOKEN",
+            HS_TOKEN,
+            source=Source.DEPLOYMENT,
+            locked=True,
+            managed_by="matrix.yaml",
+        )
+        self.client.force_authenticate(self.staff)
+
+        response = self.client.post(
+            SETUP_URL, data={"sender_localpart": "other-bot"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("MATRIX_APPSERVICE_HS_TOKEN", response.data)
+        mock_ensure.assert_not_called()
+        self.assertEqual(
+            list(Setting.objects.values_list("key", flat=True)),
+            ["MATRIX_APPSERVICE_HS_TOKEN"],
+        )
+
     def test_non_staff_gets_403(self, mock_ensure):
         self.client.force_authenticate(self.non_staff)
         response = self.client.post(SETUP_URL, data={}, format="json")

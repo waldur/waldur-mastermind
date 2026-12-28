@@ -27,7 +27,6 @@ from django.db.models import Prefetch, Q
 from django.utils import timezone
 from rest_framework import exceptions
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.models import User
 from waldur_mastermind.proposal import (
@@ -50,6 +49,7 @@ from waldur_mastermind.proposal.enums import (
     ReviewerStandings,
     WorkflowStepInstanceStatuses,
 )
+from waldur_mastermind.proposal.settings_groups import ReviewerSettings
 
 Statuses = ProposalReviewerSuggestionStatuses
 
@@ -362,7 +362,7 @@ def suggestion_candidates(user, proposal, search):
     # reviewer profiles on; the call's pool always is.
     published = (
         Q(reviewer_profile__is_published=True)
-        if config.REVIEWER_PROFILES_ENABLED
+        if ReviewerSettings.load().reviewer_profiles_enabled
         else Q(pk__in=[])
     )
     users = User.objects.filter(is_active=True).filter(

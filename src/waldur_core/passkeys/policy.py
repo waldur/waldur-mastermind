@@ -10,6 +10,8 @@ to call from the login path.
 
 from django.conf import settings
 
+from waldur_core.core.settings_groups import SiteSettings
+
 # Values used in WALDUR_CORE["AUTHENTICATION_METHODS"].
 PASSKEY_SIGNIN = "PASSKEY_SIGNIN"
 PASSKEY_MFA = "PASSKEY_MFA"
@@ -55,12 +57,7 @@ def get_rp_name() -> str:
     configured = settings.WALDUR_CORE.get("PASSKEY_RP_NAME")
     if configured:
         return configured
-    # Imported here rather than at module scope: this module is imported from
-    # waldur_core.core.authentication, which loads long before Constance is
-    # usable, and touching config at import time would break startup.
-    from waldur_core.configuration import config
-
-    return config.SITE_NAME or "Waldur"
+    return SiteSettings.load().site_name or "Waldur"
 
 
 def get_allowed_origins() -> list[str]:

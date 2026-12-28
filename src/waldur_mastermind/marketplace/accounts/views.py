@@ -39,7 +39,6 @@ from rest_framework.viewsets import GenericViewSet
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.mixins import ReviewerChecklistMixin, UserChecklistMixin
-from waldur_core.configuration import config
 from waldur_core.core import access, encryption, reauthentication
 from waldur_core.core import models as core_models
 from waldur_core.core import validators as core_validators
@@ -78,6 +77,7 @@ from waldur_mastermind.marketplace.accounts import (
 from waldur_mastermind.marketplace.accounts import services as accounts_services
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts import warnings as account_warnings
+from waldur_mastermind.marketplace.accounts.settings_groups import AccountSettings
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -107,6 +107,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     queries as resources_queries,
 )
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 
 def validate_offering_username_generation_policy(offering):
@@ -231,7 +232,7 @@ def get_allowed_offering_users_for_user(
 
     if (
         include_consent_filtering
-        and config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
+        and OfferingAccessSettings.load().enforce_user_consent_for_offerings
         and action in OFFERING_USER_READ_ACTIONS
     ):
         # Show if offering has no terms of service or user has active consent
@@ -245,7 +246,7 @@ def get_allowed_offering_users_for_user(
         )
 
     if (
-        config.ENFORCE_OFFERING_USER_PROFILE_COMPLETENESS
+        AccountSettings.load().enforce_offering_user_profile_completeness
         and action in OFFERING_USER_READ_ACTIONS
     ):
         incomplete_q = accounts_utils.build_incomplete_profile_q()
@@ -1211,7 +1212,7 @@ class OfferingUsersViewSet(
     )
     @action(detail=False, methods=["get"])
     def profile_field_warnings(self, request):
-        if not config.ENFORCE_OFFERING_USER_PROFILE_COMPLETENESS:
+        if not AccountSettings.load().enforce_offering_user_profile_completeness:
             return Response({}, status=status.HTTP_200_OK)
 
         offering_users = accounts_models.OfferingUser.objects.filter(

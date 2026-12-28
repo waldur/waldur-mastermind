@@ -26,9 +26,9 @@ from typing import Any
 
 from django.core.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core.models import SshPublicKey
 from waldur_core.core.validators import validate_ssh_public_key
+from waldur_core.structure.settings_groups import SshKeySettings
 from waldur_core.users.scim.server.exceptions import ScimError
 
 SSH_KEYS_ATTRIBUTE = "sshPublicKeys"
@@ -100,7 +100,7 @@ def _validate_key_material(public_key: str) -> None:
             f"SSH public key is not valid: {'; '.join(exc.messages)}",
             scim_type="invalidValue",
         )
-    allowed_types = config.SSH_KEY_ALLOWED_TYPES
+    allowed_types = SshKeySettings.load().allowed_types
     key_type = public_key.split()[0]
     if allowed_types and key_type not in allowed_types:
         raise ScimError(

@@ -10,7 +10,6 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates
@@ -37,6 +36,9 @@ from waldur_mastermind.marketplace.resources import lifecycle as resources_lifec
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources.settings_groups import (
+    ResourceNotificationSettings,
+)
 from waldur_mastermind.marketplace.task_names import task_name
 
 logger = logging.getLogger(__name__)
@@ -443,7 +445,7 @@ def reset_stuck_updating_resources():
 @shared_task(name=task_name("notify_about_stale_resource"))
 def notify_about_stale_resource():
     """Notify customers about resources that have not generated invoice items in the last 3 months."""
-    if not config.ENABLE_STALE_RESOURCE_NOTIFICATIONS:
+    if not ResourceNotificationSettings.load().enable_stale_resource_notifications:
         return
 
     today = datetime.datetime.today()
@@ -724,7 +726,7 @@ def _default_resource_ending_reminder_days() -> tuple[int, ...]:
     or override_settings has not been validated."""
     days = _days_before_the_end(
         core_validators.parse_expiration_reminders(
-            config.RESOURCE_ENDING_EMAIL_REMINDERS
+            list(ResourceNotificationSettings.load().resource_ending_email_reminders)
         )
     )
     return days or FALLBACK_RESOURCE_ENDING_REMINDERS

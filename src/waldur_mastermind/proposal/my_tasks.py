@@ -38,7 +38,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Exists, OuterRef, Q, TextChoices
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.structure.managers import get_connected_customers_by_permission
@@ -82,6 +81,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
     parse_contributor_source,
 )
+from waldur_mastermind.proposal.settings_groups import ProposalSettings
 
 Statuses = StepContributionStatuses
 
@@ -2017,7 +2017,7 @@ class Due(TextChoices):
 
 def due_soon_days():
     """How many days ahead a deadline counts as due soon."""
-    return config.PROPOSAL_DASHBOARD_REVIEWS_DUE_WITHIN_DAYS
+    return ProposalSettings.load().proposal_dashboard_reviews_due_within_days
 
 
 def _due_of(task, now, horizon):

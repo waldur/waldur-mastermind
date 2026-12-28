@@ -115,8 +115,7 @@ class CreateRoomTaskTest(TestCase):
             object_id=project.id,
         )
 
-        with mock.patch("waldur_mastermind.matrix_chat.tasks.config") as mock_config:
-            mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
+        with override_config(MATRIX_HOMESERVER_DOMAIN="matrix.example.com"):
             tasks.create_room(str(room.uuid))
 
         room.refresh_from_db()
@@ -845,7 +844,6 @@ class KickUserTaskTest(TestCase):
         )
 
 
-@mock.patch("waldur_mastermind.matrix_chat.tasks.config")
 @mock.patch("waldur_mastermind.matrix_chat.tasks.matrix_client")
 class DisableRoomTaskTest(TestCase):
     def _disabling_room(self):
@@ -860,18 +858,18 @@ class DisableRoomTaskTest(TestCase):
         )
         return room
 
-    def test_deactivation_message_has_no_attribution(self, mock_client, mock_config):
+    @override_config(MATRIX_HISTORY_EXPORT_ENABLED=False)
+    def test_deactivation_message_has_no_attribution(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_config.MATRIX_HISTORY_EXPORT_ENABLED = False
         room = self._disabling_room()
 
         tasks.disable_room(str(room.uuid))
 
         self.assertEqual(_posted(), ["Chat room was deactivated"])
 
-    def test_deactivation_message_includes_reason(self, mock_client, mock_config):
+    @override_config(MATRIX_HISTORY_EXPORT_ENABLED=False)
+    def test_deactivation_message_includes_reason(self, mock_client):
         mock_client.is_enabled.return_value = True
-        mock_config.MATRIX_HISTORY_EXPORT_ENABLED = False
         room = self._disabling_room()
 
         tasks.disable_room(str(room.uuid), reason="project termination")
@@ -880,11 +878,11 @@ class DisableRoomTaskTest(TestCase):
             _posted(), ["Chat room was deactivated due to project termination"]
         )
 
-    def test_no_export_when_discarding_history(self, mock_client, mock_config):
+    @override_config(MATRIX_HISTORY_EXPORT_ENABLED=True)
+    def test_no_export_when_discarding_history(self, mock_client):
         # The caller asked to drop history, so the on-deletion export must be
         # skipped entirely rather than created and then deleted.
         mock_client.is_enabled.return_value = True
-        mock_config.MATRIX_HISTORY_EXPORT_ENABLED = True
         room = self._disabling_room()
 
         tasks.disable_room(str(room.uuid), delete_history=True)

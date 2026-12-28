@@ -11,8 +11,8 @@ from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.middleware import set_current_user
@@ -21,6 +21,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.enums import PaymentTypes
+from waldur_mastermind.invoices.settings_groups import InvoiceSettings
 from waldur_mastermind.invoices.utils import get_previous_month
 from waldur_mastermind.marketplace.catalog.tasks import (
     copy_future_price_to_current_price,
@@ -205,7 +206,7 @@ def _send_invoice_mail(invoice: models.Invoice, recipients) -> list:
     """Email the invoice to its recipients (addresses or users); returns the
     addresses the mail server accepted."""
     filename = "{}_{}_{}.pdf".format(
-        config.SITE_NAME.replace(" ", "_"),
+        SiteSettings.load().site_name.replace(" ", "_"),
         invoice.year,
         invoice.month,
     )
@@ -409,7 +410,7 @@ AUTOMATIC_SENDING_WINDOW_DAYS = 7
 def is_automatic_sending_enabled() -> bool:
     """Staff enable it in the settings; the older deployment setting still works."""
     return bool(
-        config.SEND_INVOICES_ON_FINALIZATION
+        InvoiceSettings.load().send_invoices_on_finalization
         or settings.WALDUR_INVOICES.get("SEND_CUSTOMER_INVOICES")
     )
 

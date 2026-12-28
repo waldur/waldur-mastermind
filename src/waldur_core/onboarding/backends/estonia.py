@@ -11,8 +11,8 @@ from typing import Any, cast
 
 import requests
 
-from waldur_core.configuration import config
 from waldur_core.onboarding import enums
+from waldur_core.onboarding.settings_groups import BusinessRegisterSettings
 
 from .base import (
     CompanyRegistryBackend,
@@ -204,10 +204,11 @@ class EstonianAriregisterBackend(CompanyRegistryBackend):
             Dict containing company details including address, or None if fetch fails
         """
         # Get configuration from the settings
-        base_url = config.ONBOARDING_ARIREGISTER_BASE_URL
-        timeout = config.ONBOARDING_ARIREGISTER_TIMEOUT
-        username = config.ONBOARDING_ARIREGISTER_USERNAME
-        password = config.ONBOARDING_ARIREGISTER_PASSWORD
+        business_register_settings = BusinessRegisterSettings.load()
+        base_url = business_register_settings.ariregister_base_url
+        timeout = business_register_settings.ariregister_timeout
+        username = business_register_settings.ariregister_username
+        password = business_register_settings.ariregister_password
 
         if not username or not password:
             logger.error("Äriregister credentials not configured")
@@ -273,10 +274,11 @@ class EstonianAriregisterBackend(CompanyRegistryBackend):
         https://avaandmed.ariregister.rik.ee/en/open-data-api/rights-representation-all-persons-related-company
         """
         # Get configuration from the settings
-        base_url = config.ONBOARDING_ARIREGISTER_BASE_URL
-        timeout = config.ONBOARDING_ARIREGISTER_TIMEOUT
-        username = config.ONBOARDING_ARIREGISTER_USERNAME
-        password = config.ONBOARDING_ARIREGISTER_PASSWORD
+        business_register_settings = BusinessRegisterSettings.load()
+        base_url = business_register_settings.ariregister_base_url
+        timeout = business_register_settings.ariregister_timeout
+        username = business_register_settings.ariregister_username
+        password = business_register_settings.ariregister_password
 
         if not username or not password:
             logger.error("Äriregister credentials not configured")

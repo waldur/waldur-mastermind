@@ -14,10 +14,11 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from lxml import etree
 
-from waldur_core.configuration import config
 from waldur_core.structure import vies
 from waldur_core.structure.models import Customer
+from waldur_core.structure.settings_groups import OrganizationSettings
 from waldur_core.structure.vies import EU_COUNTRIES, EU_SERVICE_CODES, ISO_CODES
+from waldur_mastermind.invoices.settings_groups import InvoiceSettings
 
 from . import models
 
@@ -236,7 +237,7 @@ def explain_vat(
 
     # Without a verified VAT number a company is taxed as a private person
     # (Implementing Regulation 282/2011, Art. 18(2)).
-    if config.VAT_OSS_ENABLED:
+    if InvoiceSettings.load().vat_oss_enabled:
         return get_standard_rate(country, rates), VATRule.CONSUMER_OSS
     return get_standard_rate(operator_country, rates), VATRule.CONSUMER
 
@@ -278,7 +279,7 @@ def recheck_vat_code(customer: Customer):
 
 
 def is_enabled() -> bool:
-    return config.VAT_TAXATION_ENABLED
+    return OrganizationSettings.load().vat_taxation_enabled
 
 
 def apply_vat(invoice: models.Invoice) -> bool:

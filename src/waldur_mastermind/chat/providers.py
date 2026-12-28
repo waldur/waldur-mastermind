@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any
 
 PROVIDER_DEFAULTS = {
@@ -61,15 +62,16 @@ def completion_kwargs(backend_type, admin_kwargs, exclude=frozenset()):
     default's rather than replacing it, since it holds provider safety
     settings. Keys in ``exclude`` are left out of both layers.
 
-    The caller passes the settings in, so that it reads them, once, from the
-    config it is tested with.
+    The caller passes the settings in, so that it reads them once.
     """
     kwargs: dict[str, Any] = {
         key: dict(value) if isinstance(value, dict) else value
         for key, value in PROVIDER_DEFAULTS.get(backend_type, FALLBACK_DEFAULTS).items()
         if key not in exclude
     }
-    for key, value in (admin_kwargs if isinstance(admin_kwargs, dict) else {}).items():
+    for key, value in (
+        admin_kwargs if isinstance(admin_kwargs, Mapping) else {}
+    ).items():
         if key not in ALLOWED_COMPLETION_KEYS or key in exclude:
             continue
         if (

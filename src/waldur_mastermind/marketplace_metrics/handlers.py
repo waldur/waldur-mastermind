@@ -1,11 +1,11 @@
 from django.db import connection
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import contributions
 from waldur_core.structure import serializers as structure_serializers
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums, models
 
@@ -59,6 +59,6 @@ def create_default_retention_policy(sender, **kwargs):
     table = models.RetentionPolicy._meta.db_table
     if table not in connection.introspection.table_names():
         return
-    name = config.METRICS_DEFAULT_RETENTION_POLICY or "standard"
+    name = MetricsSettings.load().default_retention_policy or "standard"
     if not models.RetentionPolicy.objects.filter(name=name).exists():
         models.RetentionPolicy.objects.create(name=name)

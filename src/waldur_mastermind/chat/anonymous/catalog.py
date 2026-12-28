@@ -3,7 +3,7 @@ anonymous chat system prompt."""
 
 from django.contrib.auth.models import AnonymousUser
 
-from waldur_core.configuration import config
+from waldur_mastermind.chat.settings_groups import PublicChatSettings
 from waldur_mastermind.chat.tools.marketplace.helpers import (
     cap_text,
     offering_country,
@@ -49,7 +49,7 @@ def _format_offering_line(offering) -> str:
 
 
 def build_catalog_summary() -> str:
-    limit = config.ANONYMOUS_CHAT_CATALOG_MAX_ENTRIES
+    limit = PublicChatSettings.load().catalog_max_entries
     qs = (
         offerings_queryset_for(AnonymousUser())
         .select_related("category", "customer")

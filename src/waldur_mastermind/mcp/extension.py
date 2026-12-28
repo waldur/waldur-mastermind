@@ -1,6 +1,8 @@
 from datetime import timedelta
 
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.mcp import settings_groups
 
 
 class MCPExtension(WaldurExtension):
@@ -67,6 +69,10 @@ class MCPExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_mastermind.mcp"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def django_urls():

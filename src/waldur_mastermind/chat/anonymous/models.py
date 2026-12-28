@@ -10,7 +10,6 @@ from django.utils.translation import gettext_lazy as _
 from model_utils.fields import AutoCreatedField, AutoLastModifiedField
 from model_utils.models import TimeStampedModel
 
-from waldur_core.configuration import config
 from waldur_mastermind.chat.block_schemas import blocks_to_text
 from waldur_mastermind.chat.enums import FeedbackCategory
 
@@ -19,6 +18,7 @@ from waldur_mastermind.chat.enums import FeedbackCategory
 # reverse) — chat/models.py re-exports from this module but does NOT import
 # from it at module level beyond the re-export block at the bottom.
 from waldur_mastermind.chat.models import TokenLimit, TokenQuota  # noqa: E402
+from waldur_mastermind.chat.settings_groups import AssistantLimitSettings
 
 # Injection-strike policy. HIGH/CRITICAL prompt-injection detections per actor
 # per day before the per-actor daily token cap is cut to 10% of its default.
@@ -59,17 +59,17 @@ class AnonymousChatBudget(TimeStampedModel):
         "daily": (
             "daily_token_usage",
             "daily_reset_last_at",
-            "AI_ASSISTANT_TOKEN_LIMIT_DAILY",
+            "token_limit_daily",
         ),
         "weekly": (
             "weekly_token_usage",
             "weekly_reset_last_at",
-            "AI_ASSISTANT_TOKEN_LIMIT_WEEKLY",
+            "token_limit_weekly",
         ),
         "monthly": (
             "monthly_token_usage",
             "monthly_reset_last_at",
-            "AI_ASSISTANT_TOKEN_LIMIT_MONTHLY",
+            "token_limit_monthly",
         ),
     }
 
@@ -116,7 +116,7 @@ class AnonymousChatBudget(TimeStampedModel):
         for period, (
             usage_field,
             reset_field,
-            _constance_key,
+            _limit_field,
         ) in self.PERIOD_MAP.items():
             period_start = TokenQuota.calculate_reset_period_start(period)
             if getattr(self, reset_field) < period_start:
@@ -152,7 +152,7 @@ class AnonymousChatBudget(TimeStampedModel):
         )
 
     def increment_injection_strikes(self) -> None:
-        """Caller sets ``is_blocked_until`` when the threshold is crossed — that logic depends on Constance values read in the view."""
+        """Caller sets ``is_blocked_until`` when the threshold is crossed — that logic depends on settings read in the view."""
         if not connection.in_atomic_block:
             raise RuntimeError(
                 "increment_injection_strikes requires transaction.atomic()."
@@ -171,8 +171,8 @@ class AnonymousChatBudget(TimeStampedModel):
         """
         if period not in self.PERIOD_MAP:
             raise ValueError(f"Invalid period: {period}")
-        _, _, constance_key = self.PERIOD_MAP[period]
-        raw = int(getattr(config, constance_key))
+        _, _, limit_field = self.PERIOD_MAP[period]
+        raw = int(getattr(AssistantLimitSettings.load(), limit_field))
         if raw == TokenLimit.UNLIMITED:
             return TokenLimit.UNLIMITED
         cap = raw
@@ -235,7 +235,7 @@ class AnonymousChatInteraction(models.Model):
         null=True, blank=True, default=None
     )
 
-    # Snapshot of config.AI_ASSISTANT_MODEL at generation time — see the matching
+    # Snapshot of AI_ASSISTANT_MODEL at generation time — see the matching
     # field on chat.models.Message for the rationale.
     model = models.CharField(max_length=150, blank=True, default="", db_index=True)
 

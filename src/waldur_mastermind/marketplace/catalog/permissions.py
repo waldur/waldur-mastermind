@@ -3,7 +3,6 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
@@ -22,6 +21,7 @@ from waldur_core.structure.managers import get_connected_customers_by_permission
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
+from waldur_mastermind.marketplace.catalog.settings_groups import OfferingSettings
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
@@ -312,7 +312,7 @@ def is_service_provider_or_staff(request, view, obj=None):
     access.custom("The route is open only while ENABLE_MARKDOWN_IMAGE_UPLOAD is on.")
 )
 def markdown_image_upload_is_enabled(request, view, obj=None):
-    if not config.ENABLE_MARKDOWN_IMAGE_UPLOAD:
+    if not OfferingSettings.load().enable_markdown_image_upload:
         raise exceptions.PermissionDenied(_("Markdown image upload is disabled."))
 
 
@@ -324,7 +324,7 @@ def can_manage_offering_lifecycle(request, view, obj=None):
     """
     if has_staff_access(request):
         return
-    if not config.ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT:
+    if not OfferingSettings.load().allow_service_provider_offering_management:
         raise exceptions.PermissionDenied()
 
 
@@ -402,7 +402,7 @@ def can_update_offering(request, view, obj: catalog_models.Offering | None = Non
         request, offering, binding_on_path=True
     )
 
-    if config.ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT:
+    if OfferingSettings.load().allow_service_provider_offering_management:
         if has_update_permission:
             return
         raise exceptions.PermissionDenied()

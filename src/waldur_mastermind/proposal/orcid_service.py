@@ -23,11 +23,11 @@ import requests
 from django.core import signing
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_mastermind.proposal.enums import (
     PublicationVenueTypes,
     ReviewerAffiliationTypes,
 )
+from waldur_mastermind.proposal.settings_groups import ResearchProfileSettings
 
 logger = logging.getLogger(__name__)
 
@@ -60,23 +60,27 @@ def get_orcid_urls() -> dict[str, str]:
     Returns:
         Dictionary with auth_url and api_url.
     """
-    if config.ORCID_SANDBOX_MODE:
+    research_profile_settings = ResearchProfileSettings.load()
+    if research_profile_settings.orcid_sandbox_mode:
         return {
             "auth_url": "https://sandbox.orcid.org/oauth",
             "api_url": "https://pub.sandbox.orcid.org/v3.0",
         }
     return {
-        "auth_url": config.ORCID_AUTH_URL or "https://orcid.org/oauth",
-        "api_url": config.ORCID_API_URL or "https://pub.orcid.org/v3.0",
+        "auth_url": research_profile_settings.orcid_auth_url
+        or "https://orcid.org/oauth",
+        "api_url": research_profile_settings.orcid_api_url
+        or "https://pub.orcid.org/v3.0",
     }
 
 
 def is_orcid_configured() -> bool:
     """Check if ORCID integration is properly configured."""
+    research_profile_settings = ResearchProfileSettings.load()
     return bool(
-        config.ORCID_CLIENT_ID
-        and config.ORCID_CLIENT_SECRET
-        and config.ORCID_REDIRECT_URI
+        research_profile_settings.orcid_client_id
+        and research_profile_settings.orcid_client_secret
+        and research_profile_settings.orcid_redirect_uri
     )
 
 
@@ -133,11 +137,12 @@ def get_authorization_url(state: str | None = None) -> str:
         raise ORCIDError("ORCID integration is not configured.")
 
     urls = get_orcid_urls()
+    research_profile_settings = ResearchProfileSettings.load()
     params = {
-        "client_id": config.ORCID_CLIENT_ID,
+        "client_id": research_profile_settings.orcid_client_id,
         "response_type": "code",
         "scope": "/read-limited",
-        "redirect_uri": config.ORCID_REDIRECT_URI,
+        "redirect_uri": research_profile_settings.orcid_redirect_uri,
     }
     if state:
         params["state"] = state
@@ -164,12 +169,13 @@ def exchange_code_for_token(code: str) -> dict[str, Any]:
     urls = get_orcid_urls()
     token_url = f"{urls['auth_url']}/token"
 
+    research_profile_settings = ResearchProfileSettings.load()
     data = {
-        "client_id": config.ORCID_CLIENT_ID,
-        "client_secret": config.ORCID_CLIENT_SECRET,
+        "client_id": research_profile_settings.orcid_client_id,
+        "client_secret": research_profile_settings.orcid_client_secret,
         "grant_type": "authorization_code",
         "code": code,
-        "redirect_uri": config.ORCID_REDIRECT_URI,
+        "redirect_uri": research_profile_settings.orcid_redirect_uri,
     }
 
     try:
@@ -684,7 +690,6 @@ def fetch_publication_by_doi(doi: str) -> dict[str, Any] | None:
     Raises:
         ORCIDAPIError: If API request fails.
     """
-    from waldur_core.configuration import config
 
     # Clean up DOI
     doi = doi.strip()
@@ -699,8 +704,11 @@ def fetch_publication_by_doi(doi: str) -> dict[str, Any] | None:
 
     headers = {"Accept": "application/json"}
     # Add polite pool email if configured
-    if config.CROSSREF_MAILTO:
-        headers["User-Agent"] = f"Waldur (mailto:{config.CROSSREF_MAILTO})"
+    research_profile_settings = ResearchProfileSettings.load()
+    if research_profile_settings.crossref_mailto:
+        headers["User-Agent"] = (
+            f"Waldur (mailto:{research_profile_settings.crossref_mailto})"
+        )
 
     try:
         response = requests.get(

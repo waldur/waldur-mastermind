@@ -10,11 +10,11 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core.enums import ReviewStates
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.proposal import enums, models
+from waldur_mastermind.proposal.settings_groups import ReviewerSettings
 
 
 def _name(user):
@@ -92,7 +92,7 @@ def publish(profile, user):
     """Publish ``profile``, or ask the operator to, when they approve
     publication. Returns the pending request, or None once published."""
     pending = pending_publication_request(profile)
-    if config.REVIEWER_PUBLICATION_REQUIRES_APPROVAL:
+    if ReviewerSettings.load().reviewer_publication_requires_approval:
         if pending is not None:
             return pending
         request = models.ReviewerPublicationRequest.objects.create(

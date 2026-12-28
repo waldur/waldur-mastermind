@@ -5,9 +5,13 @@ from dataclasses import dataclass
 from requests import exceptions as requests_exceptions
 from zammad_py import ZammadAPI
 
-from waldur_core.configuration import config
 from waldur_core.core.clean_html import clean_html
 from waldur_core.structure.exceptions import ServiceBackendError
+from waldur_mastermind.support.backend import ProviderSettingsMixin
+from waldur_mastermind.support.settings_groups import (
+    ZammadConnectionSettings,
+    ZammadSettings,
+)
 
 
 class ZammadBackendError(ServiceBackendError):
@@ -75,7 +79,7 @@ class Priority:
     name: str
 
 
-class ZammadBackend:
+class ZammadBackend(ProviderSettingsMixin):
     def __init__(self, settings_override=None):
         self._settings_override = settings_override or {}
 
@@ -90,8 +94,9 @@ class ZammadBackend:
         deployment that had selected Zammad but not yet configured it, rather
         than only the operations that actually talk to Zammad.
         """
-        api_url = self._get_config("ZAMMAD_API_URL") or ""
-        token = self._get_config("ZAMMAD_TOKEN")
+        connection = self._load_settings(ZammadConnectionSettings)
+        api_url = connection.api_url or ""
+        token = connection.token
 
         if not api_url.endswith("/"):
             url = f"{api_url}/api/v1/"
@@ -102,12 +107,6 @@ class ZammadBackend:
             return ZammadAPI(url, http_token=token)
         except Exception as e:
             raise ZammadBackendError(f"Zammad is not configured correctly. {e}")
-
-    def _get_config(self, key, default=None):
-        """Get config value from provider settings override or Constance."""
-        if key in self._settings_override:
-            return self._settings_override[key]
-        return getattr(config, key, default)
 
     @functools.cached_property
     def waldur_zammad_user_id(self):
@@ -253,14 +252,15 @@ class ZammadBackend:
         support_user_name=None,
         zammad_user_email=None,
     ):
+        zammad = self._load_settings(ZammadSettings)
         params = {
             "ticket_id": ticket_id,
             "body": content
             + "\n\n"
-            + self._get_config("ZAMMAD_COMMENT_MARKER")
+            + zammad.comment_marker
             + "\n\n"
-            + self._get_config("ZAMMAD_COMMENT_PREFIX").format(name=support_user_name),
-            "type": self._get_config("ZAMMAD_ARTICLE_TYPE"),
+            + zammad.comment_prefix.format(name=support_user_name),
+            "type": zammad.article_type,
             "internal": not is_public,  # if internal equals False so deleting of comment will be impossible
         }
 
@@ -288,6 +288,7 @@ class ZammadBackend:
         waldur_user_email,
         author_name="",
     ):
+        zammad = self._load_settings(ZammadSettings)
         body = filename
 
         if author_name:
@@ -295,9 +296,9 @@ class ZammadBackend:
 
         params = {
             "ticket_id": ticket_id,
-            "body": body + "\n\n" + self._get_config("ZAMMAD_COMMENT_MARKER"),
+            "body": body + "\n\n" + zammad.comment_marker,
             "to": waldur_user_email,
-            "type": self._get_config("ZAMMAD_ARTICLE_TYPE"),
+            "type": zammad.article_type,
             "internal": True,  # if internal equals False so deleting of comment will be impossible
             "attachments": [
                 {
@@ -327,9 +328,8 @@ class ZammadBackend:
         group=None,
         tags: Iterable[str] = "",
     ):
-        group = (
-            group or self._get_config("ZAMMAD_GROUP") or self.get_groups()[0]["name"]
-        )
+        zammad = self._load_settings(ZammadSettings)
+        group = group or zammad.group or self.get_groups()[0]["name"]
         tags = ",".join(tags)
         params = {
             "title": subject,
@@ -338,7 +338,7 @@ class ZammadBackend:
             "article": {
                 "subject": "Task description",
                 "body": description,  # We do not add marker as we treat first article as a special one.
-                "type": self._get_config("ZAMMAD_ARTICLE_TYPE"),
+                "type": zammad.article_type,
                 "internal": False,
                 "to": waldur_user_email,
             },

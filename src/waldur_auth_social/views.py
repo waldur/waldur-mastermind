@@ -28,6 +28,7 @@ from waldur_auth_social.claim_mapping import (
 )
 from waldur_auth_social.exceptions import OAuthException
 from waldur_auth_social.id_token import validate_id_token
+from waldur_auth_social.settings_groups import ProviderTokenSettings, SignInSettings
 from waldur_auth_social.utils import (
     CIVIL_NUMBER_UNRESOLVED_MESSAGE,
     create_or_update_bridge_user,
@@ -38,7 +39,6 @@ from waldur_auth_social.utils import (
     remove_user_from_isd,
     validate_and_get_redirect_url,
 )
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core.authentication import refresh_token, set_authentication_method
@@ -46,6 +46,7 @@ from waldur_core.core.enums import LOGIN_PROVIDERS, LoginFailureCode
 from waldur_core.core.models import TokenExchangeCode, User
 from waldur_core.core.permissions import PATScopeAwareIsAdminUser, has_staff_access
 from waldur_core.core.serializers import EmptySerializer
+from waldur_core.core.settings_groups import IdentityBridgeSettings
 from waldur_core.core.user_attributes import get_federated_identity_sync_allowed_fields
 from waldur_core.core.views import login_failed
 from waldur_core.logging import event_logger
@@ -281,7 +282,7 @@ class OAuthViewDefaultInit(OAuthViewInit):
         """
         Redirect user to the authorization endpoint of the default identity provider
         """
-        provider = config.DEFAULT_IDP
+        provider = SignInSettings.load().default_idp
         if not (
             provider
             and models.IdentityProvider.objects.filter(
@@ -394,7 +395,7 @@ class OAuthViewComplete(BaseOAuthView):
             },
             scopes=[user],
         )
-        if config.OIDC_ACCESS_TOKEN_ENABLED:
+        if ProviderTokenSettings.load().oidc_access_token_enabled:
             exchange_code = TokenExchangeCode.generate_code(
                 user=user, external_token=access_token
             )
@@ -446,7 +447,7 @@ class OAuthViewComplete(BaseOAuthView):
             self.config, user_info, id_token_claims=id_token_claims
         )
 
-        if config.AUTO_APPROVE_USER_TOS and user.agreement_date is None:
+        if SignInSettings.load().auto_approve_user_tos and user.agreement_date is None:
             user.agreement_date = timezone.now()
             user._change_source = "AUTO_APPROVE_USER_TOS"
             user.save(update_fields=["agreement_date"])
@@ -775,7 +776,7 @@ class IdentityBridgeView(generics.GenericAPIView):
     )
     def post(self, request, *args, **kwargs):
         # 1. Check feature flag
-        if not config.FEDERATED_IDENTITY_SYNC_ENABLED:
+        if not IdentityBridgeSettings.load().sync_enabled:
             return Response(
                 "Identity Bridge is disabled.",
                 status=status.HTTP_403_FORBIDDEN,
@@ -874,7 +875,7 @@ class IdentityBridgeRemoveView(generics.GenericAPIView):
     )
     def post(self, request, *args, **kwargs):
         # 1. Check feature flag
-        if not config.FEDERATED_IDENTITY_SYNC_ENABLED:
+        if not IdentityBridgeSettings.load().sync_enabled:
             return Response(
                 "Identity Bridge is disabled.",
                 status=status.HTTP_403_FORBIDDEN,
@@ -978,7 +979,7 @@ class IdentityBridgeAllowedFieldsView(generics.GenericAPIView):
         responses={200: IdentityBridgeAllowedFieldsSerializer},
     )
     def get(self, request, *args, **kwargs):
-        if not config.FEDERATED_IDENTITY_SYNC_ENABLED:
+        if not IdentityBridgeSettings.load().sync_enabled:
             return Response(
                 "Identity Bridge is disabled.",
                 status=status.HTTP_403_FORBIDDEN,

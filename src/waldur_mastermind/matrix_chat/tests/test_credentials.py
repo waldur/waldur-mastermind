@@ -84,16 +84,16 @@ class MatrixCredentialsAuthTest(MatrixCredentialsBaseTest):
 TOKEN_FIELDS = ("access_token", "refresh_token", "login_token")
 
 
-@mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
 class MatrixCredentialsPasswordTest(MatrixCredentialsBaseTest):
-    def test_password_method_returns_credentials(self, mock_config):
-        mock_config.MATRIX_EXTERNAL_LOGIN_METHOD = "password"
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
+    @override_config(
+        MATRIX_EXTERNAL_LOGIN_METHOD="password",
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
         # Empty public URL exercises the fallback path used by deployments
         # where the same URL works server-side and browser-side.
-        mock_config.MATRIX_HOMESERVER_PUBLIC_URL = ""
-        mock_config.MATRIX_USER_REGISTRATION_SECRET = "test-secret"
-
+        MATRIX_HOMESERVER_PUBLIC_URL="",
+        MATRIX_USER_REGISTRATION_SECRET="test-secret",
+    )
+    def test_password_method_returns_credentials(self):
         profile = self.fixture.matrix_user_profile
         self.client.force_authenticate(self.fixture.admin)
         response = self.client.get(self.url)
@@ -108,14 +108,16 @@ class MatrixCredentialsPasswordTest(MatrixCredentialsBaseTest):
         for field in TOKEN_FIELDS + ("oidc_provider_url",):
             self.assertNotIn(field, response.data)
 
-    def test_public_url_overrides_internal_in_credentials(self, mock_config):
+    @override_config(
+        MATRIX_EXTERNAL_LOGIN_METHOD="password",
+        MATRIX_HOMESERVER_URL="http://tuwunel.internal:6167",
+        MATRIX_HOMESERVER_PUBLIC_URL="https://waldur.example.com",
+        MATRIX_USER_REGISTRATION_SECRET="test-secret",
+    )
+    def test_public_url_overrides_internal_in_credentials(self):
         # When the public URL is set distinctly, the credentials response
         # returns that — backend bot code continues to call the internal
         # URL but the browser is told the Caddy-proxied address.
-        mock_config.MATRIX_EXTERNAL_LOGIN_METHOD = "password"
-        mock_config.MATRIX_HOMESERVER_URL = "http://tuwunel.internal:6167"
-        mock_config.MATRIX_HOMESERVER_PUBLIC_URL = "https://waldur.example.com"
-        mock_config.MATRIX_USER_REGISTRATION_SECRET = "test-secret"
 
         self.fixture.matrix_user_profile
         self.client.force_authenticate(self.fixture.admin)
@@ -125,19 +127,20 @@ class MatrixCredentialsPasswordTest(MatrixCredentialsBaseTest):
         self.assertEqual(response.data["homeserver_url"], "https://waldur.example.com")
 
 
-@mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
 class MatrixCredentialsWithoutPasswordTest(MatrixCredentialsBaseTest):
-    def _get(self, mock_config, method):
-        mock_config.MATRIX_EXTERNAL_LOGIN_METHOD = method
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_PUBLIC_URL = ""
-        mock_config.MATRIX_USER_REGISTRATION_SECRET = "test-secret"
+    def _get(self, method):
         self.fixture.matrix_user_profile
         self.client.force_authenticate(self.fixture.admin)
-        return self.client.get(self.url)
+        with override_config(
+            MATRIX_EXTERNAL_LOGIN_METHOD=method,
+            MATRIX_HOMESERVER_URL="https://matrix.example.com",
+            MATRIX_HOMESERVER_PUBLIC_URL="",
+            MATRIX_USER_REGISTRATION_SECRET="test-secret",
+        ):
+            return self.client.get(self.url)
 
-    def test_oidc_method_returns_identity_only(self, mock_config):
-        response = self._get(mock_config, "oidc")
+    def test_oidc_method_returns_identity_only(self):
+        response = self._get("oidc")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
@@ -149,8 +152,8 @@ class MatrixCredentialsWithoutPasswordTest(MatrixCredentialsBaseTest):
             },
         )
 
-    def test_none_method_returns_no_secret(self, mock_config):
-        response = self._get(mock_config, "none")
+    def test_none_method_returns_no_secret(self):
+        response = self._get("none")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["method"], "none")
@@ -158,16 +161,18 @@ class MatrixCredentialsWithoutPasswordTest(MatrixCredentialsBaseTest):
         for field in TOKEN_FIELDS:
             self.assertNotIn(field, response.data)
 
-    def test_room_uuid_no_longer_hands_out_room_or_token(self, mock_config):
+    @override_config(
+        MATRIX_EXTERNAL_LOGIN_METHOD="none",
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_HOMESERVER_PUBLIC_URL="",
+    )
+    def test_room_uuid_no_longer_hands_out_room_or_token(self):
         models.MatrixRoomMember.objects.create(
             room=self.fixture.matrix_room,
             user=self.fixture.admin,
             matrix_user_id="@admin:matrix.example.com",
             membership_state=models.MembershipStates.JOINED,
         )
-        mock_config.MATRIX_EXTERNAL_LOGIN_METHOD = "none"
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_PUBLIC_URL = ""
         self.fixture.matrix_user_profile
         self.client.force_authenticate(self.fixture.admin)
 
@@ -179,8 +184,8 @@ class MatrixCredentialsWithoutPasswordTest(MatrixCredentialsBaseTest):
         self.assertNotIn("room_id", response.data)
         self.assertNotIn("access_token", response.data)
 
-    def test_unknown_method_returns_error(self, mock_config):
-        response = self._get(mock_config, "token")
+    def test_unknown_method_reads_as_none(self):
+        response = self._get("token")
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("Unknown login method", response.data["detail"])
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["method"], "none")
