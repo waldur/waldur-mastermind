@@ -2,10 +2,12 @@ from decimal import Decimal
 from typing import Any, cast
 from unittest.mock import patch
 
+from django.db.models import signals
 from django.test import SimpleTestCase
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 
+from waldur_autoprovisioning.tests import factories as autoprovisioning_factories
 from waldur_core.logging import models as event_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -18,6 +20,8 @@ from waldur_mastermind.marketplace.enums import (
     VMWARE_VM_OFFERING,
     BillingTypes,
     LimitPeriods,
+    OrderStates,
+    OrderTypes,
 )
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.shared import fields as shared_fields
@@ -1246,6 +1250,102 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
             self.invoice_item1.details["offering_component_name"], "GPU Resources"
         )
 
+    def rename_component(self):
+        response = self.update_offering_component(
+            {
+                "uuid": self.component.uuid.hex,
+                "type": "gres/gpu",
+                "billing_type": BillingTypes.LIMIT,
+            }
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def create_objects_keyed_by_component_type(self, resource):
+        """What names "GPU-hour" on ``resource``'s offering besides its limits:
+        {object: {field: value once the component is "gres/gpu"}}."""
+        limits = {"GPU-hour": 5, "cpu": 2}
+        renamed = {"gres/gpu": 5, "cpu": 2}
+        models.Resource.objects.filter(pk=resource.pk).update(current_usages=limits)
+        pending_order = factories.OrderFactory(
+            offering=resource.offering,
+            resource=resource,
+            project=resource.project,
+            state=OrderStates.PENDING_PROVIDER,
+            type=OrderTypes.UPDATE,
+            limits=limits,
+            attributes={"old_limits": {"GPU-hour": 1}, "name": "GPU-hour"},
+        )
+        done_order = factories.OrderFactory(
+            offering=resource.offering,
+            resource=resource,
+            project=resource.project,
+            state=OrderStates.DONE,
+            limits=limits,
+        )
+        project = models.ResourceProject.objects.create(
+            resource=resource, name="p1", limits=limits, current_usages=limits
+        )
+        request = factories.ResourceLimitChangeRequestFactory(
+            resource=resource, requested_limits=limits
+        )
+        # Matches nobody: the user a test creates next would be given an order.
+        rule = autoprovisioning_factories.RuleFactory(
+            plan=factories.PlanFactory(offering=resource.offering),
+            plan_limits=limits,
+            user_email_patterns=["nobody@example.com"],
+        )
+        return {
+            resource: {"current_usages": renamed},
+            pending_order: {
+                "limits": renamed,
+                "attributes": {"old_limits": {"gres/gpu": 1}, "name": "GPU-hour"},
+            },
+            done_order: {"limits": renamed},
+            project: {"limits": renamed, "current_usages": renamed},
+            request: {"requested_limits": renamed},
+            rule: {"plan_limits": renamed},
+        }
+
+    def field_values(self, objects):
+        for obj in objects:
+            obj.refresh_from_db()
+        return {
+            obj: {field: getattr(obj, field) for field in fields}
+            for obj, fields in objects.items()
+        }
+
+    def test_component_type_change_reaches_everything_keyed_by_it(self):
+        expected = self.create_objects_keyed_by_component_type(self.resource1)
+
+        self.rename_component()
+
+        self.assertEqual(self.field_values(expected), expected)
+
+    def test_other_offerings_keep_their_component_type(self):
+        other_resource = factories.ResourceFactory(limits={"GPU-hour": 1})
+        others = self.create_objects_keyed_by_component_type(other_resource)
+        before = self.field_values(others)
+
+        self.rename_component()
+
+        self.assertEqual(self.field_values(others), before)
+
+    def test_component_type_change_saves_no_order_or_resource_project(self):
+        """Billing and backends listen to their save signals."""
+        self.create_objects_keyed_by_component_type(self.resource1)
+        saved = []
+
+        def record(sender, **kwargs):
+            saved.append(sender)
+
+        for model in (models.Order, models.ResourceProject):
+            signals.post_save.connect(record, sender=model, weak=False)
+            self.addCleanup(signals.post_save.disconnect, record, sender=model)
+
+        self.rename_component()
+
+        self.assertEqual(saved, [])
+
     def test_no_migration_when_type_unchanged(self):
         """Test that no migration occurs when component type is not changed."""
         # Store original values
@@ -1396,6 +1496,9 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
         def failing_renamer(offering, old_type, new_type):
             raise RenamerError("Database error")
 
+        keyed = self.create_objects_keyed_by_component_type(self.resource1)
+        before = self.field_values(keyed)
+
         # Answer as a deployment does instead of raising into the test.
         self.client.raise_request_exception = False
         # The registered renamers run first and rename the resource limits;
@@ -1429,6 +1532,7 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
             # Resource limits should be unchanged
             self.resource1.refresh_from_db()
             self.assertEqual(self.resource1.limits, {"GPU-hour": 1000})
+            self.assertEqual(self.field_values(keyed), before)
 
     def test_component_type_uniqueness_validation(self):
         """Test that component type must be unique within offering."""

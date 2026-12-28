@@ -9,8 +9,11 @@ class AutoprovisioningConfig(AppConfig):
         from waldur_core.core import events as domain_events
         from waldur_core.core import identity_events
         from waldur_core.core.models import User
+        from waldur_mastermind.marketplace import dependents
 
         from . import handlers
+
+        dependents.register_component_renamer(handlers.rename_component_type)
 
         signals.post_save.connect(
             handlers.handle_new_user,
