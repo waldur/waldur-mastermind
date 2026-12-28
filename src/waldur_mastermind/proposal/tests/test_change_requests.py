@@ -19,7 +19,10 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import Notification
-from waldur_core.core.tests.concurrency import capture_row_locks
+from waldur_core.core.tests.concurrency import (
+    capture_row_locks,
+    inject_before_lock,
+)
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, NotificationDelivery
 from waldur_core.permissions.enums import PermissionEnum
@@ -43,6 +46,7 @@ from waldur_mastermind.proposal.enums import (
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     ProposalStates,
+    RequestedOfferingStates,
     StepContributionStatuses,
     TransitionModes,
     WorkflowStepInstanceStatuses,
@@ -462,6 +466,112 @@ class ChangeRequestEditGatesTest(ChangeRequestBase):
         )
         response = self.client.delete(url)
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+
+    def add_resource(self, offering):
+        self.client.force_authenticate(self.applicant)
+        return self.client.post(
+            self._url("resources"),
+            {"requested_offering_uuid": offering.uuid.hex},
+            format="json",
+        )
+
+    def other_offering(self, **kwargs):
+        return factories.RequestedOfferingFactory(
+            call=self.call, state=RequestedOfferingStates.ACCEPTED, **kwargs
+        )
+
+    def test_offerings_are_added_and_moved_while_unlocked(self):
+        added, moved_to = self.other_offering(), self.other_offering()
+        response = self.add_resource(added)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+
+        self.request_changes(parts=["documents"])
+        response = self.add_resource(added)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.submit_changes()
+
+        self.request_changes(parts=["resources"])
+        response = self.add_resource(added)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        response = self.client.patch(
+            self.resource_url(),
+            {"requested_offering_uuid": moved_to.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            set(
+                self.proposal.requestedresource_set.values_list(
+                    "requested_offering", flat=True
+                )
+            ),
+            {added.pk, moved_to.pk},
+        )
+
+        self.assertEqual(self.submit_changes().status_code, status.HTTP_200_OK)
+        response = self.add_resource(self.other_offering())
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+
+    def test_the_only_request_is_replaced_while_unlocked(self):
+        self.request_changes(parts=["resources"])
+        self.client.force_authenticate(self.applicant)
+        response = self.client.delete(self.resource_url())
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        response = self.add_resource(self.other_offering())
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_a_template_is_added_while_unlocked(self):
+        self.resource.delete()
+        template = factories.CallResourceTemplateFactory(
+            call=self.call,
+            requested_offering=self.fixture.requested_offering_accepted,
+        )
+        self.request_changes(parts=["resources"])
+        self.client.force_authenticate(self.applicant)
+        payload = {"call_resource_template_uuid": template.uuid.hex}
+        for expected in (status.HTTP_201_CREATED, status.HTTP_400_BAD_REQUEST):
+            response = self.client.post(self._url("resources"), payload, format="json")
+            self.assertEqual(response.status_code, expected, response.data)
+
+    def test_an_offering_limited_to_one_request_is_not_added_twice(self):
+        offering = self.other_offering(single_request_per_proposal=True)
+        self.request_changes(parts=["resources"])
+        self.assertEqual(
+            self.add_resource(offering).status_code, status.HTTP_201_CREATED
+        )
+        response = self.add_resource(offering)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_offerings_are_neither_added_nor_moved_once_assessed(self):
+        self.request_changes(parts=["resources"])
+        models.StepContribution.objects.create(
+            proposal_step=self.instance,
+            requested_offering=self.fixture.requested_offering_accepted,
+        )
+        offering = self.other_offering()
+        response = self.add_resource(offering)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        response = self.client.patch(
+            self.resource_url(),
+            {"requested_offering_uuid": offering.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.proposal.requestedresource_set.count(), 1)
+
+    def test_slots_opened_meanwhile_keep_a_request_out(self):
+        self.request_changes(parts=["resources"])
+        offering = self.other_offering()
+
+        def open_slots():
+            models.StepContribution.objects.create(
+                proposal_step=self.instance,
+                requested_offering=self.fixture.requested_offering_accepted,
+            )
+
+        with inject_before_lock(models.Call, open_slots):
+            response = self.add_resource(offering)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_team_is_the_applicants_to_change_only_while_unlocked(self):
         member = structure_factories.UserFactory()

@@ -3999,15 +3999,14 @@ class RequestedResourceSerializer(
             call = models.Call.objects.select_for_update(no_key=True).get(
                 pk=proposal.round.call_id
             )
-            # validate_proposal ran before any lock; submit locks this row, so
-            # the draft check is only reliable once we hold it too.
-            proposal = models.Proposal.objects.select_for_update(no_key=True).get(
-                pk=proposal.pk
-            )
-            if proposal.state != ProposalStates.DRAFT:
-                raise serializers.ValidationError(
-                    _("Only proposals with a draft status are available for editing.")
+            # The proposal may have been submitted, its changes submitted or its
+            # offering slots opened since it was validated. All of them lock
+            # this row, so the check is only reliable once we hold it too.
+            proposal = self.validate_proposal(
+                models.Proposal.objects.select_for_update(no_key=True).get(
+                    pk=proposal.pk
                 )
+            )
             template = validated_data.get("call_resource_template")
             if (
                 template
