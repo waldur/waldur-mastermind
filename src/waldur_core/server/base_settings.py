@@ -2,6 +2,7 @@
 Django base settings for Waldur Core.
 """
 
+import copy
 import importlib.util
 import locale
 
@@ -380,6 +381,17 @@ for ext in WaldurExtension.get_extensions():
             globals()[key] = val
 
     ext.update_settings(globals())
+
+# The WALDUR_* dictionaries before any deployment file changes them. A copy,
+# because override.conf.py edits the dictionaries in place. The system checks in
+# waldur_core.core.settings_checks compare the two.
+DECLARED_SETTINGS = copy.deepcopy(
+    {
+        name: value
+        for name, value in globals().items()
+        if name.startswith("WALDUR_") and isinstance(value, dict)
+    }
+)
 
 # Here rather than in AppConfig.ready(): the image's settings file passes
 # CONSTANCE_CONFIG to the Sentry scrubber, which must know every secret setting.
