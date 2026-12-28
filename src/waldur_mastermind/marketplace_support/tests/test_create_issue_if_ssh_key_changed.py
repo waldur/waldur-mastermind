@@ -3,6 +3,7 @@ from unittest import mock
 from rest_framework import test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.middleware import skip_side_effects
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests.factories import SshPublicKeyFactory, UserFactory
 from waldur_mastermind.marketplace.enums import SUPPORT_OFFERING, ResourceStates
@@ -30,6 +31,13 @@ class TestSshKeyChangeIssues(test.APITestCase):
             summary__icontains="added",
         ).get()
         self.assertIn(ssh_key.name, issue.summary)
+
+    @override_config(ENABLE_ISSUES_FOR_USER_SSH_KEY_CHANGES=True)
+    def test_no_issue_for_a_bulk_imported_ssh_key(self, mock_get_active_backend):
+        with skip_side_effects():
+            SshPublicKeyFactory(user=self.user)
+        self.assertFalse(support_models.Issue.objects.exists())
+        mock_get_active_backend.assert_not_called()
 
     @override_config(ENABLE_ISSUES_FOR_USER_SSH_KEY_CHANGES=True)
     def test_issue_created_when_ssh_key_removed(self, mock_get_active_backend):

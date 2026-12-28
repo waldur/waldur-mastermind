@@ -11,6 +11,7 @@ from django.template.loader import get_template
 from django.utils import timezone, translation
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import SshPublicKey
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
@@ -660,6 +661,9 @@ def create_issue_if_membership_changed(
     sender, instance: UserRole, created=False, **kwargs
 ):
     """Create support issue when user role membership changes in organization."""
+    if get_skip_side_effects():
+        return
+
     logger.info(
         "Handling membership change event. Created: %s, Instance: %s, Is active: %s",
         created,
@@ -785,7 +789,7 @@ def create_issue_for_pending_support_order(sender, instance, created=False, **kw
 def create_issue_if_ssh_key_added(
     sender, instance: SshPublicKey, created=False, **kwargs
 ):
-    if not created:
+    if not created or get_skip_side_effects():
         return
 
     service_desk_settings = ServiceDeskSettings.load()

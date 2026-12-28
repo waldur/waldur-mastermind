@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db import transaction
 from rest_framework import serializers
 
+from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import User
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.permissions.fixtures import ProjectRole
@@ -218,7 +219,7 @@ def is_external_user(user):
 
 
 def handle_new_user(sender, instance: User, created=False, **kwargs):
-    if not settings.WALDUR_HPC["ENABLED"]:
+    if not settings.WALDUR_HPC["ENABLED"] or get_skip_side_effects():
         return
 
     user = instance

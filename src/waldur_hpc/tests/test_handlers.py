@@ -3,6 +3,7 @@ import datetime
 from django.conf import settings
 from django.test import TestCase
 
+from waldur_core.core.middleware import skip_side_effects
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -40,6 +41,13 @@ class TestHandlers(TestCase):
                 created_by=user,
                 state=OrderStates.EXECUTING,
             ).exists()
+        )
+
+    def test_bulk_imported_user_gets_no_project(self):
+        with skip_side_effects():
+            user = structure_factories.UserFactory(email="user@internal")
+        self.assertFalse(
+            structure_models.Project.objects.filter(name=user.username).exists()
         )
 
     def test_external_user(self):

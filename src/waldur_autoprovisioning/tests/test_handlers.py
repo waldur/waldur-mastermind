@@ -7,6 +7,7 @@ from waldur_autoprovisioning import handlers, models
 from waldur_autoprovisioning.tests import factories as autoprovisioning_factories
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
+from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.models import User
 from waldur_core.core.tests.helpers import override_waldur_core_settings, present
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
@@ -38,6 +39,12 @@ class HandleNewUserTest(TestCase):
             user_email_patterns=[".+@example.com"],
             plan_limits={"vcpu": 4, "ram": 8192, "storage": 100},
         )
+
+    def test_nothing_is_provisioned_for_a_bulk_imported_user(self):
+        with skip_side_effects():
+            user = structure_factories.UserFactory(email="test@example.com")
+
+        self.assertFalse(marketplace_models.Order.objects.filter(created_by=user))
 
     def _verify_creating_order(self, plan, user, mock_process_order):
         self.assertTrue(

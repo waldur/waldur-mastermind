@@ -2,6 +2,7 @@ from unittest import mock
 
 from rest_framework import test
 
+from waldur_core.core.middleware import skip_side_effects
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_mastermind.marketplace.enums import SUPPORT_OFFERING
 from waldur_mastermind.marketplace.tests import (
@@ -42,6 +43,11 @@ class TestMembershipChangeIssues(test.APITestCase):
             project=self.project, summary__icontains="added"
         ).get()
         self.assertTrue(self.offering_user.username in issue.description)
+
+    def test_no_issue_for_a_bulk_imported_membership(self):
+        with skip_side_effects():
+            self.project.add_user(self.fixture.user, ProjectRole.MANAGER)
+        self.assertFalse(support_models.Issue.objects.filter(project=self.project))
 
     def test_issue_description_shows_role_description_and_code(self):
         self.project.add_user(self.fixture.user, ProjectRole.MANAGER)
