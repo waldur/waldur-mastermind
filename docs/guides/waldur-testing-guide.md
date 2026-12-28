@@ -88,6 +88,29 @@ class OrderNotificationTest(test.APITransactionTestCase):
     ...
 ```
 
+#### Shared test data
+
+Build data that every test of a class starts from in `setUpTestData`, not in
+`setUp`: it is created once per class instead of once per test. Each test gets
+its own copy of the objects, and its database changes are rolled back, so tests
+stay independent.
+
+```python
+class MyTest(test.APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.fixture = fixtures.ProjectFixture()
+        cls.project = cls.fixture.project
+```
+
+Keep mocks, `self.client` and anything else that is not database data in `setUp`.
+
+Two cases where `setUpTestData` does not do what it seems to:
+
+- `override_config`, as a class decorator or a marker, is not active in it. Data
+  that depends on such a setting belongs in `setUp`.
+- `TransactionTestCase` never calls it.
+
 ### 7. Performance Testing Considerations
 
 - **Include query optimization tests** where appropriate

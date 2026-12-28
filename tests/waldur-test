@@ -82,9 +82,10 @@ PYTEST_BASE_CMD="uv run pytest \
 SPLITTING_ARGS=""
 if [ "$ENABLE_SPLITTING" = "true" ] && [ -n "$CI_NODE_TOTAL" ]; then
   echo "[+] Splitting is enabled and CI parallel variables are present. Adding group flags."
-  SPLITTING_ARGS="--test-group-count $CI_NODE_TOTAL \
-    --test-group=$CI_NODE_INDEX \
-    --test-group-random-seed=12345"
+  export PYTHONPATH="tests${PYTHONPATH:+:$PYTHONPATH}"
+  SPLITTING_ARGS="-p split_tests \
+    --split-count=$CI_NODE_TOTAL \
+    --split-group=$CI_NODE_INDEX"
 else
   echo "[+] Splitting is disabled or not in a parallel environment. Running as a single group."
 fi

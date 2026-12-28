@@ -27,18 +27,24 @@ from waldur_mastermind.proposal.enums import (
 from waldur_mastermind.proposal.tests import factories, fixtures
 
 
+def add_call_step(call, key, kind, name, order, **values):
+    models.CallWorkflowStep.make_room(call.pk, order)
+    return models.CallWorkflowStep.objects.create(
+        call=call, key=key, kind=kind, name=name, order=order, **values
+    )
+
+
 class CallStepsTestMixin(ApiTestCaseHost):
-    def setUp(self):
-        self.fixture = fixtures.ProposalFixture()
-        self.call = self.fixture.call
-        self.proposal = self.fixture.proposal
-        self.proposal.add_user(self.proposal.created_by, ProposalRole.MANAGER)
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.fixture = fixtures.ProposalFixture()
+        cls.call = cls.fixture.call
+        cls.proposal = cls.fixture.proposal
+        cls.proposal.add_user(cls.proposal.created_by, ProposalRole.MANAGER)
 
     def add_step(self, key, kind, name, order, **values):
-        models.CallWorkflowStep.make_room(self.call.pk, order)
-        return models.CallWorkflowStep.objects.create(
-            call=self.call, key=key, kind=kind, name=name, order=order, **values
-        )
+        return add_call_step(self.call, key, kind, name, order, **values)
 
     def submit(self, proposal=None):
         proposal = proposal or self.proposal

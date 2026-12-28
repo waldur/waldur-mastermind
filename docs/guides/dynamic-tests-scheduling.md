@@ -94,7 +94,11 @@ The system is composed of several key scripts and GitLab CI configuration files.
 
 4. **`waldur-test`**
   - **Purpose:** The final "executor" script that runs inside the child pipeline jobs.
-  - **How:** It's a simple, robust shell script that receives the test mode, test paths, and a splitting flag (`true`/`false`) as arguments. It constructs the final `pytest` command, adding the `--test-group-*` flags only if instructed to do so.
+  - **How:** It's a simple, robust shell script that receives the test mode, test paths, and a splitting flag (`true`/`false`) as arguments. It constructs the final `pytest` command, adding the `--split-*` flags only if instructed to do so.
+
+5. **`split_tests.py`**
+  - **Purpose:** Decides which of the parallel jobs runs which tests.
+  - **How:** A pytest plugin that keeps each test class in one job, so that its `setUpTestData` runs once, and balances the jobs by the durations recorded in `test_durations.json`. A class that is not in the file counts as average, so an outdated file costs balance, never a test.
 
 ### 3.2. GitLab CI Configuration (`.gitlab-ci.yml`)
 
@@ -116,4 +120,5 @@ The main CI file implements a two-job pattern for the dynamic pipeline:
 
 - **Updating Dependencies:** If you add a new Django app, run `python tests/build_dependency_graph.py` and commit the updated `tests/dependency_graph.yaml`.
 - **Tuning Performance:** The `TEST_SPLITTING_THRESHOLD` variable in `tests/generate-pipeline.sh` can be adjusted. If you find that small parallel jobs are inefficient, increase the threshold. If you have very fast-starting runners, you could decrease it.
+- **Refreshing Durations:** When the parallel jobs drift apart in length, regenerate `tests/test_durations.json` from the child pipeline of a recent full run: `glab api projects/waldur%2Fwaldur-mastermind/pipelines/<id>/test_report | python tests/split_tests.py`.
 - **Debugging:** If a pipeline fails, first check the log of the `generate_test_pipeline` job. It contains detailed output about which paths were selected, how many tests were discovered, and what the generated child pipeline configuration looked like. This will usually pinpoint the source of the problem.

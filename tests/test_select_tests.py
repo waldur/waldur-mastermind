@@ -777,6 +777,11 @@ def test_selector_change_runs_selector_tests_not_suite():
     ]
 
 
+def test_splitter_change_runs_splitter_tests_not_suite():
+    for source in ("tests/split_tests.py", "tests/test_durations.json"):
+        assert select_paths([source], GRAPH, None) == ["tests/test_split_tests.py"]
+
+
 def test_codebase_wide_tests_run_when_their_app_is_not_selected():
     # A new viewset in marketplace must still meet the checks that walk every
     # route, although waldur_core is not among marketplace's dependents.

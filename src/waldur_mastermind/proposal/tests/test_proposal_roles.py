@@ -38,7 +38,10 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.tests import factories
-from waldur_mastermind.proposal.tests.test_call_steps import CallStepsTestMixin
+from waldur_mastermind.proposal.tests.test_call_steps import (
+    CallStepsTestMixin,
+    add_call_step,
+)
 
 ASSIGNMENTS_URL = "/api/proposal-role-assignments/"
 
@@ -47,18 +50,25 @@ def call_url(call, action):
     return f"http://testserver/api/proposal-protected-calls/{call.uuid.hex}/{action}/"
 
 
+def add_panel_member(call):
+    user = structure_factories.UserFactory()
+    call.add_user(user, CallRole.PANEL_MEMBER)
+    return user
+
+
 class EvaluatorRoleTestMixin(CallStepsTestMixin):
     """A call with a rapporteur role, picked from its panel members in an
     assignment step right after the administrative check."""
 
-    def setUp(self):
-        super().setUp()
-        self.manager = self.fixture.call_manager
-        self.panel_1 = self.fixture.panel_member
-        self.panel_2 = self.panel_member()
-        self.panel_3 = self.panel_member()
-        self.role = models.CallProposalRole.objects.create(
-            call=self.call,
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.manager = cls.fixture.call_manager
+        cls.panel_1 = cls.fixture.panel_member
+        cls.panel_2 = add_panel_member(cls.call)
+        cls.panel_3 = add_panel_member(cls.call)
+        cls.role = models.CallProposalRole.objects.create(
+            call=cls.call,
             key="rapporteur",
             name="Rapporteur",
             eligible_from=ProposalRoleEligibility.CALL_PANEL_MEMBER,
@@ -66,18 +76,17 @@ class EvaluatorRoleTestMixin(CallStepsTestMixin):
             max_holders=2,
             allows_lead=True,
         )
-        self.step = self.add_step(
+        cls.step = add_call_step(
+            cls.call,
             "rapporteur-assignment",
             StepKinds.ASSIGNMENT,
             "Rapporteur assignment",
             1,
         )
-        self.step.assigns_roles.set([self.role])
+        cls.step.assigns_roles.set([cls.role])
 
     def panel_member(self):
-        user = structure_factories.UserFactory()
-        self.call.add_user(user, CallRole.PANEL_MEMBER)
-        return user
+        return add_panel_member(self.call)
 
     def reach_assignment_step(self):
         self.submit()
