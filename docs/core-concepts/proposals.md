@@ -154,8 +154,9 @@ approved request or by restoring a role:
   long as they were to manage it;
 - other open invitations to the manager role are canceled, as each would hand
   the proposal over again;
-- both people are mailed (`proposal_manager_changed`), and the
-  `proposal_manager_changed` event names them and the previous applicant.
+- the new and the previous manager are mailed (`proposal_manager_changed`), and
+  so is the previous applicant when they managed the proposal no longer; the
+  `proposal_manager_changed` event names all of them.
 
 Who may grant the role, and until when, is as on any proposal: the team rules
 above. The new manager has to meet the call's restrictions on who may apply.

@@ -4838,7 +4838,7 @@ Tells a proposal creator that their draft, still open when its round's cut-off p
 
 ### proposal.proposal_manager_changed
 
-Tells the new and the previous manager that a proposal was handed over, on a call that keeps one proposal manager per proposal.
+Tells the new and the previous manager, and the previous applicant, that a proposal was handed over, on a call that keeps one proposal manager per proposal.
 
 #### Templates
 
@@ -4856,13 +4856,13 @@ Tells the new and the previous manager that a proposal was handed over, on a cal
 
     Dear {{ recipient_name }},
 
-    {% if is_new_manager %}You are now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You stay on its team as a proposal administrator.{% endif %}
+    {% if is_new_manager %}You are now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% elif is_previous_applicant %}{{ manager_name }} is now the manager and applicant of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You are no longer its applicant, and it no longer counts as yours.{% else %}{{ manager_name }} is now the manager of the proposal "{{ proposal_name }}" in call "{{ call_name }}". You stay on its team as a proposal administrator.{% endif %}
 
-    Open the proposal:
+    {% if is_on_team or not is_previous_applicant %}Open the proposal:
 
     {{ proposal_url }}
 
-    This is an automated message from {{ site_name }}. Please do not reply to this email.
+    {% endif %}This is an automated message from {{ site_name }}. Please do not reply to this email.
 
 ```
 
@@ -4877,11 +4877,13 @@ Tells the new and the previous manager that a proposal was handed over, on a cal
     <body>
     <p>Dear {{ recipient_name }},</p>
 
-    <p>{% if is_new_manager %}You are now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% else %}{{ manager_name }} is now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You stay on its team as a proposal administrator.{% endif %}</p>
+    <p>{% if is_new_manager %}You are now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>"{% if previous_manager_name %}, taking over from {{ previous_manager_name }}{% endif %}. The proposal counts as yours from now on.{% elif is_previous_applicant %}{{ manager_name }} is now the manager and applicant of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You are no longer its applicant, and it no longer counts as yours.{% else %}{{ manager_name }} is now the manager of the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>". You stay on its team as a proposal administrator.{% endif %}</p>
 
+    {% if is_on_team or not is_previous_applicant %}
     <p>Open the proposal:</p>
 
     <a href="{{ proposal_url }}">{{ proposal_url }}</a>
+    {% endif %}
 
     <p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
     </body>

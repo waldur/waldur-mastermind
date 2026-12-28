@@ -1777,8 +1777,18 @@ class ProposalManagerChangedContext(BaseModel):
     is_new_manager: bool = Field(
         description="Whether the recipient took the proposal over."
     )
+    is_previous_applicant: bool = Field(
+        description="Whether the recipient was the applicant without managing "
+        "the proposal any more."
+    )
+    is_on_team: bool = Field(
+        description="Whether the recipient is still on the proposal's team."
+    )
     manager_name: str = Field(description="Full name of the new manager.")
-    previous_manager_name: str = Field(description="Full name of the previous manager.")
+    previous_manager_name: str = Field(
+        description="Full name of the previous manager, or of the previous "
+        "applicant when nobody managed the proposal."
+    )
     proposal_name: str = Field(description="Name of the proposal.")
     call_name: str = Field(description="Name of the call.")
     proposal_url: str = Field(description="Link to the proposal.")
@@ -1844,8 +1854,9 @@ class ProposalSection(NotificationSection):
     proposal_manager_changed = Notification(
         key="proposal_manager_changed",
         description=(
-            "Tells the new and the previous manager that a proposal was handed "
-            "over, on a call that keeps one proposal manager per proposal."
+            "Tells the new and the previous manager, and the previous applicant, "
+            "that a proposal was handed over, on a call that keeps one proposal "
+            "manager per proposal."
         ),
         context_model=ProposalManagerChangedContext,
     )
