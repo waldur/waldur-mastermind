@@ -30,7 +30,7 @@ from waldur_autoprovisioning.models import Rule
 from waldur_core.configuration.models import Source
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
-from waldur_core.core.enums import GENDER_CHOICES, LoginFailureCode
+from waldur_core.core.enums import Genders, LoginFailureCode
 from waldur_core.core.models import SshPublicKey, User
 from waldur_core.core.service_accounts import note_service_account_sign_in
 from waldur_core.core.settings_groups import IdentityBridgeSettings, SiteSettings
@@ -417,7 +417,7 @@ def get_user_payload(
                     value = parse_schac_personal_unique_id(value)
                 if user_field == "gender" and isinstance(value, str):
                     value = value.lower()
-                    valid_gender_values = {key for key, _ in GENDER_CHOICES}
+                    valid_gender_values = set(Genders.values)
                     if value not in valid_gender_values:
                         logger.warning(
                             "Skipping claim for user field gender. "

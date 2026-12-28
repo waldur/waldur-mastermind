@@ -10,6 +10,8 @@ from datetime import datetime
 
 import requests
 
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
+
 from .base import (
     BaseCatalogLoader,
     CatalogData,
@@ -36,7 +38,9 @@ class SpackCatalogLoader(BaseCatalogLoader):
         data_url: str = "https://raw.githubusercontent.com/spack/packages.spack.io/refs/heads/gh-pages/data/repology.json",
     ):
         # Initialize base class first to get logger
-        super().__init__(catalog_name, "temp_version", "source_package")
+        super().__init__(
+            catalog_name, "temp_version", SoftwareCatalogTypes.SOURCE_PACKAGE
+        )
 
         # Auto-detect version from data timestamp
         if catalog_version == "auto":

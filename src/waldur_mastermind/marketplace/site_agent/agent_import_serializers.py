@@ -10,21 +10,13 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.enums import AgentComponentFields
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
 
 # The largest file accepted.
 MAX_CONFIGURATION_LENGTH = 512 * 1024
-
-# Component fields the offering's components hold: compared, never imported.
-COMPARED_COMPONENT_FIELDS = (
-    "measured_unit",
-    "unit_factor",
-    "accounting_type",
-    "label",
-    "limit",
-)
 
 
 @extend_schema_field(OpenApiTypes.ANY)
@@ -38,7 +30,7 @@ class SettingValueField(serializers.JSONField):
 
 class ApplyComponentSerializer(serializers.Serializer):
     component = serializers.CharField()
-    field = serializers.ChoiceField(choices=COMPARED_COMPONENT_FIELDS)
+    field = serializers.ChoiceField(choices=AgentComponentFields.choices)
 
 
 class AgentConfigurationImportSerializer(serializers.Serializer):

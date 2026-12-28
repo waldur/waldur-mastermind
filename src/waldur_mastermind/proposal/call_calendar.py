@@ -41,6 +41,7 @@ from waldur_mastermind.proposal.enums import (
     CallStates,
     PickApprovalStates,
     RoundLifecycleStates,
+    WorkflowActors,
 )
 from waldur_mastermind.proposal.permissions import configurable_call_ids
 from waldur_mastermind.proposal.working_calendar import WorkingCalendar
@@ -244,14 +245,14 @@ class _Participation:
         """The workflow description's actors ``user`` is in ``call_round``."""
         keys = set(self.assignments.get(call.pk, ()))
         if call_round.pk in self.team_rounds[RoleEnum.CALL_PANEL_MEMBER]:
-            keys.add(workflow_description.PANEL_MEMBER)
+            keys.add(WorkflowActors.PANEL_MEMBER)
         if (
             call_round.pk in self.team_rounds[RoleEnum.CALL_REVIEWER]
             or call.pk in self.reviewed_calls
         ):
-            keys.add(workflow_description.REVIEWER)
+            keys.add(WorkflowActors.REVIEWER)
         if user.pk in (call.panel_chair_id, call.panel_vice_chair_id):
-            keys.add(workflow_description.PANEL_CHAIR)
+            keys.add(WorkflowActors.PANEL_CHAIR)
         return keys
 
 

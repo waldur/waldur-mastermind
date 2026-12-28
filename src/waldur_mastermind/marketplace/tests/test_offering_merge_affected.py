@@ -9,6 +9,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.invoices.tests import factories as invoice_factories
 from waldur_mastermind.marketplace import models, offering_merge
+from waldur_mastermind.marketplace.enums import OfferingMergeAreas, OfferingMergeEffects
 from waldur_mastermind.marketplace.offering_merge import coverage
 from waldur_mastermind.marketplace.offering_merge import rows as offering_merge_rows
 from waldur_mastermind.marketplace.tests import factories
@@ -30,37 +31,37 @@ class OfferingMergePreviewEntriesTest(TwoSupportOfferingsScenario, TestCase):
         self.assertEqual(set(entries), set(preview["counts"]))
         for label, entry in entries.items():
             self.assertEqual(entry["count"], preview["counts"][label], label)
-            self.assertIn(entry["area"], coverage.AREAS, label)
-            self.assertIn(entry["effect"], coverage.EFFECTS, label)
+            self.assertIn(entry["area"], OfferingMergeAreas.values, label)
+            self.assertIn(entry["effect"], OfferingMergeEffects.values, label)
             self.assertTrue(entry["area_title"], label)
             self.assertTrue(entry["effect_title"], label)
 
         resources = entries["marketplace.Resource.offering"]
-        self.assertEqual(resources["area"], coverage.AREA_RESOURCES_AND_ORDERS)
+        self.assertEqual(resources["area"], OfferingMergeAreas.RESOURCES_AND_ORDERS)
         self.assertEqual(resources["area_title"], "Resources and orders")
-        self.assertEqual(resources["effect"], coverage.EFFECT_MOVED)
+        self.assertEqual(resources["effect"], OfferingMergeEffects.MOVED)
         self.assertEqual(resources["count"], 2)
         self.assertTrue(resources["can_list_rows"])
 
         self.assertEqual(
             entries["marketplace.ComponentUsage.component"]["area"],
-            coverage.AREA_BILLING_HISTORY,
+            OfferingMergeAreas.BILLING_HISTORY,
         )
         self.assertEqual(
             entries["invoices.InvoiceItem.details"]["effect"],
-            coverage.EFFECT_REWRITTEN,
+            OfferingMergeEffects.REWRITTEN,
         )
         self.assertEqual(
             entries["marketplace.OfferingUser.offering"]["effect"],
-            coverage.EFFECT_DEDUPLICATED,
+            OfferingMergeEffects.DEDUPLICATED,
         )
         self.assertEqual(
             entries["marketplace.Plan.offering"]["effect"],
-            coverage.EFFECT_KEPT_ON_SOURCE,
+            OfferingMergeEffects.KEPT_ON_SOURCE,
         )
 
         summaries = entries["marketplace.ComponentUsageMonthly.component"]
-        self.assertEqual(summaries["effect"], coverage.EFFECT_RECOMPUTED)
+        self.assertEqual(summaries["effect"], OfferingMergeEffects.RECOMPUTED)
         self.assertFalse(summaries["can_list_rows"])
 
     def test_the_counts_mapping_keeps_its_shape(self):

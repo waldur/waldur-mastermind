@@ -54,6 +54,7 @@ from waldur_mastermind.proposal.enums import (
     STEP_KINDS_MAP,
     STEP_OUTCOMES_BY_SET,
     TRACKS,
+    ApplicantStepLabelKinds,
     ApplicantVisibilityTimings,
     AutomaticDecisionGuards,
     BudgetEnforcement,
@@ -65,7 +66,9 @@ from waldur_mastermind.proposal.enums import (
     ProposalRoleEligibility,
     RequestedOfferingStates,
     ResponsibleRoles,
+    StatusLabelAudiences,
     StepKinds,
+    WorkflowActors,
     WorkflowPhases,
     parse_contributor_source,
     parse_delegation_target,
@@ -73,26 +76,9 @@ from waldur_mastermind.proposal.enums import (
 
 SCHEMA = 1
 
-# Actors: the columns of every matrix, in this order.
-APPLICANT = "applicant"
-CALL_MANAGER = "call_manager"
-PANEL_CHAIR = "panel_chair"
-PANEL_MEMBER = "panel_member"
-REVIEWER = "reviewer"
-OFFERING_TEAM = "offering_team"
-SYSTEM = "system"
 ROLE_PREFIX = "proposal_role:"
 ROLE_LEAD_PREFIX = "proposal_role_lead:"
 
-ACTOR_LABELS = {
-    APPLICANT: "Applicant",
-    CALL_MANAGER: "Call manager",
-    PANEL_CHAIR: "Panel chair or vice-chair",
-    PANEL_MEMBER: "Panel member",
-    REVIEWER: "Assigned reviewer",
-    OFFERING_TEAM: "Offering team",
-    SYSTEM: "System",
-}
 
 # Evaluator roles held through the proposal's domain panel: who holds them
 # is known once the proposal has its panel.
@@ -103,162 +89,208 @@ ROLE_ELIGIBILITY_NOTES = {
 
 # What an actor does on every step, whatever the steps say.
 ACTOR_NOTES = {
-    CALL_MANAGER: ["completes_any_evaluator_step", "reads_everything"],
-    REVIEWER: ["only_proposals_with_work"],
-    OFFERING_TEAM: ["reads_only_own_steps"],
-    SYSTEM: ["expires_steps_with_duration"],
+    WorkflowActors.CALL_MANAGER: ["completes_any_evaluator_step", "reads_everything"],
+    WorkflowActors.REVIEWER: ["only_proposals_with_work"],
+    WorkflowActors.OFFERING_TEAM: ["reads_only_own_steps"],
+    WorkflowActors.SYSTEM: ["expires_steps_with_duration"],
 }
 
-# Applicant tracker labels, as the applicant's step list derives them.
-LABEL_STEP_NAME = "step_name"
-LABEL_CONFIGURED = "configured"
-LABEL_AWAITING_RESPONSE = "awaiting_response"
-LABEL_DECISION = "decision"
-LABEL_INTERNAL_CHECK = "internal_check"
-LABEL_TEXTS = {
-    LABEL_AWAITING_RESPONSE: "Awaiting your response",
-    LABEL_DECISION: "Decision",
-    LABEL_INTERNAL_CHECK: "Internal check",
-}
 
 COMPLETER_ACTORS = {
-    ResponsibleRoles.APPLICANT: APPLICANT,
-    ResponsibleRoles.CALL_MANAGER: CALL_MANAGER,
-    ResponsibleRoles.OFFERING_MANAGER: OFFERING_TEAM,
-    ResponsibleRoles.REVIEWER: REVIEWER,
-    ResponsibleRoles.PANEL_MEMBER: PANEL_MEMBER,
-    ResponsibleRoles.PANEL_CHAIR: PANEL_CHAIR,
+    ResponsibleRoles.APPLICANT: WorkflowActors.APPLICANT,
+    ResponsibleRoles.CALL_MANAGER: WorkflowActors.CALL_MANAGER,
+    ResponsibleRoles.OFFERING_MANAGER: WorkflowActors.OFFERING_TEAM,
+    ResponsibleRoles.REVIEWER: WorkflowActors.REVIEWER,
+    ResponsibleRoles.PANEL_MEMBER: WorkflowActors.PANEL_MEMBER,
+    ResponsibleRoles.PANEL_CHAIR: WorkflowActors.PANEL_CHAIR,
 }
 
 CALL_ROLE_ACTORS = {
-    "call_manager": CALL_MANAGER,
-    "reviewer": REVIEWER,
-    "panel_member": PANEL_MEMBER,
-    "panel_chair": PANEL_CHAIR,
+    "call_manager": WorkflowActors.CALL_MANAGER,
+    "reviewer": WorkflowActors.REVIEWER,
+    "panel_member": WorkflowActors.PANEL_MEMBER,
+    "panel_chair": WorkflowActors.PANEL_CHAIR,
 }
 
 RECIPIENT_ACTORS = {
-    NotificationRuleRecipients.APPLICANT: APPLICANT,
-    NotificationRuleRecipients.ASSIGNED_REVIEWERS: REVIEWER,
-    NotificationRuleRecipients.CALL_MANAGERS: CALL_MANAGER,
-    NotificationRuleRecipients.ALL_POOL_REVIEWERS: REVIEWER,
-    NotificationRuleRecipients.PANEL_CHAIR: PANEL_CHAIR,
-    NotificationRuleRecipients.OFFERING_TEAMS: OFFERING_TEAM,
+    NotificationRuleRecipients.APPLICANT: WorkflowActors.APPLICANT,
+    NotificationRuleRecipients.ASSIGNED_REVIEWERS: WorkflowActors.REVIEWER,
+    NotificationRuleRecipients.CALL_MANAGERS: WorkflowActors.CALL_MANAGER,
+    NotificationRuleRecipients.ALL_POOL_REVIEWERS: WorkflowActors.REVIEWER,
+    NotificationRuleRecipients.PANEL_CHAIR: WorkflowActors.PANEL_CHAIR,
+    NotificationRuleRecipients.OFFERING_TEAMS: WorkflowActors.OFFERING_TEAM,
 }
 
 # Mail the workflow sends whatever the call's notification rules say, by the
 # task in ``tasks.py`` that sends it, with its audience as actor kinds.
 ALWAYS_SENT = (
-    ("notify_user_about_proposal_state_update", "proposal_decided", [APPLICANT]),
+    (
+        "notify_user_about_proposal_state_update",
+        "proposal_decided",
+        [WorkflowActors.APPLICANT],
+    ),
     (
         "notify_proposal_creator_about_cancelled_proposal",
         "proposal_cancelled",
-        [APPLICANT],
+        [WorkflowActors.APPLICANT],
     ),
     (
         "notify_proposal_creator_about_carried_over_draft",
         "draft_carried_over",
-        [APPLICANT],
+        [WorkflowActors.APPLICANT],
     ),
     (
         "notify_proposal_creator_on_submission_deadline_approaching",
         "submission_deadline_approaching",
-        [APPLICANT],
+        [WorkflowActors.APPLICANT],
     ),
     (
         "notify_call_managers_about_new_proposal_submission",
         "proposal_submitted",
-        [CALL_MANAGER],
+        [WorkflowActors.CALL_MANAGER],
     ),
     (
         "notify_call_managers_about_withdrawn_proposal",
         "proposal_withdrawn",
-        [CALL_MANAGER],
+        [WorkflowActors.CALL_MANAGER],
     ),
     (
         "notify_call_managers_about_reported_conflict",
         "conflict_reported",
-        [CALL_MANAGER],
+        [WorkflowActors.CALL_MANAGER],
     ),
-    ("notify_call_managers_about_new_review", "review_submitted", [CALL_MANAGER]),
-    ("notify_call_managers_about_rejected_review", "review_declined", [CALL_MANAGER]),
-    ("notify_manager_when_reviews_are_completed", "reviews_completed", [CALL_MANAGER]),
-    ("notify_call_managers_about_round_adoption", "round_adopted", [CALL_MANAGER]),
-    ("notify_manager_on_round_cutoff", "round_cutoff", [CALL_MANAGER]),
-    ("notify_offering_request_decision", "offering_request_decided", [CALL_MANAGER]),
+    (
+        "notify_call_managers_about_new_review",
+        "review_submitted",
+        [WorkflowActors.CALL_MANAGER],
+    ),
+    (
+        "notify_call_managers_about_rejected_review",
+        "review_declined",
+        [WorkflowActors.CALL_MANAGER],
+    ),
+    (
+        "notify_manager_when_reviews_are_completed",
+        "reviews_completed",
+        [WorkflowActors.CALL_MANAGER],
+    ),
+    (
+        "notify_call_managers_about_round_adoption",
+        "round_adopted",
+        [WorkflowActors.CALL_MANAGER],
+    ),
+    ("notify_manager_on_round_cutoff", "round_cutoff", [WorkflowActors.CALL_MANAGER]),
+    (
+        "notify_offering_request_decision",
+        "offering_request_decided",
+        [WorkflowActors.CALL_MANAGER],
+    ),
     (
         "notify_provider_about_offering_request",
         "offering_requested",
-        [OFFERING_TEAM],
+        [WorkflowActors.OFFERING_TEAM],
     ),
-    ("notify_managers_of_expired_batches", "assignment_batch_expired", [CALL_MANAGER]),
+    (
+        "notify_managers_of_expired_batches",
+        "assignment_batch_expired",
+        [WorkflowActors.CALL_MANAGER],
+    ),
     (
         "_notify_reviewer_pool_invitation_expired",
         "pool_invitation_expired",
-        [CALL_MANAGER],
+        [WorkflowActors.CALL_MANAGER],
     ),
-    ("notify_reviewer_about_assignment", "review_assigned", [REVIEWER]),
+    ("notify_reviewer_about_assignment", "review_assigned", [WorkflowActors.REVIEWER]),
     (
         "notify_reviewer_on_review_deadline_approaching",
         "review_deadline_approaching",
-        [REVIEWER],
+        [WorkflowActors.REVIEWER],
     ),
     (
         "notify_reviewer_on_proposal_decision",
         "proposal_decided_for_reviewer",
-        [REVIEWER],
+        [WorkflowActors.REVIEWER],
     ),
-    ("notify_reviewer_on_round_start", "round_started", [REVIEWER]),
-    ("send_reviewer_invitation_email", "pool_invitation", [REVIEWER]),
-    ("send_assignment_batch_invitation", "assignment_batch_sent", [REVIEWER]),
-    ("send_assignment_expiry_reminders", "assignment_expiring", [REVIEWER]),
+    ("notify_reviewer_on_round_start", "round_started", [WorkflowActors.REVIEWER]),
+    ("send_reviewer_invitation_email", "pool_invitation", [WorkflowActors.REVIEWER]),
+    (
+        "send_assignment_batch_invitation",
+        "assignment_batch_sent",
+        [WorkflowActors.REVIEWER],
+    ),
+    (
+        "send_assignment_expiry_reminders",
+        "assignment_expiring",
+        [WorkflowActors.REVIEWER],
+    ),
     ("notify_proposal_role_changed", "evaluator_role_changed", ["proposal_role"]),
-    ("notify_proposal_manager_changed", "manager_changed", [APPLICANT]),
+    ("notify_proposal_manager_changed", "manager_changed", [WorkflowActors.APPLICANT]),
     (
         "notify_expert_assignments_activated",
         "expert_assignments_activated",
-        [PANEL_MEMBER, PANEL_CHAIR, REVIEWER, "proposal_role"],
+        [
+            WorkflowActors.PANEL_MEMBER,
+            WorkflowActors.PANEL_CHAIR,
+            WorkflowActors.REVIEWER,
+            "proposal_role",
+        ],
     ),
     (
         "notify_contribution_delegated",
         "contribution_delegated",
-        ["proposal_role", OFFERING_TEAM],
+        ["proposal_role", WorkflowActors.OFFERING_TEAM],
     ),
-    ("notify_change_request", "change_request", [APPLICANT, "step_actor"]),
+    (
+        "notify_change_request",
+        "change_request",
+        [WorkflowActors.APPLICANT, "step_actor"],
+    ),
     ("notify_changes_submitted", "changes_submitted", ["step_actor"]),
     ("notify_contribution_approval", "contribution_approval", ["step_actor"]),
-    ("notify_reviews_closed", "reviews_closed", [REVIEWER]),
+    ("notify_reviews_closed", "reviews_closed", [WorkflowActors.REVIEWER]),
     (
         "notify_call_managers_about_round_step",
         "round_step_opened",
-        [CALL_MANAGER],
+        [WorkflowActors.CALL_MANAGER],
     ),
     ("notify_round_report_authors", "round_report_requested", ["step_actor"]),
     ("send_round_report_reminders", "round_report_due", ["step_actor"]),
     (
         "notify_offering_teams_on_round_start",
         "offering_round_opened",
-        [OFFERING_TEAM],
+        [WorkflowActors.OFFERING_TEAM],
     ),
-    ("send_offering_team_digests", "offering_team_digest", [OFFERING_TEAM]),
+    (
+        "send_offering_team_digests",
+        "offering_team_digest",
+        [WorkflowActors.OFFERING_TEAM],
+    ),
     (
         "notify_call_offering_terms_changed",
         "call_offering_terms_changed",
-        [OFFERING_TEAM],
+        [WorkflowActors.OFFERING_TEAM],
     ),
-    ("notify_award_provision_failed", "award_provision_failed", [CALL_MANAGER]),
+    (
+        "notify_award_provision_failed",
+        "award_provision_failed",
+        [WorkflowActors.CALL_MANAGER],
+    ),
     (
         "notify_award_conditions",
         "award_conditions",
-        [APPLICANT, OFFERING_TEAM],
+        [WorkflowActors.APPLICANT, WorkflowActors.OFFERING_TEAM],
     ),
     (
         "notify_award_items_declined",
         "award_items_declined",
-        [CALL_MANAGER, OFFERING_TEAM],
+        [WorkflowActors.CALL_MANAGER, WorkflowActors.OFFERING_TEAM],
     ),
     # Written by a call manager to the applicants or reviewers of chosen proposals.
-    ("notify_proposals", "call_manager_message", [APPLICANT, REVIEWER]),
+    (
+        "notify_proposals",
+        "call_manager_message",
+        [WorkflowActors.APPLICANT, WorkflowActors.REVIEWER],
+    ),
 )
 
 # Tasks sending only what the rules say, and those that only call others.
@@ -316,10 +348,16 @@ def live_context(call) -> LiveContext:
     # A panel member's or a reviewer's, as many as the round with the fewest
     # has: every round of a call whose team is per round needs its own.
     holders = {
-        CALL_MANAGER: get_users(call, role_name=RoleEnum.CALL_MANAGER).count(),
-        PANEL_MEMBER: call_team.fewest_holders(call, RoleEnum.CALL_PANEL_MEMBER)[1],
-        REVIEWER: call_team.fewest_holders(call, RoleEnum.CALL_REVIEWER)[1],
-        PANEL_CHAIR: call_team.fewest_chairs(call)[1],
+        WorkflowActors.CALL_MANAGER: get_users(
+            call, role_name=RoleEnum.CALL_MANAGER
+        ).count(),
+        WorkflowActors.PANEL_MEMBER: call_team.fewest_holders(
+            call, RoleEnum.CALL_PANEL_MEMBER
+        )[1],
+        WorkflowActors.REVIEWER: call_team.fewest_holders(call, RoleEnum.CALL_REVIEWER)[
+            1
+        ],
+        WorkflowActors.PANEL_CHAIR: call_team.fewest_chairs(call)[1],
     }
     offering_ids = list(
         call.requestedoffering_set.exclude(
@@ -501,23 +539,25 @@ def applicant_label(step):
     it is current: the label the call configured for it, where the
     applicant's labels reach them; else the step's own name when it is
     visible to them, otherwise the stand-in for its stage."""
-    configured = status_labels.configured(step, status_labels.APPLICANT).get(
+    configured = status_labels.configured(step, StatusLabelAudiences.APPLICANT).get(
         status_labels.ACTIVE
     )
     if configured:
-        return LABEL_CONFIGURED, configured
+        return ApplicantStepLabelKinds.CONFIGURED, configured
     if step.get("applicant_visible"):
-        return LABEL_STEP_NAME, step.get("name") or step.get("key") or ""
+        return ApplicantStepLabelKinds.STEP_NAME, step.get("name") or step.get(
+            "key"
+        ) or ""
     if (
         step.get("kind") == StepKinds.APPLICANT_ACTION
         and step.get("outcome_set") == OutcomeSets.ACCEPTANCE
     ):
-        kind = LABEL_AWAITING_RESPONSE
+        kind = ApplicantStepLabelKinds.AWAITING_RESPONSE
     elif step.get("is_allocation_decision"):
-        kind = LABEL_DECISION
+        kind = ApplicantStepLabelKinds.DECISION
     else:
-        kind = LABEL_INTERNAL_CHECK
-    return kind, LABEL_TEXTS[kind]
+        kind = ApplicantStepLabelKinds.INTERNAL_CHECK
+    return kind, ApplicantStepLabelKinds(kind).label
 
 
 # -- describing ----------------------------------------------------------------
@@ -571,19 +611,19 @@ class _Describer:
 
     def actors(self):
         keys = [
-            APPLICANT,
-            CALL_MANAGER,
-            PANEL_CHAIR,
-            PANEL_MEMBER,
-            REVIEWER,
-            OFFERING_TEAM,
+            WorkflowActors.APPLICANT,
+            WorkflowActors.CALL_MANAGER,
+            WorkflowActors.PANEL_CHAIR,
+            WorkflowActors.PANEL_MEMBER,
+            WorkflowActors.REVIEWER,
+            WorkflowActors.OFFERING_TEAM,
         ]
         actors = [
             {
                 "key": key,
                 "kind": key,
                 "role_key": None,
-                "label": ACTOR_LABELS[key],
+                "label": WorkflowActors(key).label,
                 "notes": ACTOR_NOTES.get(key, []),
                 "holders": self.live.holders.get(key) if self.live else None,
             }
@@ -614,11 +654,11 @@ class _Describer:
                 )
         actors.append(
             {
-                "key": SYSTEM,
-                "kind": SYSTEM,
+                "key": WorkflowActors.SYSTEM,
+                "kind": WorkflowActors.SYSTEM,
                 "role_key": None,
-                "label": ACTOR_LABELS[SYSTEM],
-                "notes": ACTOR_NOTES[SYSTEM],
+                "label": WorkflowActors.SYSTEM.label,
+                "notes": ACTOR_NOTES[WorkflowActors.SYSTEM],
                 "holders": None,
             }
         )
@@ -671,9 +711,9 @@ class _Describer:
             kind, parameter = ContributorSources.NONE, None
         because = [ref("step", "contributor_source", key)]
         if kind == ContributorSources.REQUESTED_OFFERING_TEAM:
-            result.append((OFFERING_TEAM, because))
+            result.append((WorkflowActors.OFFERING_TEAM, because))
         elif kind == ContributorSources.ASSIGNED_REVIEWERS:
-            result.append((REVIEWER, because))
+            result.append((WorkflowActors.REVIEWER, because))
         elif kind == ContributorSources.PROPOSAL_ROLE:
             lead = bool(step.get("contributors_lead_only"))
             if lead:
@@ -694,7 +734,7 @@ class _Describer:
             target, target_parameter = DelegationTargets.NONE, None
         delegated = [ref("step", "delegable_to", key)]
         if target == DelegationTargets.OFFERING_TEAM:
-            result.append((OFFERING_TEAM, delegated))
+            result.append((WorkflowActors.OFFERING_TEAM, delegated))
         elif target == DelegationTargets.PROPOSAL_ROLE:
             role = _role_key(f"{ROLE_PREFIX}{target_parameter}")
             result.append((self._role_actor(role), delegated))
@@ -704,7 +744,7 @@ class _Describer:
         """``[(actor, because)]`` holding the step's work: those reading what
         it reads. On an applicant step, the applicant."""
         if step.get("kind") == StepKinds.APPLICANT_ACTION:
-            return [(APPLICANT, [ref("step", "kind", step["key"])])]
+            return [(WorkflowActors.APPLICANT, [ref("step", "kind", step["key"])])]
         result = self.completer_actors(step) + self.contributor_actors(step)
         if step.get("contributors_lead_only"):
             # Every holder of the role works on the step; the lead writes.
@@ -748,7 +788,7 @@ class _Describer:
         recipient = rule.get("recipient")
         view = _StepView(step)
         if notification_rules.is_applicant_recipient(recipient, view):
-            return [APPLICANT]
+            return [WorkflowActors.APPLICANT]
         if recipient == NotificationRuleRecipients.RESPONSIBLE_ROLE:
             return [actor for actor, _ in self.completer_actors(step)]
         if recipient == NotificationRuleRecipients.PROPOSAL_ROLE:
@@ -810,14 +850,20 @@ class _Describer:
                 if cell(actor, "completes") is not None:
                     _set(cell(actor, "completes"), b)
         if step.get("is_allocation_decision") and step.get("decides_automatically"):
-            _set(cells[SYSTEM]["completes"], ref("step", "decides_automatically", key))
+            _set(
+                cells[WorkflowActors.SYSTEM]["completes"],
+                ref("step", "decides_automatically", key),
+            )
         for actor, because in self.contributor_actors(step):
             for b in because:
                 if cell(actor, "contributes") is not None:
                     _set(cell(actor, "contributes"), b)
 
         # Who reads what the step produced.
-        _set(cells[CALL_MANAGER]["reads_outputs"], ref("engine", "oversees_call"))
+        _set(
+            cells[WorkflowActors.CALL_MANAGER]["reads_outputs"],
+            ref("engine", "oversees_call"),
+        )
         for actor, _ in self.completer_actors(step):
             if cell(actor, "reads_outputs") is not None:
                 _set(cell(actor, "reads_outputs"), ref("step", "completer", key))
@@ -840,7 +886,7 @@ class _Describer:
                         cell(actor, "reads_outputs"),
                         ref("step", "input_steps", later["key"]),
                     )
-        applicant_reads = cells[APPLICANT]["reads_outputs"]
+        applicant_reads = cells[WorkflowActors.APPLICANT]["reads_outputs"]
         if step.get("kind") == StepKinds.ASSESSMENT and step.get(
             "release_to_applicant"
         ):
@@ -860,15 +906,22 @@ class _Describer:
             _set(applicant_reads, ref("step", "applicant_visible", key))
 
         # Who sees the step on the proposal's step list.
-        _set(cells[CALL_MANAGER]["sees"], ref("engine", "oversees_call"))
+        _set(cells[WorkflowActors.CALL_MANAGER]["sees"], ref("engine", "oversees_call"))
         if step.get("applicant_visible"):
-            _set(cells[APPLICANT]["sees"], ref("step", "applicant_visible", key))
+            _set(
+                cells[WorkflowActors.APPLICANT]["sees"],
+                ref("step", "applicant_visible", key),
+            )
         if step.get("completer") == ResponsibleRoles.APPLICANT:
-            _set(cells[APPLICANT]["sees"], ref("step", "completer", key))
+            _set(cells[WorkflowActors.APPLICANT]["sees"], ref("step", "completer", key))
         for actor in cells:
-            if actor in (APPLICANT, CALL_MANAGER, SYSTEM):
+            if actor in (
+                WorkflowActors.APPLICANT,
+                WorkflowActors.CALL_MANAGER,
+                WorkflowActors.SYSTEM,
+            ):
                 continue
-            if actor == OFFERING_TEAM:
+            if actor == WorkflowActors.OFFERING_TEAM:
                 if step.get("applicant_visible"):
                     _set(cells[actor]["sees"], ref("step", "applicant_visible", key))
                 for name in ("completes", "contributes"):
@@ -1053,7 +1106,9 @@ class _Describer:
                 "label_kind": label_kind,
                 "label": label,
                 # Every label the applicant reads for the step, by state.
-                "labels": status_labels.configured(step, status_labels.APPLICANT),
+                "labels": status_labels.configured(
+                    step, StatusLabelAudiences.APPLICANT
+                ),
                 "internal": notification_rules.is_internal_step(_StepView(step)),
             },
             "roles": list(cells.values()),
@@ -1099,9 +1154,9 @@ class _Describer:
 
         # Labels nobody reads: the applicant's, on a step kept from them.
         for step in enabled_steps:
-            if (step["status_labels"] or {}).get(status_labels.APPLICANT) and not step[
-                "applicant"
-            ]["labels"]:
+            if (step["status_labels"] or {}).get(
+                StatusLabelAudiences.APPLICANT
+            ) and not step["applicant"]["labels"]:
                 flag(
                     "applicant_labels_on_hidden_step",
                     "unreachable",
@@ -1136,7 +1191,7 @@ class _Describer:
             key = step["key"]
             # Missing.
             if step["is_allocation_decision"] and not tells(
-                step, NotificationRuleTriggers.STEP_COMPLETED, APPLICANT
+                step, NotificationRuleTriggers.STEP_COMPLETED, WorkflowActors.APPLICANT
             ):
                 flag(
                     "decision_not_announced_to_team",
@@ -1153,7 +1208,11 @@ class _Describer:
             if (
                 step["kind"] == StepKinds.APPLICANT_ACTION
                 and key != opens_extension
-                and not tells(step, NotificationRuleTriggers.STEP_STARTED, APPLICANT)
+                and not tells(
+                    step,
+                    NotificationRuleTriggers.STEP_STARTED,
+                    WorkflowActors.APPLICANT,
+                )
             ):
                 flag(
                     "applicant_step_not_announced",
@@ -1168,7 +1227,7 @@ class _Describer:
             completers = [
                 c["actor"]
                 for c in step["roles"]
-                if c["completes"]["value"] and c["actor"] != SYSTEM
+                if c["completes"]["value"] and c["actor"] != WorkflowActors.SYSTEM
             ]
             if (
                 step["duration_in_days"]
@@ -1311,8 +1370,10 @@ class _Describer:
                             days_before=n["days_before"],
                         )
                 if self.live is not None:
-                    addresses_chair = PANEL_CHAIR in n["actors"]
-                    if addresses_chair and not self.live.holders.get(PANEL_CHAIR):
+                    addresses_chair = WorkflowActors.PANEL_CHAIR in n["actors"]
+                    if addresses_chair and not self.live.holders.get(
+                        WorkflowActors.PANEL_CHAIR
+                    ):
                         flag(
                             "no_panel_chair",
                             "unreachable",
@@ -1326,7 +1387,7 @@ class _Describer:
                             days_before=n["days_before"],
                         )
                     if (
-                        OFFERING_TEAM in n["actors"]
+                        WorkflowActors.OFFERING_TEAM in n["actors"]
                         and self.live.offerings_without_managers
                     ):
                         flag(
@@ -1343,7 +1404,7 @@ class _Describer:
                         )
                 # Leak risk: the applicant's mail names the step.
                 if (
-                    APPLICANT in n["actors"]
+                    WorkflowActors.APPLICANT in n["actors"]
                     and step["applicant"]["internal"]
                     and not step["applicant"]["visible"]
                 ):
@@ -1369,12 +1430,20 @@ class _Describer:
         for index, stage in enumerate(ordered[:-1]):
             following = stage_steps[ordered[index + 1]]
             for step in stage_steps[stage]:
-                if not tells(step, NotificationRuleTriggers.STEP_COMPLETED, APPLICANT):
+                if not tells(
+                    step,
+                    NotificationRuleTriggers.STEP_COMPLETED,
+                    WorkflowActors.APPLICANT,
+                ):
                     continue
                 for nxt in following:
                     if nxt["phase"] != step["phase"]:
                         continue
-                    if tells(nxt, NotificationRuleTriggers.STEP_STARTED, APPLICANT):
+                    if tells(
+                        nxt,
+                        NotificationRuleTriggers.STEP_STARTED,
+                        WorkflowActors.APPLICANT,
+                    ):
                         flag(
                             "two_mails_one_transition",
                             "duplicate",

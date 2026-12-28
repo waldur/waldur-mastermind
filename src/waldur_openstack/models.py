@@ -33,15 +33,6 @@ if TYPE_CHECKING:
     from waldur_openstack.backend import OpenStackBackend
 
 
-# Octavia LBaaS choices (OVN supports TCP/UDP for protocol and health monitor type)
-PROTOCOL_CHOICES = [("TCP", "TCP"), ("UDP", "UDP")]
-LB_ALGORITHM_CHOICES = [
-    ("ROUND_ROBIN", "Round Robin"),
-    ("LEAST_CONNECTIONS", "Least Connections"),
-    ("SOURCE_IP", "Source IP"),
-    ("SOURCE_IP_PORT", "Source IP port"),
-]
-HEALTHMONITOR_TYPE_CHOICES = [("TCP", "TCP"), ("UDP", "UDP")]
 OVN_SUPPORTED_LB_ALGORITHMS = ["SOURCE_IP_PORT"]
 
 
@@ -606,22 +597,10 @@ class ExternalSubnet(
 
 
 class ServerGroup(structure_models.BaseResource):
-    AFFINITY = "affinity"
-    ANTI_AFFINITY = "anti-affinity"
-    SOFT_AFFINITY = "soft-affinity"
-    SOFT_ANTI_AFFINITY = "soft-anti-affinity"
-
-    POLICIES = (
-        (AFFINITY, "Affinity"),
-        (ANTI_AFFINITY, "Anti-affinity"),
-        (SOFT_AFFINITY, "Soft affinity"),
-        (SOFT_ANTI_AFFINITY, "Soft anti-affinity"),
-    )
-
     policy = models.CharField(
         max_length=40,
         blank=True,
-        choices=POLICIES,
+        choices=enums.ServerGroupPolicies.choices,
         help_text=_(
             "Server group policy determining the rules for scheduling servers in this group"
         ),
@@ -715,22 +694,6 @@ class BaseSecurityGroupRule(core_models.DescribableMixin, models.Model):
 
     NAMED_PROTOCOLS = (TCP, UDP, ICMP)
 
-    INGRESS = "ingress"
-    EGRESS = "egress"
-
-    DIRECTIONS = (
-        (INGRESS, "ingress"),
-        (EGRESS, "egress"),
-    )
-
-    IPv4 = "IPv4"
-    IPv6 = "IPv6"
-
-    ETHER_TYPES = (
-        (IPv4, "IPv4"),
-        (IPv6, "IPv6"),
-    )
-
     protocol = models.CharField(
         max_length=40,
         blank=True,
@@ -758,16 +721,16 @@ class BaseSecurityGroupRule(core_models.DescribableMixin, models.Model):
     )
     direction = models.CharField(
         max_length=8,
-        default=INGRESS,
-        choices=DIRECTIONS,
+        default=enums.SecurityGroupRuleDirections.INGRESS,
+        choices=enums.SecurityGroupRuleDirections.choices,
         help_text=_(
             "Traffic direction - either 'ingress' (incoming) or 'egress' (outgoing)"
         ),
     )
     ethertype = models.CharField(
         max_length=40,
-        default=IPv4,
-        choices=ETHER_TYPES,
+        default=enums.EtherTypes.IPV4,
+        choices=enums.EtherTypes.choices,
         help_text=_("IP protocol version - either 'IPv4' or 'IPv6'"),
     )
     backend_id = models.CharField(
@@ -1053,13 +1016,13 @@ class Pool(structure_models.BaseResource):
     )
     protocol = models.CharField(
         max_length=16,
-        choices=PROTOCOL_CHOICES,
+        choices=enums.LoadBalancerProtocols.choices,
         help_text=_("Protocol for the pool: TCP, UDP (OVN supports TCP and UDP)"),
     )
     lb_algorithm = models.CharField(
         max_length=32,
-        default="SOURCE_IP_PORT",
-        choices=LB_ALGORITHM_CHOICES,
+        default=enums.LoadBalancerAlgorithms.SOURCE_IP_PORT,
+        choices=enums.LoadBalancerAlgorithms.choices,
         help_text=_("Load balancing algorithm."),
     )
     provisioning_status = models.CharField(
@@ -1103,7 +1066,7 @@ class Listener(structure_models.BaseResource):
     )
     protocol = models.CharField(
         max_length=16,
-        choices=PROTOCOL_CHOICES,
+        choices=enums.LoadBalancerProtocols.choices,
         help_text=_("Protocol for the listener: TCP, UDP (OVN supports TCP and UDP)"),
     )
     protocol_port = models.IntegerField(
@@ -1222,7 +1185,7 @@ class HealthMonitor(structure_models.BaseResource):
     )
     monitor_type = models.CharField(
         max_length=16,
-        choices=HEALTHMONITOR_TYPE_CHOICES,
+        choices=enums.HealthMonitorTypes.choices,
         help_text=_("Health check type: TCP, UDP (OVN supports TCP and UDP only)"),
         db_column="type",
     )

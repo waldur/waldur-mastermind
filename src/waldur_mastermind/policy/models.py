@@ -31,6 +31,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.policy.enums import SlurmLimitTypes
 
 from . import enums, structures
 from . import eta as policy_eta
@@ -1062,22 +1063,11 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         }
     )
 
-    # The periodic sync tracks usage, carryover, fairshare and QoS actions but
-    # writes no TRES limit. A limit the site agent writes when a resource is
-    # created or its limits change stays on the account, without grace or
-    # carryover.
-    LIMIT_TYPE_NONE = "none"
-
     # Core SLURM configuration options
     limit_type = models.CharField(
         max_length=20,
-        choices=[
-            ("GrpTRESMins", "Group TRES Minutes"),
-            ("MaxTRESMins", "Max TRES Minutes"),
-            ("GrpTRES", "Group TRES (concurrent)"),
-            (LIMIT_TYPE_NONE, "None (policy sets no limit)"),
-        ],
-        default="GrpTRESMins",
+        choices=SlurmLimitTypes.choices,
+        default=SlurmLimitTypes.GRP_TRES_MINS,
         help_text=_(
             "SLURM limit type the periodic sync writes. With 'none' it writes no "
             "TRES limit; fairshare, raw usage reset and QoS actions still apply, "
@@ -1336,13 +1326,13 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
 
         # Determine limit key from limit_type config. With "none" the
         # settings carry no limit key, so the site agent writes no TRES limit.
-        limit_type = final_config.get("limit_type", "GrpTRESMins")
-        if limit_type == self.LIMIT_TYPE_NONE:
+        limit_type = final_config.get("limit_type", SlurmLimitTypes.GRP_TRES_MINS)
+        if limit_type == SlurmLimitTypes.NONE:
             limits = {}
         else:
-            if "GrpTRESMins" in limit_type:
+            if SlurmLimitTypes.GRP_TRES_MINS in limit_type:
                 limit_key = "grp_tres_mins"
-            elif "MaxTRESMins" in limit_type:
+            elif SlurmLimitTypes.MAX_TRES_MINS in limit_type:
                 limit_key = "max_tres_mins"
             else:
                 limit_key = "grp_tres"

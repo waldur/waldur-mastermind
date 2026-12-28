@@ -39,6 +39,7 @@ from waldur_core.structure.serializers import ConsoleUrlSerializer
 from waldur_mastermind.common import utils as common_utils
 from waldur_openstack import models as openstack_models
 from waldur_openstack import views as openstack_views
+from waldur_openstack.enums import SecurityGroupRuleDirections
 from waldur_openstack.executors import PushSecurityGroupRulesExecutor
 from waldur_rancher import (
     backend,
@@ -51,7 +52,7 @@ from waldur_rancher import (
     validators,
 )
 from waldur_rancher.apps import RancherConfig
-from waldur_rancher.enums import AGENT_ROLE, RoleScopeType
+from waldur_rancher.enums import NodeRoles, RoleScopeType
 from waldur_rancher.exceptions import RancherException
 
 logger = logging.getLogger(__name__)
@@ -141,7 +142,7 @@ class ClusterViewSet(OptionalReadonlyViewset, structure_views.ResourceViewSet):
                     "protocol": "tcp",
                     "from_port": port,
                     "to_port": port,
-                    "direction": openstack_models.SecurityGroupRule.INGRESS,
+                    "direction": SecurityGroupRuleDirections.INGRESS,
                     "ethertype": rule["ethertype"],
                     "cidr": rule["cidr"],
                 }
@@ -204,8 +205,8 @@ class NodeViewSet(OptionalReadonlyViewset, structure_views.ResourceViewSet):
     def destroy(self, request, *args, **kwargs):
         instance: models.Node = self.get_object()
         if (
-            instance.role == AGENT_ROLE
-            and instance.cluster.node_set.filter(role=AGENT_ROLE).count() == 1
+            instance.role == NodeRoles.AGENT
+            and instance.cluster.node_set.filter(role=NodeRoles.AGENT).count() == 1
         ):
             # Prevent deletion of the last agent node in the cluster
             raise ValidationError(

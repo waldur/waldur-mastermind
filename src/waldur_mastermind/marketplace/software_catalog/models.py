@@ -7,6 +7,7 @@ from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
 
 from . import managers
 
@@ -40,12 +41,6 @@ class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
         packages: RelatedManager["SoftwarePackage"]
         pending_imports: RelatedManager["PendingSoftwareCatalogImport"]
 
-    CATALOG_TYPE_CHOICES = [
-        ("binary_runtime", _("Binary Runtime (EESSI)")),
-        ("source_package", _("Source Package (Spack)")),
-        ("package_manager", _("Package Manager (conda, pip)")),
-    ]
-
     name = models.CharField(
         max_length=100, help_text=_("Catalog name (e.g., EESSI, Spack)")
     )
@@ -54,8 +49,8 @@ class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
     )
     catalog_type = models.CharField(
         max_length=50,
-        choices=CATALOG_TYPE_CHOICES,
-        default="binary_runtime",  # Default to EESSI-like for existing catalogs
+        choices=SoftwareCatalogTypes.choices,
+        default=SoftwareCatalogTypes.BINARY_RUNTIME,  # Default to EESSI-like for existing catalogs
         help_text=_("Type of software catalog"),
     )
     source_url = models.URLField(blank=True, help_text=_("Catalog source URL"))
@@ -130,7 +125,7 @@ class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
         Binary runtimes (EESSI) publish CPU builds. Source catalogs such as
         Spack store other target types and do not use these restrictions.
         """
-        return self.catalog_type == "binary_runtime"
+        return self.catalog_type == SoftwareCatalogTypes.BINARY_RUNTIME
 
 
 class SoftwarePackage(core_models.UuidMixin, TimeStampedModel):

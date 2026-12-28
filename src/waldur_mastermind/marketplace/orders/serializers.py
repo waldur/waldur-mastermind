@@ -18,7 +18,10 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.enums import (
-    OrderFlowChoices,
+    OrdererKinds,
+    OrderFlowActors,
+    OrderFlowSteps,
+    OrderFlowTerminals,
     OrderStates,
     OrderTypes,
 )
@@ -974,8 +977,12 @@ class OrderFlowQuerySerializer(serializers.Serializer):
         help_text="The kind of order to describe.",
     )
     orderer = serializers.ChoiceField(
-        choices=list(order_flow_description.ORDERER_KINDS),
-        default=order_flow_description.ORDERER_ANY,
+        choices=[
+            choice
+            for choice in OrdererKinds.choices
+            if choice[0] in order_flow_description.ORDERER_KINDS
+        ],
+        default=OrdererKinds.ANY,
         help_text="Who places the order. `any` draws every branch; `role` needs "
         "`role`.",
     )
@@ -995,7 +1002,7 @@ class OrderFlowQuerySerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"orderer": _("This orderer is not available on this deployment.")}
             )
-        if orderer == order_flow_description.ORDERER_ROLE:
+        if orderer == OrdererKinds.ROLE:
             role = attrs.get("role")
             if (
                 not role
@@ -1057,10 +1064,10 @@ class OrderFlowRuleSerializer(serializers.Serializer):
 
 
 class OrderFlowStepSerializer(serializers.Serializer):
-    key = serializers.ChoiceField(choices=list(OrderFlowChoices.STEPS))
+    key = serializers.ChoiceField(choices=OrderFlowSteps.choices)
     # A field named like an attribute of the base class.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
-    actor = serializers.ChoiceField(choices=list(OrderFlowChoices.ACTORS))
+    actor = serializers.ChoiceField(choices=OrderFlowActors.choices)
     status = serializers.ChoiceField(choices=["runs", "skipped", "conditional"])
     summary = serializers.CharField()
     rules = OrderFlowRuleSerializer(many=True)
@@ -1085,7 +1092,7 @@ class OrderFlowCheckSerializer(serializers.Serializer):
 
 
 class OrderFlowTerminalSerializer(serializers.Serializer):
-    key = serializers.ChoiceField(choices=list(OrderFlowChoices.TERMINALS))
+    key = serializers.ChoiceField(choices=OrderFlowTerminals.choices)
     from_steps = serializers.ListField(child=serializers.CharField())
     retry = serializers.BooleanField(
         help_text="Whether an order ending here can be retried."
@@ -1102,19 +1109,14 @@ class OrderFlowOrderKindSerializer(serializers.Serializer):
 
 
 class OrderFlowOrdererSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(
-        choices=[
-            *order_flow_description.ORDERER_KINDS,
-            order_flow_description.ORDERER_SYSTEM,
-        ]
-    )
+    kind = serializers.ChoiceField(choices=OrdererKinds.choices)
     role = serializers.CharField(allow_null=True)
     # A field named like an attribute of the base class.
     label = serializers.CharField(allow_blank=True)  # ty: ignore[invalid-assignment]
 
 
 class OrderFlowActorSerializer(serializers.Serializer):
-    key = serializers.ChoiceField(choices=list(OrderFlowChoices.ACTORS))
+    key = serializers.ChoiceField(choices=OrderFlowActors.choices)
     # A field named like an attribute of the base class.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
 

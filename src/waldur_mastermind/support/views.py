@@ -58,6 +58,7 @@ from waldur_mastermind.notifications.models import BroadcastMessage
 # of CLAUDE.md.
 from waldur_mastermind.support.backend.smax import SmaxServiceBackend
 from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
+from waldur_mastermind.support.enums import AtlassianAuthMethods
 from waldur_mastermind.support.settings_groups import (
     AtlassianConnectionSettings,
     AtlassianSettings,
@@ -2118,10 +2119,12 @@ class IssueStatusViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
 # The connection settings that hold each auth method's credentials, mapped to the
 # credentials serializer field that supplies them.
 ATLASSIAN_CREDENTIAL_SETTINGS = {
-    "api_token": {"email": "email", "token": "token"},
-    "personal_access_token": {"personal_access_token": "personal_access_token"},
-    "basic": {"username": "username", "password": "password"},
-    "oauth2_client_credentials": {
+    AtlassianAuthMethods.API_TOKEN: {"email": "email", "token": "token"},
+    AtlassianAuthMethods.PERSONAL_ACCESS_TOKEN: {
+        "personal_access_token": "personal_access_token"
+    },
+    AtlassianAuthMethods.BASIC: {"username": "username", "password": "password"},
+    AtlassianAuthMethods.OAUTH2_CLIENT_CREDENTIALS: {
         "oauth2_client_id": "client_id",
         "oauth2_client_secret": "client_secret",
     },
@@ -2388,12 +2391,12 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
         }
 
         # Auth-specific settings based on method
-        if data["auth_method"] == "api_token":
+        if data["auth_method"] == AtlassianAuthMethods.API_TOKEN:
             preview["ATLASSIAN_EMAIL"] = data["email"]
             preview["ATLASSIAN_TOKEN"] = "***HIDDEN***"
-        elif data["auth_method"] == "personal_access_token":
+        elif data["auth_method"] == AtlassianAuthMethods.PERSONAL_ACCESS_TOKEN:
             preview["ATLASSIAN_PERSONAL_ACCESS_TOKEN"] = "***HIDDEN***"
-        elif data["auth_method"] == "oauth2_client_credentials":
+        elif data["auth_method"] == AtlassianAuthMethods.OAUTH2_CLIENT_CREDENTIALS:
             preview["ATLASSIAN_OAUTH2_CLIENT_ID"] = data["client_id"]
             preview["ATLASSIAN_OAUTH2_CLIENT_SECRET"] = "***HIDDEN***"
         else:
@@ -2607,16 +2610,19 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
                 method
                 for method, configured in (
                     (
-                        "oauth2_client_credentials",
+                        AtlassianAuthMethods.OAUTH2_CLIENT_CREDENTIALS,
                         atlassian_connection_settings.oauth2_client_id
                         and atlassian_connection_settings.oauth2_client_secret,
                     ),
                     (
-                        "personal_access_token",
+                        AtlassianAuthMethods.PERSONAL_ACCESS_TOKEN,
                         atlassian_connection_settings.personal_access_token,
                     ),
-                    ("api_token", atlassian_connection_settings.token),
-                    ("basic", configured("password")),
+                    (
+                        AtlassianAuthMethods.API_TOKEN,
+                        atlassian_connection_settings.token,
+                    ),
+                    (AtlassianAuthMethods.BASIC, configured("password")),
                 )
                 if configured
             ),

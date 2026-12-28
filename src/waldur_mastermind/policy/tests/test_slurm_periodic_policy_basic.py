@@ -8,6 +8,7 @@ from django.test import TestCase
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices.models import PeriodMixin
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.policy.enums import SlurmLimitTypes
 from waldur_mastermind.policy.models import (
     OfferingUsagePolicy,
     SlurmPeriodicUsagePolicy,
@@ -128,7 +129,7 @@ class TestSlurmPeriodicUsagePolicyBasic(TestCase):
             grace_ratio=0.2,
             carryover_enabled=False,
             raw_usage_reset=True,
-            limit_type=SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE,
+            limit_type=SlurmLimitTypes.NONE,
         )
 
         with patch.object(policy, "_get_current_period", return_value="2024-Q2"):

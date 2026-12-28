@@ -4,6 +4,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 from model_utils import FieldTracker
 
+from waldur_aws.enums import VolumeTypes
 from waldur_core.core.fields import JSONField
 from waldur_core.core.models import RuntimeStateMixin
 from waldur_core.structure import models as structure_models
@@ -115,14 +116,9 @@ class Volume(RuntimeStateMixin, structure_models.BaseResource):
     class Meta(structure_models.BaseResource.Meta):
         pass
 
-    VOLUME_TYPES = (
-        ("gp2", _("General Purpose SSD")),
-        ("io1", _("Provisioned IOPS SSD")),
-        ("standard", _("Magnetic volumes")),
-    )
     size = models.PositiveIntegerField(help_text=_("Size of volume in gigabytes"))
     region = models.ForeignKey(on_delete=models.CASCADE, to=Region)
-    volume_type = models.CharField(max_length=8, choices=VOLUME_TYPES)
+    volume_type = models.CharField(max_length=8, choices=VolumeTypes.choices)
     device = models.CharField(max_length=128, blank=True, null=True)
     instance = models.ForeignKey(
         on_delete=models.CASCADE, to=Instance, blank=True, null=True

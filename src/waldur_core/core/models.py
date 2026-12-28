@@ -28,9 +28,9 @@ from rest_framework.authtoken.models import Token
 from reversion import revisions as reversion
 
 from waldur_core.core import managers as core_managers
-from waldur_core.core.enums import GENDER_CHOICES as _GENDER_CHOICES_RAW
 from waldur_core.core.enums import (
     CoreStates,
+    Genders,
     ReauthenticationAction,
     ReauthenticationMethod,
 )
@@ -80,8 +80,6 @@ DESCRIPTION_LENGTH = 4096
 NAME_LENGTH = 150
 
 USERNAME_REGEX = r"^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*[a-zA-Z0-9_.$-]?$"
-
-GENDER_CHOICES = [(code, _(label)) for code, label in _GENDER_CHOICES_RAW]
 
 
 class DescribableMixin(models.Model):
@@ -563,7 +561,7 @@ class User(
         max_length=10,
         null=True,
         blank=True,
-        choices=GENDER_CHOICES,
+        choices=Genders.choices,
         validators=[validate_gender],
         help_text=_("User's gender (male, female, or unknown)"),
     )

@@ -75,6 +75,8 @@ from waldur_mastermind.marketplace.enums import (
     OfferingUserStates,
     OrderStates,
     OrderTypes,
+    ReleaseStabilities,
+    ReleaseUpgradePolicies,
     RenewalTerms,
     ResourceStates,
     UsageLimitRestrictions,
@@ -772,9 +774,7 @@ class ResourceReleaseSettingsSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
     # A field named like an attribute of the base class.
     label = serializers.CharField(help_text="What the offering calls a release.")  # ty: ignore[invalid-assignment]
-    upgrade_policy = serializers.ChoiceField(
-        choices=catalog_releases.UPGRADE_POLICY_CHOICES
-    )
+    upgrade_policy = serializers.ChoiceField(choices=ReleaseUpgradePolicies.choices)
 
 
 class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerializer):
@@ -1616,9 +1616,7 @@ class ResourceReleaseSerializer(ReleaseChangelogSerializer):
     )
     stability = serializers.SerializerMethodField()
 
-    @extend_schema_field(
-        serializers.ChoiceField(choices=catalog_releases.STABILITY_CHOICES)
-    )
+    @extend_schema_field(serializers.ChoiceField(choices=ReleaseStabilities.choices))
     def get_stability(self, release) -> str:
         return catalog_releases.parse(release.version).stability
 
@@ -2893,17 +2891,14 @@ class UserHasResourceAccessSerializer(serializers.Serializer):
 
 
 # Named in ENUM_NAME_OVERRIDES, which loads choices from a module attribute.
-RESOURCE_ROLE_SCOPE_TYPES = (
-    resource_projects_models.ResourceMemberSyncStatus.ScopeTypes.choices
-)
-
-
 class UserResourceRoleSerializer(serializers.Serializer):
     """One active role a user holds on a resource of the offering, or on one of
     its resource projects. Keyed by backend ids too, so an identity provider can
     turn it into a group name without a second lookup."""
 
-    scope_type = serializers.ChoiceField(choices=RESOURCE_ROLE_SCOPE_TYPES)
+    scope_type = serializers.ChoiceField(
+        choices=resource_projects_models.ResourceMemberSyncStatus.ScopeTypes.choices
+    )
     role_name = serializers.CharField()
     resource_uuid = serializers.CharField()
     resource_backend_id = serializers.CharField(allow_blank=True)

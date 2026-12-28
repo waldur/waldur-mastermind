@@ -16,7 +16,6 @@ from . import durations
 OK = enums.DRProtectionStatuses.OK
 STALE = enums.DRProtectionStatuses.STALE
 NONE = enums.DRProtectionStatuses.NONE
-STATUSES = enums.DRProtectionStatuses.ALL
 
 
 @dataclass(frozen=True)

@@ -129,7 +129,7 @@ class DRStates(models.TextChoices):
 TERMINAL_DR_STATES = frozenset({DRStates.COMPLETED, DRStates.FAILED, DRStates.ABORTED})
 
 
-class DREvents:
+class DREvents(models.TextChoices):
     ACCEPTED = "accepted"
     STARTED = "started"
     STATE_CHANGED = "state-changed"
@@ -140,20 +140,8 @@ class DREvents:
     FAILED = "failed"
     ABORTED = "aborted"
 
-    ALL = (
-        ACCEPTED,
-        STARTED,
-        STATE_CHANGED,
-        PROGRESS,
-        PACKAGE_STORED,
-        VALIDATION_SUMMARY,
-        COMPLETED,
-        FAILED,
-        ABORTED,
-    )
 
-
-class DRStages:
+class DRStages(models.TextChoices):
     SNAPSHOT = "snapshot"
     ARTIFACT_CAPTURE = "artifact-capture"
     UPLOAD = "upload"
@@ -161,10 +149,8 @@ class DRStages:
     VERIFY = "verify"
     CLEANUP = "cleanup"
 
-    ALL = (SNAPSHOT, ARTIFACT_CAPTURE, UPLOAD, RESTORE, VERIFY, CLEANUP)
 
-
-class DRSteps:
+class DRSteps(models.TextChoices):
     """Where in a stage the work is, for a progress event's ``detail``: a
     fixed vocabulary, so no backend detail crosses the §9.5 boundary."""
 
@@ -175,10 +161,8 @@ class DRSteps:
     WAITING = "waiting"  # held at a gate until someone acts
     BOOTING = "booting"  # a restored machine is starting
 
-    ALL = (PREPARING, READING, STORED, FINALIZING, WAITING, BOOTING)
 
-
-class DRReasonCodes:
+class DRReasonCodes(models.TextChoices):
     INPUT_TIMEOUT = "input-timeout"
     STORAGE_ERROR = "storage-error"
     VALIDATION_FAILED = "validation-failed"
@@ -187,18 +171,8 @@ class DRReasonCodes:
     INTERNAL_ERROR = "internal-error"
     BASE_UNAVAILABLE = "base-unavailable"
 
-    ALL = (
-        INPUT_TIMEOUT,
-        STORAGE_ERROR,
-        VALIDATION_FAILED,
-        PRECONDITION_FAILED,
-        ABORTED,
-        INTERNAL_ERROR,
-        BASE_UNAVAILABLE,
-    )
 
-
-class DRFailureCauses:
+class DRFailureCauses(models.TextChoices):
     """Why a DR operation failed or was aborted (DRIM §9.7): an enumerated
     cause, each belonging to exactly one reason code. ``service-silent`` is
     Waldur's own: the watchdog failed an operation whose DR service fell
@@ -246,65 +220,75 @@ class DRFailureCauses:
     INTERRUPTED = "interrupted"
     OPERATOR_ABORT = "operator-abort"
 
-    # The reason code each cause belongs to.
-    REASON_CODES = {
-        **dict.fromkeys(
-            (
-                TARGET_NOT_CONFIGURED,
-                PROJECT_NOT_ALLOWED,
-                STORE_MISMATCH,
-                STORE_NOT_CONFIGURED,
-                PROFILE_MISSING,
-                SIGNING_KEY_MISSING,
-                SCHEMA_INVALID,
-                DEPENDENCY_CYCLE,
-                UNSUPPORTED_OPERATION,
-                STARTUP_GATE_REFUSED,
-                STARTUP_GATE_FAILED,
-                PROBE_IMAGE_UNUSABLE,
-                FLAVOR_UNAVAILABLE,
-                PACKAGE_MISSING,
-            ),
-            DRReasonCodes.PRECONDITION_FAILED,
+
+# The reason code each cause belongs to.
+DR_FAILURE_REASON_CODES = {
+    **dict.fromkeys(
+        (
+            DRFailureCauses.TARGET_NOT_CONFIGURED,
+            DRFailureCauses.PROJECT_NOT_ALLOWED,
+            DRFailureCauses.STORE_MISMATCH,
+            DRFailureCauses.STORE_NOT_CONFIGURED,
+            DRFailureCauses.PROFILE_MISSING,
+            DRFailureCauses.SIGNING_KEY_MISSING,
+            DRFailureCauses.SCHEMA_INVALID,
+            DRFailureCauses.DEPENDENCY_CYCLE,
+            DRFailureCauses.UNSUPPORTED_OPERATION,
+            DRFailureCauses.STARTUP_GATE_REFUSED,
+            DRFailureCauses.STARTUP_GATE_FAILED,
+            DRFailureCauses.PROBE_IMAGE_UNUSABLE,
+            DRFailureCauses.FLAVOR_UNAVAILABLE,
+            DRFailureCauses.PACKAGE_MISSING,
         ),
-        **dict.fromkeys(
-            (
-                INDEX_MISMATCH,
-                INDEX_IDENTITY_MISMATCH,
-                ARTIFACT_MISMATCH,
-                ARTIFACT_MISSING,
-                MANIFEST_INVALID,
-            ),
-            DRReasonCodes.VALIDATION_FAILED,
+        DRReasonCodes.PRECONDITION_FAILED,
+    ),
+    **dict.fromkeys(
+        (
+            DRFailureCauses.INDEX_MISMATCH,
+            DRFailureCauses.INDEX_IDENTITY_MISMATCH,
+            DRFailureCauses.ARTIFACT_MISMATCH,
+            DRFailureCauses.ARTIFACT_MISSING,
+            DRFailureCauses.MANIFEST_INVALID,
         ),
-        **dict.fromkeys(
-            (STORE_UNREACHABLE, STORE_DENIED, OBJECT_MISSING, UPLOAD_FAILED),
-            DRReasonCodes.STORAGE_ERROR,
+        DRReasonCodes.VALIDATION_FAILED,
+    ),
+    **dict.fromkeys(
+        (
+            DRFailureCauses.STORE_UNREACHABLE,
+            DRFailureCauses.STORE_DENIED,
+            DRFailureCauses.OBJECT_MISSING,
+            DRFailureCauses.UPLOAD_FAILED,
         ),
-        GATE_TIMED_OUT: DRReasonCodes.INPUT_TIMEOUT,
-        **dict.fromkeys(
-            (
-                CLOUD_API_ERROR,
-                QUOTA_EXCEEDED,
-                BOOT_TIMEOUT,
-                BOOT_FAILED,
-                GUEST_UNREACHABLE,
-                IMAGE_UPLOAD_FAILED,
-                UNEXPECTED,
-                SERVICE_SILENT,
-            ),
-            DRReasonCodes.INTERNAL_ERROR,
+        DRReasonCodes.STORAGE_ERROR,
+    ),
+    DRFailureCauses.GATE_TIMED_OUT: DRReasonCodes.INPUT_TIMEOUT,
+    **dict.fromkeys(
+        (
+            DRFailureCauses.CLOUD_API_ERROR,
+            DRFailureCauses.QUOTA_EXCEEDED,
+            DRFailureCauses.BOOT_TIMEOUT,
+            DRFailureCauses.BOOT_FAILED,
+            DRFailureCauses.GUEST_UNREACHABLE,
+            DRFailureCauses.IMAGE_UPLOAD_FAILED,
+            DRFailureCauses.UNEXPECTED,
+            DRFailureCauses.SERVICE_SILENT,
         ),
-        **dict.fromkeys(
-            (ABORT_REQUESTED, INTERRUPTED, OPERATOR_ABORT), DRReasonCodes.ABORTED
+        DRReasonCodes.INTERNAL_ERROR,
+    ),
+    **dict.fromkeys(
+        (
+            DRFailureCauses.ABORT_REQUESTED,
+            DRFailureCauses.INTERRUPTED,
+            DRFailureCauses.OPERATOR_ABORT,
         ),
-    }
-    ALL = tuple(REASON_CODES)
-    # Only Waldur records these.
-    WALDUR_ONLY = (SERVICE_SILENT,)
+        DRReasonCodes.ABORTED,
+    ),
+}
+# Only Waldur records these.
+WALDUR_ONLY_DR_FAILURE_CAUSES = (DRFailureCauses.SERVICE_SILENT,)
 
 
-class DRFailureResources:
+class DRFailureResources(models.TextChoices):
     """The kind of thing a failure concerns (DRIM §9.7 ``resource``)."""
 
     COMPUTE = "compute"
@@ -314,38 +298,32 @@ class DRFailureResources:
     STORE = "store"
     QUOTA = "quota"
 
-    ALL = (COMPUTE, VOLUME, IMAGE, NETWORK, STORE, QUOTA)
 
-
-class DRFailureLimits:
+class DRFailureLimits(models.TextChoices):
     """The quota a failure hit (DRIM §9.7 ``limit``)."""
 
-    ALL = (
-        "instances",
-        "cores",
-        "ram",
-        "volumes",
-        "gigabytes",
-        "snapshots",
-        "ports",
-        "networks",
-        "subnets",
-        "routers",
-        "floating-ips",
-        "security-groups",
-        "security-group-rules",
-        "key-pairs",
-    )
+    INSTANCES = "instances"
+    CORES = "cores"
+    RAM = "ram"
+    VOLUMES = "volumes"
+    GIGABYTES = "gigabytes"
+    SNAPSHOTS = "snapshots"
+    PORTS = "ports"
+    NETWORKS = "networks"
+    SUBNETS = "subnets"
+    ROUTERS = "routers"
+    FLOATING_IPS = "floating-ips"
+    SECURITY_GROUPS = "security-groups"
+    SECURITY_GROUP_RULES = "security-group-rules"
+    KEY_PAIRS = "key-pairs"
 
 
-class DRRecoveryPhases:
+class DRRecoveryPhases(models.TextChoices):
     """The two phases of a recovery's boot (DRIM §9.6): infrastructure boots
     before the before-applications gates, applications after them."""
 
     INFRASTRUCTURE = "infrastructure"
     APPLICATIONS = "applications"
-
-    ALL = (INFRASTRUCTURE, APPLICATIONS)
 
 
 class DREventSources(models.TextChoices):
@@ -411,15 +389,13 @@ class DRValidationLevels(models.TextChoices):
     APPLICATION = "application", _("Application")
 
 
-class DRProtectionStatuses:
+class DRProtectionStatuses(models.TextChoices):
     """Whether the newest package keeps to the RPO: ok when it is younger,
     stale when it is older or there is none, none when no RPO is declared."""
 
     OK = "ok"
     STALE = "stale"
     NONE = "none"
-
-    ALL = (OK, STALE, NONE)
 
 
 class DRGateOperations(models.TextChoices):
@@ -509,3 +485,101 @@ class DRPlanRowTypes(models.TextChoices):
 
     STEP = "step", "Step"
     GATE = "gate", "Gate"
+
+
+class AvailabilityStatuses(models.TextChoices):
+    """Statuses of a result."""
+
+    KNOWN = "known"
+    PARTIAL = "partial"
+    UNKNOWN = "unknown"
+
+
+class AvailabilityMethods(models.TextChoices):
+    """How the service figure was found: every state of the sites enumerated,
+    or, beyond MAX_ENUMERATED_SITES sites, the product of the components'
+    values."""
+
+    EXACT = "exact"
+    APPROXIMATE = "approximate"
+
+
+class AvailabilityExclusionReasons(models.TextChoices):
+    """Why a component does not count toward the service figure."""
+
+    SOFT_DEPENDENCY = "soft-dependency"
+    NOT_CRITICAL = "not-critical"
+    OFF_PATH = "off-path"
+    OPERATOR_ACCESS = "operator-access"
+    HIDDEN = "hidden"
+
+
+class SinglePointOfFailureReasons(models.TextChoices):
+    """Why a component on the path is a single point of failure."""
+
+    SINGLE_COPY = "single-copy"
+    SINGLE_SITE = "single-site"
+
+
+class DRPlanStages(models.TextChoices):
+    """The steps of a recover, validate or failback operation, in run order."""
+
+    FREEZE = "freeze"
+    CAPTURE = "capture"
+    TRANSFER = "transfer"
+    RESTORE = "restore"
+    BOOT = "boot"
+    CHECKS = "checks"
+    SWITCHOVER = "switchover"
+    HANDOVER = "handover"
+    TEARDOWN = "teardown"
+    DECOMMISSION = "decommission"
+
+
+class DRPlanFindingCodes(models.TextChoices):
+    """What stands in the way of a plan's operation."""
+
+    NO_APPROVER = "no-approver"
+    NO_CUSTODIAN = "no-custodian"
+    OVER_RTO = "over-rto"
+    TIMEOUT_OVER_RTO = "timeout-over-rto"
+    MISSING_LEVEL = "missing-level"
+    NO_ROLES = "no-roles"
+    UNSUPPORTED = "unsupported"
+    LEVEL_CONFLICT = "level-conflict"
+
+
+class DRSupportLevels(models.TextChoices):
+    """How well a target supports a capability, best first."""
+
+    FAITHFUL = "faithful"
+    DEGRADED = "degraded"
+    DROPPED = "dropped"
+    UNSUPPORTED = "unsupported"
+    UNKNOWN = "unknown"
+
+
+class DRRecoveryBases(models.TextChoices):
+    """What the estimate of a recovery plan's stage rests on."""
+
+    MEASURED_VALIDATION = "measured-validation"
+    MEASURED_BACKUP = "measured-backup"
+    DESCRIPTOR = "descriptor"
+    DEFAULT = "default"
+
+
+class DRRecoveryGapKinds(models.TextChoices):
+    """What a recovery would miss."""
+
+    SECRET_WITHOUT_SOURCE = "secret-without-source"
+    COMPONENT_WITHOUT_CHECKS = "component-without-checks"
+    SINGLE_POINT_OF_FAILURE = "single-point-of-failure"
+    NO_TARGET_PROFILE = "no-target-profile"
+    NO_PACKAGE = "no-package"
+
+
+class ServiceCharges(models.TextChoices):
+    """How often a service's cost is charged."""
+
+    MONTHLY = "monthly"
+    ONE_TIME = "one_time"

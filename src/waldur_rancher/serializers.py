@@ -21,16 +21,15 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Project, ServiceSettings, VirtualMachine
 from waldur_openstack import models as openstack_models
+from waldur_openstack.enums import EtherTypes
 from waldur_openstack.serializers import (
     _validate_instance_security_groups,
     validate_security_group_rule,
 )
 from waldur_rancher.enums import (
-    AGENT_ROLE,
-    RANCHER_TEMPLATE_QUESTION_TYPE,
-    ROLE_CHOICES,
-    SERVER_ROLE,
+    NodeRoles,
     RoleScopeType,
+    TemplateQuestionTypes,
 )
 
 from . import models, utils, validators
@@ -278,7 +277,7 @@ class RancherBaseNodeSerializer(
     data_volumes = DataVolumeSerializer(many=True, write_only=True, required=False)
     memory = serializers.IntegerField(write_only=True, required=False)
     cpu = serializers.IntegerField(write_only=True, required=False)
-    role = serializers.ChoiceField(choices=ROLE_CHOICES)
+    role = serializers.ChoiceField(choices=NodeRoles.choices)
     tenant = serializers.HyperlinkedRelatedField(
         queryset=openstack_models.Tenant.objects.all(),
         view_name="openstack-tenant-detail",
@@ -547,7 +546,7 @@ class RancherClusterSerializer(
         return attrs
 
     def validate_nodes(self, nodes):
-        if len([node for node in nodes if node["role"] == SERVER_ROLE]) not in [
+        if len([node for node in nodes if node["role"] == NodeRoles.SERVER]) not in [
             1,
             3,
             5,
@@ -559,7 +558,7 @@ class RancherClusterSerializer(
                 % len(nodes)
             )
 
-        if not len([node for node in nodes if node["role"] == AGENT_ROLE]):
+        if not len([node for node in nodes if node["role"] == NodeRoles.AGENT]):
             raise serializers.ValidationError(_("Count of agent nodes must be min 1."))
 
         return nodes
@@ -1413,16 +1412,16 @@ class RancherCreateManagementSecurityGroupSerializer(serializers.Serializer):
         initial="192.168.42.0/24",
     )
     ethertype = serializers.ChoiceField(
-        choices=openstack_models.SecurityGroupRule.ETHER_TYPES,
-        initial=openstack_models.SecurityGroupRule.IPv4,
-        default=openstack_models.SecurityGroupRule.IPv4,
+        choices=EtherTypes.choices,
+        initial=EtherTypes.IPV4,
+        default=EtherTypes.IPV4,
     )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
         validators = {
-            openstack_models.SecurityGroupRule.IPv4: is_valid_ipv4_cidr,
-            openstack_models.SecurityGroupRule.IPv6: is_valid_ipv6_cidr,
+            EtherTypes.IPV4: is_valid_ipv4_cidr,
+            EtherTypes.IPV6: is_valid_ipv6_cidr,
         }
         validator = validators[attrs["ethertype"]]
         if not validator(attrs["cidr"]):
@@ -1500,7 +1499,7 @@ class RancherFieldPropsSerializer(serializers.Serializer):
 
 
 class RancherTemplateBaseQuestionSerializer(RancherFieldPropsSerializer):
-    type = serializers.ChoiceField(choices=RANCHER_TEMPLATE_QUESTION_TYPE)
+    type = serializers.ChoiceField(choices=TemplateQuestionTypes.choices)
     default = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     group = serializers.CharField(required=False)
     showIf = serializers.CharField(required=False)

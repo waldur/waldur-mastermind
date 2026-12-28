@@ -44,17 +44,16 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from waldur_mastermind.proposal.enums import (
     POST_AWARD_PHASES,
     STEP_OUTCOMES_BY_SET,
+    StatusLabelAudiences,
     StepKinds,
     WorkflowStepInstanceStatuses,
 )
 
-APPLICANT = "applicant"
-EVALUATORS = "evaluators"
-CALL_TEAM = "call_team"
-OFFERING_TEAM = "offering_team"
-AUDIENCES = (APPLICANT, EVALUATORS, CALL_TEAM, OFFERING_TEAM)
 # The audience whose labels stand in, state by state, for those left unset.
-FALLBACK = {CALL_TEAM: EVALUATORS, OFFERING_TEAM: EVALUATORS}
+FALLBACK = {
+    StatusLabelAudiences.CALL_TEAM: StatusLabelAudiences.EVALUATORS,
+    StatusLabelAudiences.OFFERING_TEAM: StatusLabelAudiences.EVALUATORS,
+}
 
 ACTIVE = "active"
 COMPLETED = "completed"
@@ -109,7 +108,7 @@ def _text(value, where, audience):
             f"{', '.join('{' + n + '}' for n in unknown)}. "
             f"Allowed: {', '.join('{' + n + '}' for n in PLACEHOLDERS)}."
         )
-    if named and audience == APPLICANT:
+    if named and audience == StatusLabelAudiences.APPLICANT:
         raise _invalid(
             f"{where} cannot show counts: the applicant is not told how "
             "their evaluation is staffed."
@@ -128,15 +127,15 @@ def clean(labels, outcome_set):
             '"call_team": {...}, "offering_team": {...}}, or empty to keep '
             "the computed labels."
         )
-    unknown = set(labels) - set(AUDIENCES)
+    unknown = set(labels) - set(StatusLabelAudiences.values)
     if unknown:
         raise _invalid(
             f"Unknown audience(s): {', '.join(sorted(unknown))}. "
-            f"Allowed: {', '.join(AUDIENCES)}."
+            f"Allowed: {', '.join(StatusLabelAudiences.values)}."
         )
     allowed_outcomes = STEP_OUTCOMES_BY_SET.get(outcome_set, ())
     cleaned = {}
-    for audience in AUDIENCES:
+    for audience in StatusLabelAudiences.values:
         entry = labels.get(audience)
         if entry in (None, ""):
             continue
@@ -218,7 +217,9 @@ def configured(call_step, audience):
     evaluators'."""
     if call_step is None:
         return {}
-    if audience == APPLICANT and not applies_to_applicant(call_step):
+    if audience == StatusLabelAudiences.APPLICANT and not applies_to_applicant(
+        call_step
+    ):
         return {}
     if isinstance(call_step, dict):
         labels = call_step.get("status_labels") or {}

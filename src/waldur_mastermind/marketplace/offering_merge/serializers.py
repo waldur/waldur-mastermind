@@ -6,9 +6,10 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
+from waldur_mastermind.marketplace.enums import OfferingMergeAreas, OfferingMergeEffects
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 
-from . import coverage, models
+from . import models
 
 
 class OfferingMergeIssueSerializer(serializers.Serializer):
@@ -49,12 +50,12 @@ class OfferingMergeEntrySerializer(serializers.Serializer):
         help_text="Coverage registry entry, as model.Field label."
     )
     area = serializers.ChoiceField(
-        choices=coverage.AREAS,
+        choices=OfferingMergeAreas.choices,
         help_text="Part of the service the rows belong to.",
     )
     area_title = serializers.CharField(help_text="The area, for a human reader.")
     effect = serializers.ChoiceField(
-        choices=coverage.EFFECTS,
+        choices=OfferingMergeEffects.choices,
         help_text="What the merge does to the rows.",
     )
     effect_title = serializers.CharField(help_text="The effect, for a human reader.")

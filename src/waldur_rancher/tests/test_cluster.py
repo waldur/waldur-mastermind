@@ -24,6 +24,7 @@ from waldur_mastermind.marketplace.tests.factories import (
 )
 from waldur_mastermind.marketplace_rancher.const import DEPLOYMENT_MODE_SELF_MANAGED
 from waldur_openstack import models as openstack_models
+from waldur_openstack.enums import EtherTypes, SecurityGroupRuleDirections
 from waldur_openstack.tests import (
     factories as openstack_factories,
 )
@@ -629,11 +630,11 @@ class ClusterGroupCreateTest(BaseClusterCreateTest):
         group = openstack_models.SecurityGroup.objects.get(uuid=group_uuid)
         self.assertEqual(
             present(group.rules.first()).direction,
-            openstack_models.SecurityGroupRule.INGRESS,
+            SecurityGroupRuleDirections.INGRESS,
         )
         self.assertEqual(
             present(group.rules.first()).ethertype,
-            openstack_models.SecurityGroupRule.IPv4,
+            EtherTypes.IPV4,
         )
         self.assertEqual(present(group.rules.first()).cidr, "192.168.77.0/24")
         self.assertEqual(present(group.rules.first()).to_port, 443)

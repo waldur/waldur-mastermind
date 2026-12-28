@@ -6,8 +6,6 @@ from waldur_core.configuration.groups import SettingsGroup, setting
 from waldur_core.configuration.rules import SettingKind
 from waldur_mastermind.marketplace import enums as marketplace_enums
 
-OFFERING_VISIBILITY_CHOICES = marketplace_enums.OfferingVisibilityModes.choices
-
 OFFERING_TYPE_CHOICES = [
     *marketplace_enums.OfferingTypes.choices,
     # Former name of the site-agent type. Deployment files and API clients may
@@ -15,8 +13,6 @@ OFFERING_TYPE_CHOICES = [
     # discard the whole DISABLED_OFFERING_TYPES value.
     (marketplace_enums.LEGACY_SITE_AGENT_OFFERING, "Site Agent (legacy name)"),
 ]
-
-SUPPORT_BACKEND_CHOICES = marketplace_enums.SupportBackendType.choices
 
 
 @dataclass(frozen=True)
@@ -68,7 +64,7 @@ class OfferingAccessSettings(
     restricted_offering_visibility_mode: str = setting(
         default=marketplace_enums.OfferingVisibilityModes.SHOW_ALL.value,
         public=True,
-        choices=OFFERING_VISIBILITY_CHOICES,
+        choices=marketplace_enums.OfferingVisibilityModes.choices,
         help_text="Controls offering visibility for regular users. "
         "'show_all': Show all shared offerings (current behavior). "
         "'show_restricted_disabled': Show all but mark inaccessible as disabled. "
@@ -153,7 +149,7 @@ class ServiceDeskSettings(
     active_backend_type: str = setting(
         default=marketplace_enums.SupportBackendType.BASIC.value,
         public=True,
-        choices=SUPPORT_BACKEND_CHOICES,
+        choices=marketplace_enums.SupportBackendType.choices,
         help_text="Type of support backend. Possible values: basic, atlassian, zammad, smax.",
     )
     display_request_type: bool = setting(

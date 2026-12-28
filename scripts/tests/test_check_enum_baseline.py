@@ -103,7 +103,11 @@ def test_files_that_were_not_scanned_are_not_fixed():
 def test_write_only_drops_entries_unless_new_ones_are_accepted():
     new = check.Violation("src/c.py", 1, "literal-choices", "C.kind")
     result = check.compare([A, new], BASELINE, ["src"])
-    kept = {"literal-choices": {}, "plain-choices-class": {"src/a.py": ["A"]}}
+    kept = {
+        "literal-choices": {},
+        "named-choices": {},
+        "plain-choices-class": {"src/a.py": ["A"]},
+    }
 
     assert check.updated(BASELINE, result, accept_new=False) == kept
     kept["literal-choices"] = {"src/c.py": ["C.kind"]}

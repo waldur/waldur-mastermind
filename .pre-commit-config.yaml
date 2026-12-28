@@ -71,7 +71,7 @@ repos:
 
       - id: semgrep
         name: run Semgrep static guardrails
-        entry: semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off --no-git-ignore --exclude-rule semgrep.literal-choices --exclude-rule semgrep.plain-choices-class --error --quiet
+        entry: semgrep scan --config semgrep/ --max-target-bytes 5000000 --timeout 0 --metrics=off --no-git-ignore --exclude-rule semgrep.literal-choices --exclude-rule semgrep.named-choices --exclude-rule semgrep.plain-choices-class --error --quiet
         language: python
         files: '^src/.*\.py$'
         exclude: '(^|/)(tests|migrations)/'

@@ -27,6 +27,8 @@ import pathlib
 import yaml
 from django.utils.translation import gettext as _
 
+from waldur_mastermind.infosystem.enums import DRSupportLevels
+
 from . import recovery
 
 HERE = pathlib.Path(__file__).parent
@@ -34,8 +36,6 @@ HERE = pathlib.Path(__file__).parent
 SPEC = HERE / "spec"
 SCHEMA_PATH = SPEC / "manifest.schema.json"
 DESCRIPTORS = SPEC / "capability"
-
-SUPPORT_ORDER = ["faithful", "degraded", "dropped", "unsupported", "unknown"]
 
 
 @functools.cache
@@ -139,19 +139,25 @@ class Report:
         )
 
     def as_dict(self, target: str) -> dict:
-        blocking = [r for r in self.rows if r["support"] == "unsupported"]
+        blocking = [r for r in self.rows if r["support"] == DRSupportLevels.UNSUPPORTED]
         return {
             "target": target,
             "rows": self.rows,
             "blocking": len(blocking),
-            "degraded": sum(1 for r in self.rows if r["support"] == "degraded"),
-            "dropped": sum(1 for r in self.rows if r["support"] == "dropped"),
-            "unknown": sum(1 for r in self.rows if r["support"] == "unknown"),
+            "degraded": sum(
+                1 for r in self.rows if r["support"] == DRSupportLevels.DEGRADED
+            ),
+            "dropped": sum(
+                1 for r in self.rows if r["support"] == DRSupportLevels.DROPPED
+            ),
+            "unknown": sum(
+                1 for r in self.rows if r["support"] == DRSupportLevels.UNKNOWN
+            ),
             "unverified": sum(
                 1
                 for r in self.rows
                 if r["status"] == "declared"
-                and r["support"] in ("faithful", "degraded")
+                and r["support"] in (DRSupportLevels.FAITHFUL, DRSupportLevels.DEGRADED)
             ),
         }
 
@@ -162,7 +168,7 @@ def claim(caps: dict, path: str) -> dict:
     for part in path.split("."):
         if not isinstance(node, dict) or part not in node:
             return {
-                "support": "unknown",
+                "support": DRSupportLevels.UNKNOWN,
                 "status": "declared",
                 "note": _("the descriptor says nothing about `%(path)s`")
                 % {"path": path},
@@ -171,7 +177,7 @@ def claim(caps: dict, path: str) -> dict:
     if isinstance(node, dict) and "support" in node:
         return node
     return {
-        "support": "unknown",
+        "support": DRSupportLevels.UNKNOWN,
         "status": "declared",
         "note": _("`%(path)s` is not a claim") % {"path": path},
     }
@@ -190,7 +196,7 @@ def check_semantics(spec: dict, report: Report):
                 report.add(
                     "manifest",
                     f"relationships[].{end}={relationship.get(end)}",
-                    "unsupported",
+                    DRSupportLevels.UNSUPPORTED,
                     _("names a component that does not exist"),
                 )
 
@@ -212,7 +218,7 @@ def check_semantics(spec: dict, report: Report):
         report.add(
             "manifest",
             "relationships",
-            "unsupported",
+            DRSupportLevels.UNSUPPORTED,
             _(
                 "cycle among %(names)s: a restore must refuse it before creating "
                 "anything (§6.4)"
@@ -232,7 +238,7 @@ def check_semantics(spec: dict, report: Report):
             report.add(
                 "manifest",
                 f"validation level `{level.get('name')}`",
-                "unsupported",
+                DRSupportLevels.UNSUPPORTED,
                 _(
                     "not a known level: its checks would be skipped and the run "
                     "still reported as passed"
@@ -246,21 +252,21 @@ def check_semantics(spec: dict, report: Report):
                 report.add(
                     "manifest",
                     f"check {check.get('type')} target={target}",
-                    "unsupported",
+                    DRSupportLevels.UNSUPPORTED,
                     _("target does not resolve to any declared component"),
                 )
             if check.get("from") and check["from"] not in names | {"dr-service"}:
                 report.add(
                     "manifest",
                     f"check {check.get('type')} from={check['from']}",
-                    "unsupported",
+                    DRSupportLevels.UNSUPPORTED,
                     _("`from` is neither a component nor dr-service"),
                 )
             if check.get("expect") == "blocked":
                 report.add(
                     "validation",
                     f"negative assertion {check.get('from', '')} -> {target}",
-                    "degraded",
+                    DRSupportLevels.DEGRADED,
                     _(
                         "§8.2a: evidence only if the target is shown to be "
                         "listening; otherwise reported inconclusive"
@@ -268,13 +274,16 @@ def check_semantics(spec: dict, report: Report):
                 )
     if declared == 0:
         report.add(
-            "validation", "checks", "unsupported", _("no checks declared at all")
+            "validation",
+            "checks",
+            DRSupportLevels.UNSUPPORTED,
+            _("no checks declared at all"),
         )
     else:
         report.add(
             "validation",
             "check census",
-            "faithful",
+            DRSupportLevels.FAITHFUL,
             _("%(count)s checks declared; the report states how many executed")
             % {"count": declared},
         )
@@ -282,7 +291,7 @@ def check_semantics(spec: dict, report: Report):
         report.add(
             "validation",
             "application level",
-            "degraded",
+            DRSupportLevels.DEGRADED,
             _(
                 "no level-3 check: a torn or partial capture boots and passes every "
                 "infrastructure check (§8.2). Add an application check to the DR "
@@ -297,7 +306,7 @@ def check_semantics(spec: dict, report: Report):
                     report.add(
                         "disks",
                         f"{component['name']}.{disk['name']}",
-                        "degraded",
+                        DRSupportLevels.DEGRADED,
                         _(
                             "no guestIdentity: device paths do not survive a "
                             "restore, so a /dev/vdX reference in the guest will "
@@ -324,7 +333,7 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
             report.add(
                 "landing",
                 f"{name} -> {zone_name}",
-                "unsupported",
+                DRSupportLevels.UNSUPPORTED,
                 _("this target publishes no landing zone `%(zone)s` (has: %(zones)s)")
                 % {"zone": zone_name, "zones": sorted(zones)},
             )
@@ -333,7 +342,7 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
             report.add(
                 "landing",
                 f"{name} -> {zone_name}",
-                "unsupported",
+                DRSupportLevels.UNSUPPORTED,
                 _("zone `%(zone)s` accepts %(accepts)s, not `%(kind)s`")
                 % {"zone": zone_name, "accepts": zone.get("accepts"), "kind": kind},
             )
@@ -352,7 +361,7 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                     report.add(
                         "disks",
                         f"{name}.{disk['name']} guestIdentity {unmet}",
-                        "dropped",
+                        DRSupportLevels.DROPPED,
                         _("target honors %(values)s only")
                         % {"values": have.get("values")},
                     )
@@ -367,13 +376,14 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
             usable = [
                 method
                 for method in ("fs-freeze", "vm-poweroff")
-                if claim(caps, f"consistency.{method}")["support"] == "faithful"
+                if claim(caps, f"consistency.{method}")["support"]
+                == DRSupportLevels.FAITHFUL
             ]
             if usable:
                 report.add(
                     "consistency",
                     f"{name} requested=quiesced",
-                    "faithful",
+                    DRSupportLevels.FAITHFUL,
                     _("achievable via %(methods)s, the only order-independent methods")
                     % {"methods": usable},
                 )
@@ -381,7 +391,7 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
                 report.add(
                     "consistency",
                     f"{name} requested=quiesced",
-                    "unsupported",
+                    DRSupportLevels.UNSUPPORTED,
                     _(
                         "no order-independent method: snapshot capture depends on "
                         "order and must not be reported quiesced"
@@ -410,13 +420,14 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
 
         for adaptation in component.get("restore", {}).get("guestAdaptation", []):
             claimed = claim(caps, f"guestAdaptation.{adaptation['type']}")
-            if claimed["support"] in ("unsupported", "unknown") and adaptation.get(
-                "required"
-            ):
+            if claimed["support"] in (
+                DRSupportLevels.UNSUPPORTED,
+                DRSupportLevels.UNKNOWN,
+            ) and adaptation.get("required"):
                 report.add(
                     "guestAdaptation",
                     f"{name} {adaptation['type']}",
-                    "unsupported",
+                    DRSupportLevels.UNSUPPORTED,
                     _("declared required and this target cannot perform it"),
                 )
             else:
@@ -454,7 +465,7 @@ def check_capabilities(spec: dict, descriptor: dict, report: Report):
             report.add(
                 "orchestration",
                 f"gate {relationship['from']}->{relationship['to']}",
-                "dropped",
+                DRSupportLevels.DROPPED,
                 _(
                     "`from: %(prober)s` has no declared path to zone `%(zone)s`: "
                     "the gate cannot be executed"
@@ -505,9 +516,14 @@ def run(
     errors = schema_errors(manifest)
     if errors:
         for error in errors[:20]:
-            report.add("schema", "drim-v1beta1", "unsupported", error)
+            report.add("schema", "drim-v1beta1", DRSupportLevels.UNSUPPORTED, error)
     else:
-        report.add("schema", "drim-v1beta1", "faithful", _("the manifest validates"))
+        report.add(
+            "schema",
+            "drim-v1beta1",
+            DRSupportLevels.FAITHFUL,
+            _("the manifest validates"),
+        )
     spec = manifest.get("spec", {})
     check_semantics(spec, report)
     if descriptor:
@@ -517,7 +533,7 @@ def run(
         report.add(
             "target",
             "capability descriptor",
-            "unknown",
+            DRSupportLevels.UNKNOWN,
             _(
                 "no DR profile with a capability descriptor: nothing is known of "
                 "what a target can honor"
@@ -530,6 +546,10 @@ def run(
     if row is not None:
         report.add(**row)
     report.rows.sort(
-        key=lambda r: (r["area"], -SUPPORT_ORDER.index(r["support"]), r["item"])
+        key=lambda r: (
+            r["area"],
+            -DRSupportLevels.values.index(r["support"]),
+            r["item"],
+        )
     )
     return report.as_dict(target)

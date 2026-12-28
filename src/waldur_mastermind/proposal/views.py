@@ -2773,7 +2773,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 OpenApiTypes.STR,
                 OpenApiParameter.QUERY,
                 many=True,
-                enum=[state for state, _label in ProposalStates.choices],
+                enum=ProposalStates.values,
                 description="Limit the export to proposals in these states.",
             ),
         ],
@@ -6249,7 +6249,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 OpenApiTypes.STR,
                 OpenApiParameter.QUERY,
                 many=True,
-                enum=call_people.PersonKind.ALL,
+                enum=call_people.PersonKind.values,
                 description="Kind of position. Repeat to list several.",
             ),
             OpenApiParameter(

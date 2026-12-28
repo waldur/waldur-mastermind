@@ -34,6 +34,7 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.policy.enums import SlurmLimitTypes
 
 from . import (
     filters,
@@ -483,12 +484,16 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
                 saved_policy = models.SlurmPeriodicUsagePolicy.objects.filter(
                     scope=resource.offering
                 ).first()
-                limit_type = saved_policy.limit_type if saved_policy else "GrpTRESMins"
-            if limit_type == "GrpTRESMins":
+                limit_type = (
+                    saved_policy.limit_type
+                    if saved_policy
+                    else SlurmLimitTypes.GRP_TRES_MINS
+                )
+            if limit_type == SlurmLimitTypes.GRP_TRES_MINS:
                 settings["grp_tres_mins"] = resource.limits
-            elif limit_type == "MaxTRESMins":
+            elif limit_type == SlurmLimitTypes.MAX_TRES_MINS:
                 settings["max_tres_mins"] = resource.limits
-            elif limit_type == "GrpTRES":
+            elif limit_type == SlurmLimitTypes.GRP_TRES:
                 settings["grp_tres"] = resource.limits
 
         preview_commands = slurm_commands.generate_preview_commands(

@@ -6,8 +6,9 @@
     enums FILE ...   # check some files, as the pre-commit hook does
     enums --write    # record the violations that were fixed
 
-``semgrep/enums.yaml`` reports classes that list ``CHOICES`` by hand and literal
-lists passed as ``choices=``. Those that predate the rules are recorded in
+``semgrep/enums.yaml`` reports classes that list ``CHOICES`` by hand, and literal
+lists and constants passed as ``choices=``. Those that predate the rules, and the
+few constants that are not a set of ours (ISO countries), are recorded in
 ``docs/architecture/enum-baseline.json``, by file and by name: ``Order.States``
 for a class, ``OrderSerializer.kind`` for a field. No line numbers and no
 values, so adding a member to a recorded class does not trip the check.
@@ -34,7 +35,11 @@ ROOT = Path(__file__).resolve().parent.parent
 RULES = ROOT / "semgrep" / "enums.yaml"
 DEFAULT_BASELINE = ROOT / "docs" / "architecture" / "enum-baseline.json"
 
-NODE_TYPES = {"literal-choices": ast.Call, "plain-choices-class": ast.ClassDef}
+NODE_TYPES = {
+    "literal-choices": ast.Call,
+    "named-choices": ast.Call,
+    "plain-choices-class": ast.ClassDef,
+}
 
 Baseline = dict[str, dict[str, list[str]]]
 

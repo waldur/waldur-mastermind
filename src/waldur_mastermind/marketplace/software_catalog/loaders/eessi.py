@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import requests
 
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
+
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.software_catalog.models import SoftwareCatalog
 
@@ -68,7 +70,7 @@ def is_eessi_catalog(catalog: SoftwareCatalog) -> bool:
     name or metadata: both come from the pusher, and taking it for EESSI
     would make FirecREST load an EESSI module in every job on its offerings.
     """
-    if catalog.pushed or catalog.catalog_type != "binary_runtime":
+    if catalog.pushed or catalog.catalog_type != SoftwareCatalogTypes.BINARY_RUNTIME:
         return False
     metadata = catalog.metadata or {}
     return catalog.name.upper() == "EESSI" or any(
@@ -99,7 +101,7 @@ def cpu_targets_for_catalog(catalog: SoftwareCatalog) -> list[dict[str, str]]:
     and the ``cpu_microarchitecture`` list filter. Other catalog types return
     an empty list.
     """
-    if catalog.catalog_type != "binary_runtime":
+    if catalog.catalog_type != SoftwareCatalogTypes.BINARY_RUNTIME:
         return []
 
     metadata = catalog.metadata or {}
@@ -164,7 +166,9 @@ class EESSICatalogLoader(BaseCatalogLoader):
         include_extensions: bool = True,
     ):
         # Initialize base class first to get logger
-        super().__init__(catalog_name, "temp_version", "binary_runtime")
+        super().__init__(
+            catalog_name, "temp_version", SoftwareCatalogTypes.BINARY_RUNTIME
+        )
 
         # Auto-detect version from API data
         if catalog_version == "auto":

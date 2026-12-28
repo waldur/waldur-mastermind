@@ -14,6 +14,7 @@ from atlassian import ServiceDesk
 from atlassian.errors import ApiError, ApiNotFoundError, ApiPermissionError
 
 from waldur_core.structure.exceptions import ServiceBackendError
+from waldur_mastermind.support.enums import AtlassianAuthMethods
 
 from .atlassian import ClientCredentialsAuth, get_cloud_gateway_url
 
@@ -71,7 +72,10 @@ class AtlassianDiscoveryService:
         is resolved to the gateway URL for that method.
         """
         if self._api_url is None:
-            if self.credentials.auth_method == "oauth2_client_credentials":
+            if (
+                self.credentials.auth_method
+                == AtlassianAuthMethods.OAUTH2_CLIENT_CREDENTIALS
+            ):
                 self._api_url = get_cloud_gateway_url(
                     self.credentials.api_url, self.credentials.verify_ssl
                 )
@@ -90,7 +94,10 @@ class AtlassianDiscoveryService:
             "verify_ssl": self.credentials.verify_ssl,
         }
 
-        if self.credentials.auth_method == "oauth2_client_credentials":
+        if (
+            self.credentials.auth_method
+            == AtlassianAuthMethods.OAUTH2_CLIENT_CREDENTIALS
+        ):
             logger.info("Creating discovery client with OAuth 2.0 client credentials")
             client = ServiceDesk(cloud=True, **base_kwargs)
             client._session.auth = ClientCredentialsAuth(
@@ -99,14 +106,14 @@ class AtlassianDiscoveryService:
                 self.credentials.verify_ssl,
             )
             return client
-        elif self.credentials.auth_method == "personal_access_token":
+        elif self.credentials.auth_method == AtlassianAuthMethods.PERSONAL_ACCESS_TOKEN:
             logger.info(
                 "Creating discovery client with Personal Access Token authentication"
             )
             return ServiceDesk(
                 token=self.credentials.personal_access_token, **base_kwargs
             )
-        elif self.credentials.auth_method == "api_token":
+        elif self.credentials.auth_method == AtlassianAuthMethods.API_TOKEN:
             logger.info("Creating discovery client with API Token authentication")
             return ServiceDesk(
                 username=self.credentials.email,

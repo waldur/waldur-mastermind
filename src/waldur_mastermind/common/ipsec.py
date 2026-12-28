@@ -17,46 +17,20 @@ from waldur_mastermind.common.cidr import (
     _policy_networks,
     cidr_value_networks,
 )
+from waldur_mastermind.common.enums import (
+    IkeVersions,
+    IpsecDhGroups,
+    IpsecDpdActions,
+    IpsecEncryptionAlgorithms,
+    IpsecIntegrityAlgorithms,
+)
 
 IPSEC_VPN_CONFIG_FIELD_TYPE = "ipsec_vpn_config"
 
-IPSEC_ENCRYPTION_ALGORITHMS = (
-    ("aes128", "AES-128"),
-    ("aes192", "AES-192"),
-    ("aes256", "AES-256"),
-    ("aes128gcm16", "AES-128-GCM"),
-    ("aes256gcm16", "AES-256-GCM"),
-    ("chacha20poly1305", "ChaCha20-Poly1305"),
-)
-IPSEC_INTEGRITY_ALGORITHMS = (
-    ("sha1", "SHA-1"),
-    ("sha256", "SHA-256"),
-    ("sha384", "SHA-384"),
-    ("sha512", "SHA-512"),
-)
-IPSEC_DH_GROUPS = (
-    (2, "MODP 1024 (group 2)"),
-    (5, "MODP 1536 (group 5)"),
-    (14, "MODP 2048 (group 14)"),
-    (15, "MODP 3072 (group 15)"),
-    (16, "MODP 4096 (group 16)"),
-    (19, "ECP 256 (group 19)"),
-    (20, "ECP 384 (group 20)"),
-    (21, "ECP 521 (group 21)"),
-    (31, "Curve25519 (group 31)"),
-)
 # Left out of the allowed lists unless a provider names them.
-IPSEC_WEAK_INTEGRITY_ALGORITHMS = ("sha1",)
-IPSEC_WEAK_DH_GROUPS = (2, 5)
+IPSEC_WEAK_INTEGRITY_ALGORITHMS = (IpsecIntegrityAlgorithms.SHA1,)
+IPSEC_WEAK_DH_GROUPS = (IpsecDhGroups.MODP_1024, IpsecDhGroups.MODP_1536)
 
-IKE_VERSION_IKEV1 = "ikev1"
-IKE_VERSION_IKEV2 = "ikev2"
-IKE_VERSIONS = ((IKE_VERSION_IKEV2, "IKEv2"), (IKE_VERSION_IKEV1, "IKEv1"))
-IPSEC_DPD_ACTIONS = (
-    ("restart", "Restart the tunnel"),
-    ("clear", "Close the tunnel"),
-    ("hold", "Hold traffic until the peer is back"),
-)
 
 # Built-in phase policies: what applies where the provider sets nothing.
 IPSEC_PHASE_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -66,9 +40,9 @@ IPSEC_PHASE_DEFAULTS: dict[str, dict[str, Any]] = {
         "lifetime_min": 3600,
         "lifetime_max": 86400,
         "defaults": {
-            "encryption": "aes256",
-            "integrity": "sha256",
-            "dh_group": 14,
+            "encryption": IpsecEncryptionAlgorithms.AES256,
+            "integrity": IpsecIntegrityAlgorithms.SHA256,
+            "dh_group": IpsecDhGroups.MODP_2048,
             "lifetime": 28800,
         },
     },
@@ -78,8 +52,8 @@ IPSEC_PHASE_DEFAULTS: dict[str, dict[str, Any]] = {
         "lifetime_min": 900,
         "lifetime_max": 28800,
         "defaults": {
-            "encryption": "aes256",
-            "integrity": "sha256",
+            "encryption": IpsecEncryptionAlgorithms.AES256,
+            "integrity": IpsecIntegrityAlgorithms.SHA256,
             "pfs_group": 14,
             "lifetime": 3600,
         },
@@ -156,12 +130,12 @@ class IpsecPhase1Serializer(serializers.Serializer):
     """IKE (phase 1) proposal of a tunnel."""
 
     encryption = serializers.ChoiceField(
-        choices=IPSEC_ENCRYPTION_ALGORITHMS, required=False
+        choices=IpsecEncryptionAlgorithms.choices, required=False
     )
     integrity = serializers.ChoiceField(
-        choices=IPSEC_INTEGRITY_ALGORITHMS, required=False
+        choices=IpsecIntegrityAlgorithms.choices, required=False
     )
-    dh_group = serializers.ChoiceField(choices=IPSEC_DH_GROUPS, required=False)
+    dh_group = serializers.ChoiceField(choices=IpsecDhGroups.choices, required=False)
     lifetime = serializers.IntegerField(
         min_value=1, required=False, help_text=_("In seconds.")
     )
@@ -171,13 +145,13 @@ class IpsecPhase2Serializer(serializers.Serializer):
     """ESP (phase 2) proposal of a tunnel."""
 
     encryption = serializers.ChoiceField(
-        choices=IPSEC_ENCRYPTION_ALGORITHMS, required=False
+        choices=IpsecEncryptionAlgorithms.choices, required=False
     )
     integrity = serializers.ChoiceField(
-        choices=IPSEC_INTEGRITY_ALGORITHMS, required=False
+        choices=IpsecIntegrityAlgorithms.choices, required=False
     )
     pfs_group = serializers.ChoiceField(
-        choices=IPSEC_DH_GROUPS,
+        choices=IpsecDhGroups.choices,
         required=False,
         allow_null=True,
         help_text=_("Null for no perfect forward secrecy."),
@@ -189,19 +163,19 @@ class IpsecPhase2Serializer(serializers.Serializer):
 
 class IpsecPhase1PolicySerializer(serializers.Serializer):
     encryption = serializers.ListField(
-        child=serializers.ChoiceField(choices=IPSEC_ENCRYPTION_ALGORITHMS),
+        child=serializers.ChoiceField(choices=IpsecEncryptionAlgorithms.choices),
         required=False,
         allow_empty=False,
         help_text=_("Allowed. Every algorithm when omitted."),
     )
     integrity = serializers.ListField(
-        child=serializers.ChoiceField(choices=IPSEC_INTEGRITY_ALGORITHMS),
+        child=serializers.ChoiceField(choices=IpsecIntegrityAlgorithms.choices),
         required=False,
         allow_empty=False,
         help_text=_("Allowed. Every algorithm but sha1 when omitted."),
     )
     dh_groups = serializers.ListField(
-        child=serializers.ChoiceField(choices=IPSEC_DH_GROUPS),
+        child=serializers.ChoiceField(choices=IpsecDhGroups.choices),
         required=False,
         allow_empty=False,
         help_text=_("Allowed. Every group but 2 and 5 when omitted."),
@@ -213,19 +187,19 @@ class IpsecPhase1PolicySerializer(serializers.Serializer):
 
 class IpsecPhase2PolicySerializer(serializers.Serializer):
     encryption = serializers.ListField(
-        child=serializers.ChoiceField(choices=IPSEC_ENCRYPTION_ALGORITHMS),
+        child=serializers.ChoiceField(choices=IpsecEncryptionAlgorithms.choices),
         required=False,
         allow_empty=False,
         help_text=_("Allowed. Every algorithm when omitted."),
     )
     integrity = serializers.ListField(
-        child=serializers.ChoiceField(choices=IPSEC_INTEGRITY_ALGORITHMS),
+        child=serializers.ChoiceField(choices=IpsecIntegrityAlgorithms.choices),
         required=False,
         allow_empty=False,
         help_text=_("Allowed. Every algorithm but sha1 when omitted."),
     )
     pfs_groups = serializers.ListField(
-        child=serializers.ChoiceField(choices=IPSEC_DH_GROUPS, allow_null=True),
+        child=serializers.ChoiceField(choices=IpsecDhGroups.choices, allow_null=True),
         required=False,
         allow_empty=False,
         help_text=_(
@@ -294,7 +268,7 @@ class IpsecProviderEndSerializer(serializers.Serializer):
 class IpsecDpdSerializer(serializers.Serializer):
     """Dead peer detection."""
 
-    action = serializers.ChoiceField(choices=IPSEC_DPD_ACTIONS)
+    action = serializers.ChoiceField(choices=IpsecDpdActions.choices)
     interval = serializers.IntegerField(min_value=1, help_text=_("In seconds."))
     timeout = serializers.IntegerField(min_value=1, help_text=_("In seconds."))
 
@@ -322,7 +296,7 @@ class IpsecVpnConfigSerializer(serializers.Serializer):
         child=serializers.CharField(allow_blank=True),
         help_text=_("Networks behind the customer's gateway."),
     )
-    ike_version = serializers.ChoiceField(choices=IKE_VERSIONS, required=False)
+    ike_version = serializers.ChoiceField(choices=IkeVersions.choices, required=False)
     phase1 = IpsecPhase1Serializer(required=False)
     phase2 = IpsecPhase2Serializer(required=False)
     dpd = IpsecDpdSerializer(required=False, allow_null=True)
@@ -339,14 +313,13 @@ def _phase_policy(configs, phase):
     group_key = builtin["group_key"]
     allowed = {
         "encryption": list(
-            configs.get("encryption")
-            or [key for key, _label in IPSEC_ENCRYPTION_ALGORITHMS]
+            configs.get("encryption") or IpsecEncryptionAlgorithms.values
         ),
         "integrity": list(
             configs.get("integrity")
             or [
                 key
-                for key, _label in IPSEC_INTEGRITY_ALGORITHMS
+                for key, _label in IpsecIntegrityAlgorithms.choices
                 if key not in IPSEC_WEAK_INTEGRITY_ALGORITHMS
             ]
         ),
@@ -354,7 +327,7 @@ def _phase_policy(configs, phase):
             configs.get(builtin["groups_key"])
             or [
                 key
-                for key, _label in IPSEC_DH_GROUPS
+                for key, _label in IpsecDhGroups.choices
                 if key not in IPSEC_WEAK_DH_GROUPS
             ]
         ),
@@ -538,8 +511,8 @@ class IpsecVpnConfigField(serializers.Field):
                 "vpn@example.com."
             )
 
-        ike_version = submitted.get("ike_version") or IKE_VERSION_IKEV2
-        if ike_version == IKE_VERSION_IKEV1 and not policy.ikev1_allowed:
+        ike_version = submitted.get("ike_version") or IkeVersions.IKEV2
+        if ike_version == IkeVersions.IKEV1 and not policy.ikev1_allowed:
             errors["ike_version"] = _("This offering accepts IKEv2 only.")
 
         phases = {}

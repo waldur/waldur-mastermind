@@ -708,28 +708,30 @@ class FeedbackReportExportSerializer(serializers.Serializer):
         help_text="Export only these reports.",
     )
     author = serializers.ChoiceField(
-        choices=exports.AUTHOR_CHOICES,
-        default=exports.PSEUDONYM,
+        choices=enums.ExportAuthorModes.choices,
+        default=enums.ExportAuthorModes.PSEUDONYM,
         help_text="Name each author User 1, User 2 and so on, or leave authors out.",
     )
     organizations = serializers.ChoiceField(
-        choices=exports.ORGANIZATION_CHOICES, default=exports.PSEUDONYM
+        choices=enums.ExportOrganizationModes.choices,
+        default=enums.ExportOrganizationModes.PSEUDONYM,
     )
     comment = serializers.ChoiceField(
-        choices=exports.COMMENT_CHOICES,
-        default=exports.SCRUB,
+        choices=enums.ExportCommentModes.choices,
+        default=enums.ExportCommentModes.SCRUB,
         help_text="Replace personal data found in the text, on a best-effort basis.",
     )
     screenshots = serializers.ChoiceField(
-        choices=exports.SCREENSHOT_CHOICES,
-        default=exports.SHAREABLE,
+        choices=enums.ExportScreenshotModes.choices,
+        default=enums.ExportScreenshotModes.SHAREABLE,
         help_text="Include the screenshots flagged as shareable, or none.",
     )
     timestamps = serializers.ChoiceField(
-        choices=exports.TIMESTAMP_CHOICES, default=exports.DATE
+        choices=enums.ExportTimestampModes.choices,
+        default=enums.ExportTimestampModes.DATE,
     )
     triage_fields = serializers.MultipleChoiceField(
-        choices=exports.OPTIONAL_TRIAGE_FIELDS,
+        choices=enums.ExportTriageFields.choices,
         # The stubs want a set; DRF calls any default that can be called.
         default=list,  # ty: ignore[invalid-argument-type]
         help_text="Triage fields to add to the state and tags.",

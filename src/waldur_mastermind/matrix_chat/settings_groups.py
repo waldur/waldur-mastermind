@@ -6,8 +6,6 @@ from waldur_core.configuration.groups import SettingsGroup, setting
 from waldur_core.configuration.rules import SettingKind
 from waldur_mastermind.matrix_chat.enums import ExternalLoginMethods
 
-MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES = ExternalLoginMethods.choices
-
 
 @dataclass(frozen=True)
 class MatrixSettings(
@@ -86,7 +84,7 @@ class MatrixSettings(
     external_login_method: str = setting(
         default=ExternalLoginMethods.NONE.value,
         public=True,
-        choices=MATRIX_EXTERNAL_LOGIN_METHOD_CHOICES,
+        choices=ExternalLoginMethods.choices,
         help_text="How users sign in to an external Matrix client such as Element: "
         "'none' (Waldur offers no external sign-in), 'password' (for testing "
         "and sites without an identity provider: users generate a password in "

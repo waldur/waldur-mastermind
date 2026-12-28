@@ -5,8 +5,6 @@ from dataclasses import dataclass
 from waldur_core.configuration.groups import SettingsGroup, setting
 from waldur_openportal.enums import MembershipSyncModes
 
-OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES = MembershipSyncModes.choices
-
 
 @dataclass(frozen=True)
 class MembershipSyncSettings(
@@ -17,7 +15,7 @@ class MembershipSyncSettings(
 ):
     mode: str = setting(
         default=MembershipSyncModes.INVITATION.value,
-        choices=OPENPORTAL_MEMBERSHIP_SYNC_MODE_CHOICES,
+        choices=MembershipSyncModes.choices,
         help_text="How to add a user to a project when an OpenPortal award lists them as "
         "a member. "
         "'invitation': create a pending invitation, so the user accepts, agrees "

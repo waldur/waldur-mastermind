@@ -8,6 +8,7 @@ from rest_framework import serializers
 
 from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.enums import FindingSeverities
 from waldur_core.core.permissions import has_support_access
 from waldur_core.core.validators import BackendURLValidator
 from waldur_core.permissions.enums import PermissionEnum
@@ -19,15 +20,18 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
+    AgentSecretRequirements,
+    ConsistencyRules,
+    SiteAgentDeliveryProblems,
 )
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
-from waldur_mastermind.marketplace.site_agent import consistency, queries
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import (
     permissions as site_agent_permissions,
 )
+from waldur_mastermind.marketplace.site_agent import queries
 
 AgentTypeName = Literal[
     "Order processing",
@@ -183,7 +187,7 @@ OFFERING_INTEGRATION_STATUS = contributions.Contribution(
 
 
 class DeliveryProblemSerializer(serializers.Serializer):
-    problem = serializers.ChoiceField(choices=queries.PROBLEM_CHOICES)
+    problem = serializers.ChoiceField(choices=SiteAgentDeliveryProblems.choices)
     reason = serializers.CharField()
 
 
@@ -524,7 +528,7 @@ class SiteAgentConfigSecretSerializer(serializers.Serializer):
         help_text="The backend that reads it; null for the offering's own fields.",
     )
     requirement = serializers.ChoiceField(
-        choices=["required", "required_with_parent", "optional"],
+        choices=AgentSecretRequirements.choices,
         help_text="required_with_parent: needed once the block it sits in is set.",
     )
     in_file = serializers.BooleanField(
@@ -578,11 +582,7 @@ class SiteAgentOfferingSecretSerializer(serializers.Serializer):
     )
     backend = serializers.CharField(help_text="The backend that reads it.")
     requirement = serializers.ChoiceField(
-        choices=[
-            site_agent_configuration.REQUIRED,
-            site_agent_configuration.REQUIRED_WITH_PARENT,
-            site_agent_configuration.OPTIONAL,
-        ],
+        choices=AgentSecretRequirements.choices,
         help_text="required_with_parent: needed once the block it sits in is set.",
     )
 
@@ -591,10 +591,10 @@ class OfferingConfigurationFindingSerializer(serializers.Serializer):
     """One finding of the site-agent consistency rules."""
 
     rule = serializers.ChoiceField(
-        choices=consistency.RULES, help_text="The rule that found it."
+        choices=ConsistencyRules.choices, help_text="The rule that found it."
     )
     severity = serializers.ChoiceField(
-        choices=[consistency.ERROR, consistency.WARNING],
+        choices=[FindingSeverities.ERROR, FindingSeverities.WARNING],
         help_text="error: the agent cannot work as configured, and creating an "
         "offering from a template is refused. warning: worth a look.",
     )

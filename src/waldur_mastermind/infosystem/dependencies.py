@@ -80,6 +80,7 @@ from rest_framework import serializers
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_openstack import models as openstack_models
+from waldur_openstack.enums import SecurityGroupRuleDirections
 
 from . import bindings, enums, log, models
 
@@ -588,7 +589,7 @@ def detect(groups) -> Detection:
     ):
         # Read only, never saved: the rules compare protocols by name.
         rule.protocol = protocol_name(rule.protocol)
-        if rule.direction == openstack_models.SecurityGroupRule.EGRESS:
+        if rule.direction == SecurityGroupRuleDirections.EGRESS:
             egress_rules[rule.security_group_id].append(rule)
         else:
             ingress_rules.append(rule)

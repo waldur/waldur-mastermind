@@ -14,6 +14,7 @@ from waldur_core.permissions.utils import (
     has_permission,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.enums import GlauthGroupKinds
 from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix import services as posix_services
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
@@ -45,19 +46,10 @@ class GlauthTreeScopeSerializer(serializers.Serializer):
     )
 
 
-GLAUTH_GROUP_KIND_CHOICES = (
-    ("project", "project"),
-    ("provider_project", "provider_project"),
-    ("resource_role", "resource_role"),
-    ("resource_project_role", "resource_project_role"),
-    ("personal", "personal"),
-)
-
-
 class GlauthTreeGroupSerializer(serializers.Serializer):
     gid = serializers.IntegerField()
     name = serializers.CharField()
-    kind = serializers.ChoiceField(choices=GLAUTH_GROUP_KIND_CHOICES)
+    kind = serializers.ChoiceField(choices=GlauthGroupKinds.choices)
     scope = GlauthTreeScopeSerializer()
     role = serializers.CharField(allow_null=True)
     members = serializers.ListField(child=serializers.CharField())
@@ -66,7 +58,7 @@ class GlauthTreeGroupSerializer(serializers.Serializer):
 class GlauthTreeMembershipSerializer(serializers.Serializer):
     gid = serializers.IntegerField()
     group_name = serializers.CharField()
-    kind = serializers.ChoiceField(choices=GLAUTH_GROUP_KIND_CHOICES)
+    kind = serializers.ChoiceField(choices=GlauthGroupKinds.choices)
     role = serializers.CharField(allow_null=True)
 
 

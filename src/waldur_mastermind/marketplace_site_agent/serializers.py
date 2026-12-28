@@ -12,11 +12,10 @@ from waldur_core.permissions.utils import has_permission
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_COMPATIBLE_OFFERING_TYPES,
+    SiteAgentDeliveryProblems,
+    SiteAgentRoles,
 )
-from waldur_mastermind.marketplace.site_agent import agent_configuration, queries
 from waldur_mastermind.marketplace_site_agent import (
-    config_drift,
-    delivery_health,
     enums,
     models,
 )
@@ -844,7 +843,7 @@ class AgentPluginSerializer(serializers.Serializer):
         help_text="Version of the package the catalog was built from"
     )
     roles = serializers.ListField(
-        child=serializers.ChoiceField(choices=agent_configuration.ROLES)
+        child=serializers.ChoiceField(choices=SiteAgentRoles.choices)
     )
     settings_schema = serializers.JSONField(
         allow_null=True, help_text="JSON Schema of the backend settings"
@@ -862,7 +861,7 @@ class AgentConfigurationReportRequestSerializer(serializers.Serializer):
     """The configuration version an agent process loaded at start."""
 
     agent_mode = serializers.ChoiceField(
-        choices=config_drift.AGENT_MODES,
+        choices=enums.AgentProcessModes.choices,
         help_text="The agent process that loaded it. Each is kept on its own, "
         "as each is restarted on its own.",
     )
@@ -876,14 +875,14 @@ class AgentConfigurationDriftItemSerializer(serializers.Serializer):
     """One part of an agent configuration that changed. Never a value."""
 
     section = serializers.ChoiceField(
-        choices=config_drift.SECTIONS,
+        choices=enums.ConfigChangeSections.choices,
         help_text="offering: the offering's own fields (name). role: an agent "
         "role's backend. setting: an event or agent setting. backend_setting: "
         "a backend setting, nested keys dotted. component: a component, with "
         "the fields that changed. policy: the periodic usage policy.",
     )
     key = serializers.CharField()
-    change = serializers.ChoiceField(choices=config_drift.CHANGE_KINDS)
+    change = serializers.ChoiceField(choices=enums.ConfigChangeKinds.choices)
     fields = serializers.ListField(
         child=serializers.CharField(),
         help_text="Of a changed component, the fields that changed.",
@@ -930,7 +929,9 @@ AgentPluginOptionsSerializer = serializer_from_options(
 
 class DeliveryHealthQuerySerializer(serializers.Serializer):
     offering_uuid = serializers.UUIDField(required=False)
-    problem = serializers.ChoiceField(choices=queries.PROBLEM_CHOICES, required=False)
+    problem = serializers.ChoiceField(
+        choices=SiteAgentDeliveryProblems.choices, required=False
+    )
 
 
 class AgentHealthSerializer(serializers.Serializer):
@@ -939,7 +940,7 @@ class AgentHealthSerializer(serializers.Serializer):
     version = serializers.CharField(allow_blank=True)
     last_run = serializers.DateTimeField(allow_null=True)
     problems = serializers.ListField(
-        child=serializers.ChoiceField(choices=delivery_health.AGENT_PROBLEM_CHOICES)
+        child=serializers.ChoiceField(choices=enums.AgentHealthProblems.choices)
     )
 
 
@@ -1007,6 +1008,6 @@ class DeliveryAffectedResourceSerializer(serializers.Serializer):
     customer_name = serializers.CharField()
     offering_uuid = serializers.CharField()
     offering_name = serializers.CharField()
-    problem = serializers.ChoiceField(choices=queries.PROBLEM_CHOICES)
+    problem = serializers.ChoiceField(choices=SiteAgentDeliveryProblems.choices)
     reason = serializers.CharField()
     last_sync = serializers.DateTimeField()

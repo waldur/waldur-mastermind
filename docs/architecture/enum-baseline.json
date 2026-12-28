@@ -70,8 +70,7 @@
     ],
     "src/waldur_mastermind/marketplace/site_agent/serializers.py": [
       "SiteAgentConfigGenerationSerializer.configuration_source",
-      "SiteAgentConfigGenerationSerializer.secret_format",
-      "SiteAgentConfigSecretSerializer.requirement"
+      "SiteAgentConfigGenerationSerializer.secret_format"
     ],
     "src/waldur_mastermind/marketplace/software_catalog/serializers.py": [
       "SoftwareCatalogImportSerializer.name"
@@ -94,7 +93,6 @@
     ],
     "src/waldur_mastermind/policy/models.py": [
       "SlurmCommandHistory.execution_mode",
-      "SlurmPeriodicUsagePolicy.limit_type",
       "SlurmPeriodicUsagePolicy.qos_strategy"
     ],
     "src/waldur_mastermind/policy/serializers.py": [
@@ -140,6 +138,68 @@
       "OpenStackTenantSerializer.get_default_external_network_source",
       "TopologyEdgeSerializer.kind",
       "TopologyNodeSerializer.type"
+    ]
+  },
+  "named-choices": {
+    "src/waldur_auth_social/settings_groups.py": [
+      "SignInSettings.default_idp"
+    ],
+    "src/waldur_core/core/chart_spec.py": [
+      "ChartAnnotationSerializer.tone",
+      "ChartAnnotationSerializer.type",
+      "ChartAxisSerializer.type",
+      "ChartSeriesSerializer.style",
+      "ChartSeriesSerializer.tone",
+      "ChartSeriesSerializer.y_axis",
+      "ChartSpecSerializer.chart_type"
+    ],
+    "src/waldur_core/logging/serializers.py": [
+      "EventConsumerSerializer.authorized_via"
+    ],
+    "src/waldur_core/onboarding/settings_groups.py": [
+      "OnboardingSettings.validation_methods"
+    ],
+    "src/waldur_core/permissions/serializers.py": [
+      "RoleHygieneFindingSerializer.scope_type"
+    ],
+    "src/waldur_core/structure/models.py": [
+      "ProjectOECDFOS2007CodeMixin.oecd_fos_2007_code"
+    ],
+    "src/waldur_core/structure/serializers.py": [
+      "CountrySerializerMixin.country"
+    ],
+    "src/waldur_core/users/serializers.py": [
+      "SubmitRequestResponseSerializer.scope_type"
+    ],
+    "src/waldur_firecrest/serializers.py": [
+      "HpcJobListQuerySerializer.time_window"
+    ],
+    "src/waldur_mastermind/chat/serializers.py": [
+      "ChatSuggestionSerializer.id"
+    ],
+    "src/waldur_mastermind/feedback/questions.py": [
+      "SurveyQuestionSerializer.question_type"
+    ],
+    "src/waldur_mastermind/marketplace/offering_templates/serializers.py": [
+      "OfferingTemplateParameterSerializer.type"
+    ],
+    "src/waldur_mastermind/marketplace/settings_groups.py": [
+      "OfferingAccessSettings.disabled_offering_types"
+    ],
+    "src/waldur_mastermind/marketplace_k8s/serializers.py": [
+      "K8sSitesQuerySerializer.topology"
+    ],
+    "src/waldur_mastermind/marketplace_openstack/serializers.py": [
+      "InstanceMetricsFasterUpdatesSerializer.interval_minutes"
+    ],
+    "src/waldur_mastermind/marketplace_site_agent/serializers.py": [
+      "AgentConnectionInfoSerializer.authorized_via"
+    ],
+    "src/waldur_mastermind/proposal/serializers.py": [
+      "COIStatusUpdateSerializer.status"
+    ],
+    "src/waldur_openstack/filters.py": [
+      "NetworkRBACPolicyFilter.direction"
     ]
   },
   "plain-choices-class": {}

@@ -19,6 +19,7 @@ from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace_openstack.tests.mocks import MockTenant
 from waldur_openstack import events, models, tasks
 from waldur_openstack.backend import OpenStackBackend
+from waldur_openstack.enums import ServerGroupPolicies
 from waldur_openstack.exceptions import OpenStackBackendError
 from waldur_openstack.tests.fixtures import mock_session
 
@@ -1062,10 +1063,10 @@ class PullServerGroupsTest(BaseBackendTestCase):
         )
 
     @data(
-        models.ServerGroup.AFFINITY,
-        models.ServerGroup.ANTI_AFFINITY,
-        models.ServerGroup.SOFT_AFFINITY,
-        models.ServerGroup.SOFT_ANTI_AFFINITY,
+        ServerGroupPolicies.AFFINITY,
+        ServerGroupPolicies.ANTI_AFFINITY,
+        ServerGroupPolicies.SOFT_AFFINITY,
+        ServerGroupPolicies.SOFT_ANTI_AFFINITY,
     )
     def test_server_group_policy_is_imported_correctly(self, policy):
         # Regression: Nova microversion 2.64+ returns `policy` (singular string)

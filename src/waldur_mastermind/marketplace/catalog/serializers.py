@@ -59,20 +59,19 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
+from waldur_mastermind.common.enums import (
+    OptionGroups,
+    ResourceReferenceScopes,
+    ResourceReferenceStates,
+    TransformCases,
+    VisibleIfOperators,
+)
 from waldur_mastermind.common.serializers import (
     MAX_PATTERN_LENGTH,
     MAX_TRANSFORM_AFFIX_LENGTH,
-    OPTION_GROUPS,
     RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_DEFAULT_STATES,
     RESOURCE_REFERENCE_MAX_COUNT,
-    RESOURCE_REFERENCE_SCOPE_PROJECT,
-    RESOURCE_REFERENCE_SCOPES,
-    RESOURCE_REFERENCE_STATES,
-    TRANSFORM_CASES,
-    VISIBLE_IF_OPERATOR_IN,
-    VISIBLE_IF_OPERATOR_NOT_EMPTY,
-    VISIBLE_IF_OPERATORS,
     compile_option_pattern,
     option_pattern_matches,
     split_visible_if_field,
@@ -139,6 +138,8 @@ from waldur_mastermind.marketplace.enums import (
     DiscountAggregations,
     LimitPeriods,
     OfferingStates,
+    ReleaseStabilities,
+    StorageFolderPermissions,
     SwitchBillingModes,
     normalize_offering_type,
 )
@@ -1631,17 +1632,6 @@ class ScreenshotSerializer(
         return attrs
 
 
-# Storage folder permission choices - exported via OpenAPI as StorageFolderPermissionEnum
-STORAGE_FOLDER_PERMISSIONS = (
-    ("2770", "2770 - Group write, setgid (recommended for shared projects)"),
-    ("2775", "2775 - Group write, world read, setgid"),
-    ("2777", "2777 - Full access, setgid (least secure)"),
-    ("770", "770 - Group write, no setgid"),
-    ("775", "775 - Group write, world read, no setgid"),
-    ("777", "777 - Full access, no setgid"),
-)
-
-
 class CascadeStepSerializer(serializers.Serializer):
     name = serializers.CharField()
     # A field named like an attribute of the base class.
@@ -1920,15 +1910,15 @@ class ResourceReferenceConfigSerializer(serializers.Serializer):
         ),
     )
     scope = serializers.ChoiceField(
-        choices=RESOURCE_REFERENCE_SCOPES,
-        default=RESOURCE_REFERENCE_SCOPE_PROJECT,
+        choices=ResourceReferenceScopes.choices,
+        default=ResourceReferenceScopes.PROJECT,
         help_text=_(
             "Where the resources must be: the order's project, or any project "
             "of the ordering organization."
         ),
     )
     allowed_states = serializers.ListField(
-        child=serializers.ChoiceField(choices=RESOURCE_REFERENCE_STATES),
+        child=serializers.ChoiceField(choices=ResourceReferenceStates.choices),
         allow_empty=False,
         default=list(RESOURCE_REFERENCE_DEFAULT_STATES),
         help_text=_("Resource states that count. OK when omitted."),
@@ -1979,8 +1969,8 @@ class StorageFolderConfigSerializer(serializers.Serializer):
     inode_hard_multiplier = serializers.IntegerField(default=10000, min_value=1)
     storage_data_types = StorageDataTypeSerializer(many=True, required=True)
     default_permission = serializers.ChoiceField(
-        choices=STORAGE_FOLDER_PERMISSIONS,
-        default="2770",
+        choices=StorageFolderPermissions.choices,
+        default=StorageFolderPermissions.GROUP_WRITE_SETGID,
         help_text="Default permission to auto-select",
     )
 
@@ -2043,7 +2033,7 @@ class OptionVisibleIfSerializer(serializers.Serializer):
         )
     )
     operator = serializers.ChoiceField(
-        choices=VISIBLE_IF_OPERATORS,
+        choices=VisibleIfOperators.choices,
         required=False,
         help_text=_(
             "in (the default): the option is shown when the referenced option "
@@ -2066,7 +2056,7 @@ class OptionVisibleIfSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if attrs.get("operator") == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+        if attrs.get("operator") == VisibleIfOperators.NOT_EMPTY:
             # The rule asks only whether there is a value; values mean nothing.
             attrs.pop("values", None)
         elif not attrs.get("values"):
@@ -2096,7 +2086,7 @@ class OptionTransformSerializer(serializers.Serializer):
         help_text=_("Text added after the value."),
     )
     case = serializers.ChoiceField(
-        choices=TRANSFORM_CASES,
+        choices=TransformCases.choices,
         required=False,
         allow_blank=True,
         help_text=_(
@@ -2126,7 +2116,7 @@ class OptionFieldSerializer(serializers.Serializer):
     # A field named like an attribute of the base class.
     label = serializers.CharField()  # ty: ignore[invalid-assignment]
     group = serializers.ChoiceField(
-        choices=OPTION_GROUPS,
+        choices=OptionGroups.choices,
         required=False,
         allow_null=True,
         allow_blank=True,
@@ -2468,7 +2458,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
             parent_type = option_types.of(parent)
             message = parent_type.visible_if_error(
                 parent,
-                rule.get("operator") or VISIBLE_IF_OPERATOR_IN,
+                rule.get("operator") or VisibleIfOperators.IN,
                 keys,
                 rule.get("values") or [],
             )
@@ -6500,9 +6490,7 @@ class OfferingReleaseSerializer(
             },
         }
 
-    @extend_schema_field(
-        serializers.ChoiceField(choices=catalog_releases.STABILITY_CHOICES)
-    )
+    @extend_schema_field(serializers.ChoiceField(choices=ReleaseStabilities.choices))
     def get_stability(self, release) -> str:
         """stable, rc, beta or alpha, from the version's pre-release."""
         try:

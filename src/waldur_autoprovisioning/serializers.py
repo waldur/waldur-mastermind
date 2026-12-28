@@ -5,7 +5,7 @@ from rest_framework import serializers
 from rest_framework.reverse import reverse
 
 from waldur_autoprovisioning import models
-from waldur_autoprovisioning.evaluators import PROJECT_ACTIONS
+from waldur_autoprovisioning.enums import ProjectActions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.permissions.models import Role
 from waldur_core.structure.models import Customer
@@ -361,7 +361,7 @@ class RuleTestMatchResponseSerializer(serializers.Serializer):
     customer_lookup_ambiguous = serializers.BooleanField()
     resolved_project_name = serializers.CharField(allow_blank=True, allow_null=True)
     project_action = serializers.ChoiceField(
-        choices=PROJECT_ACTIONS,
+        choices=ProjectActions.choices,
         allow_null=True,
         help_text="What provisioning does with the rule's project for this user: "
         "'create' a new one, reuse an 'existing' one, or leave it deleted "

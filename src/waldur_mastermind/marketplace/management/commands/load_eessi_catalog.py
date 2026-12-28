@@ -4,6 +4,7 @@ import re
 
 from django.core.management.base import BaseCommand, CommandError
 
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
 from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     EESSICatalogLoader,
 )
@@ -210,7 +211,7 @@ class Command(BaseCommand):
                 version=catalog_version,
                 owner=None,
                 defaults={
-                    "catalog_type": "binary_runtime",
+                    "catalog_type": SoftwareCatalogTypes.BINARY_RUNTIME,
                     "source_url": "https://software.eessi.io/",
                     "description": f"European Environment for Scientific Software Installations {catalog_version}",
                     "metadata": {"architectures": architectures},

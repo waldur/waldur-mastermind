@@ -54,7 +54,7 @@ from waldur_mastermind.marketplace_openstack import (
     RAM_TYPE,
     STORAGE_TYPE,
 )
-from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS
+from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS, FederatedUserMatches
 from waldur_openstack.exceptions import (
     OpenStackAuthorizationFailed,
     OpenStackBackendError,
@@ -76,8 +76,6 @@ from waldur_openstack.session import (
     with_timeout,
 )
 from waldur_openstack.utils import (
-    FEDERATED_USER_MATCH_FEDERATION,
-    FEDERATED_USER_MATCH_ID,
     drop_unshared_networks_of_unmanaged_owners,
     get_external_network_id,
     get_federated_project_roles,
@@ -2535,13 +2533,13 @@ class OpenStackBackend(ServiceBackend):
         if not identifier:
             return None
         match = self.settings.get_option("federated_user_match")
-        if match == FEDERATED_USER_MATCH_ID:
+        if match == FederatedUserMatches.ID:
             if identifier in assigned_user_ids or self._is_federated_user(
                 keystone, identifier, domain_id
             ):
                 return identifier
             return None
-        if match == FEDERATED_USER_MATCH_FEDERATION:
+        if match == FederatedUserMatches.FEDERATION:
             idp_id = self.settings.get_option("federated_idp_id")
             if not idp_id:
                 logger.warning(

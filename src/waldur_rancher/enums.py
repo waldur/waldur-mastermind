@@ -1,21 +1,4 @@
-from typing import Literal
-
 from django.db import models
-
-RANCHER_TEMPLATE_QUESTION_TYPE = ["boolean", "string", "enum", "secret"]
-
-NodeRoleType = Literal["agent", "server"]
-
-CatalogScopeType = Literal["global", "cluster", "project"]
-
-CatalogScopeTypeChoices = ["global", "cluster", "project"]
-
-
-AGENT_ROLE = "agent"
-
-SERVER_ROLE = "server"
-
-ROLE_CHOICES = ((AGENT_ROLE, AGENT_ROLE), (SERVER_ROLE, SERVER_ROLE))
 
 
 class RoleScopeType(models.TextChoices):
@@ -26,3 +9,21 @@ class RoleScopeType(models.TextChoices):
 class KeycloakUserGroupMembershipState(models.TextChoices):
     PENDING = "pending", "pending"
     ACTIVE = "active", "active"
+
+
+class NodeRoles(models.TextChoices):
+    AGENT = "agent", "agent"
+    SERVER = "server", "server"
+
+
+class TemplateQuestionTypes(models.TextChoices):
+    BOOLEAN = "boolean"
+    STRING = "string"
+    ENUM = "enum"
+    SECRET = "secret"
+
+
+class CatalogScopeTypes(models.TextChoices):
+    GLOBAL = "global"
+    CLUSTER = "cluster"
+    PROJECT = "project"

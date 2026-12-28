@@ -16,6 +16,7 @@ from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.marketplace_site_agent.tests import (
     factories as site_agent_factories,
 )
+from waldur_mastermind.policy.enums import SlurmLimitTypes
 from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
 from waldur_mastermind.policy.tasks import sync_slurm_periodic_settings
 
@@ -92,7 +93,7 @@ class TestSyncSlurmPeriodicSettings(TestCase):
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     def test_sync_with_none_limit_type_sends_no_tres_limit(self, mock_publish):
         """limit_type=none: the agent gets the reset flag and no TRES limit."""
-        self.policy.limit_type = SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE
+        self.policy.limit_type = SlurmLimitTypes.NONE
         self.policy.save()
         marketplace_factories.ResourceFactory(
             project=self.fixture.project,

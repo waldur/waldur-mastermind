@@ -13,6 +13,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
 from waldur_core.core import features
+from waldur_core.core.enums import FeatureScopes
 from waldur_core.core.models import (
     FilterCheckResult,
     RuleEvaluationResult,
@@ -489,7 +490,7 @@ def explain(user: User) -> dict:
         for item in section["items"]:
             dotted = f"{section['key']}.{item['key']}"
             rules = (
-                by_key.get(dotted, []) if item["scope"] == features.SCOPE_USER else []
+                by_key.get(dotted, []) if item["scope"] == FeatureScopes.USER else []
             )
             if global_values[section["key"]][item["key"]]:
                 source = "global"

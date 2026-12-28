@@ -15,11 +15,12 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
 from waldur_mastermind.marketplace.software_catalog.settings_groups import (
     SoftwareCatalogSettings,
 )
 
-from . import availability, models, push, tasks
+from . import availability, push, tasks
 
 # SoftwarePackage.homepage is a URLField with the default maximum length.
 HOMEPAGE_MAX_LENGTH = 200
@@ -148,9 +149,7 @@ class SoftwareCatalogPushSerializer(serializers.Serializer):
 
     name = serializers.CharField(max_length=100)
     version = serializers.CharField(max_length=50)
-    catalog_type = serializers.ChoiceField(
-        choices=models.SoftwareCatalog.CATALOG_TYPE_CHOICES
-    )
+    catalog_type = serializers.ChoiceField(choices=SoftwareCatalogTypes.choices)
     description = serializers.CharField(required=False, allow_blank=True, default="")
     source_url = serializers.URLField(
         max_length=200, required=False, allow_blank=True, default=""

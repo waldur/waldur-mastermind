@@ -11,7 +11,7 @@ from waldur_openstack.tests import (
 )
 from waldur_rancher import models, tasks
 from waldur_rancher import utils as rancher_utils
-from waldur_rancher.enums import AGENT_ROLE
+from waldur_rancher.enums import NodeRoles
 from waldur_rancher.tests import factories, fixtures, test_cluster, utils
 
 
@@ -44,7 +44,7 @@ class NodeCreateTest(test_cluster.BaseClusterCreateTest):
             "subnet": openstack_factories.SubNetFactory.get_url(self.subnet),
             "system_volume_size": 1024,
             "flavor": openstack_factories.FlavorFactory.get_url(self.flavor),
-            "role": AGENT_ROLE,
+            "role": NodeRoles.AGENT,
         }
 
     @mock.patch("waldur_rancher.executors.tasks")
@@ -289,7 +289,7 @@ class NodeDeleteTest(test.APITestCase):
 
     def test_prevent_delete_last_agent_node(self):
         self.client.force_authenticate(self.fixture.owner)
-        self.fixture.node.role = AGENT_ROLE
+        self.fixture.node.role = NodeRoles.AGENT
         self.fixture.node.save()
         response = self.client.delete(self.url)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

@@ -12,7 +12,7 @@ from waldur_auth_social.const import (
     ProviderChoices,
 )
 from waldur_auth_social.utils import validate_safe_remote_url
-from waldur_core.core.enums import GENDER_CHOICES, LOGIN_PROVIDERS
+from waldur_core.core.enums import LOGIN_PROVIDERS, Genders
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.user_attributes import get_federated_identity_sync_allowed_fields
 
@@ -350,7 +350,7 @@ class IdentityBridgeRequestSerializer(serializers.Serializer):
         max_length=50, required=False, allow_blank=True
     )
     gender = serializers.ChoiceField(
-        choices=[key for key, _label in GENDER_CHOICES],
+        choices=Genders.values,
         required=False,
         allow_null=True,
     )

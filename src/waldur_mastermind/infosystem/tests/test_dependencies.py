@@ -8,6 +8,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.infosystem import bindings, dependencies, enums, models
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_openstack.enums import SecurityGroupRuleDirections
 from waldur_openstack.models import SecurityGroupRule
 from waldur_openstack.tests import factories as openstack_factories
 
@@ -301,7 +302,7 @@ class SecurityGroupTestBase(DependencyTestBase):
             None,
             protocol="",
             to_port=None,
-            direction=SecurityGroupRule.EGRESS,
+            direction=SecurityGroupRuleDirections.EGRESS,
             ethertype="IPv4",
         )
 
@@ -391,7 +392,7 @@ class SecurityGroupScenario(SecurityGroupTestBase):
             "api",
             8080,
             remote_group=self.groups["db"],
-            direction=SecurityGroupRule.EGRESS,
+            direction=SecurityGroupRuleDirections.EGRESS,
         )
         self.rule("api", 1, to_port=65535, remote_group=self.groups["worker"])
         # A group that allows itself, as "default" does.
@@ -629,7 +630,7 @@ class NetworkReachabilityTest(SecurityGroupTestBase):
 
     def test_a_protocol_given_by_number_is_read_by_name(self):
         SecurityGroupRule.objects.filter(
-            security_group=self.db_sg, direction=SecurityGroupRule.INGRESS
+            security_group=self.db_sg, direction=SecurityGroupRuleDirections.INGRESS
         ).update(protocol="6")
         data = self.pair()
         self.assertEqual(self.edges_of(data), [("app", "db", 5432)])
@@ -647,7 +648,7 @@ class NetworkReachabilityTest(SecurityGroupTestBase):
 
     def test_an_ipv6_rule_gives_no_edge_between_ipv4_ports(self):
         SecurityGroupRule.objects.filter(
-            security_group=self.db_sg, direction=SecurityGroupRule.INGRESS
+            security_group=self.db_sg, direction=SecurityGroupRuleDirections.INGRESS
         ).update(ethertype="IPv6")
         data = self.pair()
         self.assertEqual(data["dependencies"], [])
@@ -655,11 +656,14 @@ class NetworkReachabilityTest(SecurityGroupTestBase):
 
     def test_restricted_egress_blocks_the_edge(self):
         models_rule = SecurityGroupRule.objects.get(
-            security_group=self.app_sg, direction=SecurityGroupRule.EGRESS
+            security_group=self.app_sg, direction=SecurityGroupRuleDirections.EGRESS
         )
         models_rule.delete()
         self.rule(
-            self.app_sg, 443, cidr="0.0.0.0/0", direction=SecurityGroupRule.EGRESS
+            self.app_sg,
+            443,
+            cidr="0.0.0.0/0",
+            direction=SecurityGroupRuleDirections.EGRESS,
         )
         data = self.pair()
         self.assertEqual(data["dependencies"], [])
@@ -670,13 +674,13 @@ class NetworkReachabilityTest(SecurityGroupTestBase):
 
     def test_egress_rule_for_the_target_group_admits_the_edge(self):
         SecurityGroupRule.objects.filter(
-            security_group=self.app_sg, direction=SecurityGroupRule.EGRESS
+            security_group=self.app_sg, direction=SecurityGroupRuleDirections.EGRESS
         ).delete()
         self.rule(
             self.app_sg,
             5432,
             remote_group=self.db_sg,
-            direction=SecurityGroupRule.EGRESS,
+            direction=SecurityGroupRuleDirections.EGRESS,
         )
         data = self.pair()
         self.assertEqual(self.edges_of(data), [("app", "db", 5432)])

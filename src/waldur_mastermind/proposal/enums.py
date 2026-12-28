@@ -1823,3 +1823,59 @@ class WorkflowVersionReasons(models.TextChoices):
     DUPLICATED = "duplicated", "Duplicated"
     EDITED = "edited", "Edited"
     ACTIVATED = "activated", "Activated"
+
+
+class PresetCategories(models.TextChoices):
+    """What kind of process a preset template models."""
+
+    GENERIC = "generic"
+    PROGRAMME = "programme"
+
+
+class StatusLabelAudiences(models.TextChoices):
+    """Who a workflow step's status label is written for."""
+
+    APPLICANT = "applicant"
+    EVALUATORS = "evaluators"
+    CALL_TEAM = "call_team"
+    OFFERING_TEAM = "offering_team"
+
+
+class ApplicationFormSources(models.TextChoices):
+    """What a new application form of a call starts from."""
+
+    TEMPLATE = "template", _("Template")
+    CALL = "call", _("Another call")
+    BLANK = "blank", _("Nothing")
+
+
+class StepFormSources(models.TextChoices):
+    """What a new form of a workflow step starts from."""
+
+    TEMPLATE = "template", _("Template")
+    STEP = "step", _("Another workflow step")
+    BLANK = "blank", _("Nothing")
+
+
+class WorkflowActors(models.TextChoices):
+    """Who acts in a call's workflow: the columns of its description's matrices,
+    in this order. A proposal role is an actor too, named by a prefixed key."""
+
+    APPLICANT = "applicant", "Applicant"
+    CALL_MANAGER = "call_manager", "Call manager"
+    PANEL_CHAIR = "panel_chair", "Panel chair or vice-chair"
+    PANEL_MEMBER = "panel_member", "Panel member"
+    REVIEWER = "reviewer", "Assigned reviewer"
+    OFFERING_TEAM = "offering_team", "Offering team"
+    SYSTEM = "system", "System"
+
+
+class ApplicantStepLabelKinds(models.TextChoices):
+    """Where the label an applicant's step list shows for a step comes from. For
+    the last three the label is the text itself."""
+
+    STEP_NAME = "step_name", "Name of the step"
+    CONFIGURED = "configured", "Label set for the step"
+    AWAITING_RESPONSE = "awaiting_response", "Awaiting your response"
+    DECISION = "decision", "Decision"
+    INTERNAL_CHECK = "internal_check", "Internal check"

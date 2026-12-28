@@ -29,6 +29,7 @@ from waldur_mastermind.marketplace.shared.public_access import (
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
 )
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
 from waldur_mastermind.marketplace.software_catalog.loaders import (
     cpu_targets_for_catalog,
     detect_eessi_version,
@@ -173,13 +174,13 @@ class SoftwareCatalogViewSet(
         catalog_sources: list[dict[str, Any]] = [
             {
                 "name": "EESSI",
-                "catalog_type": "binary_runtime",
+                "catalog_type": SoftwareCatalogTypes.BINARY_RUNTIME,
                 "detect": detect_eessi_version,
                 "detect_args": [EessiCatalogSettings.load().api_url],
             },
             {
                 "name": "Spack",
-                "catalog_type": "source_package",
+                "catalog_type": SoftwareCatalogTypes.SOURCE_PACKAGE,
                 "detect": detect_spack_version,
                 "detect_args": [SpackCatalogSettings.load().data_url],
             },

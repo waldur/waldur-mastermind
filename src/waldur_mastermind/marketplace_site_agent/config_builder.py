@@ -17,7 +17,11 @@ from typing import Any
 import yaml
 from django.utils import timezone
 
-from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.enums import (
+    AgentSecretRequirements,
+    BillingTypes,
+    SiteAgentRoles,
+)
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
@@ -34,18 +38,18 @@ ROLE_FIELDS = tuple(site_agent_configuration.ROLE_FIELDS)
 AGENT_ROLE_FIELDS = tuple(
     field
     for field, role in site_agent_configuration.ROLE_FIELDS.items()
-    if role != site_agent_configuration.USERNAME_MANAGEMENT
+    if role != SiteAgentRoles.USERNAME_MANAGEMENT
 )
 # What an offering with no roles set gets, as before agent configurations.
 LEGACY_API_TOKEN_PLACEHOLDER = "<YOUR_API_TOKEN_HERE>"
 LEGACY_HOSTNAME_PLACEHOLDER = "<YOUR_SLURM_HOST>"
 
-REQUIRED_SECRET = site_agent_configuration.REQUIRED
+REQUIRED_SECRET = AgentSecretRequirements.REQUIRED
 
 SECRET_REQUIREMENT_LABELS = {
-    site_agent_configuration.REQUIRED: "",
-    site_agent_configuration.REQUIRED_WITH_PARENT: ", required if its block is set",
-    site_agent_configuration.OPTIONAL: ", optional",
+    AgentSecretRequirements.REQUIRED: "",
+    AgentSecretRequirements.REQUIRED_WITH_PARENT: ", required if its block is set",
+    AgentSecretRequirements.OPTIONAL: ", optional",
 }
 
 # The fields only the file has: the agent needs them to call Waldur at all, so
@@ -189,7 +193,7 @@ def build_bootstrap_offering_config(
     for secret in listed.secrets:
         path = secret["field"].removeprefix("backend_settings.")
         parts = path.split(".")
-        if secret["requirement"] != site_agent_configuration.OPTIONAL and (
+        if secret["requirement"] != AgentSecretRequirements.OPTIONAL and (
             _served_block(served_settings, parts)
         ):
             node = secret_settings
@@ -329,7 +333,7 @@ def add_secret_placeholder(settings, offering, backend, path, requirement, gener
     node = settings
     if (
         generated.with_placeholders
-        and requirement != site_agent_configuration.OPTIONAL
+        and requirement != AgentSecretRequirements.OPTIONAL
         and not any(part == "*" or part.endswith("[]") for part in parts)
     ):
         for part in parts[:-1]:
@@ -626,7 +630,7 @@ class GeneratedAgentConfig(_SecretList):
         parts = secret["field"].split(".")
         return (
             not secret["in_file"]
-            and secret["requirement"] != site_agent_configuration.OPTIONAL
+            and secret["requirement"] != AgentSecretRequirements.OPTIONAL
             and not any(part == "*" or part.endswith("[]") for part in parts)
         )
 

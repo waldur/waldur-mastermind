@@ -20,11 +20,9 @@ import yaml
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.enums import AgentComponentFields
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
-)
-from waldur_mastermind.marketplace.site_agent.agent_import_serializers import (
-    COMPARED_COMPONENT_FIELDS,
 )
 from waldur_mastermind.marketplace_site_agent import config_builder
 
@@ -331,7 +329,7 @@ def _map_components(offering, components: Any, result: ImportedConfiguration):
             result.ignore(path, NOT_A_MAPPING_REASON)
             continue
         current = offering_components.get(component_type)
-        for name in COMPARED_COMPONENT_FIELDS:
+        for name in AgentComponentFields.values:
             if name not in fields:
                 continue
             offering_value = None if current is None else current.get(name)
@@ -350,7 +348,7 @@ def _map_components(offering, components: Any, result: ImportedConfiguration):
         agent_fields = {}
         for name, value in fields.items():
             if name in site_agent_configuration.OFFERING_COMPONENT_FIELDS:
-                if name not in COMPARED_COMPONENT_FIELDS:
+                if name not in AgentComponentFields.values:
                     result.ignore(f"{path}.{name}", OFFERING_COMPONENT_REASON)
                 continue
             agent_fields[name] = value

@@ -41,6 +41,7 @@ from waldur_core.structure.models import Project
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
+from waldur_mastermind.marketplace.enums import SiteAgentDeliveryProblems
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
@@ -988,7 +989,10 @@ class AgentPluginListView(APIView):
         parameters=[
             OpenApiParameter(
                 "role",
-                {"type": "string", "enum": list(agent_configuration.ROLES)},
+                {
+                    "type": "string",
+                    "enum": list(marketplace_enums.SiteAgentRoles.values),
+                },
                 location=OpenApiParameter.QUERY,
                 description="Only backends that can fill this role",
             )
@@ -997,7 +1001,7 @@ class AgentPluginListView(APIView):
     )
     def get(self, request, *args, **kwargs):
         role = request.query_params.get("role")
-        if role and role not in agent_configuration.ROLES:
+        if role and role not in marketplace_enums.SiteAgentRoles.values:
             raise ValidationError({"role": f"Unknown role {role}."})
         plugins = agent_configuration.get_plugins(role)
         return Response(serializers.AgentPluginSerializer(plugins, many=True).data)
@@ -1194,7 +1198,7 @@ class DeliveryHealthResourcesView(generics.GenericAPIView):
             OpenApiParameter(
                 "problem",
                 str,
-                enum=[choice for choice, _ in serializers.queries.PROBLEM_CHOICES],
+                enum=SiteAgentDeliveryProblems.values,
                 description="Only this problem.",
                 required=False,
             ),

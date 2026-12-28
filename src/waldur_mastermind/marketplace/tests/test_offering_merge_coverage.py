@@ -1,5 +1,6 @@
 from django.test import SimpleTestCase
 
+from waldur_mastermind.marketplace.enums import OfferingMergeAreas, OfferingMergeEffects
 from waldur_mastermind.marketplace.offering_merge import coverage
 
 
@@ -55,13 +56,13 @@ class MergeCoverageRegistryTest(SimpleTestCase):
 
     def test_every_entry_declares_an_area_and_derives_an_effect(self):
         for label, entry in coverage.MERGE_COVERAGE.items():
-            self.assertIn(entry.area, coverage.AREAS, label)
+            self.assertIn(entry.area, OfferingMergeAreas.values, label)
             self.assertTrue(entry.area_title, label)
             if entry.strategy == coverage.NOT_APPLICABLE:
                 self.assertFalse(entry.can_list_rows, label)
                 self.assertRaises(ValueError, lambda: entry.effect)  # noqa: B023
                 continue
-            self.assertIn(entry.effect, coverage.EFFECTS, label)
+            self.assertIn(entry.effect, OfferingMergeEffects.values, label)
             self.assertTrue(entry.effect_title, label)
 
     def test_an_entry_without_a_known_area_is_refused(self):
@@ -76,13 +77,13 @@ class MergeCoverageRegistryTest(SimpleTestCase):
 
     def test_the_effect_of_a_strategy_is_what_the_ui_shows(self):
         effects = {
-            "marketplace.Resource.offering": coverage.EFFECT_MOVED,
+            "marketplace.Resource.offering": OfferingMergeEffects.MOVED,
             # A repointed JSON document does not move: its keys are renamed.
-            "marketplace.Resource.limits": coverage.EFFECT_REWRITTEN,
-            "marketplace.OfferingUser.offering": coverage.EFFECT_DEDUPLICATED,
-            "invoices.InvoiceItem.details": coverage.EFFECT_REWRITTEN,
-            "marketplace.ComponentUsageMonthly.component": coverage.EFFECT_RECOMPUTED,
-            "marketplace.Plan.offering": coverage.EFFECT_KEPT_ON_SOURCE,
+            "marketplace.Resource.limits": OfferingMergeEffects.REWRITTEN,
+            "marketplace.OfferingUser.offering": OfferingMergeEffects.DEDUPLICATED,
+            "invoices.InvoiceItem.details": OfferingMergeEffects.REWRITTEN,
+            "marketplace.ComponentUsageMonthly.component": OfferingMergeEffects.RECOMPUTED,
+            "marketplace.Plan.offering": OfferingMergeEffects.KEPT_ON_SOURCE,
         }
         for label, effect in effects.items():
             self.assertEqual(coverage.MERGE_COVERAGE[label].effect, effect, label)
@@ -99,19 +100,23 @@ class MergeCoverageRegistryTest(SimpleTestCase):
         by_area = {}
         for entry in coverage.MERGE_COVERAGE.values():
             by_area.setdefault(entry.area, []).append(entry.label)
-        self.assertEqual(set(by_area), set(coverage.AREAS))
+        self.assertEqual(set(by_area), set(OfferingMergeAreas.values))
         self.assertIn(
-            "marketplace.Order.offering", by_area[coverage.AREA_RESOURCES_AND_ORDERS]
+            "marketplace.Order.offering",
+            by_area[OfferingMergeAreas.RESOURCES_AND_ORDERS],
         )
         self.assertIn(
             "marketplace.ComponentUsage.component",
-            by_area[coverage.AREA_BILLING_HISTORY],
+            by_area[OfferingMergeAreas.BILLING_HISTORY],
         )
-        self.assertIn("invoices.InvoiceItem.details", by_area[coverage.AREA_INVOICES])
         self.assertIn(
-            "permissions.UserRole.scope", by_area[coverage.AREA_ACCOUNTS_AND_ACCESS]
+            "invoices.InvoiceItem.details", by_area[OfferingMergeAreas.INVOICES]
+        )
+        self.assertIn(
+            "permissions.UserRole.scope",
+            by_area[OfferingMergeAreas.ACCOUNTS_AND_ACCESS],
         )
         self.assertIn(
             "marketplace.Screenshot.offering",
-            by_area[coverage.AREA_OFFERING_CONFIGURATION],
+            by_area[OfferingMergeAreas.OFFERING_CONFIGURATION],
         )

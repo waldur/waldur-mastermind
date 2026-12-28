@@ -5,6 +5,7 @@ from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
 from waldur_openstack import models
+from waldur_openstack.enums import ServerGroupPolicies
 
 from . import factories, fixtures
 
@@ -33,10 +34,10 @@ class ServerGroupCreateTest(BaseServerGroupTest):
         self.assertEqual(models.ServerGroup.objects.count(), 1)
 
     @data(
-        models.ServerGroup.AFFINITY,
-        models.ServerGroup.ANTI_AFFINITY,
-        models.ServerGroup.SOFT_AFFINITY,
-        models.ServerGroup.SOFT_ANTI_AFFINITY,
+        ServerGroupPolicies.AFFINITY,
+        ServerGroupPolicies.ANTI_AFFINITY,
+        ServerGroupPolicies.SOFT_AFFINITY,
+        ServerGroupPolicies.SOFT_ANTI_AFFINITY,
     )
     def test_server_group_can_be_created_with_any_valid_policy(self, policy):
         self.client.force_authenticate(self.fixture.admin)
@@ -129,7 +130,7 @@ class ServerGroupCollectionCreateTest(BaseServerGroupTest):
 
         response = self.client.post(
             factories.ServerGroupFactory.get_list_url(),
-            {"name": "server group", "policy": models.ServerGroup.AFFINITY},
+            {"name": "server group", "policy": ServerGroupPolicies.AFFINITY},
         )
 
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)

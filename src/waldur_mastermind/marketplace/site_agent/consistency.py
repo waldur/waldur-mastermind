@@ -24,13 +24,15 @@ read a value skip such paths, because the parameter supplies it on creation.
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_core.core.enums import FindingSeverities
+from waldur_mastermind.marketplace.enums import (
+    BillingTypes,
+    ConsistencyRules,
+    SiteAgentRoles,
+)
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
-
-ERROR = "error"
-WARNING = "warning"
 
 SLURM_BACKEND = site_agent_configuration.SLURM_BACKEND
 DWDI_COMPUTE_BACKEND = "cscs-dwdi-compute"
@@ -42,9 +44,7 @@ DEFAULT_BACKEND = SLURM_BACKEND
 ROLE_FIELDS = site_agent_configuration.ROLE_FIELDS
 # The roles that run with no backend named; username management is separate.
 DEFAULT_ROLES = tuple(
-    role
-    for role in ROLE_FIELDS.values()
-    if role != site_agent_configuration.USERNAME_MANAGEMENT
+    role for role in ROLE_FIELDS.values() if role != SiteAgentRoles.USERNAME_MANAGEMENT
 )
 
 # SLURM's TRES types (AccountingStorageTRES): those without a name, and those
@@ -65,25 +65,6 @@ SLURM_LIMITED_BILLING_TYPES = frozenset(
 # (it is filled from DWDI's node-hours).
 DWDI_NODE_MARKER = "node"
 
-RULE_SLURM_TRES = "slurm_component_tres"
-RULE_SLURM_BILLING_TYPE = "slurm_component_billing_type"
-RULE_DWDI_NODE_COMPONENT = "dwdi_node_component"
-RULE_DWDI_UNIT_FACTOR_REPORTING = "dwdi_unit_factor_reporting"
-RULE_CLUSTER_NAME = "slurm_cluster_name"
-RULE_SLURM_QOS_SWAP = "slurm_qos_swap"
-RULE_REQUIRED_SETTING = "required_backend_setting"
-RULE_PLAN_PRICES = "plan_component_price"
-
-RULES = (
-    RULE_SLURM_TRES,
-    RULE_SLURM_BILLING_TYPE,
-    RULE_DWDI_NODE_COMPONENT,
-    RULE_DWDI_UNIT_FACTOR_REPORTING,
-    RULE_CLUSTER_NAME,
-    RULE_SLURM_QOS_SWAP,
-    RULE_REQUIRED_SETTING,
-    RULE_PLAN_PRICES,
-)
 
 BACKEND_ID_PATH = "offering.backend_id"
 SETTINGS_PATH = "agent_configuration.backend_settings"
@@ -94,7 +75,7 @@ def finding(rule: str, severity: str, field: str, message: str) -> dict[str, str
 
 
 def has_errors(findings: list[dict]) -> bool:
-    return any(item["severity"] == ERROR for item in findings)
+    return any(item["severity"] == FindingSeverities.ERROR for item in findings)
 
 
 def _mapping(value: Any) -> dict:
@@ -257,8 +238,8 @@ def _slurm_tres(doc: _Document) -> Iterator[dict]:
     """
     if not doc.runs(
         SLURM_BACKEND,
-        site_agent_configuration.ORDER_PROCESSING,
-        site_agent_configuration.REPORTING,
+        SiteAgentRoles.ORDER_PROCESSING,
+        SiteAgentRoles.REPORTING,
     ):
         return
     for index, component in doc.components:
@@ -287,8 +268,8 @@ def _slurm_tres(doc: _Document) -> Iterator[dict]:
         for name, field in names:
             if not _is_tres(name):
                 yield finding(
-                    RULE_SLURM_TRES,
-                    ERROR,
+                    ConsistencyRules.SLURM_TRES,
+                    FindingSeverities.ERROR,
                     field,
                     f"{name} is not a SLURM TRES name, such as cpu, mem, node or "
                     "gres/gpu. SLURM sets no limit on it and reports no usage "
@@ -296,8 +277,8 @@ def _slurm_tres(doc: _Document) -> Iterator[dict]:
                 )
             elif name != name.lower():
                 yield finding(
-                    RULE_SLURM_TRES,
-                    WARNING,
+                    ConsistencyRules.SLURM_TRES,
+                    FindingSeverities.WARNING,
                     field,
                     f"SLURM names TRES in lower case; write {name} as {name.lower()}.",
                 )
@@ -310,7 +291,7 @@ def _slurm_billing_type(doc: _Document) -> Iterator[dict]:
     components, so jobs may use such a TRES without bound. A fixed fee for a
     TRES can be intended, so this does not block.
     """
-    if not doc.runs(SLURM_BACKEND, site_agent_configuration.ORDER_PROCESSING):
+    if not doc.runs(SLURM_BACKEND, SiteAgentRoles.ORDER_PROCESSING):
         return
     for index, component in doc.components:
         component_type = _component_type(component)
@@ -323,8 +304,8 @@ def _slurm_billing_type(doc: _Document) -> Iterator[dict]:
         ):
             continue
         yield finding(
-            RULE_SLURM_BILLING_TYPE,
-            WARNING,
+            ConsistencyRules.SLURM_BILLING_TYPE,
+            FindingSeverities.WARNING,
             f"components.{index}.billing_type",
             f"SLURM sets limits for usage, limit and one-time components only; "
             f"{component_type} is billed {billing_type}, so its use on the "
@@ -339,7 +320,7 @@ def _dwdi_node_component(doc: _Document) -> Iterator[dict]:
     Warning for a usage component without node: it never gets usage, so it is
     never billed, which may be intended for a component priced at zero.
     """
-    if not doc.runs(DWDI_COMPUTE_BACKEND, site_agent_configuration.REPORTING):
+    if not doc.runs(DWDI_COMPUTE_BACKEND, SiteAgentRoles.REPORTING):
         return
     typed = [
         (index, component, component_type)
@@ -348,8 +329,8 @@ def _dwdi_node_component(doc: _Document) -> Iterator[dict]:
     ]
     if not any(DWDI_NODE_MARKER in component_type for _, _, component_type in typed):
         yield finding(
-            RULE_DWDI_NODE_COMPONENT,
-            ERROR,
+            ConsistencyRules.DWDI_NODE_COMPONENT,
+            FindingSeverities.ERROR,
             "components",
             "DWDI compute reporting reports node-hours, into components whose "
             "type contains node; this offering has none, so no usage is reported.",
@@ -361,8 +342,8 @@ def _dwdi_node_component(doc: _Document) -> Iterator[dict]:
             and component.get("billing_type") == BillingTypes.USAGE
         ):
             yield finding(
-                RULE_DWDI_NODE_COMPONENT,
-                WARNING,
+                ConsistencyRules.DWDI_NODE_COMPONENT,
+                FindingSeverities.WARNING,
                 f"components.{index}.type",
                 f"DWDI compute reporting reports no usage for {component_type}: "
                 "only components whose type contains node get usage.",
@@ -378,8 +359,8 @@ def _dwdi_unit_factor_reporting(doc: _Document) -> Iterator[dict]:
     too much.
     """
     if not (
-        doc.runs(SLURM_BACKEND, site_agent_configuration.ORDER_PROCESSING)
-        and doc.runs(DWDI_COMPUTE_BACKEND, site_agent_configuration.REPORTING)
+        doc.runs(SLURM_BACKEND, SiteAgentRoles.ORDER_PROCESSING)
+        and doc.runs(DWDI_COMPUTE_BACKEND, SiteAgentRoles.REPORTING)
     ):
         return
     for _, component in doc.components:
@@ -395,8 +376,8 @@ def _dwdi_unit_factor_reporting(doc: _Document) -> Iterator[dict]:
             doc.filled_by_parameter(field)
         ):
             yield finding(
-                RULE_DWDI_UNIT_FACTOR_REPORTING,
-                ERROR,
+                ConsistencyRules.DWDI_UNIT_FACTOR_REPORTING,
+                FindingSeverities.ERROR,
                 field,
                 f"SLURM limits {component_type} in TRES-minutes by unit_factor, "
                 "and DWDI reports node-hours: set unit_factor_reporting to the "
@@ -440,8 +421,8 @@ def _cluster_name(doc: _Document) -> Iterator[dict]:
             and filled_from_backend_id
         ):
             yield finding(
-                RULE_CLUSTER_NAME,
-                WARNING,
+                ConsistencyRules.CLUSTER_NAME,
+                FindingSeverities.WARNING,
                 BACKEND_ID_PATH if not backend_id_by_parameter else cluster_path,
                 "The offering's backend ID and SLURM's cluster_name must be the "
                 "same name; fill both from one parameter.",
@@ -450,8 +431,8 @@ def _cluster_name(doc: _Document) -> Iterator[dict]:
     rest_mode = doc.setting("execution_mode")[0] == "rest"
     if _empty(cluster_name) and not (filled_from_backend_id and not _empty(backend_id)):
         yield finding(
-            RULE_CLUSTER_NAME,
-            ERROR if rest_mode else WARNING,
+            ConsistencyRules.CLUSTER_NAME,
+            FindingSeverities.ERROR if rest_mode else FindingSeverities.WARNING,
             cluster_path,
             "The agent refuses to start in REST mode without cluster_name."
             if rest_mode
@@ -460,11 +441,11 @@ def _cluster_name(doc: _Document) -> Iterator[dict]:
         )
     if _empty(backend_id):
         dwdi_unscoped = doc.runs(
-            DWDI_COMPUTE_BACKEND, site_agent_configuration.REPORTING
+            DWDI_COMPUTE_BACKEND, SiteAgentRoles.REPORTING
         ) and _empty(doc.setting(DWDI_CLUSTER_SETTING)[0])
         yield finding(
-            RULE_CLUSTER_NAME,
-            ERROR if dwdi_unscoped else WARNING,
+            ConsistencyRules.CLUSTER_NAME,
+            FindingSeverities.ERROR if dwdi_unscoped else FindingSeverities.WARNING,
             BACKEND_ID_PATH,
             "DWDI reporting filters usage by the offering's backend ID, or by "
             f"{DWDI_CLUSTER_SETTING}; with neither it reports the usage of every "
@@ -479,8 +460,8 @@ def _cluster_name(doc: _Document) -> Iterator[dict]:
         and str(cluster_name) != str(backend_id)
     ):
         yield finding(
-            RULE_CLUSTER_NAME,
-            ERROR,
+            ConsistencyRules.CLUSTER_NAME,
+            FindingSeverities.ERROR,
             BACKEND_ID_PATH,
             f"The offering's backend ID {backend_id} differs from SLURM's "
             f"cluster_name {cluster_name}; they must be the same name.",
@@ -515,8 +496,8 @@ def _slurm_qos_swap(doc: _Document) -> Iterator[dict]:
             else f"Remove {setting}."
         )
         yield finding(
-            RULE_SLURM_QOS_SWAP,
-            ERROR,
+            ConsistencyRules.SLURM_QOS_SWAP,
+            FindingSeverities.ERROR,
             path,
             f"qos_management.skip_qos_swap is set, so the agent never applies "
             f"{setting} and refuses to load the offering. {fix}",
@@ -555,8 +536,8 @@ def _required_settings(doc: _Document) -> Iterator[dict]:
                 continue
             reported.add(setting)
             yield finding(
-                RULE_REQUIRED_SETTING,
-                ERROR,
+                ConsistencyRules.REQUIRED_SETTING,
+                FindingSeverities.ERROR,
                 path,
                 f"The {name} backend requires {setting}.",
             )
@@ -577,8 +558,8 @@ def _plan_prices(doc: _Document) -> Iterator[dict]:
     plans = [(index, plan) for index, plan in doc.plans if not plan.get("archived")]
     if not plans:
         yield finding(
-            RULE_PLAN_PRICES,
-            ERROR,
+            ConsistencyRules.PLAN_PRICES,
+            FindingSeverities.ERROR,
             "plans",
             "The offering has no active plan, so it cannot be activated or ordered.",
         )
@@ -592,8 +573,8 @@ def _plan_prices(doc: _Document) -> Iterator[dict]:
         for component_type in component_types:
             if component_type not in priced:
                 yield finding(
-                    RULE_PLAN_PRICES,
-                    ERROR,
+                    ConsistencyRules.PLAN_PRICES,
+                    FindingSeverities.ERROR,
                     f"plans.{index}.components",
                     f"Plan {plan.get('name') or index} does not price "
                     f"{component_type}.",
@@ -618,7 +599,9 @@ def check_document(document: dict) -> list[dict]:
         return []
     doc = _Document(document)
     findings = [item for check in _CHECKS for item in check(doc)]
-    return sorted(findings, key=lambda item: item["severity"] != ERROR)
+    return sorted(
+        findings, key=lambda item: item["severity"] != FindingSeverities.ERROR
+    )
 
 
 def offering_document(offering) -> dict:

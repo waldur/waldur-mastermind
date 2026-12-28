@@ -8,6 +8,8 @@ Commands are used for:
 2. History - recording what commands WERE executed
 """
 
+from waldur_mastermind.policy.enums import SlurmLimitTypes
+
 
 def generate_limits_command(account: str, limit_type: str, limits: dict) -> dict:
     """Generate sacctmgr command for setting TRES limits.
@@ -86,17 +88,23 @@ def generate_preview_commands(
     # Limits commands
     if settings.get("grp_tres_mins"):
         commands.append(
-            generate_limits_command(account, "GrpTRESMins", settings["grp_tres_mins"])
+            generate_limits_command(
+                account, SlurmLimitTypes.GRP_TRES_MINS, settings["grp_tres_mins"]
+            )
         )
 
     if settings.get("max_tres_mins"):
         commands.append(
-            generate_limits_command(account, "MaxTRESMins", settings["max_tres_mins"])
+            generate_limits_command(
+                account, SlurmLimitTypes.MAX_TRES_MINS, settings["max_tres_mins"]
+            )
         )
 
     if settings.get("grp_tres"):
         commands.append(
-            generate_limits_command(account, "GrpTRES", settings["grp_tres"])
+            generate_limits_command(
+                account, SlurmLimitTypes.GRP_TRES, settings["grp_tres"]
+            )
         )
 
     # Reset usage command (if enabled)

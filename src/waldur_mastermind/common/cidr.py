@@ -8,6 +8,8 @@ from typing import Any
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.common.enums import IpVersions
+
 logger = logging.getLogger(__name__)
 
 _DOMAIN_LABEL = r"(?!-)[a-z0-9-]{1,63}(?<!-)"
@@ -23,15 +25,7 @@ MAX_DOMAIN_LENGTH = 253
 
 CIDR_FIELD_TYPE = "cidr"
 
-IP_VERSION_IPV4 = "ipv4"
-IP_VERSION_IPV6 = "ipv6"
-IP_VERSION_ANY = "any"
-IP_VERSIONS = (
-    (IP_VERSION_IPV4, "IPv4 only"),
-    (IP_VERSION_IPV6, "IPv6 only"),
-    (IP_VERSION_ANY, "IPv4 or IPv6"),
-)
-_IP_VERSION_NUMBERS = {IP_VERSION_IPV4: 4, IP_VERSION_IPV6: 6}
+_IP_VERSION_NUMBERS = {IpVersions.IPV4: 4, IpVersions.IPV6: 6}
 _MAX_PREFIX_LENGTH = {4: 32, 6: 128}
 # A list longer than this is refused even without max_items: entries are
 # compared with each other for overlaps.
@@ -113,7 +107,7 @@ class CidrPolicy:
 
     def __init__(self, configs=None):
         configs = configs or {}
-        self.ip_version = configs.get("ip_version") or IP_VERSION_ANY
+        self.ip_version = configs.get("ip_version") or IpVersions.ANY
         self.prefix_length_min = configs.get("prefix_length_min")
         self.prefix_length_max = configs.get("prefix_length_max")
         self.allowed_ranges = _policy_networks(configs.get("allowed_ranges"))
@@ -213,7 +207,7 @@ def validate_cidr_policy(attrs, ip_version_key="ip_version"):
     Returns the policy; raises a ValidationError keyed by the policy's keys.
     """
     errors: dict[str, Any] = {}
-    version = _IP_VERSION_NUMBERS.get(attrs.get(ip_version_key) or IP_VERSION_ANY)
+    version = _IP_VERSION_NUMBERS.get(attrs.get(ip_version_key) or IpVersions.ANY)
     highest = _MAX_PREFIX_LENGTH[version] if version else _MAX_PREFIX_LENGTH[6]
     for key in ("prefix_length_min", "prefix_length_max"):
         length = attrs.get(key)
@@ -256,7 +250,7 @@ class CidrPolicySerializer(serializers.Serializer):
     """The rules of networks entered as CIDR (a cidr option's default_configs)."""
 
     ip_version = serializers.ChoiceField(
-        choices=IP_VERSIONS,
+        choices=IpVersions.choices,
         required=False,
         help_text=_("Which IP version the network may be. Any when omitted."),
     )

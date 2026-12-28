@@ -15,6 +15,11 @@ from waldur_mastermind.marketplace.offering_merge import (
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_mastermind.marketplace_openstack import metrics
+from waldur_mastermind.marketplace_openstack.enums import (
+    ImageContainerFormats,
+    ImageDiskFormats,
+    ImageVisibilities,
+)
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
 from waldur_openstack import serializers as openstack_serializers
@@ -255,43 +260,23 @@ class TenantSerializer(serializers.HyperlinkedModelSerializer):
 
 
 class ImageCreateSerializer(serializers.Serializer):
-    DISK_FORMATS = [
-        "qcow2",
-        "raw",
-        "vhd",
-        "vmdk",
-        "vdi",
-        "iso",
-        "aki",
-        "ami",
-        "ari",
-    ]
-
-    CONTAINER_FORMATS = [
-        "bare",
-        "ovf",
-        "aki",
-        "ami",
-        "ari",
-    ]
-
     name = serializers.CharField()
     min_ram = serializers.IntegerField(required=False, default=0)
     min_disk = serializers.IntegerField(required=False, default=0)
     disk_format = serializers.ChoiceField(
-        choices=[(format, format) for format in DISK_FORMATS], default="qcow2"
+        choices=ImageDiskFormats.choices, default=ImageDiskFormats.QCOW2
     )
     container_format = serializers.ChoiceField(
-        choices=[(format, format) for format in CONTAINER_FORMATS], default="bare"
+        choices=ImageContainerFormats.choices, default=ImageContainerFormats.BARE
     )
     visibility = serializers.ChoiceField(
-        choices=[(format, format) for format in ["private", "public"]],
-        default="private",
+        choices=ImageVisibilities.choices,
+        default=ImageVisibilities.PRIVATE,
     )
 
     def validate_visibility(self, value):
         public_images_is_available = self.context.get("public_images_is_available")
-        if value == "public" and not public_images_is_available:
+        if value == ImageVisibilities.PUBLIC and not public_images_is_available:
             raise serializers.ValidationError(
                 _("You do not have permissions to create public images.")
             )

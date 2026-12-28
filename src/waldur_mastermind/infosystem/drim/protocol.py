@@ -148,7 +148,7 @@ def dr_setting(name: str):
 
 # The fields each event type may carry, beside protocolVersion, taskId, seq,
 # event and emittedAt. Anything else is dropped before storing.
-EVENT_FIELDS = {
+EVENT_FIELDS: dict[str, tuple[str, ...]] = {
     enums.DREvents.ACCEPTED: (),
     enums.DREvents.STARTED: ("stage",),
     enums.DREvents.STATE_CHANGED: (
@@ -334,7 +334,7 @@ def _detail(value, manifest: dict | None) -> dict:
         detail["component"] = value["component"]
     if is_package_path(value.get("artifact"), names):
         detail["artifact"] = value["artifact"]
-    if value.get("step") in enums.DRSteps.ALL:
+    if value.get("step") in enums.DRSteps.values:
         detail["step"] = value["step"]
     detail.update(
         {
@@ -367,8 +367,8 @@ def failure_detail(value, reason_code: str, manifest: dict | None) -> dict:
     cause = value.get("cause")
     if (
         isinstance(cause, str)
-        and cause not in enums.DRFailureCauses.WALDUR_ONLY
-        and enums.DRFailureCauses.REASON_CODES.get(cause) == reason_code
+        and cause not in enums.WALDUR_ONLY_DR_FAILURE_CAUSES
+        and enums.DR_FAILURE_REASON_CODES.get(cause) == reason_code
     ):
         detail["cause"] = cause
     names = _manifest_names(manifest)
@@ -385,9 +385,9 @@ def failure_detail(value, reason_code: str, manifest: dict | None) -> dict:
     profile = value.get("profile")
     if isinstance(profile, str) and profile in _manifest_profiles(manifest):
         detail["profile"] = profile
-    if value.get("resource") in enums.DRFailureResources.ALL:
+    if value.get("resource") in enums.DRFailureResources.values:
         detail["resource"] = value["resource"]
-    if value.get("limit") in enums.DRFailureLimits.ALL:
+    if value.get("limit") in enums.DRFailureLimits.values:
         detail["limit"] = value["limit"]
     incident = value.get("incident")
     if isinstance(incident, str) and INCIDENT.match(incident):
@@ -417,13 +417,13 @@ def _clean(event: str, payload: dict, manifest: dict | None = None) -> dict:
 
 
 def _validate(event: str, data: dict):
-    if event not in enums.DREvents.ALL:
+    if event not in enums.DREvents.values:
         raise exceptions.ValidationError({"event": f"Unknown event {event!r}."})
     stage = data.get("stage")
-    if stage and stage not in enums.DRStages.ALL:
+    if stage and stage not in enums.DRStages.values:
         raise exceptions.ValidationError({"stage": f"Unknown stage {stage!r}."})
     if event == enums.DREvents.FAILED and data.get("reasonCode") not in (
-        enums.DRReasonCodes.ALL
+        enums.DRReasonCodes.values
     ):
         raise exceptions.ValidationError(
             {"reasonCode": "A failure names a reason code from the protocol's list."}

@@ -657,20 +657,33 @@ class S3BrowserFlavors(models.TextChoices):
     GARAGE = "garage", "Garage"
 
 
-class OrderFlowChoices:
-    """Choice sets of the offering order-flow description."""
+class OrderFlowSteps(models.TextChoices):
+    """The steps of an offering's order flow, in order."""
 
-    STEPS = (
-        "placed",
-        "consumer_review",
-        "project_start",
-        "provider_review",
-        "start_date",
-        "execution",
-        "done",
-    )
-    ACTORS = ("consumer", "provider", "scheduler", "backend")
-    TERMINALS = ("rejected", "canceled", "erred")
+    PLACED = "placed", _("Placed")
+    CONSUMER_REVIEW = "consumer_review", _("Consumer review")
+    PROJECT_START = "project_start", _("Project start")
+    PROVIDER_REVIEW = "provider_review", _("Provider review")
+    START_DATE = "start_date", _("Start date")
+    EXECUTION = "execution", _("Execution")
+    DONE = "done", _("Done")
+
+
+class OrderFlowActors(models.TextChoices):
+    """Who acts at a step of an offering's order flow."""
+
+    CONSUMER = "consumer", _("Consumer")
+    PROVIDER = "provider", _("Provider")
+    SCHEDULER = "scheduler", _("Scheduler")
+    BACKEND = "backend", _("Backend")
+
+
+class OrderFlowTerminals(models.TextChoices):
+    """How an order ends other than done."""
+
+    REJECTED = "rejected", _("Rejected")
+    CANCELED = "canceled", _("Canceled")
+    ERRED = "erred", _("Erred")
 
 
 DEPLOYMENT_MODE_MANAGED = "managed"
@@ -767,3 +780,107 @@ class MarketplaceCardStyles(models.TextChoices):
     DETAILED = "detailed", "Detailed"
     LIST = "list", "List"
     MINIMAL = "minimal", "Minimal"
+
+
+class AttributeTypes(models.TextChoices):
+    BOOLEAN = "boolean", "boolean"
+    STRING = "string", "string"
+    TEXT = "text", "text"
+    INTEGER = "integer", "integer"
+    CHOICE = "choice", "choice"
+    LIST = "list", "list"
+
+
+class StorageFolderPermissions(models.TextChoices):
+    """Exported via OpenAPI as StorageFolderPermissionEnum."""
+
+    GROUP_WRITE_SETGID = (
+        "2770",
+        "2770 - Group write, setgid (recommended for shared projects)",
+    )
+    WORLD_READ_SETGID = "2775", "2775 - Group write, world read, setgid"
+    FULL_ACCESS_SETGID = "2777", "2777 - Full access, setgid (least secure)"
+    GROUP_WRITE = "770", "770 - Group write, no setgid"
+    WORLD_READ = "775", "775 - Group write, world read, no setgid"
+    FULL_ACCESS = "777", "777 - Full access, no setgid"
+
+
+class GlauthGroupKinds(models.TextChoices):
+    PROJECT = "project", "project"
+    PROVIDER_PROJECT = "provider_project", "provider_project"
+    RESOURCE_ROLE = "resource_role", "resource_role"
+    RESOURCE_PROJECT_ROLE = "resource_project_role", "resource_project_role"
+    PERSONAL = "personal", "personal"
+
+
+class SiteAgentRoles(models.TextChoices):
+    """The roles a site agent has for an offering."""
+
+    ORDER_PROCESSING = "order_processing"
+    MEMBERSHIP_SYNC = "membership_sync"
+    REPORTING = "reporting"
+    USERNAME_MANAGEMENT = "username_management"
+
+
+class AgentComponentFields(models.TextChoices):
+    """Component fields the offering's components hold: compared, never imported."""
+
+    MEASURED_UNIT = "measured_unit"
+    UNIT_FACTOR = "unit_factor"
+    ACCOUNTING_TYPE = "accounting_type"
+    LABEL = "label"
+    LIMIT = "limit"
+
+
+class ConsistencyRules(models.TextChoices):
+    """The rules an offering's site agent configuration is checked by."""
+
+    SLURM_TRES = "slurm_component_tres"
+    SLURM_BILLING_TYPE = "slurm_component_billing_type"
+    DWDI_NODE_COMPONENT = "dwdi_node_component"
+    DWDI_UNIT_FACTOR_REPORTING = "dwdi_unit_factor_reporting"
+    CLUSTER_NAME = "slurm_cluster_name"
+    SLURM_QOS_SWAP = "slurm_qos_swap"
+    REQUIRED_SETTING = "required_backend_setting"
+    PLAN_PRICES = "plan_component_price"
+
+
+class OfferingMergeAreas(models.TextChoices):
+    """Areas of the service a covered row belongs to. Shared with the frontend
+    through the API, so the values are stable identifiers and the titles are
+    what staff read."""
+
+    RESOURCES_AND_ORDERS = "resources_and_orders", "Resources and orders"
+    BILLING_HISTORY = "billing_history", "Billing history"
+    INVOICES = "invoices", "Invoices"
+    ACCOUNTS_AND_ACCESS = "accounts_and_access", "Accounts and access"
+    OFFERING_CONFIGURATION = "offering_configuration", "Offering configuration"
+
+
+class OfferingMergeEffects(models.TextChoices):
+    """What a merge does to a covered row, derived from its strategy and kind."""
+
+    MOVED = "moved", "Moved to the target"
+    REWRITTEN = "rewritten", "Rewritten in place"
+    RECOMPUTED = "recomputed", "Recomputed after the merge"
+    DEDUPLICATED = "deduplicated", "Moved unless the target has it already"
+    KEPT_ON_SOURCE = "kept_on_source", "Kept on the archived source"
+
+
+class OrdererKinds(models.TextChoices):
+    """Who places the order an order flow is described for."""
+
+    ANY = "any", "Anyone (all branches)"
+    STAFF = "staff", "Staff"
+    ROLE = "role", "Role"
+    PROVIDER_OWNER = "provider_owner", "Owner of the provider's organization"
+    PROPOSAL = "proposal_allocation", "Proposal allocation"
+    SYSTEM = "system", "Waldur (automatic)"
+
+
+class AgentSecretRequirements(models.TextChoices):
+    """How much a backend needs one of its secrets, most first."""
+
+    REQUIRED = "required"
+    REQUIRED_WITH_PARENT = "required_with_parent"
+    OPTIONAL = "optional"

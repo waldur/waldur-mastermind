@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from waldur_mastermind.marketplace.software_catalog.enums import SoftwareCatalogTypes
 from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     EESSI_METADATA_MARKERS,
     EESSICatalogLoader,
@@ -273,7 +274,7 @@ def _get_catalog_configs():
                 "api_base_url": eessi_catalog_settings.api_url,
                 "include_extensions": eessi_catalog_settings.include_extensions,
             },
-            "catalog_type": "binary_runtime",
+            "catalog_type": SoftwareCatalogTypes.BINARY_RUNTIME,
             "metadata_markers": EESSI_METADATA_MARKERS,
         },
         {
@@ -285,15 +286,15 @@ def _get_catalog_configs():
                 "catalog_version": spack_catalog_settings.version or "auto",
                 "data_url": spack_catalog_settings.data_url,
             },
-            "catalog_type": "source_package",
+            "catalog_type": SoftwareCatalogTypes.SOURCE_PACKAGE,
             "metadata_markers": SPACK_METADATA_MARKERS,
         },
     ]
 
 
 NAME_TO_CATALOG_TYPE = {
-    "EESSI": "binary_runtime",
-    "Spack": "source_package",
+    "EESSI": SoftwareCatalogTypes.BINARY_RUNTIME,
+    "Spack": SoftwareCatalogTypes.SOURCE_PACKAGE,
 }
 
 

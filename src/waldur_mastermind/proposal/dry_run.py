@@ -136,6 +136,7 @@ from waldur_mastermind.proposal.enums import (
     ScheduleSources,
     StepContributionStatuses,
     StepKinds,
+    WorkflowActors,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
@@ -258,13 +259,13 @@ def _acting_as(user):
 
 # What a mail's audience reads as, by the recipient it was built for.
 AUDIENCE_ACTORS = {
-    NotificationRuleRecipients.APPLICANT: workflow_description.APPLICANT,
-    NotificationRuleRecipients.CALL_MANAGERS: workflow_description.CALL_MANAGER,
-    NotificationRuleRecipients.ASSIGNED_REVIEWERS: workflow_description.REVIEWER,
-    "reviewers": workflow_description.REVIEWER,
-    NotificationRuleRecipients.ALL_POOL_REVIEWERS: workflow_description.REVIEWER,
-    NotificationRuleRecipients.PANEL_CHAIR: workflow_description.PANEL_CHAIR,
-    NotificationRuleRecipients.OFFERING_TEAMS: workflow_description.OFFERING_TEAM,
+    NotificationRuleRecipients.APPLICANT: WorkflowActors.APPLICANT,
+    NotificationRuleRecipients.CALL_MANAGERS: WorkflowActors.CALL_MANAGER,
+    NotificationRuleRecipients.ASSIGNED_REVIEWERS: WorkflowActors.REVIEWER,
+    "reviewers": WorkflowActors.REVIEWER,
+    NotificationRuleRecipients.ALL_POOL_REVIEWERS: WorkflowActors.REVIEWER,
+    NotificationRuleRecipients.PANEL_CHAIR: WorkflowActors.PANEL_CHAIR,
+    NotificationRuleRecipients.OFFERING_TEAMS: WorkflowActors.OFFERING_TEAM,
 }
 AUDIENCE_LABELS = {
     NotificationRuleRecipients.ALL_POOL_REVIEWERS: "Every reviewer in the call's pool",

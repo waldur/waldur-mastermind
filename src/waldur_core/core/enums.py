@@ -1,10 +1,11 @@
 from django.db import models
+from django.utils.translation import gettext_lazy as _
 
-GENDER_CHOICES = [
-    ("male", "Male"),
-    ("female", "Female"),
-    ("unknown", "Unknown"),
-]
+
+class Genders(models.TextChoices):
+    MALE = "male", _("Male")
+    FEMALE = "female", _("Female")
+    UNKNOWN = "unknown", _("Unknown")
 
 
 class ProviderChoices(models.TextChoices):
@@ -321,3 +322,17 @@ class LoginPageLayouts(models.TextChoices):
     SEASONAL = "seasonal", "Seasonal"
     WEATHER = "weather", "Weather"
     CHRISTMAS = "christmas", "Christmas"
+
+
+class FeatureScopes(models.TextChoices):
+    """Who a feature flag is set for.
+
+    A deployment-scoped flag has one value for the whole portal. A user-scoped
+    flag may also be turned on for selected users by FeatureRule
+    (waldur_core.users): only a flag whose effect is the signed-in user's own
+    view qualifies. Flags that are shown to anonymous visitors, change what the
+    whole deployment is, or change what other people see stay deployment-scoped.
+    """
+
+    DEPLOYMENT = "deployment"
+    USER = "user"

@@ -89,20 +89,20 @@ class AccountWarnings(models.TextChoices):
     MISSING_POSIX_IDS = "missing_posix_ids", _("Missing a UID or primary GID")
 
 
-class MissingAccountKinds:
+class MissingAccountKinds(models.TextChoices):
     """Why an expected account does not exist."""
 
     MISSING = "missing"
     WAITING_FOR_CONSENT = "waiting_for_consent"
 
 
-class OfferingLevelWarnings:
+class OfferingLevelWarnings(models.TextChoices):
     USERNAMES_NOT_GENERATED = "usernames_not_generated"
     USERNAMES_DISABLED = "usernames_disabled"
     AGENT_DISCONNECTED = "agent_disconnected"
 
 
-class ResourceWarnings:
+class ResourceWarnings(models.TextChoices):
     NO_BACKEND_ID = "no_backend_id"
     MEMBER_ACCESS_RESTRICTED = "member_access_restricted"
     NOT_SYNCED = "not_synced"

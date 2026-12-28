@@ -3,7 +3,7 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.secrets import SECRET_SOURCES
+from waldur_mastermind.common.enums import SecretSources
 from waldur_mastermind.marketplace.catalog.options import secret_options
 
 
@@ -13,7 +13,7 @@ class ResourceOptionSecretStatusSerializer(serializers.Serializer):
     is_set = serializers.BooleanField()
     # A field named like an attribute of the base class.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
-        choices=SECRET_SOURCES,
+        choices=SecretSources.choices,
         allow_null=True,
         help_text=_("Who set it: the customer or the provider. Null when not set."),
     )

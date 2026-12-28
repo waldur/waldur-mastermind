@@ -419,7 +419,7 @@ def analyse(environment: models.InfosystemEnvironment, user=None) -> dict:
     single_copies = {
         item["name"]
         for item in calculated["single_points_of_failure"]
-        if item["reason"] == availability_module.SINGLE_COPY
+        if item["reason"] == enums.SinglePointOfFailureReasons.SINGLE_COPY
     }
     for result in results:
         if not result["details_hidden"]:

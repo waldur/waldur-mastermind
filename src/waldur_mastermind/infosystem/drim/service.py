@@ -31,13 +31,13 @@ def dr_service_row(environment: models.InfosystemEnvironment) -> dict:
         return {
             "area": "service",
             "item": _("DR service"),
-            "support": "faithful",
+            "support": enums.DRSupportLevels.FAITHFUL,
             "why": _("a team member acts as the external DR service"),
         }
     return {
         "area": "service",
         "item": _("DR service"),
-        "support": "unsupported",
+        "support": enums.DRSupportLevels.UNSUPPORTED,
         "why": str(NO_DR_SERVICE),
     }
 

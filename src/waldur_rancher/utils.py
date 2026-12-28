@@ -28,7 +28,7 @@ from waldur_openstack.utils import (
 from waldur_openstack.views import InstanceViewSet
 from waldur_rancher.enums import (
     KeycloakUserGroupMembershipState,
-    NodeRoleType,
+    NodeRoles,
     RoleScopeType,
 )
 
@@ -97,7 +97,7 @@ def expand_added_nodes(
                 )
         subnet = cast(SubNet, node.pop("subnet"))
         flavor = cast(Flavor, node.pop("flavor"))
-        role = cast(NodeRoleType, node.pop("role"))
+        role = cast(NodeRoles, node.pop("role"))
         system_volume_size = node.pop("system_volume_size", None)
         system_volume_type = node.pop("system_volume_type", None)
         data_volumes = node.pop("data_volumes", [])
@@ -178,7 +178,7 @@ def validate_data_volumes(data_volumes, tenant):
 
 def validate_flavor(
     flavor: Flavor,
-    role: NodeRoleType,
+    role: NodeRoles,
     tenant: Tenant,
 ):
     if not is_flavor_valid_for_tenant(flavor, tenant):

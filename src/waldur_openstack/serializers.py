@@ -54,11 +54,16 @@ from waldur_core.structure.managers import (
 from waldur_openstack.enums import (
     PREFIX_BASED_IPV6_MODES,
     VALID_ROUTER_INTERFACE_OWNERS,
+    EtherTypes,
+    FederatedUserFields,
+    FederatedUserMatches,
+    HealthMonitorTypes,
+    LoadBalancerAlgorithms,
+    LoadBalancerProtocols,
     RbacPolicyDirections,
+    SecurityGroupRuleDirections,
 )
 from waldur_openstack.utils import (
-    FEDERATED_USER_FIELDS,
-    FEDERATED_USER_MATCHES,
     get_designated_external_network,
     get_no_ipv4_external_network_message,
     get_subnet_external_network_id,
@@ -301,8 +306,8 @@ class OpenStackServiceSerializer(structure_serializers.ServiceOptionsSerializer)
             "is read from the user's details, so the identity provider must "
             "list it in its extra fields."
         ),
-        choices=FEDERATED_USER_FIELDS,
-        default="username",
+        choices=FederatedUserFields.choices,
+        default=FederatedUserFields.USERNAME,
         required=False,
     )
 
@@ -317,8 +322,8 @@ class OpenStackServiceSerializer(structure_serializers.ServiceOptionsSerializer)
             "looks up the shadow user Keystone federation created at the user's "
             "first OpenStack login, by identity provider, protocol and subject."
         ),
-        choices=FEDERATED_USER_MATCHES,
-        default="id",
+        choices=FederatedUserMatches.choices,
+        default=FederatedUserMatches.ID,
         required=False,
     )
 
@@ -907,7 +912,7 @@ class BaseSecurityGroupRuleSerializer(serializers.ModelSerializer):
 
 
 def validate_security_group_rule(rule: dict):
-    ethertype = rule.get("ethertype", models.SecurityGroupRule.IPv4)
+    ethertype = rule.get("ethertype", EtherTypes.IPV4)
     protocol = rule.get("protocol")
     from_port = rule.get("from_port")
     to_port = rule.get("to_port")
@@ -916,7 +921,7 @@ def validate_security_group_rule(rule: dict):
     remote_group = rule.get("remote_group")
 
     if cidr:
-        if ethertype == models.SecurityGroupRule.IPv4 and not is_valid_ipv4_cidr(cidr):
+        if ethertype == EtherTypes.IPV4 and not is_valid_ipv4_cidr(cidr):
             raise serializers.ValidationError(
                 {
                     "cidr": _(
@@ -924,9 +929,7 @@ def validate_security_group_rule(rule: dict):
                     )
                 }
             )
-        elif ethertype == models.SecurityGroupRule.IPv6 and not is_valid_ipv6_cidr(
-            cidr
-        ):
+        elif ethertype == EtherTypes.IPV6 and not is_valid_ipv6_cidr(cidr):
             raise serializers.ValidationError(
                 {
                     "cidr": _(
@@ -1060,8 +1063,8 @@ class OpenStackSecurityGroupRuleUpdateSerializer(OpenStackSecurityGroupRuleSeria
     class Meta(OpenStackSecurityGroupRuleSerializer.Meta):
         extra_kwargs = {
             **OpenStackSecurityGroupRuleSerializer.Meta.extra_kwargs,
-            "direction": {"default": models.BaseSecurityGroupRule.INGRESS},
-            "ethertype": {"default": models.BaseSecurityGroupRule.IPv4},
+            "direction": {"default": SecurityGroupRuleDirections.INGRESS},
+            "ethertype": {"default": EtherTypes.IPV4},
         }
 
     def to_internal_value(self, data):
@@ -1862,10 +1865,7 @@ class OpenStackTenantSerializer(structure_serializers.BaseResourceSerializer):
             )[0]
 
             for rule in group.get("rules"):
-                if (
-                    rule.get("ethertype") == models.SecurityGroupRule.IPv6
-                    and not has_ipv6
-                ):
+                if rule.get("ethertype") == EtherTypes.IPV6 and not has_ipv6:
                     continue
                 if "icmp_type" in rule:
                     rule["from_port"] = rule.pop("icmp_type")
@@ -4091,10 +4091,10 @@ class UpdatePoolSerializer(PoolWritableSerializer):
 
 
 class CreatePoolSerializer(PoolWritableSerializer):
-    protocol = serializers.ChoiceField(choices=models.PROTOCOL_CHOICES)
+    protocol = serializers.ChoiceField(choices=LoadBalancerProtocols.choices)
     lb_algorithm = serializers.ChoiceField(
-        choices=models.LB_ALGORITHM_CHOICES,
-        default="SOURCE_IP_PORT",
+        choices=LoadBalancerAlgorithms.choices,
+        default=LoadBalancerAlgorithms.SOURCE_IP_PORT,
         required=False,
     )
 
@@ -4229,7 +4229,7 @@ class UpdateListenerSerializer(ListenerWritableSerializer):
 
 
 class CreateListenerSerializer(ListenerWritableSerializer):
-    protocol = serializers.ChoiceField(choices=models.PROTOCOL_CHOICES)
+    protocol = serializers.ChoiceField(choices=LoadBalancerProtocols.choices)
     protocol_port = serializers.IntegerField(
         min_value=1, max_value=65535, help_text="Port on which the listener listens"
     )
@@ -4510,7 +4510,7 @@ class UpdateHealthMonitorSerializer(HealthMonitorWritableSerializer):
 
 class CreateHealthMonitorSerializer(HealthMonitorWritableSerializer):
     type = serializers.ChoiceField(
-        choices=models.HEALTHMONITOR_TYPE_CHOICES, source="monitor_type"
+        choices=HealthMonitorTypes.choices, source="monitor_type"
     )
 
     class Meta(HealthMonitorWritableSerializer.Meta):

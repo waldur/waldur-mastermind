@@ -24,7 +24,7 @@ from waldur_mastermind.common.utils import parse_datetime
 from waldur_openstack import models as openstack_models
 from waldur_openstack.models import Instance
 from waldur_rancher.enums import (
-    SERVER_ROLE,
+    NodeRoles,
 )
 from waldur_rancher.exceptions import NotFound, RancherException, VaultException
 
@@ -607,7 +607,7 @@ class RancherBackend(ServiceBackend):
             # We don't need change cluster state here, because it will make in an executor.
             return
 
-        for node in cluster.node_set.filter(role=SERVER_ROLE):
+        for node in cluster.node_set.filter(role=NodeRoles.SERVER):
             vm = cast(Instance, node.instance)
             if vm.state not in [
                 CoreStates.ERRED,

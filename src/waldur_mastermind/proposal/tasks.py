@@ -54,7 +54,6 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal import permissions as proposal_permissions
-from waldur_mastermind.proposal import status_labels as step_status_labels
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
     CONTRIBUTOR_RECIPIENTS,
@@ -76,6 +75,7 @@ from waldur_mastermind.proposal.enums import (
     ReviewerPoolInvitationStatuses,
     ReviewRejectionCauses,
     RoundLifecycleStates,
+    StatusLabelAudiences,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
 )
@@ -2590,7 +2590,7 @@ def _reads_step_counts(user, instance):
     ):
         return False
     audience = ProposalWorkflowStepInstanceSerializer.label_audience(user, instance)
-    return audience not in (None, step_status_labels.APPLICANT)
+    return audience not in (None, StatusLabelAudiences.APPLICANT)
 
 
 def _addresses_offering_teams(rule):

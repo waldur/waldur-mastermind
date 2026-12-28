@@ -43,9 +43,9 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.yaml_utils import load_document
 from waldur_core.logging import models as logging_models
 from waldur_core.media import models as media_models
+from waldur_core.media.enums import DocumentFormats
 from waldur_core.media.validators import (
     DISGUISED_DOCUMENT_CODE,
-    DOCUMENT_FORMAT_CHOICES,
     MISMATCHED_DOCUMENT_CODE,
     DocumentValidator,
     ImageValidator,
@@ -2604,7 +2604,7 @@ class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
     may have."""
 
     supporting_documentation_types = serializers.ListField(
-        child=serializers.ChoiceField(choices=DOCUMENT_FORMAT_CHOICES),
+        child=serializers.ChoiceField(choices=DocumentFormats.choices),
         required=False,
         help_text=(
             "The document formats a supporting document may have. Empty "
@@ -2627,7 +2627,7 @@ class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
     def validate_supporting_documentation_types(self, value):
         # Stored in the order of the choices, once each.
         chosen = set(value)
-        return [name for name, _label in DOCUMENT_FORMAT_CHOICES if name in chosen]
+        return [name for name, _label in DocumentFormats.choices if name in chosen]
 
 
 class ProposalFieldMetadataSerializer(serializers.Serializer):
@@ -2654,7 +2654,7 @@ def get_proposal_field_metadata(call) -> list[dict]:
     """
     states = models.CallProposalFieldConfig.get_states_for_call(call)
     has_proposals = call.has_proposals()
-    every_state = [state for state, _label in ProposalFieldStates.choices]
+    every_state = ProposalFieldStates.values
     metadata = []
     for field_name, usage in PROPOSAL_CONFIGURABLE_FIELDS.items():
         current = states[field_name]
@@ -11779,13 +11779,9 @@ class StartApplicationFormSerializer(serializers.Serializer):
     """Request body for the protected-calls start_application_form action.
     The call being changed is passed in the context as ``call``."""
 
-    SOURCE_TEMPLATE = "template"
-    SOURCE_CALL = "call"
-    SOURCE_BLANK = "blank"
-
     # A field named like an attribute of the base class.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
-        choices=[SOURCE_TEMPLATE, SOURCE_CALL, SOURCE_BLANK],
+        choices=enums.ApplicationFormSources.choices,
         help_text=(
             "What the form starts from: a template (a form the call may "
             "use), the application form of another call, or nothing."
@@ -11843,7 +11839,7 @@ class StartApplicationFormSerializer(serializers.Serializer):
         if call.has_proposals():
             raise serializers.ValidationError(utils.APPLICATION_FORM_LOCKED_MESSAGE)
         source = attrs["source"]
-        if source == self.SOURCE_TEMPLATE:
+        if source == enums.ApplicationFormSources.TEMPLATE:
             checklist = attrs.get("checklist")
             if checklist is None:
                 raise serializers.ValidationError(
@@ -11854,7 +11850,7 @@ class StartApplicationFormSerializer(serializers.Serializer):
                 checklist, call, call.compliance_checklist, "checklist"
             )
             attrs["form"] = checklist
-        elif source == self.SOURCE_CALL:
+        elif source == enums.ApplicationFormSources.CALL:
             other = attrs.get("call")
             if other is None:
                 raise serializers.ValidationError(
@@ -11905,13 +11901,9 @@ class StartStepFormSerializer(serializers.Serializer):
     """Request body for the protected-calls workflow step start_form action.
     The step being changed is passed in the context as ``step``."""
 
-    SOURCE_TEMPLATE = "template"
-    SOURCE_STEP = "step"
-    SOURCE_BLANK = "blank"
-
     # A field named like an attribute of the base class.
     source = serializers.ChoiceField(  # ty: ignore[invalid-assignment]
-        choices=[SOURCE_TEMPLATE, SOURCE_STEP, SOURCE_BLANK],
+        choices=enums.StepFormSources.choices,
         help_text=(
             "What the form starts from: a template (a step form the call may "
             "use), the form of a workflow step, or nothing."
@@ -11970,7 +11962,7 @@ class StartStepFormSerializer(serializers.Serializer):
         if utils.step_form_locked(step):
             raise serializers.ValidationError(utils.STEP_FORM_LOCKED_MESSAGE)
         source = attrs["source"]
-        if source == self.SOURCE_TEMPLATE:
+        if source == enums.StepFormSources.TEMPLATE:
             checklist = attrs.get("checklist")
             if checklist is None:
                 raise serializers.ValidationError(
@@ -11979,7 +11971,7 @@ class StartStepFormSerializer(serializers.Serializer):
             refuse_form_of_another_organisation(checklist, call.manager, "checklist")
             refuse_form_of_another_call(checklist, call, step.checklist, "checklist")
             attrs["form"] = checklist
-        elif source == self.SOURCE_STEP:
+        elif source == enums.StepFormSources.STEP:
             other = attrs.get("step")
             if other is None:
                 raise serializers.ValidationError(
@@ -12213,7 +12205,7 @@ class CallTemplatePresetInfoSerializer(serializers.Serializer):
     )
     reference_title = serializers.CharField(required=False, allow_null=True)
     category = serializers.ChoiceField(
-        choices=call_templates.PRESET_CATEGORIES,
+        choices=enums.PresetCategories.choices,
         help_text=(
             "generic: a pattern any organization can adopt; programme: the "
             "process of one named programme."
@@ -13946,7 +13938,7 @@ class CallPeopleQuerySerializer(serializers.Serializer):
     """The filters of a call's people list; documented on the action."""
 
     kind = serializers.MultipleChoiceField(
-        choices=call_people.PersonKind.ALL, required=False
+        choices=call_people.PersonKind.choices, required=False
     )
     panel_uuid = serializers.UUIDField(required=False)
     evaluator_role_uuid = serializers.UUIDField(required=False)
@@ -13962,7 +13954,7 @@ class CallPersonSerializer(serializers.Serializer):
     user_full_name = serializers.CharField(source="user.full_name")
     user_email = serializers.EmailField(source="user.email")
     kind = serializers.ChoiceField(
-        choices=call_people.PersonKind.ALL,
+        choices=call_people.PersonKind.choices,
         help_text=(
             "call_role: a role granted on the call or one of its rounds; "
             "panel_chair / panel_vice_chair: named on the call, a round or a "
@@ -13980,7 +13972,7 @@ class CallPersonSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The role's UUID, for a call role or an evaluator role.",
     )
-    scope_type = serializers.ChoiceField(choices=call_people.PositionScope.ALL)
+    scope_type = serializers.ChoiceField(choices=call_people.PositionScope.choices)
     scope_uuid = serializers.UUIDField(format="hex")
     scope_name = serializers.CharField()
     scope_slug = serializers.CharField(allow_null=True)
@@ -17170,7 +17162,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
     @classmethod
     def label_audience(cls, user, instance, access=None, readers=None, side=None):
         """Whose status labels ``user`` reads for the step ``instance``: one
-        of ``status_labels.AUDIENCES``, or None for none at all.
+        of ``enums.StatusLabelAudiences``, or None for none at all.
 
         The one place readers are sorted into the labels' audiences:
 
@@ -17194,22 +17186,22 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         if side is None:
             side = cls.reader_side(user, proposal, access, readers)
         if side == "applicant":
-            return step_status_labels.APPLICANT
+            return enums.StatusLabelAudiences.APPLICANT
         if side == "outside":
             if access.holds_step_work(instance):
-                return step_status_labels.OFFERING_TEAM
+                return enums.StatusLabelAudiences.OFFERING_TEAM
             return None
         if user.is_staff or user.is_support:
-            return step_status_labels.CALL_TEAM
+            return enums.StatusLabelAudiences.CALL_TEAM
         if side == "call_team" or (
             side != "evaluator" and step_inputs.reads_as_call_team(user, proposal)
         ):
-            return step_status_labels.CALL_TEAM
+            return enums.StatusLabelAudiences.CALL_TEAM
         if instance.call_step.per_requested_offering and (
             contributions.assesses_a_slot_of(access, instance)
         ):
-            return step_status_labels.OFFERING_TEAM
-        return step_status_labels.EVALUATORS
+            return enums.StatusLabelAudiences.OFFERING_TEAM
+        return enums.StatusLabelAudiences.EVALUATORS
 
     @staticmethod
     def step_counts(instance, cache=None):
@@ -17230,7 +17222,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is None:
             # Served without a request only to the call's managers.
-            audience = step_status_labels.CALL_TEAM
+            audience = enums.StatusLabelAudiences.CALL_TEAM
         else:
             audience = self.label_audience(
                 request.user,
@@ -17264,7 +17256,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         ):
             return False
         request = self.context.get("request")
-        if request is not None and audience != step_status_labels.APPLICANT:
+        if request is not None and audience != enums.StatusLabelAudiences.APPLICANT:
             user = request.user
             if not (
                 user.is_staff
@@ -21056,10 +21048,6 @@ ASSERTION_MAX = 60
 CHECK_TEXT_MAX = 2000
 CHECK_KEY_MAX = 150
 
-STEP_STATUSES = WorkflowStepInstanceStatuses.values
-PROPOSAL_STATE_VALUES = [state for state, _ in ProposalStates.choices]
-LABEL_AUDIENCES = list(step_status_labels.AUDIENCES)
-
 
 def _key(**kwargs):
     return serializers.CharField(max_length=CHECK_KEY_MAX, **kwargs)
@@ -21079,13 +21067,15 @@ class _NotifiedAssertionSerializer(_MailFilterSerializer):
 
 class _StepStatusAssertionSerializer(serializers.Serializer):
     step = _key()
-    status = serializers.ChoiceField(choices=STEP_STATUSES)
+    status = serializers.ChoiceField(choices=WorkflowStepInstanceStatuses.choices)
     outcome = _key(required=False, allow_null=True, allow_blank=True)
 
 
 class _LabelAssertionSerializer(serializers.Serializer):
     step = _key()
-    audience = serializers.ChoiceField(choices=LABEL_AUDIENCES, required=False)
+    audience = serializers.ChoiceField(
+        choices=enums.StatusLabelAudiences.choices, required=False
+    )
     role = _key(
         required=False,
         help_text=(
@@ -21158,9 +21148,9 @@ class ScenarioAssertionField(serializers.JSONField):
                 f"An assertion holds its '{kind}' and nothing else."
             )
         if kind == "proposal_state":
-            if value[kind] not in PROPOSAL_STATE_VALUES:
+            if value[kind] not in ProposalStates.values:
                 raise serializers.ValidationError(
-                    {kind: f"One of: {', '.join(PROPOSAL_STATE_VALUES)}."}
+                    {kind: f"One of: {', '.join(ProposalStates.values)}."}
                 )
         elif kind == "step_status":
             value[kind] = _nested(_StepStatusAssertionSerializer, value[kind], kind)

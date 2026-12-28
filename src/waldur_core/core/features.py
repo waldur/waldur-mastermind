@@ -4,14 +4,7 @@ from typing import Any
 
 from django.apps import apps
 
-# A deployment-scoped flag has one value for the whole portal. A user-scoped
-# flag may also be turned on for selected users by FeatureRule (waldur_core.users):
-# only a flag whose effect is the signed-in user's own view qualifies. Flags
-# that are shown to anonymous visitors, change what the whole deployment is, or
-# change what other people see stay deployment-scoped.
-SCOPE_DEPLOYMENT = "deployment"
-SCOPE_USER = "user"
-SCOPES = (SCOPE_DEPLOYMENT, SCOPE_USER)
+from waldur_core.core.enums import FeatureScopes
 
 
 @dataclass
@@ -20,10 +13,10 @@ class Feature:
     # Value used while no core.Feature row exists, i.e. until an admin or
     # load_features sets the flag explicitly.
     default: bool = False
-    scope: str = SCOPE_DEPLOYMENT
+    scope: str = FeatureScopes.DEPLOYMENT
 
     def __post_init__(self):
-        if self.scope not in SCOPES:
+        if self.scope not in FeatureScopes.values:
             raise ValueError(f"Unknown feature scope {self.scope!r}.")
 
 
@@ -57,7 +50,7 @@ class FeatureSectionMetaclass(type):
                     dotted = f"{section['key']}.{key}"
                     if feature.default:
                         FEATURE_DEFAULTS[dotted] = True
-                    if feature.scope == SCOPE_USER:
+                    if feature.scope == FeatureScopes.USER:
                         USER_SCOPED_FEATURES.add(dotted)
         return type.__new__(self, name, bases, attrs)
 
@@ -72,7 +65,7 @@ class CustomerSection(FeatureSection):
         description = "Organization workspace"
 
     show_domain = Feature(
-        "Allows to hide domain field in organization detail.", scope=SCOPE_USER
+        "Allows to hide domain field in organization detail.", scope=FeatureScopes.USER
     )
 
     payments_for_staff_only = Feature(
@@ -87,17 +80,17 @@ class CustomerSection(FeatureSection):
     )
 
     show_banking_data = Feature(
-        "Display banking related data under customer profile.", scope=SCOPE_USER
+        "Display banking related data under customer profile.", scope=FeatureScopes.USER
     )
     show_onboarding = Feature("Enable onboarding functionality.")
     show_project_digest = Feature(
         "Enable display of project digest configuration in organization settings.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
     show_organisation_reporting = Feature(
         "Show the Reporting menu with organization-scoped reports to users with "
         "the CUSTOMER.VIEW_REPORTING permission on the organization.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
     show_openportal_remote_projects = Feature(
         "Show the Remote Projects pages of a portal that sends projects to other "
@@ -112,7 +105,7 @@ class ProjectSection(FeatureSection):
         description = "Project workspace"
 
     estimated_cost = Feature(
-        "Render estimated cost column in projects list.", scope=SCOPE_USER
+        "Render estimated cost column in projects list.", scope=FeatureScopes.USER
     )
 
     oecd_fos_2007_code = Feature("Enable OECD code.")
@@ -122,27 +115,27 @@ class ProjectSection(FeatureSection):
     show_industry_flag = Feature("Show industry flag.")
 
     show_description_in_create_dialog = Feature(
-        "Show description field in project create dialog.", scope=SCOPE_USER
+        "Show description field in project create dialog.", scope=FeatureScopes.USER
     )
 
     show_type_in_create_dialog = Feature(
-        "Show type field in project create dialog.", scope=SCOPE_USER
+        "Show type field in project create dialog.", scope=FeatureScopes.USER
     )
 
     show_start_date_in_create_dialog = Feature(
-        "Show start date field in project create dialog.", scope=SCOPE_USER
+        "Show start date field in project create dialog.", scope=FeatureScopes.USER
     )
 
     show_end_date_in_create_dialog = Feature(
-        "Show end date field in project create dialog.", scope=SCOPE_USER
+        "Show end date field in project create dialog.", scope=FeatureScopes.USER
     )
 
     show_image_in_create_dialog = Feature(
-        "Show image field in project create dialog.", scope=SCOPE_USER
+        "Show image field in project create dialog.", scope=FeatureScopes.USER
     )
 
     show_credit_in_create_dialog = Feature(
-        "Show credit field in project create dialog.", scope=SCOPE_USER
+        "Show credit field in project create dialog.", scope=FeatureScopes.USER
     )
 
     mandatory_start_date = Feature("Make the project start date mandatory.")
@@ -152,19 +145,19 @@ class ProjectSection(FeatureSection):
     )
 
     show_kind_in_create_dialog = Feature(
-        "Show kind field in project create dialog.", scope=SCOPE_USER
+        "Show kind field in project create dialog.", scope=FeatureScopes.USER
     )
 
     show_matrix_chat = Feature(
         "Render the project Matrix chat UI. Backend access is gated "
         "separately on the MATRIX_ENABLED setting.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     show_custom_metrics = Feature(
         "Show custom metrics: the project Metrics tab and the offering metrics "
         "a provider adopts.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     enforce_allowed_domains = Feature(
@@ -181,38 +174,40 @@ class UserSection(FeatureSection):
         description = "User workspace"
 
     preferred_language = Feature(
-        "Render preferred language column in users list.", scope=SCOPE_USER
+        "Render preferred language column in users list.", scope=FeatureScopes.USER
     )
 
     ssh_keys = Feature(
-        "Enable SSH keys management in user workspace.", scope=SCOPE_USER
+        "Enable SSH keys management in user workspace.", scope=FeatureScopes.USER
     )
 
     notifications = Feature(
         "Enable email and webhook notifications management in user workspace.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     disable_user_termination = Feature("Disable user termination in user workspace.")
 
     show_slug = Feature(
-        "Enable display of slug field in user summary.", scope=SCOPE_USER
+        "Enable display of slug field in user summary.", scope=FeatureScopes.USER
     )
 
     show_username = Feature(
-        "Enable display of username field in user tables.", scope=SCOPE_USER
+        "Enable display of username field in user tables.", scope=FeatureScopes.USER
     )
 
-    pending_user_actions = Feature("Show pending user actions.", scope=SCOPE_USER)
+    pending_user_actions = Feature(
+        "Show pending user actions.", scope=FeatureScopes.USER
+    )
 
     show_data_access = Feature(
         "Enable Data Access tab showing who can access user profile data.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     show_identity_bridge = Feature(
         "Show identity bridge information in user profiles and admin views.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     conceal_api_token = Feature(
@@ -235,7 +230,7 @@ class UserSection(FeatureSection):
     show_notification_inbox = Feature(
         "Show users the notifications sent to them: a tab in the profile, a bell "
         "in the top bar and a count on the dashboard.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
 
@@ -264,7 +259,7 @@ class MarketplaceSection(FeatureSection):
 
     show_experimental_ui_components = Feature(
         "Enabled display of experimental or mocked components in marketplace.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     realtime_updates = Feature(
@@ -272,7 +267,7 @@ class MarketplaceSection(FeatureSection):
         "(experimental). When disabled, the UI relies on polling and manual "
         "refresh as before. Requires RabbitMQ web-STOMP to be reachable at "
         "/rmqws-stomp on the API host.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     show_call_management_functionality = Feature(
@@ -282,7 +277,7 @@ class MarketplaceSection(FeatureSection):
     )
 
     lexis_links = Feature(
-        "Enabled LEXIS link integrations for offerings.", scope=SCOPE_USER
+        "Enabled LEXIS link integrations for offerings.", scope=FeatureScopes.USER
     )
 
     catalogue_only = Feature(
@@ -310,11 +305,12 @@ class MarketplaceSection(FeatureSection):
 
     show_resource_end_date = Feature(
         "Show resource end date as a non optional column in resources list.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     show_posix_id_pools = Feature(
-        "Render POSIX ID pool management UI for service providers.", scope=SCOPE_USER
+        "Render POSIX ID pool management UI for service providers.",
+        scope=FeatureScopes.USER,
     )
 
     offering_data_quality = Feature(
@@ -326,26 +322,26 @@ class MarketplaceSection(FeatureSection):
         "Render service provider account management UI: provider accounts, "
         "username conflicts, the shared GLAuth directory and provider account "
         "settings.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     allow_display_of_images_in_markdown = Feature(
-        "Allow display of images in markdown format.", scope=SCOPE_USER
+        "Allow display of images in markdown format.", scope=FeatureScopes.USER
     )
     display_user_tos = Feature("Enable display of user terms of service in UI.")
 
     display_software_catalog = Feature(
-        "Enable display of software catalog in UI.", scope=SCOPE_USER
+        "Enable display of software catalog in UI.", scope=FeatureScopes.USER
     )
 
     show_openstack_duplicate_offerings = Feature(
         "Show the staff diagnostics page listing tenants with duplicate "
         "per-tenant OpenStack offerings.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     display_offering_partitions = Feature(
-        "Enable display of offering partitions in UI.", scope=SCOPE_USER
+        "Enable display of offering partitions in UI.", scope=FeatureScopes.USER
     )
     show_managed_projects = Feature(
         "Show the Managed projects and Project templates pages of a portal that "
@@ -370,12 +366,12 @@ class MarketplaceSection(FeatureSection):
 
     conceal_pending_provider_orders = Feature(
         "Hide pending provider orders section from the pending confirmations drawer.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     conceal_pending_consumer_orders = Feature(
         "Hide pending consumer orders section from the pending confirmations drawer.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
 
@@ -386,37 +382,37 @@ class DashboardSection(FeatureSection):
 
     usage_per_offering_bars = Feature(
         "Show usage against the remaining cap as one stacked bar per offering.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     usage_treemap = Feature(
         "Show usage as a treemap of offering, billing type and component.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     usage_limit_horizon = Feature(
         "Show a saturation bar per offering component against a timeline, "
         "with the current date and the next limit reset marked.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     usage_period_over_period = Feature(
         "Show usage for the current period overlaid on the previous one, "
         "per offering component.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     usage_include_terminated = Feature(
         "Let usage charts include terminated resources: an organization "
         "dashboard switch, and a removed project's own usage. While off, the "
         "usage endpoints ignore include_terminated.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     spend_forecast = Feature(
         "Show credit burn-down with a projected exhaustion date on the "
         "project dashboard.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
 
@@ -427,18 +423,18 @@ class SupportSection(FeatureSection):
 
     pricelist = Feature(
         "Render marketplace plan components pricelist in support workspace.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     vm_type_overview = Feature(
-        "Enable VM type overview in support workspace.", scope=SCOPE_USER
+        "Enable VM type overview in support workspace.", scope=FeatureScopes.USER
     )
 
     conceal_change_request = Feature(
         'Conceal "Change request" from a selection of issue types for non-staff/non-support users.'
     )
 
-    enable_llm_assistant = Feature("Enable AI Assistant", scope=SCOPE_USER)
+    enable_llm_assistant = Feature("Enable AI Assistant", scope=FeatureScopes.USER)
 
 
 class InvitationsSection(FeatureSection):
@@ -453,10 +449,10 @@ class InvitationsSection(FeatureSection):
         "Make civil number field mandatory in invitation creation form."
     )
     show_service_accounts = Feature(
-        "Show service accounts of the scopes.", scope=SCOPE_USER
+        "Show service accounts of the scopes.", scope=FeatureScopes.USER
     )
     show_course_accounts = Feature(
-        "Show course accounts of the scopes.", scope=SCOPE_USER
+        "Show course accounts of the scopes.", scope=FeatureScopes.USER
     )
 
 
@@ -467,12 +463,12 @@ class RancherSection(FeatureSection):
 
     volume_mount_point = Feature(
         "Allow to select mount point for data volume when Rancher cluster is provisioned.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
     apps = Feature(
         "Render Rancher apps as a separate tab in resource details page.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
 
@@ -483,10 +479,10 @@ class OpenstackSection(FeatureSection):
 
     hide_volume_type_selector = Feature(
         "Allow to hide OpenStack volume type selector when instance or volume is provisioned.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
     show_migrations = Feature(
-        "Show OpenStack tenant migrations action and tab", scope=SCOPE_USER
+        "Show OpenStack tenant migrations action and tab", scope=FeatureScopes.USER
     )
 
 
@@ -510,22 +506,22 @@ class InfosystemSection(FeatureSection):
     enabled = Feature(
         "Show infosystems, their components and the resources bound to them, "
         "and enable their API. Each module below also needs this. Experimental.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
     resilience = Feature(
         "Analyze the resilience of an infosystem: single points of failure, "
         "the sites it spans and the components with fewer or more resources "
         "than expected.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
     cost_estimation = Feature(
         "Estimate what a change to an infosystem costs, and suggest priced "
         "changes. Off while the portal conceals prices.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
     disaster_recovery = Feature(
         "Plan copies of the resources of an infosystem at other sites.",
-        scope=SCOPE_USER,
+        scope=FeatureScopes.USER,
     )
 
 
@@ -535,7 +531,7 @@ class ResellerSection(FeatureSection):
         description = "Reseller integrations"
 
     arrow = Feature(
-        "Enable Arrow integration menu in administration.", scope=SCOPE_USER
+        "Enable Arrow integration menu in administration.", scope=FeatureScopes.USER
     )
     affiliates = Feature(
         "Show affiliate program menus and pages. Backend enforcement is "
