@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 Kinds = enums.MetricKinds
 Directions = enums.GoodDirections
+Aggregations = enums.ProjectAggregations
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class SeedDefinition:
     description: str = ""
     late_data_days: int | None = None
     max_attribute_values: int = 100
+    # How an offering that adopts the pack combines a project's resources.
+    project_aggregation: str = Aggregations.SUM
 
 
 @dataclass(frozen=True)
@@ -168,10 +171,18 @@ SEED_PACKS = (
                 kind=Kinds.GAUGE,
                 attribute_keys=("partition",),
                 good_direction=Directions.DOWN,
+                # Two resources' medians do not add up to a wait anyone had.
+                project_aggregation=Aggregations.MEAN,
             ),
         ),
     ),
 )
+
+SEED_AGGREGATIONS = {
+    definition.key: definition.project_aggregation
+    for seed in SEED_PACKS
+    for definition in seed.definitions
+}
 
 
 def seed_packs():
@@ -240,6 +251,13 @@ def adoptable_definitions(pack):
     ).order_by("key")
 
 
+def _project_aggregation(definition):
+    """The seeded choice for the key; counted amounts can only be added up."""
+    if definition.kind == Kinds.COUNTER:
+        return Aggregations.SUM
+    return SEED_AGGREGATIONS.get(definition.key, Aggregations.SUM)
+
+
 @transaction.atomic
 def adopt(offering, pack):
     """Adopt every definition of the pack the offering does not report yet.
@@ -256,7 +274,11 @@ def adopt(offering, pack):
         )
     )
     return [
-        models.OfferingMetric.objects.create(offering=offering, definition=definition)
+        models.OfferingMetric.objects.create(
+            offering=offering,
+            definition=definition,
+            project_aggregation=_project_aggregation(definition),
+        )
         for definition in adoptable_definitions(pack)
         if definition.key not in reported
     ]

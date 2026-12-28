@@ -11,6 +11,8 @@ from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.infosystem import template_library
 from waldur_mastermind.infosystem.models import InfosystemTemplate, TemplateComponent
+from waldur_mastermind.marketplace_metrics import models as metrics_models
+from waldur_mastermind.marketplace_metrics import packs as metric_packs
 
 
 class CleanupStructureStandardTest(TestCase):
@@ -82,6 +84,23 @@ class CleanupStructureFastTest(TransactionTestCase):
     def setUp(self):
         self.user = structure_factories.UserFactory()
         self.other_user = structure_factories.UserFactory()
+
+    def test_fast_cleanup_leaves_the_seeded_metric_packs_filled(self):
+        # Truncating the customers empties the metric definitions as well.
+        metric_packs.seed_packs()
+
+        call_command("cleanup_structure", "--fast", "--strict", stdout=StringIO())
+
+        self.assertEqual(
+            {
+                pack.key: set(pack.definitions.values_list("key", flat=True))
+                for pack in metrics_models.MetricPack.objects.all()
+            },
+            {
+                seed.key: {definition.key for definition in seed.definitions}
+                for seed in metric_packs.SEED_PACKS
+            },
+        )
 
     def test_fast_cleanup_deletes_user_data_access_logs(self):
         logging_models.UserDataAccessLog.objects.create(
