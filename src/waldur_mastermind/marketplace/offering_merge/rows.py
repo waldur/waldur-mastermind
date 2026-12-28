@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models as django_models
 
+from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.offering_merge import models as offering_merge_models
 
@@ -193,6 +194,8 @@ def _value_names(entry: coverage.CoverageEntry, values) -> dict[Any, str]:
     values = {value for value in values if value is not None}
     if not values:
         return {}
+    if entry.kind == coverage.TYPE_VALUE:
+        return {value: value for value in values}
     if entry.kind == coverage.UUID:
         return _offering_names_by_uuid(values)
     if entry.kind == coverage.GENERIC:
@@ -497,6 +500,8 @@ def _describe_role_availabilities(model, pks) -> dict[int, tuple[str | None, str
     }
 
 
+# Apps marketplace does not import describe their own rows, see
+# ``dependents.register_merge_row_describer``.
 DESCRIBERS = {
     "invoices.InvoiceItem": _describe_invoice_items,
     "marketplace.Resource": _describe_resources,
@@ -703,7 +708,12 @@ class AffectedRows:
         if self.entry.kind == coverage.M2M:
             owner_attname = resolve_relation(self.entry)[2][0]
             return describe_m2m_rows(self.model, owner_attname, pks)
-        describer = DESCRIBERS.get(self.model._meta.label, describe_fallback)
+        label = self.model._meta.label
+        describer = (
+            DESCRIBERS.get(label)
+            or dependents.merge_row_describer(label)
+            or describe_fallback
+        )
         return describer(self.model, pks)
 
 
