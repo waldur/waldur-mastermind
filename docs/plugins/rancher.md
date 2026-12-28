@@ -556,6 +556,9 @@ task_chain = chain(
 
 #### **Key Settings**
 
+These are the defaults. In `override.conf.py`, change one key at a time, as in
+`WALDUR_RANCHER["READ_ONLY_MODE"] = True`: a whole new dictionary drops the others.
+
 ```python
 WALDUR_RANCHER = {
     "ROLE_REQUIREMENT": {
@@ -564,7 +567,6 @@ WALDUR_RANCHER = {
     },
     "SYSTEM_VOLUME_MIN_SIZE": 64,
     "READ_ONLY_MODE": False,
-    "DISABLE_AUTOMANAGEMENT_OF_USERS": False,
     "DISABLE_SSH_KEY_INJECTION": False,
     "DISABLE_DATA_VOLUME_CREATION": False,
 }

@@ -6,7 +6,6 @@ from waldur_core.core import WaldurExtension
 class AnalyticsExtension(WaldurExtension):
     class Settings:
         WALDUR_ANALYTICS = {
-            "ENABLED": False,
             "DAILY_QUOTA_LIFETIME": timedelta(days=31),
         }
 

@@ -451,17 +451,20 @@ See `EstimatedCostPolicyMixin.evaluate` / `_credit_gates` / `_live_balance` and 
 
 ### Configuration
 
-The grace period is configured in `WALDUR_INVOICES` settings:
+The grace period is one key of the `WALDUR_INVOICES` settings. Set the key alone: assigning a whole
+new dictionary drops every other default, such as `PAYMENT_INTERVAL`.
 
 ```python
-WALDUR_INVOICES = {
-    # Grace period in hours before finalizing previous month invoices.
-    # Invoices transition PENDING -> PENDING_FINALIZATION on the 1st,
-    # then PENDING_FINALIZATION -> CREATED after this many hours.
-    # 0 finalizes them at midnight on the 1st.
-    "INVOICE_FINALIZATION_GRACE_PERIOD_HOURS": 2,
-}
+# Grace period in hours before finalizing previous month invoices.
+# Invoices transition PENDING -> PENDING_FINALIZATION on the 1st,
+# then PENDING_FINALIZATION -> CREATED after this many hours.
+# 0 finalizes them at midnight on the 1st.
+WALDUR_INVOICES["INVOICE_FINALIZATION_GRACE_PERIOD_HOURS"] = 2
 ```
+
+The operator's country for EU VAT is the first of these that is set:
+`WALDUR_INVOICES["ISSUER_DETAILS"]["country_code"]`, `WALDUR_CORE["SELLER_COUNTRY_CODE"]` and the
+prefix of `WALDUR_INVOICES["ISSUER_DETAILS"]["vat_code"]`.
 
 ## Handling Limit Changes
 

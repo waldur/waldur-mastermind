@@ -126,15 +126,10 @@ This typically happens when:
 
 ### Backend Setup
 
-Configure the ticketing backend in settings:
-
-```python
-WALDUR_SUPPORT = {
-    'BACKEND': 'waldur_mastermind.support.backend.smax.SmaxBackend',
-    # or 'waldur_mastermind.support.backend.atlassian.ServiceDeskBackend'
-    # or 'waldur_mastermind.support.backend.zammad.ZammadBackend'
-}
-```
+Select the ticketing backend with the runtime setting
+`WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE`: `basic`, `email`, `atlassian`, `zammad` or
+`smax`. Its connection settings are described in
+[Support](../support.md#backend-configuration).
 
 ### Status Mapping
 

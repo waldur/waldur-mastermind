@@ -906,8 +906,11 @@ class SAFReportSerializer(serializers.Serializer):
     def get_project(self, invoice_item: models.InvoiceItem) -> str:
         return settings.WALDUR_INVOICES["INVOICE_REPORTING"]["SAF_PARAMS"]["ARTPROJEKT"]
 
-    def get_vat(self, invoice_item: models.InvoiceItem) -> float:
-        return settings.WALDUR_INVOICES["INVOICE_REPORTING"]["SAF_PARAMS"]["RMAKSULIPP"]
+    def get_vat(self, invoice_item: models.InvoiceItem) -> str:
+        params = settings.WALDUR_INVOICES["INVOICE_REPORTING"]["SAF_PARAMS"]
+        if params.get("RMAKSULIPP"):
+            return params["RMAKSULIPP"]
+        return f"{utils.format_percent(invoice_item.invoice.tax_percent)}%"
 
     def get_vali_field(self, invoice_item: models.InvoiceItem) -> str:
         if invoice_item.invoice.customer.contact_details:

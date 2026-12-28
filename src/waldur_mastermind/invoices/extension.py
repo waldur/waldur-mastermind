@@ -21,7 +21,10 @@ class InvoicesExtension(WaldurExtension):
                 "bank": "Example Bank",
                 "account": "123456789",
                 "vat_code": "EE123456789",
-                "country_code": "EE",
+                # Where the issuer is established, for EU VAT, as an ISO 3166-1
+                # alpha-2 code. Empty takes WALDUR_CORE["SELLER_COUNTRY_CODE"],
+                # then the prefix of vat_code.
+                "country_code": "",
             },
             # How many days are given to pay for created invoice
             "PAYMENT_INTERVAL": 30,
@@ -41,7 +44,9 @@ class InvoicesExtension(WaldurExtension):
                     },
                 },
                 "SAF_PARAMS": {
-                    "RMAKSULIPP": "20%",
+                    # The VAT code of every row. Empty takes the VAT rate of the
+                    # invoice, such as 24%.
+                    "RMAKSULIPP": "",
                     "ARTPROJEKT": "PROJEKT",
                 },
                 "USE_SAP": False,

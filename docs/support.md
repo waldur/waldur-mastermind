@@ -558,16 +558,18 @@ Advanced filtering capabilities:
 
 ### Django Settings
 
-```python
-# Disable email notifications
-WALDUR_SUPPORT['SUPPRESS_NOTIFICATION_EMAILS'] = True
+Set in `/etc/waldur/override.conf.py`; both are top-level names:
 
-# Enable feedback collection
-WALDUR_SUPPORT['ISSUE_FEEDBACK_ENABLE'] = True
+```python
+# Ask the reporter for feedback when an issue is resolved
+ISSUE_FEEDBACK_ENABLE = True
 
 # Feedback token validity (days)
-WALDUR_SUPPORT['ISSUE_FEEDBACK_TOKEN_PERIOD'] = 7
+ISSUE_FEEDBACK_TOKEN_PERIOD = 7
 ```
+
+To stop an email, disable its notification under **Administration**: each
+`support.*` notification is switched on and off on its own.
 
 ### Settings
 
@@ -594,40 +596,38 @@ ATLASSIAN_TEMPLATE_FIELD = "Issue Template"
 
 ### Backend Configuration
 
+The connection to the desk is a set of runtime settings. Staff change them in
+**Administration**, and a deployment sets them from a YAML file with
+`waldur override_settings FILE`.
+
 #### JIRA Configuration
 
-```python
-WALDUR_SUPPORT['BACKEND'] = {
-    'backend': 'waldur_mastermind.support.backend.atlassian.ServiceDeskBackend',
-    'server': 'https://jira.example.com',
-    'username': 'waldur-bot',
-    'password': 'secret',
-    'project_key': 'SUPPORT',
-    'verify_ssl': True,
-}
+```yaml
+WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE: atlassian
+ATLASSIAN_API_URL: https://jira.example.com
+ATLASSIAN_USERNAME: waldur-bot
+ATLASSIAN_PASSWORD: secret
+ATLASSIAN_PROJECT_ID: SUPPORT
+ATLASSIAN_VERIFY_SSL: true
 ```
 
 #### SMAX Configuration
 
-```python
-WALDUR_SUPPORT['BACKEND'] = {
-    'backend': 'waldur_mastermind.support.backend.smax.SmaxBackend',
-    'api_url': 'https://smax.example.com/rest',
-    'tenant_id': '12345',
-    'user': 'integration-user',
-    'password': 'secret',
-}
+```yaml
+WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE: smax
+SMAX_API_URL: https://smax.example.com
+SMAX_TENANT_ID: "12345"
+SMAX_LOGIN: integration-user
+SMAX_PASSWORD: secret
 ```
 
 #### Zammad Configuration
 
-```python
-WALDUR_SUPPORT['BACKEND'] = {
-    'backend': 'waldur_mastermind.support.backend.zammad.ZammadBackend',
-    'api_url': 'https://zammad.example.com/api/v1',
-    'token': 'api-token',
-    'group': 'Support',
-}
+```yaml
+WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE: zammad
+ZAMMAD_API_URL: https://zammad.example.com
+ZAMMAD_TOKEN: api-token
+ZAMMAD_GROUP: Support
 ```
 
 ## Workflows

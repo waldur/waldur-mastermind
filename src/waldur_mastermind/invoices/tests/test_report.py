@@ -3,6 +3,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest import mock
 
+from django.conf import settings
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 from freezegun import freeze_time
@@ -48,6 +49,9 @@ class GenericReportFormatterTest(BaseReportFormatterTest):
         self.assertTrue("OFFERING-001" in lines[1])
 
 
+# As the extension declares them, before any test overrides them.
+DEFAULT_SAF_PARAMS = settings.WALDUR_INVOICES["INVOICE_REPORTING"]["SAF_PARAMS"]
+
 INVOICE_REPORTING = {
     "ENABLE": True,
     "USE_SAF": True,
@@ -82,6 +86,18 @@ class SafReportFormatterTest(BaseReportFormatterTest):
             f"PROJEKT;OFFERING-001;Record no {self.invoice.number}. Contact details;;{self.invoice_item.project_name};01.09.2017-30.09.2017"
         )
         self.assertEqual(lines[1], expected_data)
+
+    def test_vat_code_is_the_rate_of_the_invoice_by_default(self):
+        self.invoice.tax_percent = Decimal("24.00")
+        self.invoice.save()
+        for saf_params in (DEFAULT_SAF_PARAMS, {"ARTPROJEKT": "PROJEKT"}):
+            reporting = {**INVOICE_REPORTING, "SAF_PARAMS": saf_params}
+            with (
+                self.subTest(saf_params=saf_params),
+                utils.override_invoices_settings(INVOICE_REPORTING=reporting),
+            ):
+                row = format_invoice_csv(self.invoice).splitlines()[1].split(";")
+                self.assertEqual(row[9:12], ["72.00", "24%", "PROJEKT"])
 
     def test_partner_number_is_overridden_if_customer_sponsor_number_is_set(self):
         self.invoice.customer.sponsor_number = 99999999

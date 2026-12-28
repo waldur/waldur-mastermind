@@ -176,6 +176,9 @@ class RefreshRatesTest(APITestCase):
         delay.assert_called_once_with()
 
 
+# As the extension declares them, before any test overrides them.
+DEFAULT_ISSUER_DETAILS = settings.WALDUR_INVOICES["ISSUER_DETAILS"]
+
 EE_OPERATOR = override_settings(
     WALDUR_INVOICES={
         **settings.WALDUR_INVOICES,
@@ -284,6 +287,23 @@ class VATRulesTest(APITestCase):
     )
     def test_seller_country_code_fallback(self):
         self.assertEqual(self.percent(country="DE"), 19)
+
+    def operator_country(self, seller=None, **issuer):
+        """The operator's country when a deployment changes only these keys."""
+        details = {**DEFAULT_ISSUER_DETAILS, **issuer}
+        with override_settings(
+            WALDUR_INVOICES={**settings.WALDUR_INVOICES, "ISSUER_DETAILS": details},
+            WALDUR_CORE={**settings.WALDUR_CORE, "SELLER_COUNTRY_CODE": seller},
+        ):
+            return vat.get_operator_country()
+
+    def test_operator_country_of_a_deployment(self):
+        self.assertEqual(self.operator_country(vat_code="FI12345678"), "FI")
+        self.assertEqual(self.operator_country(vat_code="EL123456789"), "GR")
+        self.assertEqual(self.operator_country(seller="DE"), "DE")
+        self.assertEqual(self.operator_country(seller="DE", country_code="FI"), "FI")
+        with self.assertRaises(vat.VATError):
+            self.operator_country(vat_code="")
 
 
 @EE_OPERATOR
