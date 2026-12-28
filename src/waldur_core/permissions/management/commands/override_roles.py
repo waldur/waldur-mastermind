@@ -1,11 +1,11 @@
 import yaml
-from django.core.management.base import BaseCommand
 
 from waldur_core.permissions.enums import NARROWER_PERMISSIONS
+from waldur_core.permissions.management.role_command import RoleCommand
 from waldur_core.permissions.models import Role, RolePermission
 
 
-class Command(BaseCommand):
+class Command(RoleCommand):
     help = """
         Override roles configuration in YAML format. The example of roles-override.yaml:
 
@@ -28,7 +28,7 @@ class Command(BaseCommand):
             help="Specifies location of roles configuration file.",
         )
 
-    def handle(self, *args, **options):
+    def change_roles(self, *args, **options):
         with open(options["roles_file"]) as auth_file:
             data = yaml.safe_load(auth_file)
         if data is None:

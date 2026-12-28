@@ -40,11 +40,10 @@ from waldur_core.core.permissions import (
     PATScopeAwareIsAdminUser,
     has_staff_access,
 )
-from waldur_core.core.serializers import get_localized_field_names
 from waldur_core.core.utils import get_ip_address, is_uuid_like
 from waldur_core.core.views import ActionsViewSet, count_action
 from waldur_core.logging.enums import EventType
-from waldur_core.permissions import handlers, hygiene
+from waldur_core.permissions import audit, handlers, hygiene
 from waldur_core.permissions.filters import UserPermissionFilter
 from waldur_core.permissions.utils import (
     add_user,
@@ -82,76 +81,6 @@ def _string_array_schema() -> dict[str, Any]:
 
 def get_role_permission_set(role) -> set[str]:
     return set(role.permissions.values_list("permission", flat=True))
-
-
-def get_role_descriptions(role) -> dict[str, str | None]:
-    """Snapshot the role's description in every configured language."""
-    descriptions = {"description": role.description}
-    for field in get_localized_field_names("description"):
-        descriptions[field] = getattr(role, field)
-    return descriptions
-
-
-def get_role_definition_snapshot(role) -> dict:
-    """Everything an update request can change about what the role means."""
-    return {
-        "permissions": get_role_permission_set(role),
-        "name": role.name,
-        "content_type": role.content_type,
-        "is_active": role.is_active,
-        "descriptions": get_role_descriptions(role),
-    }
-
-
-def log_role_activation(role, is_active: bool):
-    """Record a role becoming (un)available for new grants."""
-    if is_active:
-        message = "Role {role_name} has been enabled. Initiated by: {initiated_by}."
-        event_type = EventType.ROLE_ENABLED
-    else:
-        message = "Role {role_name} has been disabled. Initiated by: {initiated_by}."
-        event_type = EventType.ROLE_DISABLED
-    handlers.log_role_definition(role, message, event_type=event_type)
-
-
-def log_role_definition_changed(role, before: dict):
-    """Emit events for whatever the request actually changed.
-
-    A request that resubmits the current definition is not audit-worthy, so the
-    diff decides whether anything is recorded. ``is_active`` and the scope are
-    writable here as well as through the dedicated actions, so they are diffed
-    too — otherwise a role could be disabled or re-scoped through this endpoint
-    with nothing in the audit trail.
-    """
-    after = get_role_definition_snapshot(role)
-
-    if before["is_active"] != after["is_active"]:
-        log_role_activation(role, after["is_active"])
-
-    added = sorted(after["permissions"] - before["permissions"])
-    removed = sorted(before["permissions"] - after["permissions"])
-
-    changes = {}
-    if before["name"] != after["name"]:
-        changes["old_name"] = before["name"]
-    if before["descriptions"] != after["descriptions"]:
-        changes["old_descriptions"] = before["descriptions"]
-        changes["new_descriptions"] = after["descriptions"]
-    if before["content_type"] != after["content_type"]:
-        changes["old_content_type"] = before["content_type"].model
-        changes["new_content_type"] = after["content_type"].model
-
-    if not added and not removed and not changes:
-        return
-
-    handlers.log_role_definition(
-        role,
-        "Role {role_name} has been updated. Initiated by: {initiated_by}.",
-        event_type=EventType.ROLE_DEFINITION_UPDATED,
-        added_permissions=added,
-        removed_permissions=removed,
-        **changes,
-    )
 
 
 def can_destroy_role(role):
@@ -346,11 +275,11 @@ class RoleViewSet(ActionsViewSet):
     )
     def update(self, request, **kwargs):
         instance: models.Role = self.get_object()
-        before = get_role_definition_snapshot(instance)
+        before = audit.snapshot_roles([instance.pk])
         serializer = serializers.RoleModifySerializer(instance, data=request.data)
         serializer.is_valid(raise_exception=True)
         role: models.Role = serializer.save()
-        log_role_definition_changed(role, before)
+        audit.record_changes(before, audit.snapshot_roles([role.pk]))
         serializer = serializers.RoleDetailsSerializer(instance=role)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -372,11 +301,11 @@ class RoleViewSet(ActionsViewSet):
     @action(detail=True, methods=["PUT"])
     def update_descriptions(self, request, uuid=None):
         instance: models.Role = self.get_object()
-        before = get_role_definition_snapshot(instance)
+        before = audit.snapshot_roles([instance.pk])
         serializer = serializers.RoleDescriptionSerializer(instance, data=request.data)
         serializer.is_valid(raise_exception=True)
         role: models.Role = serializer.save()
-        log_role_definition_changed(role, before)
+        audit.record_changes(before, audit.snapshot_roles([role.pk]))
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -400,7 +329,7 @@ class RoleViewSet(ActionsViewSet):
             role.is_active = True
             role.save()
             logger.info(message)
-            log_role_activation(role, True)
+            audit.log_role_activation(role, True)
         return Response(
             {"detail": _(message)},
             status=status.HTTP_200_OK,
@@ -427,7 +356,7 @@ class RoleViewSet(ActionsViewSet):
             role.is_active = False
             role.save()
             logger.info(message)
-            log_role_activation(role, False)
+            audit.log_role_activation(role, False)
         return Response(
             {"detail": _(message)},
             status=status.HTTP_200_OK,

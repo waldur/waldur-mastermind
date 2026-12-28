@@ -716,6 +716,20 @@ class EventGroup(StrEnum):
     TERMS_OF_SERVICE = "terms_of_service"
 
 
+# Changes to what a role means. ROLE_UPDATED means an assignment's expiry
+# changed, so a definition change gets its own type rather than silently
+# redefining what existing audit queries match.
+ROLE_DEFINITION_EVENTS = (
+    EventType.ROLE_DEFINITION_CREATED,
+    EventType.ROLE_DEFINITION_UPDATED,
+    EventType.ROLE_DEFINITION_DELETED,
+    EventType.ROLE_ENABLED,
+    EventType.ROLE_DISABLED,
+    EventType.ROLE_CLONED,
+    EventType.ROLE_CONCEALED,
+    EventType.ROLE_REVEALED,
+)
+
 EVENT_GROUP_MAPPING = {
     EventGroup.ACCESS_SUBNETS: [
         EventType.ACCESS_SUBNET_CREATION_SUCCEEDED,
@@ -943,17 +957,7 @@ EVENT_GROUP_MAPPING = {
         EventType.ROLE_GRANTED,
         EventType.ROLE_REVOKED,
         EventType.ROLE_UPDATED,
-        # Role definition changes. ROLE_UPDATED above means an assignment's
-        # expiry changed, so a definition change gets its own type rather than
-        # silently redefining what existing audit queries match.
-        EventType.ROLE_DEFINITION_CREATED,
-        EventType.ROLE_DEFINITION_UPDATED,
-        EventType.ROLE_DEFINITION_DELETED,
-        EventType.ROLE_ENABLED,
-        EventType.ROLE_DISABLED,
-        EventType.ROLE_CLONED,
-        EventType.ROLE_CONCEALED,
-        EventType.ROLE_REVEALED,
+        *ROLE_DEFINITION_EVENTS,
         # Project roles mirrored to OpenStack tenants for federated users.
         EventType.OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED,
         EventType.OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED,

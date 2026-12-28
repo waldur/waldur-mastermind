@@ -4,6 +4,22 @@ set -e
 echo "INFO: Creating db-cache table"
 waldur createcachetable
 
+# Role definitions are changed by migrations and by the role configuration below,
+# which resets system roles before re-applying the overrides. Only the net change
+# goes to the audit log, also when a later step fails. Neither the snapshot nor
+# the comparison may stop a deployment.
+if ROLE_SNAPSHOT=$(mktemp) && waldur audit_role_changes --snapshot "$ROLE_SNAPSHOT"; then
+    record_role_changes() {
+        echo "INFO: Recording role definition changes in the audit log"
+        waldur audit_role_changes --compare "$ROLE_SNAPSHOT" \
+            || echo "WARNING: role definition changes were not (all) recorded."
+        rm -f "$ROLE_SNAPSHOT"
+    }
+    trap record_role_changes EXIT
+else
+    echo "WARNING: no snapshot of the role definitions: their changes are not recorded."
+fi
+
 echo "INFO: Initializing database..."
 if check_output=$(waldur migrate_fresh --check 2>&1); then
     # Empty database: build the schema from the models in seconds instead of
@@ -99,20 +115,20 @@ echo "INFO: Loading OIDC configuration"
 waldur import_auth_social /etc/waldur/auth.yaml
 
 echo "INFO: Loading permissions configuration"
-waldur import_roles /etc/waldur/permissions.yaml
+waldur import_roles --no-audit /etc/waldur/permissions.yaml
 
 if [ -f /etc/waldur/custom-roles.yaml ]; then
     echo "INFO: Loading custom roles configuration"
-    waldur import_roles /etc/waldur/custom-roles.yaml \
+    waldur import_roles --no-audit /etc/waldur/custom-roles.yaml \
         --defaults /etc/waldur/permissions.yaml \
         --override /etc/waldur/permissions-override.yaml
 fi
 
 echo "INFO: Customising permissions configuration"
-waldur override_roles /etc/waldur/permissions-override.yaml
+waldur override_roles --no-audit /etc/waldur/permissions-override.yaml
 
 echo "INFO: Deleting stale permissions from DB"
-waldur drop_stale_permissions
+waldur drop_stale_permissions --no-audit
 
 # The deployment's offering catalog, where WALDUR_OFFERINGS_FILE names it.
 OFFERINGS_FILE="${WALDUR_OFFERINGS_FILE:-/etc/waldur/offerings.yaml}"

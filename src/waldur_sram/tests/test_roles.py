@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import User
+from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import EmailHook, Event
 from waldur_core.logging.tasks import process_event
 from waldur_core.permissions import signals
@@ -53,6 +54,48 @@ class PlaceholderRoleTest(SramScimTest):
 
         group.refresh_from_db()
         self.assertEqual(group.role, role)
+
+    def role_events(self, event_type):
+        return list(Event.objects.filter(event_type=event_type).order_by("id"))
+
+    def test_role_definition_changes_are_recorded(self):
+        body = payloads.sram_group(display_name="Research", member_ids=[])
+        group = self.push(body)
+        customer = group.customer
+        (created,) = self.role_events(EventType.ROLE_DEFINITION_CREATED)
+        self.assertEqual(created.context["role_uuid"], group.role.uuid.hex)
+        self.assertEqual(created.context["customer_uuid"], customer.uuid.hex)
+        self.assertEqual(created.context["change_source"], "SRAM sync")
+
+        sync.sync_group(models.SramGroup.objects.get(pk=group.pk))
+        self.assertEqual(self.role_events(EventType.ROLE_DEFINITION_UPDATED), [])
+
+        role_uuid = group.role.uuid.hex
+        roles.delete_role(models.SramGroup.objects.get(pk=group.pk))
+        (deleted,) = self.role_events(EventType.ROLE_DEFINITION_DELETED)
+        self.assertEqual(deleted.context["role_uuid"], role_uuid)
+        self.assertEqual(deleted.context["customer_uuid"], customer.uuid.hex)
+        self.assertEqual(deleted.context["initiated_by"], "System (SRAM sync)")
+
+    def test_move_is_recorded_without_naming_the_other_organization(self):
+        body = payloads.sram_group(display_name="Old secret", urn="uuc:research")
+        group = self.push(body)
+        old_customer, old_name = group.customer, group.role.name
+
+        body["displayName"] = "New secret"
+        body[payloads.SRAM_GROUP_EXTENSION_URN]["urn"] = "ufra:research"
+        group = self.push(body)
+        self.assertNotEqual(group.customer, old_customer)
+
+        (deleted,) = self.role_events(EventType.ROLE_DEFINITION_DELETED)
+        self.assertEqual(deleted.context["customer_uuid"], old_customer.uuid.hex)
+        self.assertEqual(deleted.context["role_name"], old_name)
+        _, created = self.role_events(EventType.ROLE_DEFINITION_CREATED)
+        self.assertEqual(created.context["customer_uuid"], group.customer.uuid.hex)
+        self.assertEqual(created.context["role_name"], group.role.name)
+        self.assertEqual(self.role_events(EventType.ROLE_DEFINITION_UPDATED), [])
+        self.assertNotIn("Old secret", str(created.context))
+        self.assertNotIn("New secret", str(deleted.context))
 
     def test_collaboration_gets_a_private_role_held_by_its_members(self):
         group = self.push(
