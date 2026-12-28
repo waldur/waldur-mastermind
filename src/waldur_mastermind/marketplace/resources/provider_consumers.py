@@ -32,6 +32,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
+from waldur_core.structure.team_visibility import get_user_team_visible_project_q
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import (
@@ -95,6 +96,18 @@ class ServiceProviderConsumersMixin(_ViewSetHost):
             **super().get_serializer_context(),
             "service_provider": self.get_service_provider(),
         }
+
+    def get_team_visible_project_q(self):
+        """Who holds a role on the provider's projects: whoever may list their
+        permissions sees every team the view lists; anyone else, the teams
+        their own roles show them."""
+        if has_permission(
+            self.request,
+            PermissionEnum.LIST_SERVICE_PROVIDER_PROJECT_PERMISSIONS,
+            self.get_service_provider().customer,
+        ):
+            return None
+        return get_user_team_visible_project_q(self.request.user)
 
 
 @extend_schema_view(

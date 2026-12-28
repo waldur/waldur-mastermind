@@ -6,7 +6,7 @@ from rest_framework.reverse import reverse
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.tests.helpers import present
 from waldur_core.media.utils import dummy_image
-from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
     OfferingRole,
@@ -376,6 +376,77 @@ class ConsumerProjectListTest(test.APITestCase):
         self.assertIn(
             self.consumer_project.uuid.hex, [item["uuid"] for item in response.data]
         )
+
+
+class ConsumerProjectTeamTest(test.APITestCase):
+    """Who holds a role on a consumer project: shown to a provider that may
+    list its projects' permissions, kept from one that may only list them."""
+
+    def setUp(self) -> None:
+        self.mp_fixture = fixtures.MarketplaceFixture()
+        self.consumer_project = self.mp_fixture.project
+        self.admin = self.mp_fixture.admin
+        self.mp_fixture.resource.set_state_ok()
+        self.mp_fixture.resource.save()
+        CustomerRole.OWNER.add_permission(PermissionEnum.LIST_SERVICE_PROVIDER_PROJECTS)
+        CustomerRole.OWNER.add_permission(
+            PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMER_PROJECTS
+        )
+
+    def get(self, action, **params):
+        self.client.force_login(self.mp_fixture.offering_owner)
+        url = factories.ServiceProviderFactory.get_url(
+            self.mp_fixture.service_provider, action=action
+        )
+        response = self.client.get(url, params)
+        self.assertEqual(200, response.status_code, response.data)
+        return response.data
+
+    def allow_project_permissions(self):
+        CustomerRole.OWNER.add_permission(
+            PermissionEnum.LIST_SERVICE_PROVIDER_PROJECT_PERMISSIONS
+        )
+
+    def uuids(self, action, **params):
+        return [row["uuid"] for row in self.get(action, **params)]
+
+    def test_provider_finds_projects_by_member(self):
+        self.allow_project_permissions()
+        self.assertEqual(
+            self.uuids("projects", user_uuid_with_active_role=self.admin.uuid.hex),
+            [self.consumer_project.uuid.hex],
+        )
+        self.assertEqual(
+            self.uuids(
+                "customer_projects",
+                project_customer_uuid=self.consumer_project.customer.uuid.hex,
+                user_uuid_with_active_role=self.admin.uuid.hex,
+            ),
+            [self.consumer_project.uuid.hex],
+        )
+
+    def test_provider_finds_projects_by_role(self):
+        self.allow_project_permissions()
+        self.assertEqual(
+            self.uuids("projects", user_role=RoleEnum.PROJECT_ADMIN),
+            [self.consumer_project.uuid.hex],
+        )
+
+    def test_provider_sees_team(self):
+        self.allow_project_permissions()
+        [row] = self.get("projects", field=["uuid", "team"])
+        self.assertEqual(
+            [member["user_uuid"] for member in row["team"]], [self.admin.uuid.hex]
+        )
+
+    def test_team_is_kept_from_provider_without_project_permissions(self):
+        self.assertEqual(
+            self.uuids("projects", user_uuid_with_active_role=self.admin.uuid.hex),
+            [],
+        )
+        self.assertEqual(self.uuids("projects", user_role=RoleEnum.PROJECT_ADMIN), [])
+        [row] = self.get("projects", field=["uuid", "team"])
+        self.assertIsNone(row["team"])
 
 
 class ConsumerSshKeyListTest(test.APITestCase):

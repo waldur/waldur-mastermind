@@ -118,6 +118,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 "marketplace_metrics.has_metrics",
                 "project_metadata",
                 "proposal.awarded_proposal",
+                "team",
             },
         )
 
