@@ -10,6 +10,7 @@ import logging
 from django.db.models import Exists, Q
 
 from waldur_core.structure.managers import get_connected_projects
+from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.catalog.offering_resources import ProjectVpc
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
@@ -17,6 +18,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 Resource = resources_models.Resource
@@ -122,9 +124,10 @@ class ResourcesOfferingResources:
 
 
 def rename_component_type(offering, old_type: str, new_type: str) -> None:
-    """Carry a component type rename into the limits and spending limits of the
-    offering's resources. Registered with ``dependents.register_component_renamer``,
-    so it runs in the transaction that renames the component."""
+    """Carry a component type rename into the limits, spending limits and usages
+    of the offering's resources, their orders and limit change requests.
+    Registered with ``dependents.register_component_renamer``, so it runs in the
+    transaction that renames the component."""
     for resource in Resource.objects.filter(offering=offering):
         if old_type in resource.limits:
             old_value = resource.limits[old_type]
@@ -142,3 +145,31 @@ def rename_component_type(offering, old_type: str, new_type: str) -> None:
                 f"Updated Resource {resource.uuid}: spending limits of "
                 f"{old_type} moved to {new_type}"
             )
+
+    resources = Resource.objects.filter(offering=offering)
+    requests = resources_models.ResourceLimitChangeRequest.objects.filter(
+        resource__in=resources
+    )
+    for rows, field in (
+        (resources, "current_usages"),
+        (requests, "requested_limits"),
+    ):
+        dependents.rename_component_key(rows, field, old_type, new_type)
+    _rename_component_type_in_orders(offering, old_type, new_type)
+
+
+def _rename_component_type_in_orders(offering, old_type: str, new_type: str) -> None:
+    """Completed orders too, so that they still name a component the offering
+    has. An update order also keeps the limits it changes from, which its cost
+    is compared with key by key."""
+    orders = Order.objects.filter(offering=offering)
+    dependents.rename_component_key(orders, "limits", old_type, new_type)
+    for order in (
+        orders.select_for_update()
+        .filter(attributes__old_limits__has_key=old_type)
+        .order_by("pk")
+    ):
+        old_limits = order.attributes["old_limits"]
+        if isinstance(old_limits, dict):
+            old_limits[new_type] = old_limits.pop(old_type)
+            Order.objects.filter(pk=order.pk).update(attributes=order.attributes)

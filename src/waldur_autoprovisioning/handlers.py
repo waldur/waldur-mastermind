@@ -12,6 +12,7 @@ from waldur_autoprovisioning.reconciliation import (
 from waldur_core.core import identity_events
 from waldur_core.core.models import User
 from waldur_core.structure.models import Customer, Project
+from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.models import Order
@@ -19,6 +20,15 @@ from waldur_mastermind.marketplace.orders.tasks import process_order_on_commit
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 logger = logging.getLogger(__name__)
+
+
+def rename_component_type(offering, old_type: str, new_type: str) -> None:
+    """Carry a component type rename into the limits the rules order on the
+    offering's plans. Registered with ``dependents.register_component_renamer``,
+    so it runs in the transaction that renames the component."""
+    dependents.rename_component_key(
+        Rule.objects.filter(plan__offering=offering), "plan_limits", old_type, new_type
+    )
 
 
 def get_or_create_project(rule: Rule, user: User, customer: Customer) -> Project | None:

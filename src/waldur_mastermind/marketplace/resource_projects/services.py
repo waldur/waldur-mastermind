@@ -25,6 +25,7 @@ from waldur_core.users import log as user_log
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import Invitation
 from waldur_core.users.utils import get_invitation_duplicates
+from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resource_projects import log, models
 
@@ -312,3 +313,13 @@ def mark_resource_project_erred(
             ) from exc
         locked.save(update_fields=["state", "error_message"])
     return locked
+
+
+def rename_component_type(offering, old_type: str, new_type: str) -> None:
+    """Carry a component type rename into the limits and usages of the resource
+    projects on ``offering``. Registered with
+    ``dependents.register_component_renamer``, so it runs in the transaction
+    that renames the component."""
+    projects = models.ResourceProject.objects.filter(resource__offering=offering)
+    for field in ("limits", "current_usages"):
+        dependents.rename_component_key(projects, field, old_type, new_type)

@@ -83,8 +83,9 @@ def update_offering_component(
     What other apps built on the component passes
     ``dependents.Changes.COMPONENT_CHANGED``, asked of the component as it
     would be after the change. A new type is carried into what names the old
-    one (resource limits, spending limits, invoice items) in the same
-    transaction, so a failing rename leaves the component as it was.
+    one (limits and usages of resources, their orders and resource projects,
+    invoice items) in the same transaction, so a failing rename leaves the
+    component as it was.
     """
     with transaction.atomic():
         _lock_offering(component.offering)

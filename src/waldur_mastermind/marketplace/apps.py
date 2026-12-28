@@ -71,6 +71,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.resource_projects import (
             serializers as resource_projects_serializers,
         )
+        from waldur_mastermind.marketplace.resource_projects import (
+            services as resource_projects_services,
+        )
         from waldur_mastermind.marketplace.resources import (
             catalog_contributions as resources_catalog_contributions,
         )
@@ -506,6 +509,9 @@ class MarketplaceConfig(AppConfig):
         )
         marketplace_dependents.register_component_renamer(
             resources_offering_resources.rename_component_type
+        )
+        marketplace_dependents.register_component_renamer(
+            resource_projects_services.rename_component_type
         )
         marketplace_dependents.register_component_remover(
             site_agent_policy.follow_components_removed

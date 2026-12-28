@@ -157,6 +157,25 @@ def component_renamed(offering, old_type: str, new_type: str) -> None:
         renamer(offering, old_type, new_type)
 
 
+def rename_component_key(rows, field: str, old_type: str, new_type: str) -> None:
+    """Rename a component type that keys the JSON object ``field`` of ``rows``,
+    for a renamer. Call it inside a transaction: the rows are locked.
+
+    Written with ``update()``, so no save signal fires: a rename changes no
+    amount, and must neither bill anything nor reach a backend.
+    """
+    manager = rows.model._base_manager
+    locked = (
+        manager.select_for_update()
+        .filter(pk__in=rows.values("pk"), **{f"{field}__has_key": old_type})
+        .order_by("pk")
+    )
+    for pk, value in list(locked.values_list("pk", field)):
+        if isinstance(value, dict):
+            value[new_type] = value.pop(old_type)
+            manager.filter(pk=pk).update(**{field: value})
+
+
 _removers: list = []
 
 
