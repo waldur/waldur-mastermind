@@ -50,8 +50,9 @@ class InstanceSecurityGroupsTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
         reread_instance = models.Instance.objects.get(pk=self.instance.pk)
-        reread_security_groups = list(reread_instance.security_groups.order_by("name"))
-        self.assertEqual(reread_security_groups, self.security_groups)
+        self.assertCountEqual(
+            reread_instance.security_groups.all(), self.security_groups
+        )
 
     @patch("waldur_openstack.executors.InstanceUpdateSecurityGroupsExecutor.execute")
     def test_change_instance_security_groups_single_field(self, mocked_execute_method):
