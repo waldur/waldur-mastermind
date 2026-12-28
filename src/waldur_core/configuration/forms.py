@@ -6,22 +6,17 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.files.storage import default_storage
 from django.utils.module_loading import import_string
 from django.utils.text import normalize_newlines
-from django.utils.translation import gettext_lazy as _
 
 from waldur_core.configuration import registry
 from waldur_core.configuration.models import (
-    MULTIPLE_CHOICE_FIELD_TYPE,
     Setting,
     Source,
     locked_message,
+    normalized,
     setting_value_differs,
 )
-from waldur_core.core.validators import (
-    collect_access_email_pattern_errors,
-    validate_expiration_reminders,
-)
+from waldur_core.configuration.rules import SettingKind
 from waldur_core.media.utils import process_brand_image
-from waldur_core.media.validators import validate_notification_emails
 
 NUMERIC_WIDGET = {"widget": forms.TextInput(attrs={"size": 10})}
 
@@ -61,7 +56,7 @@ def form_field(key):
         )
 
     choices = registry.choices().get(key)
-    if field_type == MULTIPLE_CHOICE_FIELD_TYPE:
+    if field_type == registry.MULTIPLE_CHOICE_FIELD_TYPE:
         return forms.MultipleChoiceField(
             label=key,
             help_text=registry.help_text(key),
@@ -136,67 +131,34 @@ class SettingsForm(forms.Form):
                 self.initial[key] = value
             else:
                 field = form_field(key)
-                if (
-                    key in rules
-                    and isinstance(field, forms.ChoiceField)
-                    and not isinstance(field, forms.MultipleChoiceField)
-                ):
+                if key in rules and isinstance(field, forms.ChoiceField):
+                    # Offer what is stored now, also if it was retired since.
                     current = self.initial.get(key)
+                    if not isinstance(field, forms.MultipleChoiceField):
+                        current = [current]
                     choice_values = {choice[0] for choice in field.choices}
-                    if isinstance(current, str) and current not in choice_values:
-                        field.choices = [*field.choices, (current, current)]
+                    field.choices = [
+                        *field.choices,
+                        *(
+                            (value, value)
+                            for value in (current if isinstance(current, list) else ())
+                            if isinstance(value, str) and value not in choice_values
+                        ),
+                    ]
                 self.fields[key] = field
-
-    def clean_OIDC_ALLOWED_USER_EMAIL_PATTERNS(self):
-        # Mirrors ConstanceSettingsSerializer: an unusable pattern never matches,
-        # so accepting a typo here would lock users out instead of letting them in.
-        value = self.cleaned_data["OIDC_ALLOWED_USER_EMAIL_PATTERNS"]
-        if "OIDC_ALLOWED_USER_EMAIL_PATTERNS" in self.locked:
-            return value
-        errors = collect_access_email_pattern_errors(value)
-        if errors:
-            raise forms.ValidationError(errors)
-        return value
-
-    def clean_ONBOARDING_NOTIFICATION_EMAILS(self):
-        # Mirrors ConstanceSettingsSerializer.
-        return validate_notification_emails(
-            self.cleaned_data["ONBOARDING_NOTIFICATION_EMAILS"]
-        )
-
-    def clean_VERSION_UPDATE_NOTIFICATION_EMAILS(self):
-        # Mirrors ConstanceSettingsSerializer: a malformed address would only
-        # surface as a bounce, after the release it was meant to announce.
-        # Same rule as Customer.notification_emails.
-        return validate_notification_emails(
-            self.cleaned_data["VERSION_UPDATE_NOTIFICATION_EMAILS"]
-        )
-
-    def clean_RESOURCE_ENDING_EMAIL_REMINDERS(self):
-        # Mirrors ConstanceSettingsSerializer. A locked value is the
-        # deployment's and is not saved from here, so it is not checked.
-        value = self.cleaned_data["RESOURCE_ENDING_EMAIL_REMINDERS"]
-        if "RESOURCE_ENDING_EMAIL_REMINDERS" in self.locked:
-            return value
-        return validate_expiration_reminders(value)
-
-    def clean_OPERATOR_REPORT_EMAILS(self):
-        # Mirrors ConstanceSettingsSerializer.
-        return validate_notification_emails(self.cleaned_data["OPERATOR_REPORT_EMAILS"])
-
-    def clean_OPERATOR_REPORT_MAX_EMAIL_SIZE_MB(self):
-        # Mirrors ConstanceSettingsSerializer.
-        value = self.cleaned_data["OPERATOR_REPORT_MAX_EMAIL_SIZE_MB"]
-        if value < 1:
-            raise forms.ValidationError(_("Must be at least 1 MB."))
-        return value
 
     def clean(self):
         for key in registry.rules():
+            if registry.field_type(key) == SettingKind.IMAGE:
+                # An upload, or what says to clear it. The path it is stored under
+                # is checked when it is saved.
+                continue
             if key in self.cleaned_data and key not in self.locked:
                 errors = Setting.objects.refusal(key, self.cleaned_data[key])
                 if errors:
                     self.add_error(key, errors)
+                else:
+                    self.cleaned_data[key] = normalized(key, self.cleaned_data[key])
         return self.cleaned_data
 
     def _posted(self, key):
@@ -219,7 +181,7 @@ class SettingsForm(forms.Form):
         not_saved = [
             key
             for key in self.locked_since_load
-            if registry.field_type(key) != "image_field"
+            if registry.field_type(key) != SettingKind.IMAGE
             and setting_value_differs(key, current[key], self._posted(key))
         ]
         for key in self.files:
@@ -233,9 +195,10 @@ class SettingsForm(forms.Form):
             new = self.cleaned_data[key]
             if isinstance(new, str):
                 new = normalize_newlines(new)
-            # An image field left untouched cleans to None or False; neither
-            # is a new value.
-            if registry.field_type(key) == "image_field" and not new:
+            if registry.field_type(key) == SettingKind.IMAGE and not new:
+                # False if the image was cleared, None if there was none.
+                if new is False and current[key] != registry.default(key):
+                    Setting.objects.set(key, None, source=Source.ADMIN, user=user)
                 continue
             if current[key] != new:
                 Setting.objects.set(key, new, source=Source.ADMIN, user=user)

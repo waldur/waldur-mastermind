@@ -1,10 +1,10 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.matrix_chat.models import MatrixUserProfile
+from waldur_mastermind.matrix_chat.settings_groups import MatrixHomeserverSettings
 
 # The admin API answers the appservice only once the bot is a homeserver admin.
 UNVERIFIED_ADMIN = (
@@ -51,7 +51,7 @@ class Command(BaseCommand):
         except User.DoesNotExist:
             raise CommandError(f"No active Waldur user {username}")
 
-        domain = config.MATRIX_HOMESERVER_DOMAIN
+        domain = MatrixHomeserverSettings.load().homeserver_domain
         if not matrix_user_id.startswith("@") or not matrix_user_id.endswith(
             f":{domain}"
         ):

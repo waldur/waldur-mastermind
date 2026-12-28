@@ -10,8 +10,8 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
+from waldur_core.onboarding.settings_groups import OnboardingSettings
 from waldur_core.structure.utils import get_user_protected_fields
 
 from . import enums
@@ -74,7 +74,7 @@ class OnboardingValidator:
         Returns:
             OnboardingVerification record with results
         """
-        expire_delta = config.ONBOARDING_VERIFICATION_EXPIRY_HOURS
+        expire_delta = OnboardingSettings.load().verification_expiry_hours
 
         if existing_verification:
             verification = existing_verification

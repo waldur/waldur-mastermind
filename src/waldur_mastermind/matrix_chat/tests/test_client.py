@@ -29,64 +29,66 @@ from waldur_mastermind.matrix_chat.models import MatrixUserProfile
 
 
 class GenerateMatrixUserIdTest(TestCase):
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_username_format(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="username"
+    )
+    def test_username_format(self):
         user = structure_factories.UserFactory(username="alice")
         result = matrix_client.generate_matrix_user_id(user)
         self.assertEqual(result, "@alice:matrix.example.com")
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_uuid_format(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "uuid"
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="uuid"
+    )
+    def test_uuid_format(self):
         user = structure_factories.UserFactory()
         result = matrix_client.generate_matrix_user_id(user)
         expected_localpart = str(user.uuid).replace("-", "")
         self.assertEqual(result, f"@{expected_localpart}:matrix.example.com")
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_email_local_format(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "email_local"
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_USER_ID_FORMAT="email_local",
+    )
+    def test_email_local_format(self):
         user = structure_factories.UserFactory(email="bob@corp.com")
         result = matrix_client.generate_matrix_user_id(user)
         self.assertEqual(result, "@bob:matrix.example.com")
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_email_local_format_no_email(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "email_local"
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_USER_ID_FORMAT="email_local",
+    )
+    def test_email_local_format_no_email(self):
         user = structure_factories.UserFactory(email="", username="fallback_user")
         result = matrix_client.generate_matrix_user_id(user)
         self.assertEqual(result, "@fallback_user:matrix.example.com")
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_sanitization_of_localpart(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="username"
+    )
+    def test_sanitization_of_localpart(self):
         user = structure_factories.UserFactory(username="Alice Smith!")
         result = matrix_client.generate_matrix_user_id(user)
         self.assertEqual(result, "@alice_smith_:matrix.example.com")
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_plus_is_kept(self, mock_config):
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="username"
+    )
+    def test_plus_is_kept(self):
         # Matrix allows "+" since spec 1.8, and homeservers keep it when they
         # map an SSO login to a localpart, so rewriting it would part the
         # Waldur-provisioned account from the one SSO signs in to.
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
         user = structure_factories.UserFactory(username="alice+lab")
         result = matrix_client.generate_matrix_user_id(user)
         self.assertEqual(result, "@alice+lab:matrix.example.com")
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_non_ascii_is_encoded_without_collisions(self, mock_config):
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="username"
+    )
+    def test_non_ascii_is_encoded_without_collisions(self):
         # Such letters used to pass through, though a localpart may not hold
         # them; one "_" for each would make m.müller and m.möller one user.
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
         ids = {
             name: matrix_client.generate_matrix_user_id(
                 structure_factories.UserFactory(username=name)
@@ -97,12 +99,12 @@ class GenerateMatrixUserIdTest(TestCase):
         self.assertEqual(ids["jüri"], "@j=c3=bcri:matrix.example.com")
         self.assertNotEqual(ids["m.müller"], ids["m.möller"])
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_literal_equals_sign_is_escaped(self, mock_config):
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="username"
+    )
+    def test_literal_equals_sign_is_escaped(self):
         # Kept as is, "=" would let a username spelled like an encoded one take
         # that user's Matrix ID.
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
         ids = {
             name: matrix_client.generate_matrix_user_id(
                 structure_factories.UserFactory(username=name)
@@ -114,56 +116,62 @@ class GenerateMatrixUserIdTest(TestCase):
         self.assertNotEqual(ids["jüri"], ids["j=c3=bcri"])
         self.assertEqual(ids["a=b"], "@a=3db:matrix.example.com")
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_ids_without_equals_sign_are_unchanged(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="username"
+    )
+    def test_ids_without_equals_sign_are_unchanged(self):
         user = structure_factories.UserFactory(username="a.b_c-d/e")
         result = matrix_client.generate_matrix_user_id(user)
         self.assertEqual(result, "@a.b_c-d/e:matrix.example.com")
 
 
 class IsEnabledTest(TestCase):
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_enabled_when_all_configured(self, mock_config):
-        mock_config.MATRIX_ENABLED = True
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
+    @override_config(
+        MATRIX_ENABLED=True,
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+    )
+    def test_enabled_when_all_configured(self):
         self.assertTrue(matrix_client.is_enabled())
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_disabled_when_flag_false(self, mock_config):
-        mock_config.MATRIX_ENABLED = False
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
+    @override_config(
+        MATRIX_ENABLED=False,
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+    )
+    def test_disabled_when_flag_false(self):
         self.assertFalse(matrix_client.is_enabled())
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_disabled_when_url_empty(self, mock_config):
-        mock_config.MATRIX_ENABLED = True
-        mock_config.MATRIX_HOMESERVER_URL = ""
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
+    @override_config(
+        MATRIX_ENABLED=True,
+        MATRIX_HOMESERVER_URL="",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+    )
+    def test_disabled_when_url_empty(self):
         self.assertFalse(matrix_client.is_enabled())
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_disabled_when_as_token_empty(self, mock_config):
-        mock_config.MATRIX_ENABLED = True
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = ""
+    @override_config(
+        MATRIX_ENABLED=True,
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="",
+    )
+    def test_disabled_when_as_token_empty(self):
         self.assertFalse(matrix_client.is_enabled())
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_homeserver_stays_configured_when_flag_false(self, mock_config):
+    @override_config(
+        MATRIX_ENABLED=False,
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+    )
+    def test_homeserver_stays_configured_when_flag_false(self):
         # Revocations still need the homeserver after chat is switched off.
-        mock_config.MATRIX_ENABLED = False
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
         self.assertTrue(matrix_client.is_homeserver_configured())
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_homeserver_not_configured_without_as_token(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = ""
+    @override_config(
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="",
+    )
+    def test_homeserver_not_configured_without_as_token(self):
         self.assertFalse(matrix_client.is_homeserver_configured())
 
 
@@ -176,16 +184,16 @@ class EnsureUserExistsTest(TestCase):
         self.addCleanup(patcher.stop)
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_creates_profile_and_provisions(self, mock_config, mock_run_async):
-        mock_config.MATRIX_ENABLED = True
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
-        mock_config.MATRIX_APPSERVICE_SENDER_LOCALPART = "waldur-bot"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
-        mock_config.MATRIX_USER_REGISTRATION_SECRET = "test-secret"
-
+    @override_config(
+        MATRIX_ENABLED=True,
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+        MATRIX_APPSERVICE_SENDER_LOCALPART="waldur-bot",
+        MATRIX_USER_ID_FORMAT="username",
+        MATRIX_USER_REGISTRATION_SECRET="test-secret",
+    )
+    def test_creates_profile_and_provisions(self, mock_run_async):
         mock_run_async.return_value = {"name": "@testuser:matrix.example.com"}
 
         user = structure_factories.UserFactory(username="testuser")
@@ -201,11 +209,10 @@ class EnsureUserExistsTest(TestCase):
         self.assertTrue(profile.provisioned)
         self.assertIsNotNone(profile.provisioned_at)
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_returns_existing_provisioned_profile(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
-
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com", MATRIX_USER_ID_FORMAT="username"
+    )
+    def test_returns_existing_provisioned_profile(self):
         user = structure_factories.UserFactory(username="existinguser")
         from waldur_mastermind.matrix_chat.models import MatrixUserProfile
 
@@ -218,24 +225,22 @@ class EnsureUserExistsTest(TestCase):
         result = matrix_client.ensure_user_exists(user)
         self.assertEqual(result, "@existinguser:matrix.example.com")
 
-    def _configure(self, mock_config):
-        mock_config.MATRIX_ENABLED = True
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
-        mock_config.MATRIX_APPSERVICE_SENDER_LOCALPART = "waldur-bot"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
-        mock_config.MATRIX_USER_REGISTRATION_SECRET = "test-secret"
+    CONFIG = {
+        "MATRIX_ENABLED": True,
+        "MATRIX_HOMESERVER_URL": "https://matrix.example.com",
+        "MATRIX_HOMESERVER_DOMAIN": "matrix.example.com",
+        "MATRIX_APPSERVICE_AS_TOKEN": "as_token_123",
+        "MATRIX_APPSERVICE_SENDER_LOCALPART": "waldur-bot",
+        "MATRIX_USER_ID_FORMAT": "username",
+        "MATRIX_USER_REGISTRATION_SECRET": "test-secret",
+    }
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_refuses_an_account_waldur_did_not_create(
-        self, mock_config, mock_run_async
-    ):
+    @override_config(**CONFIG)
+    def test_refuses_an_account_waldur_did_not_create(self, mock_run_async):
         # The appservice can act for any ID in its namespace, so adopting an
         # existing account would sign this user in as its owner, e.g. the
         # homeserver admin or someone who registered themselves.
-        self._configure(mock_config)
         mock_run_async.return_value = {}  # M_USER_IN_USE
 
         user = structure_factories.UserFactory(username="admin")
@@ -247,14 +252,12 @@ class EnsureUserExistsTest(TestCase):
         self.assertFalse(MatrixUserProfile.objects.filter(user=user).exists())
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(**{**CONFIG, "MATRIX_USER_ID_FORMAT": "email_local"})
     def test_names_the_waldur_user_whose_profile_holds_the_derived_id(
-        self, mock_config, mock_run_async
+        self, mock_run_async
     ):
         # The account is Waldur's own, so "did not create" would be false, and
         # link_matrix_account cannot help: an ID is linked to one user only.
-        self._configure(mock_config)
-        mock_config.MATRIX_USER_ID_FORMAT = "email_local"
         holder = structure_factories.UserFactory(
             username="alice-a", email="alice@a.example.org"
         )
@@ -275,13 +278,10 @@ class EnsureUserExistsTest(TestCase):
         self.assertFalse(MatrixUserProfile.objects.filter(user=user).exists())
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_readopts_an_account_it_has_a_profile_for(
-        self, mock_config, mock_run_async
-    ):
+    @override_config(**CONFIG)
+    def test_readopts_an_account_it_has_a_profile_for(self, mock_run_async):
         # reprovision_rooms marks profiles unprovisioned; their accounts are
         # Waldur's own.
-        self._configure(mock_config)
         mock_run_async.return_value = {}
         user = structure_factories.UserFactory(username="returning")
 
@@ -296,11 +296,10 @@ class EnsureUserExistsTest(TestCase):
         )
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_refuses_to_readopt_a_homeserver_admin(self, mock_config, mock_run_async):
+    @override_config(**CONFIG)
+    def test_refuses_to_readopt_a_homeserver_admin(self, mock_run_async):
         # A profile linked before adoption was refused can map to the admin's
         # account; reprovisioning must not hand that account back to the user.
-        self._configure(mock_config)
         mock_run_async.return_value = {}
         self.is_admin.return_value = True
         user = structure_factories.UserFactory(username="waldur-admin")
@@ -318,13 +317,12 @@ class EnsureUserExistsTest(TestCase):
         self.assertFalse(MatrixUserProfile.objects.get(user=user).provisioned)
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(**CONFIG)
     def test_a_profile_keeps_its_own_id_when_the_derived_one_differs(
-        self, mock_config, mock_run_async
+        self, mock_run_async
     ):
         # After a change of MATRIX_USER_ID_FORMAT or username, or a deliberate
         # link, the derived ID can belong to someone else entirely.
-        self._configure(mock_config)
         mock_run_async.return_value = {}
         user = structure_factories.UserFactory(username="alice")
         MatrixUserProfile.objects.create(
@@ -340,11 +338,10 @@ class EnsureUserExistsTest(TestCase):
         )
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(**CONFIG)
     def test_a_concurrent_provisioning_is_not_mistaken_for_someone_else(
-        self, mock_config, mock_run_async
+        self, mock_run_async
     ):
-        self._configure(mock_config)
         user = structure_factories.UserFactory(username="raced")
 
         def another_task_registers_meanwhile(coroutine):
@@ -361,14 +358,13 @@ class EnsureUserExistsTest(TestCase):
         )
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(**CONFIG)
     def test_a_link_to_another_account_meanwhile_does_not_hand_out_the_derived_id(
-        self, mock_config, mock_run_async
+        self, mock_run_async
     ):
         # The derived ID is someone else's account, e.g. the homeserver
         # admin's; the operator links the user elsewhere while their chat
         # retries.
-        self._configure(mock_config)
         user = structure_factories.UserFactory(username="admin")
 
         def operator_links_meanwhile(coroutine):
@@ -388,11 +384,10 @@ class EnsureUserExistsTest(TestCase):
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client.set_display_name")
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(**CONFIG)
     def test_returns_the_linked_id_when_a_link_lands_after_registration(
-        self, mock_config, mock_run_async, mock_set_display_name
+        self, mock_run_async, mock_set_display_name
     ):
-        self._configure(mock_config)
         user = structure_factories.UserFactory(username="fresh")
 
         def operator_links_meanwhile(coroutine):
@@ -412,12 +407,9 @@ class EnsureUserExistsTest(TestCase):
         )
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_names_an_admin_account_instead_of_suggesting_a_link(
-        self, mock_config, mock_run_async
-    ):
+    @override_config(**CONFIG)
+    def test_names_an_admin_account_instead_of_suggesting_a_link(self, mock_run_async):
         # link_matrix_account refuses an admin's account.
-        self._configure(mock_config)
         mock_run_async.return_value = {}
         self.is_admin.return_value = True
         user = structure_factories.UserFactory(username="hsadmin")
@@ -430,16 +422,16 @@ class EnsureUserExistsTest(TestCase):
         self.assertFalse(MatrixUserProfile.objects.filter(user=user).exists())
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_raises_on_registration_error(self, mock_config, mock_run_async):
-        mock_config.MATRIX_ENABLED = True
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
-        mock_config.MATRIX_APPSERVICE_SENDER_LOCALPART = "waldur-bot"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
-        mock_config.MATRIX_USER_REGISTRATION_SECRET = "test-secret"
-
+    @override_config(
+        MATRIX_ENABLED=True,
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+        MATRIX_APPSERVICE_SENDER_LOCALPART="waldur-bot",
+        MATRIX_USER_ID_FORMAT="username",
+        MATRIX_USER_REGISTRATION_SECRET="test-secret",
+    )
+    def test_raises_on_registration_error(self, mock_run_async):
         mock_run_async.side_effect = matrix_client.MatrixClientError(
             "Failed to register user failuser: Registration disabled"
         )
@@ -448,12 +440,12 @@ class EnsureUserExistsTest(TestCase):
         with self.assertRaises(matrix_client.MatrixClientError):
             matrix_client.ensure_user_exists(user)
 
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
-    def test_raises_when_secret_not_configured(self, mock_config):
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_USER_ID_FORMAT = "username"
-        mock_config.MATRIX_USER_REGISTRATION_SECRET = ""
-
+    @override_config(
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_USER_ID_FORMAT="username",
+        MATRIX_USER_REGISTRATION_SECRET="",
+    )
+    def test_raises_when_secret_not_configured(self):
         user = structure_factories.UserFactory(username="nosecretuser")
         with self.assertRaises(matrix_client.MatrixClientError):
             matrix_client.ensure_user_exists(user)
@@ -555,15 +547,15 @@ class RegistrationCreatesNoSessionTest(TestCase):
 class EnsureBotUserExistsTest(TestCase):
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client.set_display_name")
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+        MATRIX_APPSERVICE_SENDER_LOCALPART="waldur-bot",
+    )
     def test_sets_bot_display_name_after_registration(
-        self, mock_config, mock_run_async, mock_set_display_name
+        self, mock_run_async, mock_set_display_name
     ):
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
-        mock_config.MATRIX_APPSERVICE_SENDER_LOCALPART = "waldur-bot"
-        mock_config.SITE_NAME = "Waldur"
         mock_run_async.return_value = {"name": "@waldur-bot:matrix.example.com"}
 
         matrix_client.ensure_bot_user_exists()
@@ -574,15 +566,15 @@ class EnsureBotUserExistsTest(TestCase):
 
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client.set_display_name")
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+        MATRIX_APPSERVICE_SENDER_LOCALPART="waldur-bot",
+    )
     def test_sets_bot_display_name_when_bot_already_exists(
-        self, mock_config, mock_run_async, mock_set_display_name
+        self, mock_run_async, mock_set_display_name
     ):
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
-        mock_config.MATRIX_APPSERVICE_SENDER_LOCALPART = "waldur-bot"
-        mock_config.SITE_NAME = "Waldur"
         # Registration returns None when the bot user already exists.
         mock_run_async.return_value = None
 
@@ -592,17 +584,18 @@ class EnsureBotUserExistsTest(TestCase):
             "@waldur-bot:matrix.example.com", "Waldur Bot"
         )
 
+    @override_config(SITE_NAME="Acme")
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client.set_display_name")
     @mock.patch("waldur_mastermind.matrix_chat.matrix_client._run_async")
-    @mock.patch("waldur_mastermind.matrix_chat.matrix_client.config")
+    @override_config(
+        MATRIX_HOMESERVER_URL="https://matrix.example.com",
+        MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+        MATRIX_APPSERVICE_AS_TOKEN="as_token_123",
+        MATRIX_APPSERVICE_SENDER_LOCALPART="waldur-bot",
+    )
     def test_bot_display_name_follows_site_name_for_whitelabel(
-        self, mock_config, mock_run_async, mock_set_display_name
+        self, mock_run_async, mock_set_display_name
     ):
-        mock_config.MATRIX_HOMESERVER_URL = "https://matrix.example.com"
-        mock_config.MATRIX_HOMESERVER_DOMAIN = "matrix.example.com"
-        mock_config.MATRIX_APPSERVICE_AS_TOKEN = "as_token_123"
-        mock_config.MATRIX_APPSERVICE_SENDER_LOCALPART = "waldur-bot"
-        mock_config.SITE_NAME = "Acme"
         mock_run_async.return_value = {"name": "@waldur-bot:matrix.example.com"}
 
         matrix_client.ensure_bot_user_exists()

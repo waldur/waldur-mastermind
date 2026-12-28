@@ -9,8 +9,8 @@ from typing import Any, cast
 
 import requests
 
-from waldur_core.configuration import config
 from waldur_core.onboarding import enums
+from waldur_core.onboarding.settings_groups import BusinessRegisterSettings
 
 from .base import (
     CompanyRegistryBackend,
@@ -33,9 +33,10 @@ class SwedenRegisterBackend(CompanyRegistryBackend):
     """
 
     def __init__(self):
-        self.api_url = config.ONBOARDING_BOLAGSVERKET_API_URL.rstrip("/") + "/"
-        self.client_id = config.ONBOARDING_BOLAGSVERKET_CLIENT_ID
-        self.client_secret = config.ONBOARDING_BOLAGSVERKET_CLIENT_SECRET
+        business_register_settings = BusinessRegisterSettings.load()
+        self.api_url = business_register_settings.bolagsverket_api_url.rstrip("/") + "/"
+        self.client_id = business_register_settings.bolagsverket_client_id
+        self.client_secret = business_register_settings.bolagsverket_client_secret
         self._token: str | None = None
 
     @property
@@ -43,7 +44,9 @@ class SwedenRegisterBackend(CompanyRegistryBackend):
         if getattr(self, "_token", None):
             return self._token
 
-        token_base = config.ONBOARDING_BOLAGSVERKET_TOKEN_API_URL.rstrip("/") + "/"
+        token_base = (
+            BusinessRegisterSettings.load().bolagsverket_token_api_url.rstrip("/") + "/"
+        )
         url = f"{token_base}oauth2/token"
 
         headers = {

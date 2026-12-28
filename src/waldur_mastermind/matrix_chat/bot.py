@@ -50,7 +50,6 @@ from nio import (
     SyncResponse,
 )
 
-from waldur_core.configuration import config
 from waldur_mastermind.matrix_chat import (
     asks,
     bot_export,
@@ -66,6 +65,10 @@ from waldur_mastermind.matrix_chat import (
 )
 from waldur_mastermind.matrix_chat.crypto import cross_signing, nio_compat
 from waldur_mastermind.matrix_chat.crypto.store import PostgresStore
+from waldur_mastermind.matrix_chat.settings_groups import (
+    MatrixHomeserverSettings,
+    MatrixSettings,
+)
 
 if TYPE_CHECKING:
     from nio.crypto import Olm
@@ -243,10 +246,12 @@ class BotSettings:
 
     @classmethod
     def from_config(cls):
+        matrix_homeserver_settings = MatrixHomeserverSettings.load()
         return cls(
-            homeserver_url=config.MATRIX_HOMESERVER_URL,
-            as_token=config.MATRIX_APPSERVICE_AS_TOKEN,
-            localpart=config.MATRIX_APPSERVICE_SENDER_LOCALPART or "waldur-bot",
+            homeserver_url=matrix_homeserver_settings.homeserver_url,
+            as_token=matrix_homeserver_settings.appservice_as_token,
+            localpart=matrix_homeserver_settings.appservice_sender_localpart
+            or "waldur-bot",
             user_id=matrix_client.get_bot_user_id(),
             display_name=matrix_client.get_bot_display_name(),
         )
@@ -1224,7 +1229,7 @@ class MatrixBot:
         try:
             if not room_id:
                 raise bot_export.ExportError("The room was never created.")
-            export_media = await _db(lambda: config.MATRIX_EXPORT_MEDIA)()
+            export_media = await _db(lambda: MatrixSettings.load().export_media)()
             priority = 0 if export.export_type == models.ExportTypes.ON_DELETION else 1
             exporter = bot_export.RoomExporter(
                 self.client,

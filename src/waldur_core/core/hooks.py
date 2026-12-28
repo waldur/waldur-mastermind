@@ -30,7 +30,6 @@ class TenancyProvider:
 
 
 _tenancy_provider: TenancyProvider | None = None
-_scim_match_attribute_validator: Callable[[str], None] | None = None
 _changelog_version_populator: (
     Callable[[dict, str, Callable[[], str | None]], None] | None
 ) = None
@@ -83,20 +82,6 @@ def filter_customer_by_ip_address(user_ip: str | None):
     if _tenancy_provider is None:
         return set()
     return _tenancy_provider.filter_customer_by_ip_address(user_ip)
-
-
-def register_scim_match_attribute_validator(
-    validator: Callable[[str], None] | None,
-) -> None:
-    """Register validator for ``SCIM_USER_MATCH_WALDUR_ATTRIBUTE``."""
-    global _scim_match_attribute_validator
-    _scim_match_attribute_validator = validator
-
-
-def validate_scim_match_attribute(attribute: str) -> None:
-    if _scim_match_attribute_validator is None:
-        raise ValueError("SCIM match attribute validation is not available.")
-    _scim_match_attribute_validator(attribute)
 
 
 def register_changelog_version_populator(

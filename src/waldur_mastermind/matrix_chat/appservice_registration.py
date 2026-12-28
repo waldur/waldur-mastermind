@@ -58,9 +58,9 @@ import httpx
 import yaml
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.configuration.secrets import UNDECRYPTABLE_PREFIX
 from waldur_mastermind.matrix_chat import models, serializers
+from waldur_mastermind.matrix_chat.settings_groups import MatrixHomeserverSettings
 
 logger = logging.getLogger(__name__)
 
@@ -245,16 +245,19 @@ def refuse_undecryptable(secrets_by_name: dict) -> None:
 
 def build_registration_from_config(url: str, as_token="", hs_token="") -> dict:
     """Build the descriptor from Constance, with optional token overrides."""
-    as_token = as_token or config.MATRIX_APPSERVICE_AS_TOKEN
-    hs_token = hs_token or config.MATRIX_APPSERVICE_HS_TOKEN
+    matrix_homeserver_settings = MatrixHomeserverSettings.load()
+    as_token = as_token or matrix_homeserver_settings.appservice_as_token
+    hs_token = hs_token or matrix_homeserver_settings.appservice_hs_token
     refuse_undecryptable(
         {
             "MATRIX_APPSERVICE_AS_TOKEN": as_token,
             "MATRIX_APPSERVICE_HS_TOKEN": hs_token,
         }
     )
-    sender_localpart = config.MATRIX_APPSERVICE_SENDER_LOCALPART or "waldur-bot"
-    homeserver_domain = config.MATRIX_HOMESERVER_DOMAIN
+    sender_localpart = (
+        matrix_homeserver_settings.appservice_sender_localpart or "waldur-bot"
+    )
+    homeserver_domain = matrix_homeserver_settings.homeserver_domain
 
     missing = []
     if not as_token:

@@ -317,7 +317,11 @@ class SupportUserPullTest(base.BaseTest):
         self.assertTrue(alice.is_active)
 
 
-@override_config(WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.ZAMMAD)
+@override_config(
+    WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE=SupportBackendType.ZAMMAD,
+    ZAMMAD_API_URL="http://test.zammad.com",
+    ZAMMAD_TOKEN="test-token",
+)
 class ZammadSupportUserPullTest(base.BaseTest):
     """
     Test that support users are pulled from Zammad correctly.
@@ -325,14 +329,6 @@ class ZammadSupportUserPullTest(base.BaseTest):
 
     def setUp(self):
         super().setUp()
-        # Mock Zammad configuration
-        config_patch = mock.patch(
-            "waldur_mastermind.support.backend.zammad_utils.config"
-        )
-        self.mock_config = config_patch.start()
-        self.mock_config.ZAMMAD_API_URL = "http://test.zammad.com"
-        self.mock_config.ZAMMAD_TOKEN = "test-token"
-
         # Mock ZammadBackend
         mock_patch = mock.patch(
             "waldur_mastermind.support.backend.zammad.ZammadBackend"

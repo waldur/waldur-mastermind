@@ -26,7 +26,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from waldur_auth_social import oauth_tokens
-from waldur_core.configuration import config
+from waldur_auth_social.settings_groups import ProviderTokenSettings
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.enums import OfferingUserStates, ResourceStates
 from waldur_mastermind.marketplace.maintenance import models as maintenance_models
@@ -96,11 +96,13 @@ class WorkspaceUnavailable(Exception):
 
 
 def allowed_api_urls() -> set[str]:
-    return set(allowlist.parse(config.FIRECREST_ALLOWED_API_URLS))
+    return set(allowlist.parse(ProviderTokenSettings.load().firecrest_allowed_api_urls))
 
 
 def token_audience(api_url) -> allowlist.TokenAudience | None:
-    return allowlist.parse(config.FIRECREST_ALLOWED_API_URLS).get(api_url.rstrip("/"))
+    return allowlist.parse(ProviderTokenSettings.load().firecrest_allowed_api_urls).get(
+        api_url.rstrip("/")
+    )
 
 
 def is_firecrest_enabled(offering) -> bool:

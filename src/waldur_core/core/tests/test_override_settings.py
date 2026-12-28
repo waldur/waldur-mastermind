@@ -129,6 +129,14 @@ class OverrideSettingsTest(test.APITestCase):
         response = self._override_settings_and_get(payload)
         self.assertEqual(response.data["COUNTRIES"], ["US", "GB", "DE"])
 
+    def test_multiple_choices_keep_their_order(self):
+        names = ["phone_number", "organization", "affiliations", "job_title", "gender"]
+
+        response = self.client.post(self.url, {"MANDATORY_USER_ATTRIBUTES": names})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(config.MANDATORY_USER_ATTRIBUTES, names)
+
     def test_non_empty_field_can_be_changed(self):
         payload = {"FREEIPA_GROUPNAME_PREFIX": "hpc_"}
         response = self._override_settings_and_get(payload)

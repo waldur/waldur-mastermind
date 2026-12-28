@@ -423,14 +423,14 @@ class PullHypervisorsTest(test.APITestCase):
             }
             traits_by_uuid[uuid_str] = list(hostname_to_traits.get(hostname, []))
         self.mock_placement.return_value.list_resource_providers.return_value = rps
-        self.mock_placement.return_value.get_inventories.side_effect = (
-            lambda u: inventories_by_uuid.get(u, {})
+        self.mock_placement.return_value.get_inventories.side_effect = lambda u: (
+            inventories_by_uuid.get(u, {})
         )
-        self.mock_placement.return_value.get_usages.side_effect = (
-            lambda u: usages_by_uuid.get(u, {})
+        self.mock_placement.return_value.get_usages.side_effect = lambda u: (
+            usages_by_uuid.get(u, {})
         )
-        self.mock_placement.return_value.get_traits.side_effect = (
-            lambda u: traits_by_uuid.get(u, [])
+        self.mock_placement.return_value.get_traits.side_effect = lambda u: (
+            traits_by_uuid.get(u, [])
         )
 
     def _make_remote_hypervisor(self, id, hostname, hypervisor_type="KVM", **kwargs):

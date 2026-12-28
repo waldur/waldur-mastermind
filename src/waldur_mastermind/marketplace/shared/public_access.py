@@ -4,8 +4,8 @@ from rest_framework import permissions as rf_permissions
 from rest_framework.request import Request
 from rest_framework.viewsets import GenericViewSet
 
-from waldur_core.configuration import config
 from waldur_core.core import access
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 if TYPE_CHECKING:
     ViewSetBase = GenericViewSet
@@ -28,7 +28,7 @@ class PublicViewsetMixin(ViewSetBase):
             return super().get_permissions()
 
         if (
-            config.ANONYMOUS_USER_CAN_VIEW_OFFERINGS
+            OfferingAccessSettings.load().anonymous_user_can_view_offerings
             and self.action in self.public_actions
         ):
             return [rf_permissions.AllowAny()]

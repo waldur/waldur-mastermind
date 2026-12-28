@@ -2,7 +2,6 @@ from decimal import Decimal
 
 from django.db import transaction
 
-from waldur_core.configuration import config
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
@@ -23,6 +22,7 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
 from waldur_mastermind.marketplace.secret_options import encrypt_secret_options
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 
 def create_screenshot_thumbnail(sender, instance: Screenshot, created=False, **kwargs):
@@ -421,7 +421,7 @@ def log_terms_of_service_consent_revoked(
 def notify_users_about_tos_update_signal(sender, instance, created, **kwargs):
     """Notify users when ToS is updated and requires re-consent."""
 
-    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+    if not OfferingAccessSettings.load().enforce_user_consent_for_offerings:
         return
 
     tos_config = instance
@@ -467,7 +467,7 @@ def notify_users_about_tos_update_signal(sender, instance, created, **kwargs):
 def notify_offering_user_about_tos_requirement(sender, instance, created, **kwargs):
     """Notify user about ToS requirement when OfferingUser is created."""
 
-    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+    if not OfferingAccessSettings.load().enforce_user_consent_for_offerings:
         return
 
     if not created:

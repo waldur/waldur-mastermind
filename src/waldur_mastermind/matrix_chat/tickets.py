@@ -46,7 +46,6 @@ from django.utils import timezone
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.request import Request
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.core.utils import format_homeport_link
 from waldur_mastermind.chat import access as chat_access
@@ -54,6 +53,12 @@ from waldur_mastermind.chat import models as chat_models
 from waldur_mastermind.chat import providers as chat_providers
 from waldur_mastermind.chat.budget_gate import CapacityException, enforce_global_budget
 from waldur_mastermind.chat.input_guards import DetectionAction, get_detection_service
+from waldur_mastermind.chat.settings_groups import (
+    AssistantModelSettings,
+    AssistantSettings,
+)
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
+from waldur_mastermind.matrix_chat.settings_groups import MatrixSettings
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support import serializers as support_serializers
@@ -227,7 +232,7 @@ class Preview:
 
 def helpdesk_label():
     return HELPDESK_LABELS.get(
-        config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE, "the helpdesk"
+        ServiceDeskSettings.load().active_backend_type, "the helpdesk"
     )
 
 
@@ -302,7 +307,7 @@ def start(room_id, sender, event_id, command):
         reply_to=command.reply_to,
         in_thread=bool(command.thread_root),
         args=command.args[:MAX_ARGS_CHARS],
-        context_messages=max(1, int(config.MATRIX_TICKET_CONTEXT_MESSAGES)),
+        context_messages=max(1, int(MatrixSettings.load().ticket_context_messages)),
     )
 
 
@@ -477,9 +482,10 @@ def _plain_draft(user, guarded, facts, note=""):
 
 def assistant_unavailable(user):
     """Why the AI assistant cannot draft for ``user``, or None if it can."""
-    if not config.AI_ASSISTANT_ENABLED:
+    if not AssistantSettings.load().enabled:
         return "disabled"
-    if not config.AI_ASSISTANT_API_URL or not config.AI_ASSISTANT_API_TOKEN:
+    assistant_model_settings = AssistantModelSettings.load()
+    if not assistant_model_settings.api_url or not assistant_model_settings.api_token:
         return "not configured"
     if chat_access.role_refusal(user):
         return "not available to this user"
@@ -506,9 +512,10 @@ def _record_usage(user, tokens):
 
 
 def _completion_kwargs():
+    assistant_model_settings = AssistantModelSettings.load()
     return chat_providers.completion_kwargs(
-        config.AI_ASSISTANT_BACKEND_TYPE,
-        config.AI_ASSISTANT_COMPLETION_KWARGS,
+        assistant_model_settings.backend_type,
+        assistant_model_settings.completion_kwargs,
         exclude=TOOL_KEYS,
     )
 
@@ -521,15 +528,16 @@ def _ask_model(prompt):
 
     _withhold_model_client_logs()
 
+    assistant_model_settings = AssistantModelSettings.load()
     client = openai.OpenAI(
-        api_key=config.AI_ASSISTANT_API_TOKEN,
-        base_url=config.AI_ASSISTANT_API_URL,
+        api_key=assistant_model_settings.api_token,
+        base_url=assistant_model_settings.api_url,
         timeout=MODEL_TIMEOUT,
     )
     _asking_model.active = True
     try:
         model_response = client.chat.completions.create(
-            model=config.AI_ASSISTANT_MODEL,
+            model=assistant_model_settings.model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
@@ -704,7 +712,7 @@ def draft(request, history_messages):
             thread_root=request.thread_root,
             content=json.dumps(draft_fields),
             expires_at=timezone.now()
-            + timedelta(minutes=int(config.MATRIX_TICKET_DRAFT_TTL_MINUTES)),
+            + timedelta(minutes=int(MatrixSettings.load().ticket_draft_ttl_minutes)),
         )
     return Preview(
         draft_uuid=ticket_draft.uuid.hex,
@@ -986,7 +994,7 @@ def send(queryset, user, draft_overrides=None, request=None, reply_to=""):
     the draft; the issue. Raises :class:`DraftGone` for a draft that is not
     there, not ``user``'s, or expired, and the support API's
     ``ValidationError`` when the issue is refused."""
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         raise TicketError(HELPDESK_DISABLED)
     _close_expired(queryset, user, reply_to)
     with transaction.atomic():

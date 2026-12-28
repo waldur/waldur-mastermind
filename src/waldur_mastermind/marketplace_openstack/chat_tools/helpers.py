@@ -11,7 +11,6 @@ from django.db import models as django_models
 from django.db.models.functions import Length
 from django.urls import reverse
 
-from waldur_core.configuration import config
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import SshPublicKey, User
 from waldur_core.permissions.enums import PermissionEnum
@@ -28,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
+from waldur_mastermind.marketplace.settings_groups import MarketplaceBrandingSettings
 from waldur_openstack.models import Flavor, Image, SecurityGroup, SubNet, Tenant
 
 if TYPE_CHECKING:
@@ -553,7 +553,7 @@ def component_price_display(
 
 def price_display(plan: Plan | None) -> tuple[str, list[str]]:
     """The plan's price per period, and what each priced component costs."""
-    currency = config.CURRENCY_NAME or "EUR"
+    currency = MarketplaceBrandingSettings.load().currency_name or "EUR"
     if plan is None:
         return "No charge", []
     period = plan.get_unit_display().lower()

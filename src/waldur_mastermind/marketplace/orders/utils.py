@@ -7,7 +7,6 @@ from django.db.models import (
 )
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import PermissionEnum
@@ -39,6 +38,7 @@ from waldur_mastermind.marketplace.option_registry import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders.settings_groups import OrderSettings
 from waldur_mastermind.marketplace.resources import flag_attribution
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -333,7 +333,7 @@ def order_waits_for_project_start(order: orders_models.Order) -> bool:
 def order_waits_for_start_date(order: orders_models.Order) -> bool:
     """The order asks to be processed later, and the deployment allows it."""
     return bool(
-        config.ENABLE_ORDER_START_DATE
+        OrderSettings.load().enable_order_start_date
         and order.start_date
         and order.start_date > timezone.localdate()
     )
@@ -436,7 +436,7 @@ def get_consumer_approvers(order):
     may approve it, mail-eligible only."""
     users = User.objects.none()
 
-    if config.NOTIFY_STAFF_ABOUT_APPROVALS:
+    if OrderSettings.load().notify_staff_about_approvals:
         users |= User.objects.filter(is_staff=True, is_active=True)
 
     users |= get_users_with_permission(
@@ -480,7 +480,7 @@ def get_provider_approvers(order):
     may approve it, mail-eligible only."""
     users = User.objects.none()
 
-    if config.NOTIFY_STAFF_ABOUT_APPROVALS:
+    if OrderSettings.load().notify_staff_about_approvals:
         users |= User.objects.filter(is_staff=True, is_active=True)
 
     provider_customer = order.offering.customer

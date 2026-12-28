@@ -9,7 +9,6 @@ from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.translation import gettext as _
 
-from waldur_core.configuration import config as constance_config
 from waldur_core.core.utils import (
     broadcast_mail,
     chunked_queryset,
@@ -17,6 +16,10 @@ from waldur_core.core.utils import (
 )
 from waldur_core.media.validators import parse_email_list
 from waldur_core.structure import operator_report
+from waldur_core.structure.settings_groups import (
+    OperatorReportSettings,
+    ProjectSettings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +165,7 @@ def send_project_digest_notifications():
     """
     from waldur_core.structure.models import ProjectDigestConfiguration
 
-    if not constance_config.ENABLE_PROJECT_DIGEST:
+    if not ProjectSettings.load().digest_enabled:
         logger.info("Project digest notifications are disabled.")
         return 0
 
@@ -380,7 +383,8 @@ def send_operator_report(period_end=None, force=False):
     """Daily task: on OPERATOR_REPORT_DAY_OF_WEEK, mail the report on the
     previous 7 days. ``force`` with ``period_end`` ("YYYY-MM-DD") re-sends a
     given week on any day, for a week whose report did not go out."""
-    recipients = parse_email_list(constance_config.OPERATOR_REPORT_EMAILS)
+    operator_report_settings = OperatorReportSettings.load()
+    recipients = parse_email_list(operator_report_settings.emails)
     if not recipients:
         return
     if not notification_enabled("structure", "operator_report"):
@@ -397,10 +401,7 @@ def send_operator_report(period_end=None, force=False):
     else:
         start, end = operator_report.report_period(now)
 
-    if (
-        not force
-        and now.strftime("%A").lower() != constance_config.OPERATOR_REPORT_DAY_OF_WEEK
-    ):
+    if not force and now.strftime("%A").lower() != operator_report_settings.day_of_week:
         return
 
     max_bytes = operator_report.max_email_bytes()

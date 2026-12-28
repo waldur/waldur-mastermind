@@ -8,7 +8,6 @@ from rest_framework import generics, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.views import ActionsViewSet, ReadOnlyActionsViewSet
 from waldur_core.permissions.enums import PermissionEnum
@@ -34,6 +33,7 @@ from waldur_mastermind.marketplace_script import (
     serializers as marketplace_script_serializers,
 )
 from waldur_mastermind.marketplace_script.options import ScriptSecretOptions
+from waldur_mastermind.marketplace_script.settings_groups import ScriptSettings
 
 from . import tasks
 from .serializers import DryRunSerializer, DryRunTypes
@@ -227,7 +227,7 @@ class PullMarketplaceScriptResourceView(generics.GenericAPIView):
         # Every pull starts a container or Job that calls the provider's
         # backend with the provider's credentials; a consumer must not be able
         # to start them in a loop.
-        interval = config.SCRIPT_PULL_MIN_INTERVAL
+        interval = ScriptSettings.load().script_pull_min_interval
         key = f"marketplace-script-pull:{resource.uuid.hex}"
         if interval and not cache.add(key, True, timeout=interval):
             raise rf_exceptions.Throttled(wait=interval)

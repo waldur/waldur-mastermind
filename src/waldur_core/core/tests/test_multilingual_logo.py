@@ -11,6 +11,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration import config
 from waldur_core.configuration.models import Setting
+from waldur_core.configuration.testing import override_config
 from waldur_core.media.utils import dummy_image
 from waldur_core.structure.tests.factories import UserFactory
 
@@ -27,12 +28,12 @@ class MultilingualLoginLogoViewTest(test.APITestCase):
             response.status_code, [status.HTTP_200_OK, status.HTTP_404_NOT_FOUND]
         )
 
-    @mock.patch("waldur_core.core.views.config")
+    @override_config(
+        LOGIN_LOGO="default_logo.png", LOGIN_LOGO_MULTILINGUAL={"de": "german_logo.png"}
+    )
     @mock.patch("waldur_core.core.views.default_storage")
-    def test_language_specific_logo_returned(self, mock_storage, mock_config):
+    def test_language_specific_logo_returned(self, mock_storage):
         """When language parameter matches, return language-specific logo."""
-        mock_config.LOGIN_LOGO = "default_logo.png"
-        mock_config.LOGIN_LOGO_MULTILINGUAL = {"de": "german_logo.png"}
 
         mock_file = mock.MagicMock()
         mock_storage.open.return_value = mock_file
@@ -41,14 +42,12 @@ class MultilingualLoginLogoViewTest(test.APITestCase):
 
         mock_storage.open.assert_called_once_with("german_logo.png")
 
-    @mock.patch("waldur_core.core.views.config")
+    @override_config(
+        LOGIN_LOGO="default_logo.png", LOGIN_LOGO_MULTILINGUAL={"de": "german_logo.png"}
+    )
     @mock.patch("waldur_core.core.views.default_storage")
-    def test_fallback_to_default_when_language_not_found(
-        self, mock_storage, mock_config
-    ):
+    def test_fallback_to_default_when_language_not_found(self, mock_storage):
         """When requested language doesn't exist, fall back to LOGIN_LOGO."""
-        mock_config.LOGIN_LOGO = "default_logo.png"
-        mock_config.LOGIN_LOGO_MULTILINGUAL = {"de": "german_logo.png"}
 
         mock_file = mock.MagicMock()
         mock_storage.open.return_value = mock_file
@@ -57,12 +56,10 @@ class MultilingualLoginLogoViewTest(test.APITestCase):
 
         mock_storage.open.assert_called_once_with("default_logo.png")
 
-    @mock.patch("waldur_core.core.views.config")
+    @override_config(LOGIN_LOGO="default_logo.png", LOGIN_LOGO_MULTILINGUAL={})
     @mock.patch("waldur_core.core.views.default_storage")
-    def test_fallback_when_multilingual_is_empty(self, mock_storage, mock_config):
+    def test_fallback_when_multilingual_is_empty(self, mock_storage):
         """When LOGIN_LOGO_MULTILINGUAL is empty, fall back to LOGIN_LOGO."""
-        mock_config.LOGIN_LOGO = "default_logo.png"
-        mock_config.LOGIN_LOGO_MULTILINGUAL = {}
 
         mock_file = mock.MagicMock()
         mock_storage.open.return_value = mock_file
@@ -71,12 +68,10 @@ class MultilingualLoginLogoViewTest(test.APITestCase):
 
         mock_storage.open.assert_called_once_with("default_logo.png")
 
-    @mock.patch("waldur_core.core.views.config")
+    @override_config(LOGIN_LOGO="default_logo.png", LOGIN_LOGO_MULTILINGUAL=None)
     @mock.patch("waldur_core.core.views.default_storage")
-    def test_fallback_when_multilingual_is_none(self, mock_storage, mock_config):
+    def test_fallback_when_multilingual_is_none(self, mock_storage):
         """When LOGIN_LOGO_MULTILINGUAL is None, fall back to LOGIN_LOGO."""
-        mock_config.LOGIN_LOGO = "default_logo.png"
-        mock_config.LOGIN_LOGO_MULTILINGUAL = None
 
         mock_file = mock.MagicMock()
         mock_storage.open.return_value = mock_file
@@ -548,13 +543,14 @@ class LoginLogoDarkTest(test.APITestCase):
         response = self.client.get("/api/icons/login_logo_dark/")
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-    @mock.patch("waldur_core.core.views.config")
+    @override_config(
+        LOGIN_LOGO="light.png",
+        LOGIN_LOGO_DARK="dark.png",
+        LOGIN_LOGO_MULTILINGUAL={"de": "german.png"},
+    )
     @mock.patch("waldur_core.core.views.default_storage")
-    def test_dark_logo_ignores_language_specific_logos(self, mock_storage, mock_config):
+    def test_dark_logo_ignores_language_specific_logos(self, mock_storage):
         """Language-specific logos are light ones; the dark route never serves them."""
-        mock_config.LOGIN_LOGO = "light.png"
-        mock_config.LOGIN_LOGO_DARK = "dark.png"
-        mock_config.LOGIN_LOGO_MULTILINGUAL = {"de": "german.png"}
         mock_storage.open.return_value = mock.MagicMock()
 
         self.client.get("/api/icons/login_logo_dark/", {"language": "de"})

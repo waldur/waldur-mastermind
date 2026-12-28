@@ -26,7 +26,6 @@ from httpx import TransportError
 from rest_framework.exceptions import ValidationError
 
 from waldur_auth_social.const import ProviderChoices
-from waldur_core.configuration import config
 from waldur_core.core.client import (
     ClientValidationError,
     call_remote,
@@ -61,6 +60,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_mastermind.marketplace_remote import models
 from waldur_mastermind.marketplace_remote.constants import (
     LOCAL_PLUGIN_OPTIONS,
@@ -760,7 +760,7 @@ def get_consent_gated_offerings(
     ``sync_remote_project_permissions``, which adds users who accepted the
     terms and removes those who no longer have.
     """
-    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+    if not OfferingAccessSettings.load().enforce_user_consent_for_offerings:
         return []
     return [
         candidate

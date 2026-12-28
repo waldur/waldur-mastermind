@@ -597,6 +597,7 @@ on the app shell. A kernel module never imports a domain.
 
 - `enums`, `exceptions`, `attribute_types`, `import_fields`, `secret_options`,
   `order_callback`: vocabulary;
+- `settings_groups`: the runtime settings the marketplace declares;
 - `signals`, `hooks`, `dependents`: the signals and registries other apps and
   domains plug into;
 - `managers`, `filter_mixins`: querysets and filter helpers. `managers` reads

@@ -13,12 +13,12 @@ is configured with.
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import BasePermission
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.authentication import (
     ImpersonationAuthentication,
     parse_token_from_request,
 )
+from waldur_core.users.settings_groups import ScimInboundSettings
 
 
 class ScimBearerAuthentication(BaseAuthentication):
@@ -68,4 +68,4 @@ class ScimFeatureEnabled(BasePermission):
         return []
 
     def has_permission(self, request, view):
-        return bool(config.SCIM_INBOUND_ENABLED)
+        return ScimInboundSettings.load().enabled

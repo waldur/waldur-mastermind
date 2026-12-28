@@ -33,11 +33,10 @@ from rest_framework.exceptions import AuthenticationFailed
 
 import waldur_core.core.middleware
 import waldur_core.logging.middleware
-from waldur_core.configuration import config
 from waldur_core.core import models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.service_accounts import note_service_account_sign_in
-from waldur_core.core.settings_groups import PatSettings
+from waldur_core.core.settings_groups import OidcIntrospectionSettings, PatSettings
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
@@ -617,7 +616,7 @@ class OIDCAuthentication(BaseAuthentication):
     # account carrying a different marker triggers an audited adoption (see
     # `_adopt_local_account`) rather than a silent takeover.
     def _registration_method(self) -> str:
-        return config.OIDC_REGISTRATION_METHOD
+        return OidcIntrospectionSettings.load().registration_method
 
     def authenticate(self, request):
         raw_token = parse_token_from_request(request, b"bearer")
@@ -634,11 +633,12 @@ class OIDCAuthentication(BaseAuthentication):
         except jwt.DecodeError:
             raise AuthenticationFailed("Invalid JWT token.")
 
-        introspection_url = config.OIDC_INTROSPECTION_URL
-        client_id = config.OIDC_CLIENT_ID
-        client_secret = config.OIDC_CLIENT_SECRET
-        user_field = config.OIDC_USER_FIELD
-        cache_timeout = config.OIDC_CACHE_TIMEOUT
+        oidc_introspection_settings = OidcIntrospectionSettings.load()
+        introspection_url = oidc_introspection_settings.introspection_url
+        client_id = oidc_introspection_settings.client_id
+        client_secret = oidc_introspection_settings.client_secret
+        user_field = oidc_introspection_settings.user_field
+        cache_timeout = oidc_introspection_settings.cache_timeout
 
         if not (introspection_url and client_id and client_secret):
             raise AuthenticationFailed("Introspection configuration is incomplete.")

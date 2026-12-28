@@ -30,12 +30,12 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 
-from waldur_core.configuration import config
 from waldur_mastermind.marketplace.api_keys import credentials
 from waldur_mastermind.marketplace.api_keys import models as api_keys_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import S3BrowserFlavors
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.settings_groups import S3BrowserSettings
 
 from .client import S3Client, S3ClientError, S3ConnectionError, S3TimeoutError
 from .options import S3BrowserPluginOptions
@@ -201,7 +201,7 @@ def capabilities_of(offering: catalog_models.Offering) -> dict:
 
 
 def _allowed_hosts() -> list[str]:
-    raw = config.S3_BROWSER_ALLOWED_ENDPOINTS or ""
+    raw = S3BrowserSettings.load().allowed_endpoints or ""
     return [
         entry.strip().lower() for entry in re.split(r"[\s,]+", raw) if entry.strip()
     ]
@@ -285,7 +285,7 @@ def gateway_for(resource: resources_models.Resource) -> Gateway:
         region=str(
             metadata.get("s3_region") or flavor_of(resource.offering).default_region
         ),
-        verify=bool(config.S3_BROWSER_VERIFY_TLS),
+        verify=bool(S3BrowserSettings.load().verify_tls),
     )
 
 
@@ -1016,7 +1016,7 @@ def _delete_batches(client, bucket: str, keys: list[str]) -> tuple[int, list, bo
 
 
 def max_upload_bytes() -> int:
-    return int(config.S3_BROWSER_MAX_UPLOAD_SIZE_MB) * 1024 * 1024
+    return int(S3BrowserSettings.load().max_upload_size_mb) * 1024 * 1024
 
 
 def upload(

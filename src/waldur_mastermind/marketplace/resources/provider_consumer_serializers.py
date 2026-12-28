@@ -5,7 +5,6 @@ from django.db.models import Q
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
@@ -22,6 +21,7 @@ from waldur_mastermind.marketplace.resources.queries import (
     get_service_provider_resources,
     get_service_provider_user_ids,
 )
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 
 class ProviderProjectSerializer(serializers.ModelSerializer):
@@ -195,9 +195,6 @@ class MarketplaceServiceProviderUserSerializer(
             user=user, object_id__in=projects, content_type=content_type, is_active=True
         ).count()
 
-    # Default attributes when no config exists
-    DEFAULT_EXPOSED_ATTRIBUTES = ["username", "full_name", "email"]
-
     def _get_service_provider_exposed_attributes(self):
         """
         Get the union of exposed attributes across all service provider offerings.
@@ -217,8 +214,7 @@ class MarketplaceServiceProviderUserSerializer(
         if not service_provider:
             # Fallback to default if no service provider in context
             return (
-                config.DEFAULT_OFFERING_USER_ATTRIBUTES
-                or self.DEFAULT_EXPOSED_ATTRIBUTES
+                catalog_models.OfferingUserAttributeConfig.get_default_exposed_fields()
             )
 
         cache_key = f"_sp_exposed_attrs_{service_provider.id}"
@@ -231,21 +227,16 @@ class MarketplaceServiceProviderUserSerializer(
             plugin_options__service_provider_can_create_offering_user=True,
         ).prefetch_related("user_attribute_config")
 
+        # Read once, for all offerings without a user_attribute_config.
+        default_attrs = (
+            catalog_models.OfferingUserAttributeConfig.get_default_exposed_fields()
+        )
+
         if not offerings.exists():
             # No offerings, use default
-            default_attrs = (
-                config.DEFAULT_OFFERING_USER_ATTRIBUTES
-                or self.DEFAULT_EXPOSED_ATTRIBUTES
-            )
             if request:
                 setattr(request, cache_key, default_attrs)
             return default_attrs
-
-        # Pre-fetch the constance default once to avoid N+1 queries
-        # when multiple offerings lack a user_attribute_config.
-        default_attrs = (
-            config.DEFAULT_OFFERING_USER_ATTRIBUTES or self.DEFAULT_EXPOSED_ATTRIBUTES
-        )
 
         # Get union of exposed fields from all offerings
         exposed_sets = []
@@ -353,7 +344,7 @@ class MarketplaceProviderCustomerSerializer(ProviderOfferingCustomerSerializer):
         ids = get_service_provider_user_ids(user, service_provider, customer)
 
         queryset = User.objects.filter(id__in=ids)
-        if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+        if OfferingAccessSettings.load().enforce_user_consent_for_offerings:
             # Only users with active consent for ToS-required offerings or use offerings that don't require ToS
             queryset = queryset.filter(
                 Q(

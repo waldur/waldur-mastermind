@@ -54,14 +54,20 @@ class Source(models.TextChoices):
     MIGRATION = "migration", "Migration"
 
 
-MULTIPLE_CHOICE_FIELD_TYPE = "multiple_choice_field"
-
 # Sources that a lock keeps out: the ones through which people change settings.
 LOCKABLE_SOURCES = (Source.API, Source.ADMIN)
 
 # Changes not written to the system log: Waldur's own (a refreshed token) and
 # data migrations. Every other source, including one added later, is logged.
 UNLOGGED_CHANGE_SOURCES = (Source.APPLICATION, Source.MIGRATION)
+
+
+def normalized(key, value):
+    """``value`` as the setting ``key`` stores it."""
+    if isinstance(value, set | frozenset):
+        value = list(value)
+    rule = registry.rules().get(key)
+    return value if rule is None else rule.normalize(value)
 
 
 def setting_value_differs(key, old, new):
@@ -73,8 +79,13 @@ def setting_value_differs(key, old, new):
     ``1 == 1.0``) differ in JSON and in typed groups, so they count as
     different.
     """
-    if registry.field_type(key) == MULTIPLE_CHOICE_FIELD_TYPE:
-        return set(old or ()) != set(new or ())
+    old, new = normalized(key, old), normalized(key, new)
+    if registry.field_type(key) == registry.MULTIPLE_CHOICE_FIELD_TYPE:
+        try:
+            return set(old or ()) != set(new or ())
+        except TypeError:
+            # Not a list of choices.
+            return old != new
     if (isinstance(old, int | float) or isinstance(new, int | float)) and type(
         old
     ) is not type(new):
@@ -222,7 +233,9 @@ class SettingManager(models.Manager):
 
     def get_values(self, *keys):
         """The current value of each of ``keys``, in one query."""
-        return self._read(keys, self._stored(*keys))
+        # As in get_value(), an overridden setting is not looked for.
+        wanted = [key for key in keys if overrides.lookup(key) is overrides.MISSING]
+        return self._read(keys, self._stored(*wanted) if wanted else {})
 
     def values_with_defaults(self):
         """The current value of every setting, in one query."""
@@ -321,8 +334,7 @@ class SettingManager(models.Manager):
         """
         if not registry.has(key):
             raise AttributeError(key)
-        if isinstance(value, set | frozenset):
-            value = list(value)
+        value = normalized(key, value)
         stored = value
         if registry.is_secret(key):
             # A form that re-submits every setting sends back what it read,
@@ -387,14 +399,9 @@ class SettingManager(models.Manager):
             # locked in it either, so only a rule can refuse a value.
             refused = {}
             for key, value in values.items():
-                normalized = (
-                    list(value) if isinstance(value, set | frozenset) else value
-                )
-                if registry.is_secret(key) and secrets.is_undecryptable_value(
-                    normalized
-                ):
+                if registry.is_secret(key) and secrets.is_undecryptable_value(value):
                     continue
-                errors = self._rule_refusal(key, _memory.get(key), normalized)
+                errors = self._rule_refusal(key, _memory.get(key), value)
                 if errors:
                     refused[key] = errors
             if refused:
@@ -411,23 +418,16 @@ class SettingManager(models.Manager):
             }
             refused = {}
             for key, value in values.items():
-                normalized = (
-                    list(value) if isinstance(value, set | frozenset) else value
-                )
-                if registry.is_secret(key) and secrets.is_undecryptable_value(
-                    normalized
-                ):
+                if registry.is_secret(key) and secrets.is_undecryptable_value(value):
                     continue
                 old_value, was_locked, old_manager = existing.get(
                     key, (None, False, "")
                 )
                 if was_locked and source in LOCKABLE_SOURCES:
-                    if setting_value_differs(
-                        key, self._decode(key, old_value), normalized
-                    ):
+                    if setting_value_differs(key, self._decode(key, old_value), value):
                         raise SettingLocked(key, old_manager)
                     continue
-                errors = self._rule_refusal(key, old_value, normalized)
+                errors = self._rule_refusal(key, old_value, value)
                 if errors:
                     refused[key] = errors
             if refused:

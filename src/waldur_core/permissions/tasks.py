@@ -5,10 +5,10 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.core.models import User
 from waldur_core.core.utils import chunked_queryset
+from waldur_core.permissions.settings_groups import RoleSettings
 
 from . import models
 from .handlers import (
@@ -44,7 +44,7 @@ def sync_user_deactivation_status():
     - If DEACTIVATE_USER_IF_NO_ROLES is True: deactivate users with no active roles
     - If DEACTIVATE_USER_IF_NO_ROLES is False: reactivate users who were previously auto-deactivated
     """
-    if not config.DEACTIVATE_USER_IF_NO_ROLES:
+    if not RoleSettings.load().deactivate_user_if_no_roles:
         # If setting is disabled, don't perform any deactivation logic
         logger.debug(
             "DEACTIVATE_USER_IF_NO_ROLES is disabled, skipping user deactivation sync"

@@ -5,6 +5,7 @@ import os
 import secrets
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -29,7 +30,6 @@ from rest_framework.exceptions import ErrorDetail, ValidationError
 import waldur_core.media.mixins
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
-from waldur_core.configuration import config as constance_config
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
 from waldur_core.core.enums import ReviewStates
@@ -109,6 +109,7 @@ from waldur_mastermind.proposal.enums import (
     UndecidedAtRoundCompletion,
     WorkflowVersionReasons,
 )
+from waldur_mastermind.proposal.settings_groups import ProposalSettings
 
 from . import (
     call_team,
@@ -1340,7 +1341,6 @@ class CallApplicantVisibilityConfig(UserAttributeConfigBase):
     """Configures which applicant fields are visible to reviewers during evaluation."""
 
     SCOPE_RELATED_NAME = "applicant_visibility_config"
-    DEFAULT_CONSTANCE_KEY = "DEFAULT_CALL_USER_ATTRIBUTES"
 
     call = models.OneToOneField(
         Call,
@@ -1350,6 +1350,10 @@ class CallApplicantVisibilityConfig(UserAttributeConfigBase):
 
     def __str__(self):
         return f"Applicant visibility config for {self.call}"
+
+    @classmethod
+    def get_configured_attributes(cls) -> Sequence[str]:
+        return ProposalSettings.load().default_call_user_attributes
 
     @classmethod
     def get_exposed_fields_for_call(cls, call, default_attributes=None) -> list[str]:
@@ -1468,24 +1472,17 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
     def default_states(cls) -> dict[str, str]:
         """Installation defaults, as a field -> state map.
 
-        Read from Constance so an operator can set the house style once, and
+        Read from the settings so an operator can set the house style once, and
         applied only when a call is created. Anything neither required nor
         hidden is optional, except a field hidden by default (contact
         emails): it stays hidden unless listed as required.
         """
-        required = {
-            enums.canonical_proposal_field(name)
-            for name in constance_config.DEFAULT_PROPOSAL_REQUIRED_FIELDS or []
-        }
-        hidden = {
-            enums.canonical_proposal_field(name)
-            for name in constance_config.DEFAULT_PROPOSAL_HIDDEN_FIELDS or []
-        }
+        defaults = ProposalSettings.load()
         states = {}
         for field_name in cls.field_names():
-            if field_name in hidden:
+            if field_name in defaults.default_proposal_hidden_fields:
                 states[field_name] = ProposalFieldStates.HIDDEN
-            elif field_name in required:
+            elif field_name in defaults.default_proposal_required_fields:
                 states[field_name] = ProposalFieldStates.REQUIRED
             elif cls.model_default(field_name) == ProposalFieldStates.HIDDEN:
                 states[field_name] = ProposalFieldStates.HIDDEN

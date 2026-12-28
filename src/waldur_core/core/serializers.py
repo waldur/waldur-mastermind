@@ -55,11 +55,8 @@ from waldur_core.core.models import PersonalAccessToken, User, UserDetailsMatchM
 from waldur_core.core.settings_groups import PatSettings
 from waldur_core.core.validators import (
     normalize_network_acl,
-    validate_access_email_patterns,
-    validate_expiration_reminders,
 )
 from waldur_core.media.utils import process_brand_image
-from waldur_core.media.validators import validate_notification_emails
 from waldur_core.permissions.enums import (
     BINDABLE_TYPE_MAP,
     TYPE_KEY_BY_CT,
@@ -74,7 +71,6 @@ from waldur_core.permissions.utils import (
 from waldur_mastermind.common.serializers import StringListSerializer
 
 from . import fields as core_fields
-from . import hooks as core_hooks
 
 
 class DictField(forms.CharField):
@@ -995,9 +991,20 @@ class RenamingMultipleChoiceField(serializers.MultipleChoiceField):
 
     def to_internal_value(self, data):
         if isinstance(data, (list, tuple, set)):
-            data = [self.legacy_names.get(value, value) for value in data]
+            data = [
+                self.legacy_names.get(value, value) if isinstance(value, str) else value
+                for value in data
+            ]
         # The stubs type the input as one choice; it is a list of them.
         return super().to_internal_value(data)  # ty: ignore[invalid-argument-type]
+
+
+def _paths_of_uploads(value):
+    """``value`` with names for uploaded files: what is stored is the path of a
+    file, which it gets when it is saved."""
+    if isinstance(value, dict):
+        return {key: _paths_of_uploads(item) for key, item in value.items()}
+    return value.name if hasattr(value, "read") else value
 
 
 class SettingRuleValidator:
@@ -1007,12 +1014,12 @@ class SettingRuleValidator:
         self.key = key
 
     def __call__(self, value):
-        errors = Setting.objects.refusal(self.key, value)
+        errors = Setting.objects.refusal(self.key, _paths_of_uploads(value))
         if errors:
             raise serializers.ValidationError(errors)
 
 
-class SettingChoiceField(serializers.ChoiceField):
+class StoredChoiceMixin(serializers.Field):
     """Accepts the setting's currently stored choice too, so submitting an
     unchanged value retired from choices does not block other settings."""
 
@@ -1027,6 +1034,17 @@ class SettingChoiceField(serializers.ChoiceField):
             if not Setting.objects.refusal(self.setting_key, data):
                 return data
             raise
+
+
+class SettingChoiceField(StoredChoiceMixin, serializers.ChoiceField):
+    pass
+
+
+class SettingMultipleChoiceField(StoredChoiceMixin, RenamingMultipleChoiceField):
+    def to_internal_value(self, data):
+        # An empty choice, which a form may send, is no choice.
+        # The order is kept: some settings show it to users.
+        return [value for value in super().to_internal_value(data) if value != ""]
 
 
 class ConstanceSettingsSerializer(serializers.Serializer):
@@ -1127,65 +1145,14 @@ class ConstanceSettingsSerializer(serializers.Serializer):
                 if name in LEGACY_CHOICE_NAMES:
                     field_class = RenamingMultipleChoiceField
                     kwargs["legacy_names"] = LEGACY_CHOICE_NAMES[name]
+                if name in rules:
+                    field_class = SettingMultipleChoiceField
+                    kwargs["legacy_names"] = LEGACY_CHOICE_NAMES.get(name, {})
+                    kwargs["setting_key"] = name
             fields[name] = field_class(**kwargs)
             if name in rules:
                 fields[name].validators.append(SettingRuleValidator(name))
         return fields
-
-    def validate_WALDUR_SUPPORT_ISSUE_KEY_PREFIX(self, value):
-        # The prefix is pasted into every ticket key, so a stray space or a
-        # lowercase letter would show up in mail subjects forever.
-        issue_key_prefix_validator(value)
-        return value
-
-    def validate_SCIM_USER_MATCH_WALDUR_ATTRIBUTE(self, value):
-        # Matching links SCIM identities to existing accounts, so only an
-        # enabled identifying attribute may be used.
-        try:
-            core_hooks.validate_scim_match_attribute(value or "username")
-        except ValueError as exc:
-            raise serializers.ValidationError(str(exc))
-        return value
-
-    def validate_OIDC_ALLOWED_USER_EMAIL_PATTERNS(self, value):
-        # An unusable pattern never matches, so a silently accepted typo would
-        # lock users out instead of letting them in - reject it on write.
-        validate_access_email_patterns(value)
-        return value
-
-    def validate_RESOURCE_ENDING_EMAIL_REMINDERS(self, value):
-        # Each day mails every project member once per resource, so the
-        # schedule is held to the same limits as an offering's own.
-        return validate_expiration_reminders(value)
-
-    def validate_ONBOARDING_NOTIFICATION_EMAILS(self, value):
-        # A malformed address would only surface as a bounce, while an
-        # application waits unreviewed - reject it on write.
-        return validate_notification_emails(value)
-
-    def validate_VERSION_UPDATE_NOTIFICATION_EMAILS(self, value):
-        # A malformed address would only surface as a bounce, after the release
-        # it was meant to announce - reject it on write.
-        # Same rule as Customer.notification_emails; DRF turns the Django
-        # ValidationError into a 400 for this field.
-        return validate_notification_emails(value)
-
-    def validate_OPERATOR_REPORT_EMAILS(self, value):
-        # A malformed address would only surface as a bounce, losing a week's
-        # report - reject it on write.
-        return validate_notification_emails(value)
-
-    def validate_OPERATOR_REPORT_MAX_EMAIL_SIZE_MB(self, value):
-        # Zero would leave no room for the report body, so nothing could be sent.
-        if value < 1:
-            raise serializers.ValidationError(_("Must be at least 1 MB."))
-        return value
-
-    def validate_MATRIX_CHAT_MAIL_MORNING_HOUR(self, value):
-        # An hour outside the day would leave the morning mail never due.
-        if not 0 <= value <= 23:
-            raise serializers.ValidationError(_("Must be an hour from 0 to 23."))
-        return value
 
     def save(
         self,

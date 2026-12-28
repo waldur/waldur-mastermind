@@ -1,6 +1,6 @@
 """Shared helpers for proposal-related AI Assistant tools."""
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_mastermind.proposal.applicant_visibility import ApplicantVisibility
 
 # How each applicant attribute a tool may return is read from the applicant
@@ -36,7 +36,7 @@ def applicant_details(
 
 def get_homeport_url() -> str:
     """Return the HomePort base URL, stripping trailing slash."""
-    url = config.HOMEPORT_URL or ""
+    url = SiteSettings.load().homeport_url or ""
     return url.rstrip("/")
 
 

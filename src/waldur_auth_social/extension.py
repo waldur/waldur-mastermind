@@ -1,3 +1,5 @@
+from waldur_auth_social import settings_groups
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
 
 
@@ -5,6 +7,10 @@ class AuthSocialExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_auth_social"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def django_urls():

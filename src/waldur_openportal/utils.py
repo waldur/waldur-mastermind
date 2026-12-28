@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 from django.db.models import DecimalField, Q
 from django.utils import timezone
 
-from waldur_core.configuration import config as constance_config
 from waldur_core.core import features
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import (
     RoleChange,
@@ -242,7 +242,7 @@ def get_openportal_robot():
             ),
             "first_name": "OpenPortal",
             "last_name": "Robot",
-            "email": constance_config.SITE_EMAIL,
+            "email": SiteSettings.load().site_email,
         },
     )
     if created:

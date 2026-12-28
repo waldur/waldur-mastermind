@@ -8,7 +8,6 @@ from typing import Any, cast
 from celery import shared_task
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.utils import get_fake_context, get_system_robot
 from waldur_core.structure import models as structure_models
 from waldur_kubernetes import backend as kubernetes_backend
@@ -24,6 +23,7 @@ from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 from waldur_mastermind.marketplace_script import serializers, utils
 from waldur_mastermind.marketplace_script.options import ScriptSecretOptions
+from waldur_mastermind.marketplace_script.settings_groups import ScriptSettings
 from waldur_mastermind.marketplace_script.utils import (
     WALDUR_K8S_LABELS,
     DeploymentOptions,
@@ -62,8 +62,9 @@ def pull_resource(resource_id):
     environment.update(options.as_env_dict())
 
     language = options.require_language()
-    image = config.DOCKER_IMAGES.get(language)["image"]
-    command = config.DOCKER_IMAGES.get(language)["command"]
+    runner = ScriptSettings.load().docker_images[language]
+    image = runner["image"]
+    command = runner["command"]
 
     try:
         output = utils.execute_script(
@@ -175,8 +176,9 @@ def resource_options_have_been_changed(resource_id, options_old):
     environment["RESOURCE_OPTIONS"] = json.dumps(resource.options)
 
     language = options.require_language()
-    image = config.DOCKER_IMAGES.get(language)["image"]
-    command = config.DOCKER_IMAGES.get(language)["command"]
+    runner = ScriptSettings.load().docker_images[language]
+    image = runner["image"]
+    command = runner["command"]
 
     try:
         utils.execute_script(
@@ -208,7 +210,8 @@ WALDUR_K8S_LABEL_SELECTOR = ",".join(f"{k}={v}" for k, v in WALDUR_K8S_LABELS.it
 @shared_task(name="waldur_marketplace_script.cleanup_orphaned_k8s_resources")
 def cleanup_orphaned_k8s_resources():
     """Remove orphaned Kubernetes Jobs and ConfigMaps created by Waldur that are older than 1 hour."""
-    if config.SCRIPT_RUN_MODE != DeploymentOptions.KUBERNETES:
+    script_settings = ScriptSettings.load()
+    if script_settings.script_run_mode != DeploymentOptions.KUBERNETES:
         logger.debug(
             "SCRIPT_RUN_MODE is not kubernetes, skipping orphaned K8s resource cleanup"
         )
@@ -216,7 +219,7 @@ def cleanup_orphaned_k8s_resources():
 
     try:
         k8s_backend = kubernetes_backend.KubernetesBackend(
-            kubeconfig_file_path=config.K8S_CONFIG_PATH
+            kubeconfig_file_path=script_settings.k8s_config_path
         )
     except KubernetesException:
         logger.warning(
@@ -225,7 +228,7 @@ def cleanup_orphaned_k8s_resources():
         )
         return
 
-    namespace = config.K8S_NAMESPACE
+    namespace = script_settings.k8s_namespace
     cutoff = timezone.now() - datetime.timedelta(hours=1)
 
     try:

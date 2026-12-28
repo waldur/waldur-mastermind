@@ -1,10 +1,16 @@
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.policy import settings_groups
 
 
 class PolicyExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_mastermind.policy"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def is_assembly():

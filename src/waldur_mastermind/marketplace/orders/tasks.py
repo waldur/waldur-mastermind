@@ -5,10 +5,10 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.middleware import get_skip_side_effects
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.catalog.secret_options import (
@@ -57,7 +57,7 @@ def notify_consumer_about_pending_order(uuid):
     context = {
         "order_link": order_link,
         "order": order,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
     }
 
     logger.info(
@@ -92,7 +92,7 @@ def notify_provider_about_pending_order(order_uuid):
     context = {
         "order_url": link,
         "order": order,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
     }
 
     logger.info(
@@ -175,7 +175,7 @@ def notify_about_new_order(order_uuid):
         "order_type": order.get_type_display().lower(),
         "order_attributes": orders_utils.format_order_attributes(order),
         "order_limits": orders_utils.format_order_limits(order),
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
     }
 
     logger.info(
@@ -221,7 +221,7 @@ def notify_consumer_about_provider_info(order_uuid):
     context = {
         "order_url": link,
         "order": order,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
     }
 
     logger.info(
@@ -260,7 +260,7 @@ def notify_provider_about_consumer_info(order_uuid):
     context = {
         "order_url": link,
         "order": order,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
     }
 
     logger.info(
@@ -380,7 +380,7 @@ def notify_user_that_order_been_rejected(order_uuid):
     context = {
         "order_url": link,
         "order": order,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "order_type": order.get_type_display().lower(),
     }
 

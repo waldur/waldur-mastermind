@@ -27,10 +27,14 @@ from django.utils import timezone
 from django_fsm import FSMFieldMixin, TransitionNotAllowed
 from model_utils.fields import AutoLastModifiedField
 
-from waldur_core.configuration import config
 from waldur_core.core import models, utils
 from waldur_core.core.enums import CoreStates, TableGrowthPeriods
 from waldur_core.core.exceptions import RuntimeStateException, ServiceBackendRateLimited
+from waldur_core.core.settings_groups import (
+    SiteSettings,
+    TableGrowthSettings,
+    UserProfileSettings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -818,12 +822,13 @@ def sample_table_sizes():
     """
     from django.db import connection
 
-    if not config.TABLE_GROWTH_MONITORING_ENABLED:
+    table_growth_settings = TableGrowthSettings.load()
+    if not table_growth_settings.monitoring_enabled:
         logger.info("Table growth monitoring is disabled, skipping sample_table_sizes")
         return
 
     today = timezone.now().date()
-    min_size_bytes = config.TABLE_GROWTH_MIN_SIZE_BYTES
+    min_size_bytes = table_growth_settings.min_size_bytes
 
     # Query PostgreSQL for table sizes and row estimates
     sql = """
@@ -867,7 +872,7 @@ def sample_table_sizes():
     )
 
     # Clean up old history entries
-    retention_days = config.TABLE_GROWTH_RETENTION_DAYS
+    retention_days = table_growth_settings.retention_days
     cutoff_date = today - datetime.timedelta(days=retention_days)
     deleted_count, _ = models.DailyTableSizeHistory.objects.filter(
         date__lt=cutoff_date
@@ -888,7 +893,8 @@ def check_table_growth_alerts():
     """
     from waldur_core.core.utils import broadcast_mail
 
-    if not config.TABLE_GROWTH_MONITORING_ENABLED:
+    table_growth_settings = TableGrowthSettings.load()
+    if not table_growth_settings.monitoring_enabled:
         logger.info(
             "Table growth monitoring is disabled, skipping check_table_growth_alerts"
         )
@@ -898,8 +904,8 @@ def check_table_growth_alerts():
     week_ago = today - datetime.timedelta(days=7)
     month_ago = today - datetime.timedelta(days=30)
 
-    weekly_threshold = config.TABLE_GROWTH_WEEKLY_THRESHOLD_PERCENT
-    monthly_threshold = config.TABLE_GROWTH_MONTHLY_THRESHOLD_PERCENT
+    weekly_threshold = table_growth_settings.weekly_threshold_percent
+    monthly_threshold = table_growth_settings.monthly_threshold_percent
 
     # Get current table sizes
     current_sizes = {
@@ -994,7 +1000,7 @@ def check_table_growth_alerts():
             context = {
                 "alerts": alerts,
                 "date": today,
-                "site_name": config.SITE_NAME,
+                "site_name": SiteSettings.load().site_name,
             }
             broadcast_mail(
                 "core",
@@ -1025,14 +1031,15 @@ def delete_stale_user_revisions():
     but an admin bulk action writes one revision covering all users it touched -
     those are pruned together, which is fine as they share an age.
     """
-    retention_days = config.USER_REVISION_RETENTION_DAYS
+    user_profile_settings = UserProfileSettings.load()
+    retention_days = user_profile_settings.user_revision_retention_days
     if not retention_days:
         logger.debug(
             "USER_REVISION_RETENTION_DAYS is 0, skipping user revision cleanup"
         )
         return
 
-    keep = config.USER_REVISION_KEEP_MINIMUM
+    keep = user_profile_settings.user_revision_keep_minimum
     if keep < 1:
         logger.warning(
             "USER_REVISION_KEEP_MINIMUM is %s, which would allow a user's whole "

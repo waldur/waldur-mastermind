@@ -12,8 +12,12 @@ import requests
 from requests import exceptions as requests_exceptions
 from rest_framework import status
 
-from waldur_core.configuration import config
 from waldur_core.structure.exceptions import ServiceBackendError
+from waldur_mastermind.support.backend import ProviderSettingsMixin
+from waldur_mastermind.support.settings_groups import (
+    SmaxConnectionSettings,
+    SmaxSettings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +32,11 @@ def get_smax_verify_ssl():
     If a custom CA certificate is configured, write it to a temp file and
     return its path; otherwise fall back to the SMAX_VERIFY_SSL boolean.
     """
-    if not config.SMAX_VERIFY_SSL:
+    smax_connection_settings = SmaxConnectionSettings.load()
+    if not smax_connection_settings.verify_ssl:
         return False
 
-    certificate = config.SMAX_CERTIFICATE
+    certificate = smax_connection_settings.certificate
     if certificate:
         cert_hash = hashlib.sha256(certificate.encode("utf-8")).hexdigest()
         file_path = os.path.join(
@@ -99,11 +104,12 @@ class Comment:
     is_system: bool = False
 
 
-class SmaxBackend:
+class SmaxBackend(ProviderSettingsMixin):
     def __init__(self, settings_override=None):
         self._settings_override = settings_override or {}
-        api_url = self._get_config("SMAX_API_URL")
-        tenant_id = self._get_config("SMAX_TENANT_ID")
+        connection = self._load_settings(SmaxConnectionSettings)
+        api_url = connection.api_url
+        tenant_id = connection.tenant_id
 
         if not api_url.endswith("/"):
             self.api_url = f"{api_url}/"
@@ -113,12 +119,6 @@ class SmaxBackend:
         self.rest_api = f"{self.api_url}rest/{tenant_id}/"
         self.lwsso_cookie_key = None
         self._status_mappings = None
-
-    def _get_config(self, key, default=None):
-        """Get config value from provider settings override or Constance."""
-        if key in self._settings_override:
-            return self._settings_override[key]
-        return getattr(config, key, default)
 
     def _smax_response_to_user(self, response):
         entities = response.json()["entities"]
@@ -138,6 +138,7 @@ class SmaxBackend:
         return result
 
     def _smax_response_to_issue(self, response):
+        smax = self._load_settings(SmaxSettings)
         entities = response.json()["entities"]
         result = []
 
@@ -160,20 +161,14 @@ class SmaxBackend:
                         ),
                         e["properties"]["Id"],
                     ),
-                    organisation_name=e["properties"].get(
-                        self._get_config("SMAX_ORGANISATION_FIELD")
-                    )
-                    if self._get_config("SMAX_ORGANISATION_FIELD")
+                    organisation_name=e["properties"].get(smax.organisation_field)
+                    if smax.organisation_field
                     else None,
-                    project_name=e["properties"].get(
-                        self._get_config("SMAX_PROJECT_FIELD")
-                    )
-                    if self._get_config("SMAX_PROJECT_FIELD")
+                    project_name=e["properties"].get(smax.project_field)
+                    if smax.project_field
                     else None,
-                    resource_name=e["properties"].get(
-                        self._get_config("SMAX_AFFECTED_RESOURCE_FIELD")
-                    )
-                    if self._get_config("SMAX_AFFECTED_RESOURCE_FIELD")
+                    resource_name=e["properties"].get(smax.affected_resource_field)
+                    if smax.affected_resource_field
                     else None,
                 )
             )
@@ -286,12 +281,13 @@ class SmaxBackend:
 
     @reraise_exceptions
     def auth(self):
+        connection = self._load_settings(SmaxConnectionSettings)
         response = requests.post(
             f"{self.api_url}auth/authentication-endpoint/"
-            f"authenticate/login?TENANTID={self._get_config('SMAX_TENANT_ID')}",
+            f"authenticate/login?TENANTID={connection.tenant_id}",
             json={
-                "login": self._get_config("SMAX_LOGIN"),
-                "password": self._get_config("SMAX_PASSWORD"),
+                "login": connection.login,
+                "password": connection.password,
             },
             verify=get_smax_verify_ssl(),
         )
@@ -309,7 +305,7 @@ class SmaxBackend:
         params = params or {}
         self.lwsso_cookie_key or self.auth()
 
-        params["TENANTID"] = self._get_config("SMAX_TENANT_ID")
+        params["TENANTID"] = self._load_settings(SmaxConnectionSettings).tenant_id
         headers = {
             "Cookie": f"LWSSO_COOKIE_KEY={self.lwsso_cookie_key}",
             "Content-Type": "application/json",
@@ -351,7 +347,11 @@ class SmaxBackend:
 
         headers.update(user_headers)
 
-        url = self.rest_api + path + f"?TENANTID={self._get_config('SMAX_TENANT_ID')}"
+        url = (
+            self.rest_api
+            + path
+            + f"?TENANTID={self._load_settings(SmaxConnectionSettings).tenant_id}"
+        )
         response = getattr(requests, method)(
             url=url,
             headers=headers,
@@ -481,6 +481,7 @@ class SmaxBackend:
         return issues[0] if issues else None
 
     def add_issue(self, user: User, issue: Issue, entity_type="Request"):
+        smax = self._load_settings(SmaxSettings)
         user = self.search_user(user.email) or self.add_user(user)
 
         properties = {
@@ -490,26 +491,20 @@ class SmaxBackend:
             "CreationSource": "CreationSourceExternal",  # to avoid any internal SMAX notification logic
         }
 
-        if self._get_config("SMAX_ORGANISATION_FIELD") and issue.organisation_name:
-            properties[self._get_config("SMAX_ORGANISATION_FIELD")] = (
-                issue.organisation_name
-            )
+        if smax.organisation_field and issue.organisation_name:
+            properties[smax.organisation_field] = issue.organisation_name
 
-        if self._get_config("SMAX_PROJECT_FIELD") and issue.project_name:
-            properties[self._get_config("SMAX_PROJECT_FIELD")] = issue.project_name
+        if smax.project_field and issue.project_name:
+            properties[smax.project_field] = issue.project_name
 
-        if self._get_config("SMAX_AFFECTED_RESOURCE_FIELD") and issue.resource_name:
-            properties[self._get_config("SMAX_AFFECTED_RESOURCE_FIELD")] = (
-                issue.resource_name
-            )
+        if smax.affected_resource_field and issue.resource_name:
+            properties[smax.affected_resource_field] = issue.resource_name
 
-        if self._get_config("SMAX_CREATION_SOURCE_NAME"):
-            properties["CreationSourceName_c"] = self._get_config(
-                "SMAX_CREATION_SOURCE_NAME"
-            )
+        if smax.creation_source_name:
+            properties["CreationSourceName_c"] = smax.creation_source_name
 
-        if self._get_config("SMAX_REQUESTS_OFFERING"):
-            properties["RequestsOffering"] = self._get_config("SMAX_REQUESTS_OFFERING")
+        if smax.requests_offering:
+            properties["RequestsOffering"] = smax.requests_offering
 
         if issue.category_id:
             properties["Category"] = issue.category_id
@@ -684,13 +679,14 @@ class SmaxBackend:
         self.post(url, json=payload)
 
     def wait_result(self, func, *args, **kwargs):
+        smax = self._load_settings(SmaxSettings)
         result = None
 
-        for i in range(self._get_config("SMAX_TIMES_TO_PULL")):
+        for i in range(smax.times_to_pull):
             result = func(*args, **kwargs)
             if result:
                 break
             else:
-                time.sleep(self._get_config("SMAX_SECONDS_TO_WAIT"))
+                time.sleep(smax.seconds_to_wait)
 
         return result

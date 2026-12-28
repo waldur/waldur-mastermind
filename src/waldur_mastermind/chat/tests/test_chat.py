@@ -296,24 +296,6 @@ class StreamQuotaIntegrationTest(ChatBaseTest):
         AI_ASSISTANT_ENABLED_ROLES="all",
         AI_ASSISTANT_API_URL="https://example.com/stream",
         AI_ASSISTANT_API_TOKEN="dummy-token",
-        AI_ASSISTANT_TOKEN_LIMIT_MONTHLY="invalid_value",
-    )
-    def test_stream_fails_with_invalid_constance_config(self):
-        """Stream request fails when constance config has invalid value."""
-        TokenQuota.for_user(self.user)
-
-        response = self.client.post(
-            self.stream_url,
-            data={"input": "test"},
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
-
-    @override_constance_config(
-        AI_ASSISTANT_ENABLED=True,
-        AI_ASSISTANT_ENABLED_ROLES="all",
-        AI_ASSISTANT_API_URL="https://example.com/stream",
-        AI_ASSISTANT_API_TOKEN="dummy-token",
         AI_ASSISTANT_TOKEN_LIMIT_DAILY=-10,  # Invalid: below -1
     )
     def test_stream_fails_with_invalid_negative_limit(self):

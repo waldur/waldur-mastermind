@@ -16,11 +16,13 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from waldur_core.configuration import config
 from waldur_core.core import pdf
 from waldur_core.core import utils as core_utils
 from waldur_core.structure.models import Customer
+from waldur_core.structure.settings_groups import OrganizationSettings
 from waldur_mastermind.invoices.enums import PaymentTypes
+from waldur_mastermind.invoices.settings_groups import InvoiceSettings
+from waldur_mastermind.marketplace.settings_groups import MarketplaceBrandingSettings
 
 from . import models
 
@@ -36,7 +38,7 @@ def affiliates_feature_enabled() -> bool:
     feature is off. The `reseller.affiliates` entry in core features only
     controls homeport element visibility and is not consulted here.
     """
-    return config.AFFILIATES_ENABLED
+    return InvoiceSettings.load().affiliates_enabled
 
 
 def get_current_month():
@@ -343,7 +345,7 @@ def get_invoice_pdf_data(invoice: "models.Invoice") -> dict:
     (and equals Invoice.price). Invoice.tax and Invoice.total are unrounded, so
     VAT is rounded once here and the total is the printed subtotal plus VAT.
     """
-    currency = config.CURRENCY_NAME
+    currency = MarketplaceBrandingSettings.load().currency_name
     title = f"{_('Invoice No.')} {invoice.number}"
 
     facts = [
@@ -419,7 +421,7 @@ def get_invoice_pdf_data(invoice: "models.Invoice") -> dict:
         }
     ]
     # With EU VAT on, a 0% row is kept so reverse-charge invoices state the rate.
-    if vat or config.VAT_TAXATION_ENABLED:
+    if vat or OrganizationSettings.load().vat_taxation_enabled:
         percent = f"{Decimal(str(invoice.tax_percent)).normalize():f}"
         # A reverse-charge invoice must say so (VAT Directive Art. 226(11a)).
         label = (

@@ -13,7 +13,6 @@ from django.template.loader import get_template
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
-from waldur_core.configuration import config
 from waldur_core.core.utils import format_homeport_link, text2html
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
@@ -35,11 +34,13 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.utils import format_limits_list, get_order_url
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import exceptions as support_exceptions
 from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support import serializers as support_serializers
+from waldur_mastermind.support.settings_groups import AtlassianSettings
 
 from .options import SupportPluginOptions, TicketDescriptionFormat
 
@@ -136,7 +137,7 @@ def get_desk_markup():
     if backend.message_format == support_backend.SupportedFormat.HTML:
         return DeskMarkup.HTML
     if (
-        config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+        ServiceDeskSettings.load().active_backend_type
         == support_backend.SupportBackendType.ATLASSIAN
     ):
         return DeskMarkup.ATLASSIAN
@@ -598,11 +599,12 @@ def create_issue(order, description, summary, confirmation_comment=None):
             resource=order,
         )
     )
+    atlassian_settings = AtlassianSettings.load()
     issue_details["summary"] = support_serializers.render_issue_template(
-        "ATLASSIAN_SUMMARY_TEMPLATE", "summary", issue_details
+        atlassian_settings.summary_template, "summary", issue_details
     )
     issue_details["description"] = support_serializers.render_issue_template(
-        "ATLASSIAN_DESCRIPTION_TEMPLATE", "description", issue_details
+        atlassian_settings.description_template, "description", issue_details
     )
 
     if (

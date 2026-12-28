@@ -32,7 +32,6 @@ from rest_framework.exceptions import PermissionDenied
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
-from waldur_core.configuration import config
 from waldur_core.core import access, contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
@@ -126,6 +125,7 @@ from waldur_mastermind.marketplace.catalog.secret_options import (
 from waldur_mastermind.marketplace.catalog.secret_options import (
     OrderNotificationSecretOptions,
 )
+from waldur_mastermind.marketplace.catalog.settings_groups import OfferingSettings
 from waldur_mastermind.marketplace.enums import (
     LEGACY_SITE_AGENT_OFFERING,
     MAX_LIMIT_DECIMAL_PLACES,
@@ -5119,10 +5119,11 @@ class MarkdownImageUploadSerializer(serializers.Serializer):
     image = serializers.ImageField(required=True, validators=[ImageValidator])
 
     def validate_image(self, image):
-        max_bytes = config.MARKDOWN_IMAGE_MAX_SIZE_MB * 1024 * 1024
+        offering_settings = OfferingSettings.load()
+        max_bytes = offering_settings.markdown_image_max_size_mb * 1024 * 1024
         if image.size > max_bytes:
             raise serializers.ValidationError(
-                f"Image size exceeds the limit of {config.MARKDOWN_IMAGE_MAX_SIZE_MB} MB."
+                f"Image size exceeds the limit of {offering_settings.markdown_image_max_size_mb} MB."
             )
         return image
 

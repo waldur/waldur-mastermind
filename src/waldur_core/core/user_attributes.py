@@ -18,8 +18,8 @@ from django.contrib.auth import get_user_model
 from django.db import models, transaction
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.enums import IdentityDeactivationPolicies
+from waldur_core.core.settings_groups import IdentityBridgeSettings, UserProfileSettings
 
 # Security whitelist of user model fields that external IdPs are allowed to write.
 WRITABLE_USER_FIELDS = (
@@ -99,7 +99,7 @@ def get_enabled_profile_attributes() -> frozenset[str]:
     - Profile attributes from ENABLED_USER_PROFILE_ATTRIBUTES setting
       that are valid (exist in ALL_PROFILE_ATTRIBUTES)
     """
-    enabled_list = config.ENABLED_USER_PROFILE_ATTRIBUTES or []
+    enabled_list = UserProfileSettings.load().enabled_user_profile_attributes
     # Only include valid profile attributes
     enabled_profile = set(enabled_list) & ALL_PROFILE_ATTRIBUTES
     return CORE_USER_ATTRIBUTES | enabled_profile
@@ -125,7 +125,7 @@ def get_federated_identity_sync_allowed_fields() -> set[str]:
     - WRITABLE_USER_FIELDS (security whitelist)
     - Enabled profile attributes (ENABLED_USER_PROFILE_ATTRIBUTES + core)
     """
-    bridge_list = config.FEDERATED_IDENTITY_SYNC_ALLOWED_ATTRIBUTES or []
+    bridge_list = IdentityBridgeSettings.load().sync_allowed_attributes
     return (
         set(bridge_list) & set(WRITABLE_USER_FIELDS) & get_enabled_profile_attributes()
     )
@@ -138,7 +138,7 @@ def get_mandatory_attributes() -> list[str]:
     Returns:
         List of attribute names that are configured as mandatory.
     """
-    return config.MANDATORY_USER_ATTRIBUTES or []
+    return list(UserProfileSettings.load().mandatory_user_attributes)
 
 
 def get_user_missing_mandatory_attributes(user) -> list[str]:
@@ -184,7 +184,7 @@ def get_profile_completeness_details(user) -> dict:
         "is_complete": len(missing) == 0,
         "missing_fields": missing,
         "mandatory_fields": mandatory,
-        "enforcement_enabled": config.ENFORCE_MANDATORY_USER_ATTRIBUTES,
+        "enforcement_enabled": UserProfileSettings.load().enforce_mandatory_user_attributes,
     }
 
 
@@ -194,8 +194,9 @@ def _field_locked(user, field: str, source: str) -> bool:
     Fields in FEDERATED_IDENTITY_LOCKED_FIELDS belong to the authoritative
     ISD once it has asserted the user; other sources cannot change them.
     """
-    authoritative_isd = config.FEDERATED_IDENTITY_AUTHORITATIVE_ISD
-    locked_fields = config.FEDERATED_IDENTITY_LOCKED_FIELDS or []
+    identity_bridge_settings = IdentityBridgeSettings.load()
+    authoritative_isd = identity_bridge_settings.authoritative_isd
+    locked_fields = identity_bridge_settings.locked_fields
     return bool(
         authoritative_isd
         and field in locked_fields
@@ -354,7 +355,7 @@ def remove_user_from_isd(user, source: str) -> bool:
 
     user.attribute_sources = attribute_sources
 
-    policy = config.FEDERATED_IDENTITY_DEACTIVATION_POLICY
+    policy = IdentityBridgeSettings.load().deactivation_policy
     should_deactivate = False
 
     if policy == IdentityDeactivationPolicies.ANY_ISD_REMOVED:

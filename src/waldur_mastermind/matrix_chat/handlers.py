@@ -6,12 +6,12 @@ from django.core.cache import cache
 from django.db import transaction
 from django_fsm import TransitionNotAllowed
 
-from waldur_core.configuration import config
 from waldur_core.core.cors import is_public_cors_path
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.matrix_chat.settings_groups import MatrixSettings
 
 from . import formatting, matrix_client, room_provisioning, scopes, tasks
 from .enums import ExternalLoginMethods
@@ -234,9 +234,10 @@ def on_user_signs_in_through_sso(sender, instance, created=False, **kwargs):
     # None: a user just created inside another receiver's post_save.
     if instance.tracker.previous("registration_method") in (None, method):
         return
+    matrix_settings = MatrixSettings.load()
     if (
-        config.MATRIX_EXTERNAL_LOGIN_METHOD != ExternalLoginMethods.OIDC
-        or method != config.MATRIX_SSO_REGISTRATION_METHOD.strip()
+        matrix_settings.external_login_method != ExternalLoginMethods.OIDC
+        or method != matrix_settings.sso_registration_method.strip()
         or not matrix_client.is_enabled()
     ):
         return
@@ -340,7 +341,7 @@ def on_project_created(sender, instance, created=False, raw=False, **kwargs):
     if not matrix_client.is_enabled():
         return
 
-    if not config.MATRIX_AUTO_CREATE_PROJECT_ROOMS:
+    if not MatrixSettings.load().auto_create_project_rooms:
         return
 
     # Project has no created_by field, so the room is left unattributed —

@@ -1,6 +1,8 @@
 from datetime import timedelta
 
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.invoices import settings_groups
 
 
 class InvoicesExtension(WaldurExtension):
@@ -65,6 +67,10 @@ class InvoicesExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_mastermind.invoices"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def get_public_settings():

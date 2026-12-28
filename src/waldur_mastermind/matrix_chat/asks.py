@@ -12,10 +12,10 @@ import datetime
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.models import Notification
 from waldur_core.structure.models import Project
 from waldur_mastermind.matrix_chat import matrix_client, models
+from waldur_mastermind.matrix_chat.settings_groups import MatrixSettings
 
 # Long enough for the chat mail to pick an ask up; a bot whose store was reset
 # replays older history, which must not be mailed as new.
@@ -30,7 +30,9 @@ NOTIFICATION_KEY = "matrix_chat.chat_digest"
 
 def is_active() -> bool:
     """Whether staff have chat notifications on, Matrix included."""
-    return matrix_client.is_enabled() and bool(config.MATRIX_CHAT_NOTIFICATIONS_ENABLED)
+    return matrix_client.is_enabled() and bool(
+        MatrixSettings.load().chat_notifications_enabled
+    )
 
 
 def is_chat_mail_enabled() -> bool:

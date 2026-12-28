@@ -5,7 +5,12 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, TestCase
 
 from waldur_core.configuration import config, groups, registry
-from waldur_core.configuration.groups import SettingsGroup, assemble, setting
+from waldur_core.configuration.groups import (
+    SettingsGroup,
+    assemble,
+    declared_in,
+    setting,
+)
 from waldur_core.configuration.models import (
     Setting,
     SettingLocked,
@@ -13,7 +18,9 @@ from waldur_core.configuration.models import (
     Source,
 )
 from waldur_core.configuration.testing import override_config
+from waldur_core.core import settings_groups as core_groups
 from waldur_core.core.settings_groups import PatSettings
+from waldur_core.structure.settings_groups import SshKeySettings
 
 
 @dataclass(frozen=True)
@@ -40,6 +47,14 @@ class LoadTest(TestCase):
             self.assertEqual(PatSettings.load().max_lifetime_days, 3)
         self.assertEqual(PatSettings.load().max_lifetime_days, 365)
 
+    def test_overridden_settings_are_not_queried(self):
+        overridden = PatSettings(enabled=True, max_lifetime_days=3)
+        values = {
+            key: getattr(overridden, name) for name, key in PatSettings.keys().items()
+        }
+        with override_config(**values), self.assertNumQueries(0):
+            self.assertEqual(PatSettings.load(), overridden)
+
     def test_secret_is_decrypted_and_kept_out_of_repr(self):
         config.OIDC_CLIENT_ID = "waldur"
         config.OIDC_CLIENT_SECRET = "top-secret"
@@ -59,6 +74,55 @@ class LoadTest(TestCase):
             PatSettings.load()
         self.assertEqual(len(logs.output), 1)
         self.assertIn("PAT_ENABLED", logs.output[0])
+
+    def test_restriction_without_a_usable_item_reads_as_the_default(self):
+        # An empty list of key types allows every type.
+        self.addCleanup(groups._reported_keys.discard, "SSH_KEY_ALLOWED_TYPES")
+        default = SshKeySettings().allowed_types
+        for stored, expected in (
+            ([""], default),
+            (["ssh-dss"], default),
+            (["ssh-rsa", "ssh-dss"], ("ssh-rsa",)),
+            ([], ()),
+        ):
+            with self.subTest(stored):
+                Setting.objects.update_or_create(
+                    key="SSH_KEY_ALLOWED_TYPES",
+                    defaults={"value": stored, "source": Source.API},
+                )
+                self.assertEqual(SshKeySettings.load().allowed_types, expected)
+
+
+class KeyTest(TestCase):
+    """A setting whose key does not start with the prefix of its group."""
+
+    @dataclass(frozen=True)
+    class Tokens(SettingsGroup, slug="tokens", fieldset="T", prefix="PAT_"):
+        max_lifetime_days: int = setting(default=365, help_text="h")
+        api_limit: int = setting(
+            key="API_TOKEN_MAX_LIFETIME_MINUTES", default=0, help_text="h"
+        )
+
+    def test_it_is_read_and_written_by_its_own_key(self):
+        self.assertEqual(
+            self.Tokens.keys(),
+            {
+                "max_lifetime_days": "PAT_MAX_LIFETIME_DAYS",
+                "api_limit": "API_TOKEN_MAX_LIFETIME_MINUTES",
+            },
+        )
+        self.Tokens.change({"api_limit": 60}, source=Source.CLI)
+        self.assertEqual(config.API_TOKEN_MAX_LIFETIME_MINUTES, 60)
+        self.assertEqual(self.Tokens.load().api_limit, 60)
+
+    def test_it_is_declared_by_its_own_key(self):
+        assembled = assemble(
+            [self.Tokens], config={}, choices={}, fieldsets={}, public=()
+        )
+        self.assertEqual(
+            list(assembled["CONSTANCE_CONFIG"]),
+            ["PAT_MAX_LIFETIME_DAYS", "API_TOKEN_MAX_LIFETIME_MINUTES"],
+        )
 
 
 class ChangeTest(TestCase):
@@ -165,6 +229,24 @@ class AssembleTest(SimpleTestCase):
         )
         self.assertEqual(result["PUBLIC_CONSTANCE_SETTINGS"], ("Y_OLD", "X_MODE"))
         self.assertEqual(fieldsets["Sample"], ("X_OLD",))
+
+    def test_a_setting_can_be_shown_in_another_section(self):
+        @dataclass(frozen=True)
+        class TwoSections(SettingsGroup, slug="two", fieldset="First", prefix=""):
+            z_shown: bool = setting(default=True, help_text="Shown")
+            z_moved: bool = setting(default=True, fieldset="Last", help_text="Moved")
+
+        result = self.assemble(TwoSections, fieldsets={"Last": ("Y_OLD",)})
+        self.assertEqual(
+            result["CONSTANCE_CONFIG_FIELDSETS"],
+            {"Last": ("Y_OLD", "Z_MOVED"), "First": ("Z_SHOWN",)},
+        )
+
+    def test_every_group_of_a_module_is_found(self):
+        declared = declared_in(core_groups)
+        self.assertIn(PatSettings, declared)
+        # Imported by the module, not declared in it.
+        self.assertNotIn(SettingsGroup, declared)
 
     def test_key_declared_twice_is_named(self):
         with self.assertRaisesRegex(ImproperlyConfigured, "X_TOKEN"):

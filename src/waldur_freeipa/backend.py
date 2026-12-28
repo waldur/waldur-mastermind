@@ -7,10 +7,10 @@ import python_freeipa
 import python_freeipa.exceptions
 from django.contrib.contenttypes.models import ContentType
 
-from waldur_core.configuration import config
 from waldur_core.permissions.models import UserRole
 from waldur_core.quotas import models as quota_models
 from waldur_core.structure import models as structure_models
+from waldur_freeipa.settings_groups import FreeIPAConnectionSettings, FreeIPASettings
 
 from . import models, utils
 
@@ -41,8 +41,9 @@ class GroupSynchronizer:
 
     def __init__(self, client: python_freeipa.Client):
         self.client = client
-        self.group_prefix = config.FREEIPA_GROUPNAME_PREFIX
-        self.user_prefix = config.FREEIPA_USERNAME_PREFIX
+        freeipa_settings = FreeIPASettings.load()
+        self.group_prefix = freeipa_settings.groupname_prefix
+        self.user_prefix = freeipa_settings.username_prefix
 
         self.profiles = {
             profile.user_id: profile.username
@@ -287,10 +288,14 @@ class GroupSynchronizer:
 
 class FreeIPABackend:
     def __init__(self):
+        freeipa_connection_settings = FreeIPAConnectionSettings.load()
         self._client = python_freeipa.Client(
-            host=config.FREEIPA_HOSTNAME, verify_ssl=config.FREEIPA_VERIFY_SSL
+            host=freeipa_connection_settings.hostname,
+            verify_ssl=freeipa_connection_settings.verify_ssl,
         )
-        self._client.login(config.FREEIPA_USERNAME, config.FREEIPA_PASSWORD)
+        self._client.login(
+            freeipa_connection_settings.username, freeipa_connection_settings.password
+        )
 
     def _format_ssh_keys(self, user):
         return list(user.sshpublickey_set.values_list("public_key", flat=True))

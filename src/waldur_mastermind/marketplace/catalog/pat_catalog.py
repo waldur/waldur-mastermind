@@ -17,13 +17,13 @@ from collections.abc import Callable
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
-from waldur_core.configuration import config
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.pat_filtering import pat_bindings
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import get_organization_groups
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingVisibilityModes
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 # RESTRICTED_OFFERING_VISIBILITY_MODE values in which a shared offering
 # restricted to organization groups, or with no plan of the caller's groups,
@@ -35,7 +35,6 @@ GROUP_HIDING_MODES = (
     OfferingVisibilityModes.HIDE_INACCESSIBLE,
     OfferingVisibilityModes.REQUIRE_MEMBERSHIP,
 )
-DEFAULT_VISIBILITY_MODE = OfferingVisibilityModes.SHOW_ALL
 
 
 @dataclasses.dataclass(frozen=True)
@@ -166,9 +165,7 @@ def shared_offerings_q(
         unrestricted |= Q(id__in=consumed_offering_ids(scopes.project_ids))
     q &= unrestricted
 
-    mode = getattr(
-        config, "RESTRICTED_OFFERING_VISIBILITY_MODE", DEFAULT_VISIBILITY_MODE
-    )
+    mode = OfferingAccessSettings.load().restricted_offering_visibility_mode
     if mode in GROUP_HIDING_MODES:
         groups = scopes.organization_groups(user)
         plans = catalog_models.Plan.objects.filter(archived=False).filter(

@@ -6,8 +6,8 @@ import logging
 
 from django.db import transaction
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_core.logging.settings_groups import LogSettings
 
 logger = logging.getLogger(__name__)
 
@@ -61,11 +61,12 @@ def should_log_user_data_access(request, target_user, accessor):
         bool: True if the access should be logged
     """
     # Check if logging is enabled
-    if not config.USER_DATA_ACCESS_LOGGING_ENABLED:
+    log_settings = LogSettings.load()
+    if not log_settings.user_data_access_logging_enabled:
         return False
 
     # Check if self-access should be logged
-    if accessor == target_user and not config.USER_DATA_ACCESS_LOG_SELF_ACCESS:
+    if accessor == target_user and not log_settings.user_data_access_log_self_access:
         return False
 
     return True
@@ -133,10 +134,11 @@ def bulk_log_user_data_access(entries, accessor, request):
     if not entries:
         return
 
-    if not config.USER_DATA_ACCESS_LOGGING_ENABLED:
+    log_settings = LogSettings.load()
+    if not log_settings.user_data_access_logging_enabled:
         return
 
-    log_self_access = config.USER_DATA_ACCESS_LOG_SELF_ACCESS
+    log_self_access = log_settings.user_data_access_log_self_access
     ip_address = get_client_ip(request)
     log_context = {}
     if request:

@@ -24,12 +24,12 @@ from django.db.models.functions import Greatest
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission_on_any_source
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums, models, retention
 
@@ -241,7 +241,7 @@ def _series(context, resource, offering_metric, attributes):
         if series.attributes_hash == digest:
             context.series[cache_key] = series
             return series
-    if len(existing) >= config.METRICS_MAX_SERIES_PER_RESOURCE_METRIC:
+    if len(existing) >= MetricsSettings.load().max_series_per_resource_metric:
         raise Rejected("Too many attribute combinations for this metric and resource.")
     limit = offering_metric.definition.max_attribute_values
     for key, value in attributes.items():
@@ -380,9 +380,10 @@ def _mark_reported(offering_metric_ids, now):
 
 
 def ingest(request, points):
-    if len(points) > config.METRICS_MAX_POINTS_PER_REQUEST:
+    metrics_settings = MetricsSettings.load()
+    if len(points) > metrics_settings.max_points_per_request:
         raise Rejected(
-            f"At most {config.METRICS_MAX_POINTS_PER_REQUEST} points per request."
+            f"At most {metrics_settings.max_points_per_request} points per request."
         )
     if not points:
         return Result()

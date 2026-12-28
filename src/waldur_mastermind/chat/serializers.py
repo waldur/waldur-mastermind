@@ -3,12 +3,12 @@ from datetime import datetime
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import serializers as core_serializers
 from waldur_mastermind.chat import models
 from waldur_mastermind.chat import suggestions as chat_suggestions
 from waldur_mastermind.chat.block_schemas import BLOCK_KINDS, BlockSerializer
 from waldur_mastermind.chat.input_guards import SeverityLevel
+from waldur_mastermind.chat.settings_groups import AssistantLimitSettings
 
 
 class ChatRequestSerializer(serializers.Serializer):
@@ -390,15 +390,15 @@ class TokenQuotaUsageResponseSerializer(serializers.ModelSerializer):
 
     def get_daily_system_default(self, obj) -> int:
         """Get system default daily token limit setting."""
-        return config.AI_ASSISTANT_TOKEN_LIMIT_DAILY
+        return AssistantLimitSettings.load().token_limit_daily
 
     def get_weekly_system_default(self, obj) -> int:
         """Get system default weekly token limit setting."""
-        return config.AI_ASSISTANT_TOKEN_LIMIT_WEEKLY
+        return AssistantLimitSettings.load().token_limit_weekly
 
     def get_monthly_system_default(self, obj) -> int:
         """Get system default monthly token limit setting."""
-        return config.AI_ASSISTANT_TOKEN_LIMIT_MONTHLY
+        return AssistantLimitSettings.load().token_limit_monthly
 
     def get_daily_reset_at(self, obj) -> datetime:
         """Calculate next midnight (00:00:00)."""

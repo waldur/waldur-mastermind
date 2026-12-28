@@ -9,12 +9,12 @@ from django.utils.translation import gettext as _
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import SshPublicKey, User
 from waldur_core.core.permissions import has_staff_access
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.quotas import exceptions as quotas_exceptions
 from waldur_core.quotas.models import QuotaModelMixin
 from waldur_core.structure.models import Project, ServiceSettings
@@ -399,7 +399,7 @@ def send_user_membership_notification_email(
 ):
     context = {
         "rancher_url": rancher_url,
-        "support_email": config.SITE_EMAIL,
+        "support_email": SiteSettings.load().site_email,
         "scope_type": user.group.role.scope_type.capitalize(),  # 'cluster' or 'project'
         "scope_name": scope.name,
         "role": user.group.role,

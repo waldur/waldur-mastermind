@@ -7,7 +7,6 @@ from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.template import Context, Template
 
-from waldur_core.configuration import config
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User as WaldurUser
 from waldur_core.core.utils import text2html
@@ -20,8 +19,10 @@ from waldur_mastermind.support.backend.smax_utils import (
     SmaxBackendError,
     User,
 )
+from waldur_mastermind.support.settings_groups import SmaxConnectionSettings
 
 from . import (
+    ProviderSettingsMixin,
     SupportBackend,
     SupportBackendError,
     SupportBackendType,
@@ -35,18 +36,12 @@ from . import (
 logger = logging.getLogger(__name__)
 
 
-class SmaxServiceBackend(SupportBackend):
+class SmaxServiceBackend(ProviderSettingsMixin, SupportBackend):
     def __init__(self, settings_override=None):
         self._settings_override = settings_override or {}
         self.manager = SmaxBackend(settings_override=self._settings_override)
 
     backend_name = SupportBackendType.SMAX
-
-    def _get_config(self, key, default=None):
-        """Get config value from provider settings override or Constance."""
-        if key in self._settings_override:
-            return self._settings_override[key]
-        return getattr(config, key, default)
 
     #: Where the backend connects and with which credentials. A provider
     #: helpdesk takes all of these from the operator or none of them. The
@@ -55,6 +50,7 @@ class SmaxServiceBackend(SupportBackend):
     connection_settings = ("SMAX_API_URL", "SMAX_LOGIN", "SMAX_PASSWORD")
     #: Entity ids are per tenant, so another tenant is another desk.
     desk_settings = ("SMAX_API_URL", "SMAX_TENANT_ID")
+    connection_group = SmaxConnectionSettings
 
     @classmethod
     def from_settings(cls, settings_dict):
@@ -622,7 +618,7 @@ class SmaxServiceBackend(SupportBackend):
         body = text2html(body)
 
         integration_user_upn = self.manager.get_user_by_upn(
-            self._get_config("SMAX_LOGIN")
+            self._load_settings(SmaxConnectionSettings).login
         )
         comment = Comment(
             description=body,

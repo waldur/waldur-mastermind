@@ -26,7 +26,7 @@ class RuleForm(forms.ModelForm):
                 "offering"
             ).order_by("offering__name", "name")
             # A callable set on the instance, in place of the method.
-            plan.label_from_instance = lambda obj: (f"{obj.offering.name} | {obj.name}")
+            plan.label_from_instance = lambda obj: f"{obj.offering.name} | {obj.name}"
 
 
 class RuleAdmin(admin.ModelAdmin):

@@ -15,7 +15,7 @@ from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.metrics.v1 import metrics_service_pb2
 from opentelemetry.proto.metrics.v1 import metrics_pb2
 
-from waldur_core.configuration import config
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums, ingest
 
@@ -71,7 +71,7 @@ def _gunzip(body, limit):
 
 
 def parse(body, content_type, content_encoding=""):
-    limit = config.METRICS_MAX_OTLP_BODY_BYTES
+    limit = MetricsSettings.load().max_otlp_body_bytes
     if "gzip" in (content_encoding or ""):
         body = _gunzip(body, limit)
     elif len(body) > limit:

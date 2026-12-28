@@ -1,11 +1,15 @@
+import dataclasses
 import importlib
 import logging
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from django.db.models import Q
 
-from waldur_core.configuration import config
+from waldur_core.configuration.groups import SettingsGroup
 from waldur_core.core.permissions import has_staff_access
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 from waldur_mastermind.support import models
 from waldur_mastermind.support.enums import (
     ProviderHelpdeskBackendTypes,
@@ -38,14 +42,14 @@ def build_backend_id(uuid, marker: str = "") -> str:
     # database, would otherwise end up inside every ticket key. A stray newline
     # there reaches the mail subject and makes every support notification raise.
     prefix = (
-        config.WALDUR_SUPPORT_ISSUE_KEY_PREFIX or ""
+        ServiceDeskSettings.load().issue_key_prefix or ""
     ).strip().upper() or DEFAULT_ISSUE_KEY_PREFIX
     parts = [prefix, marker, uuid.hex[:8].upper()]
     return "-".join(part for part in parts if part)
 
 
 def get_active_backend() -> "SupportBackend":
-    backend_type = config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+    backend_type = ServiceDeskSettings.load().active_backend_type
     if backend_type == SupportBackendType.ATLASSIAN:
         path = "waldur_mastermind.support.backend.atlassian:ServiceDeskBackend"
     elif backend_type == SupportBackendType.ZAMMAD:
@@ -65,6 +69,21 @@ def get_active_backend() -> "SupportBackend":
 
 class SupportBackendError(Exception):
     pass
+
+
+class ProviderSettingsMixin:
+    """Reads settings of the operator, those of a provider helpdesk first."""
+
+    _settings_override: Mapping[str, Any]
+
+    def _load_settings[T: SettingsGroup](self, group: type[T]) -> T:
+        # A helpdesk names its settings as the operator's: ZAMMAD_GROUP.
+        override = {
+            name: self._settings_override[key]
+            for name, key in group.keys().items()
+            if key in self._settings_override
+        }
+        return dataclasses.replace(group.load(), **override)
 
 
 class SupportBackend:
@@ -89,6 +108,8 @@ class SupportBackend:
     #: the same id names the same ticket only on the same desk. None for a
     #: backend whose tickets live in Waldur itself.
     desk_settings: tuple[str, ...] | None = None
+    #: The group that declares them.
+    connection_group: type[SettingsGroup] | None = None
 
     def get_attachment_backend_name(self) -> str | None:
         return self.attachment_backend_name or self.backend_name
@@ -380,7 +401,7 @@ def message_format_for_issue(issue) -> str:
     provider's desk for a routed ticket, the operator's otherwise."""
     if issue.provider_helpdesk_id:
         return message_format_for_desk(issue.provider_helpdesk.backend_type)
-    return message_format_for_desk(config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE)
+    return message_format_for_desk(ServiceDeskSettings.load().active_backend_type)
 
 
 def _desk_value(key, value) -> str:
@@ -431,7 +452,9 @@ def routed_elsewhere_q(backend_name) -> Q:
         return other_types | orphaned
 
     keys = desk_class.desk_settings
-    operator = {key: getattr(config, key, None) for key in keys}
+    group = desk_class.connection_group
+    connection = group.load()
+    operator = {key: getattr(connection, name) for name, key in group.keys().items()}
     operator_desk = tuple(_desk_value(key, operator[key]) for key in keys)
     elsewhere = []
     for helpdesk_id, settings_dict in helpdesks:

@@ -4,7 +4,7 @@ from django.apps import apps
 from django.test import TestCase
 
 from waldur_core.configuration.models import Setting
-from waldur_core.server.constance_settings import REPORTING_SCREEN_CHOICES
+from waldur_core.core.enums import ReportingScreens
 
 migration = importlib.import_module(
     "waldur_core.configuration.migrations.0004_drop_removed_reporting_screens"
@@ -24,5 +24,5 @@ class RemovedReportingScreensTest(TestCase):
         )
 
     def test_the_removed_screens_are_no_longer_offered(self):
-        offered = {key for key, _label in REPORTING_SCREEN_CHOICES}
+        offered = set(ReportingScreens.values)
         self.assertFalse(offered & migration.REMOVED)

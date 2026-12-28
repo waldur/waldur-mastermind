@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from waldur_core.configuration import config
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 from waldur_mastermind.support import models
 from waldur_mastermind.support.backend import SupportBackendType
 from waldur_mastermind.support.enums import IssueStatusTypes
@@ -108,7 +108,7 @@ class Command(BaseCommand):
             )
 
     def seed_request_type(self):
-        backend_type = config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+        backend_type = ServiceDeskSettings.load().active_backend_type
         if backend_type not in LOCAL_BACKENDS:
             self.stdout.write(
                 "Active backend is %s, which brings its own request types; "

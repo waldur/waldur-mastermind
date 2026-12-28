@@ -16,6 +16,7 @@ from waldur_mastermind.support.backend import (
 from waldur_mastermind.support.backend.basic import BasicBackend
 from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
 from waldur_mastermind.support.enums import ProviderHelpdeskBackendTypes
+from waldur_mastermind.support.settings_groups import ZammadSettings
 from waldur_mastermind.support.tests import factories
 
 
@@ -447,39 +448,27 @@ class TestBasicBackendFromSettings(TestCase):
         self.assertIsInstance(backend, BasicBackend)
 
 
-class TestBackendGetConfigFallback(TestCase):
-    """Tests for backend _get_config method (using ZammadServiceBackend)."""
+class TestProviderSettings(TestCase):
+    """What a backend reads: the helpdesk's settings, then the operator's."""
 
-    @patch("waldur_mastermind.support.backend.zammad.ZammadBackend")
-    def test_get_config_returns_override_value_when_present(self, mock_backend):
-        backend = ZammadServiceBackend(
-            settings_override={"ZAMMAD_COMMENT_COOLDOWN_DURATION": 99}
-        )
-        self.assertEqual(backend._get_config("ZAMMAD_COMMENT_COOLDOWN_DURATION"), 99)
+    def _cooldown(self, **settings_override):
+        with patch("waldur_mastermind.support.backend.zammad.ZammadBackend"):
+            backend = ZammadServiceBackend(settings_override=settings_override)
+        return backend._load_settings(ZammadSettings).comment_cooldown_duration
 
-    @override_config(ZAMMAD_COMMENT_COOLDOWN_DURATION=5)
-    @patch("waldur_mastermind.support.backend.zammad.ZammadBackend")
-    def test_get_config_falls_back_to_constance_when_key_not_in_override(
-        self, mock_backend
-    ):
-        backend = ZammadServiceBackend(settings_override={})
-        self.assertEqual(backend._get_config("ZAMMAD_COMMENT_COOLDOWN_DURATION"), 5)
+    def test_a_setting_of_the_helpdesk_is_used(self):
+        self.assertEqual(self._cooldown(ZAMMAD_COMMENT_COOLDOWN_DURATION=99), 99)
 
-    @patch("waldur_mastermind.support.backend.zammad.ZammadBackend")
-    def test_get_config_returns_default_when_key_not_in_override_or_constance(
-        self, mock_backend
-    ):
-        backend = ZammadServiceBackend(settings_override={})
-        result = backend._get_config("NONEXISTENT_KEY", default="fallback")
-        self.assertEqual(result, "fallback")
+    @override_config(ZAMMAD_COMMENT_COOLDOWN_DURATION=7)
+    def test_the_operators_setting_is_used_when_the_helpdesk_has_none(self):
+        self.assertEqual(self._cooldown(ZAMMAD_GROUP="Users"), 7)
 
-    @patch("waldur_mastermind.support.backend.zammad.ZammadBackend")
-    def test_get_config_override_takes_precedence_over_constance(self, mock_backend):
-        backend = ZammadServiceBackend(
-            settings_override={"ZAMMAD_COMMENT_COOLDOWN_DURATION": 42}
-        )
-        # Even if Constance has a different value, override wins
-        self.assertEqual(backend._get_config("ZAMMAD_COMMENT_COOLDOWN_DURATION"), 42)
+    @override_config(ZAMMAD_COMMENT_COOLDOWN_DURATION=7)
+    def test_the_helpdesk_comes_before_the_operator(self):
+        self.assertEqual(self._cooldown(ZAMMAD_COMMENT_COOLDOWN_DURATION=42), 42)
+
+    def test_a_setting_that_does_not_exist_is_ignored(self):
+        self.assertEqual(self._cooldown(NONEXISTENT_KEY="value"), 5)
 
 
 OPERATOR_CONNECTION = {

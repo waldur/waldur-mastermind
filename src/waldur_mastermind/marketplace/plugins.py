@@ -4,13 +4,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import utils as db_utils
 from django.utils.translation import gettext_lazy as _
 
-from waldur_core.configuration import config
 from waldur_mastermind.marketplace.enums import normalize_offering_type
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -321,17 +320,16 @@ class PluginManager:
     def get_offering_types(self) -> list[str]:
         """
         Return list of offering types filtered by configuration.
-        If WALDUR_MARKETPLACE.DISABLED_OFFERING_TYPES is set, these types are excluded.
+        If DISABLED_OFFERING_TYPES is set, these types are excluded.
         """
 
         all_types = list(self.backends.keys())
         try:
-            # Constance reads values from DB; during schema generation or other non-DB contexts
+            # Settings are read from the DB; during schema generation or other non-DB contexts
             # (e.g., Spectacular OpenAPI), accessing it may raise ImproperlyConfigured or DB errors.
-            disabled = set(config.DISABLED_OFFERING_TYPES or [])
+            disabled = set(OfferingAccessSettings.load().disabled_offering_types)
         except (ImproperlyConfigured, db_utils.Error):
-            default = settings.CONSTANCE_CONFIG.get("DISABLED_OFFERING_TYPES", ([],))
-            disabled = set(default[0] if default else [])
+            disabled = set(OfferingAccessSettings().disabled_offering_types)
         if not disabled:
             return all_types
         disabled = {normalize_offering_type(t) for t in disabled}

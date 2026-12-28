@@ -14,7 +14,7 @@ import time
 import httpx
 import jwt
 
-from waldur_core.configuration import config
+from waldur_mastermind.matrix_chat.settings_groups import LivekitSettings
 
 # Per-call budget. LiveKit lives next to mastermind on the internal network, so
 # a slow response means it is wedged — fail fast rather than hold the staff
@@ -42,11 +42,11 @@ class LiveKitClientError(Exception):
 
 
 def _get_key():
-    return config.MATRIX_LIVEKIT_KEY
+    return LivekitSettings.load().key
 
 
 def _get_secret():
-    return config.MATRIX_LIVEKIT_SECRET
+    return LivekitSettings.load().secret
 
 
 def is_configured() -> bool:
@@ -55,12 +55,12 @@ def is_configured() -> bool:
 
 
 def get_internal_url() -> str:
-    return config.MATRIX_LIVEKIT_URL or DEFAULT_INTERNAL_URL
+    return LivekitSettings.load().url or DEFAULT_INTERNAL_URL
 
 
 def get_public_url() -> str:
     """The signaling URL handed to browsers joining a call."""
-    return config.MATRIX_LIVEKIT_PUBLIC_URL
+    return LivekitSettings.load().public_url
 
 
 def _mint_admin_token(room: str = "", create: bool = False) -> str:

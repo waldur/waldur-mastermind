@@ -12,7 +12,7 @@ import logging
 import requests
 from django.core.cache import cache
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import SiteSettings
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ _UNKNOWN = "unknown"
 
 
 def registry_url() -> str | None:
-    base = (config.HOMEPORT_URL or "").strip()
+    base = (SiteSettings.load().homeport_url or "").strip()
     if not base:
         return None
     return base.rstrip("/") + "/micro-apps.json"

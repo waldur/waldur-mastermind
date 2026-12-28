@@ -18,7 +18,6 @@ from django.db.models.fields import FloatField
 from django.db.models.functions import Coalesce
 from django.db.models.functions.math import Ceil
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.validators import parse_expiration_reminders
 from waldur_core.logging import event_logger
@@ -37,6 +36,7 @@ from waldur_mastermind.marketplace.catalog import offering_resources, provider_a
 from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
 )
+from waldur_mastermind.marketplace.catalog.settings_groups import OfferingSettings
 from waldur_mastermind.marketplace.enums import REMOTE_OFFERING
 
 
@@ -47,7 +47,7 @@ def create_screenshot_thumbnail(screenshot):
     animated, above the decode limit or unreadable -- the thumbnail is a copy of the
     screenshot: the offering pages render the thumbnail alone, with no fallback.
     """
-    width, height = map(int, config.THUMBNAIL_SIZE.split("x"))
+    width, height = map(int, OfferingSettings.load().thumbnail_size.split("x"))
     with storage.open(screenshot.image.name, "rb") as fh:
         content = fh.read()
     if not content:

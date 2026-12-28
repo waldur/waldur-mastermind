@@ -32,9 +32,11 @@ from django.db import DatabaseError, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from waldur_core.configuration import config
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.software_catalog.settings_groups import (
+    SoftwareCatalogSettings,
+)
 
 from . import availability, models, services
 from .loaders.base import CatalogLoadError
@@ -156,7 +158,7 @@ def ensure_below_catalog_limit(owner, identity: dict) -> None:
     Locks the organization row until the caller's transaction ends, so two
     pushes creating catalogs at once cannot both take the last place.
     """
-    limit = config.SOFTWARE_CATALOG_PUSH_MAX_CATALOGS
+    limit = SoftwareCatalogSettings.load().push_max_catalogs
     if not limit:
         return
     # Without the key lock, so rows referencing the organization can still be

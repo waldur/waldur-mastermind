@@ -26,7 +26,7 @@ import time
 from axes.helpers import get_client_ip_address
 from django.core.cache import cache
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import PasswordFailureSettings
 
 KEY_PREFIX = "PASSWORD_FAILURES"
 IPV6_PREFIX_LENGTH = 64
@@ -60,7 +60,7 @@ def _minutes(value) -> int:
 def retry_after(request) -> int | None:
     """Seconds until this request's address may try a password again, or None
     when it may now."""
-    if config.PASSWORD_FAILURES_PER_ADDRESS_LIMIT <= 0:
+    if PasswordFailureSettings.load().limit <= 0:
         return None
     address = _counted_address(request)
     if address is None:
@@ -85,13 +85,14 @@ def _current_window(address, period) -> str:
 def record_failure(request):
     """Count a failed password attempt against the request's address, and
     refuse the address for the cool-off once it reaches the limit."""
-    limit = config.PASSWORD_FAILURES_PER_ADDRESS_LIMIT
+    password_failure_settings = PasswordFailureSettings.load()
+    limit = password_failure_settings.limit
     if limit <= 0:
         return
     address = _counted_address(request)
     if address is None:
         return
-    period = _minutes(config.PASSWORD_FAILURES_PER_ADDRESS_WINDOW_MINUTES)
+    period = _minutes(password_failure_settings.window_minutes)
     window = _current_window(address, period)
     counter_key = f"{KEY_PREFIX}_{address}_{window}"
     # Where the next free slot probably is. A concurrent failure may have taken
@@ -103,7 +104,7 @@ def record_failure(request):
     # At or past it: a limit lowered while an address is above the new value
     # applies at its next failure.
     if n >= limit:
-        cooloff = _minutes(config.PASSWORD_FAILURES_PER_ADDRESS_COOLOFF_MINUTES)
+        cooloff = _minutes(password_failure_settings.cooloff_minutes)
         cache.set(_blocked_key(address), time.time() + cooloff, cooloff)
         # After the cool-off the address starts with a clean count.
         cache.delete(_window_key(address))

@@ -25,25 +25,11 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import notifications as structure_notifications
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers_data_access as structure_data_access
-from waldur_core.users.scim.server import matching as scim_matching
 
 
 class KernelDecouplingHooksTest(SimpleTestCase):
     def test_scim_pull_user_command_is_discoverable_under_users_app(self):
         self.assertEqual(get_commands().get("scim_pull_user"), "waldur_core.users")
-
-    def test_scim_match_attribute_validator_late_binds_and_fails_closed_when_unregistered(
-        self,
-    ):
-        with mock.patch.object(scim_matching, "validate_waldur_attribute") as mocked:
-            core_hooks.validate_scim_match_attribute("email")
-            mocked.assert_called_once_with("email")
-
-        with mock.patch.object(core_hooks, "_scim_match_attribute_validator", None):
-            with self.assertRaisesMessage(
-                ValueError, "SCIM match attribute validation is not available."
-            ):
-                core_hooks.validate_scim_match_attribute("username")
 
     def test_send_version_update_notification_preserves_celery_task_name(self):
         self.assertEqual(

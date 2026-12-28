@@ -6,7 +6,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Count, F, Max, Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import PersonalAccessToken
 from waldur_core.logging import backend as logging_backend
@@ -31,6 +30,9 @@ from waldur_mastermind.marketplace.resources import services as resources_servic
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace_site_agent import enums, models, utils
+from waldur_mastermind.marketplace_site_agent.settings_groups import (
+    SiteAgentLogSettings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -360,7 +362,7 @@ def cleanup_site_agent_logs():
     Keeps newest logs, deletes oldest when count exceeds the configured limit.
     Runs periodically to maintain log volume within limits.
     """
-    max_rows = config.SITE_AGENT_LOG_MAX_ROWS_PER_IDENTITY
+    max_rows = SiteAgentLogSettings.load().max_rows_per_identity
 
     identities = models.AgentIdentity.objects.annotate(log_count=Count("logs")).filter(
         log_count__gt=max_rows

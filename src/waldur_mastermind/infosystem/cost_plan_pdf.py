@@ -12,8 +12,8 @@ from pathlib import Path
 
 from django.utils.translation import gettext as _
 
-from waldur_core.configuration import config
 from waldur_core.core import pdf
+from waldur_mastermind.marketplace.settings_groups import MarketplaceBrandingSettings
 
 from . import enums
 
@@ -69,7 +69,7 @@ def _services(services, currency) -> list[dict]:
 
 
 def get_cost_plan_pdf_data(plan: dict, customer, services=None) -> dict:
-    currency = config.CURRENCY_NAME
+    currency = MarketplaceBrandingSettings.load().currency_name
     template = plan["template"]
     kinds = {kind: str(name) for kind, name in enums.EnvironmentKinds.choices}
     environments = plan["environments"]

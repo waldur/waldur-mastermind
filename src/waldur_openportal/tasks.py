@@ -12,10 +12,10 @@ from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
 
-from waldur_core.configuration import config as constance_config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.models import User
+from waldur_core.core.settings_groups import LinkSettings, SiteSettings
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
@@ -1355,8 +1355,9 @@ def _project_update_context(
     """
     end_date = project.end_date
 
+    link_settings = LinkSettings.load()
     return {
-        "site_name": constance_config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "project_name": project.name,
         "project_url": core_utils.format_homeport_link(
             "/projects/{uuid}/", uuid=project.uuid.hex
@@ -1369,8 +1370,8 @@ def _project_update_context(
         "grace_period_days": project.get_grace_period_days(),
         "deletion_date": project.get_effective_end_date(),
         "update_frequency": _update_frequency_in_words(update_frequency),
-        "docs_url": constance_config.DOCS_URL or "",
-        "support_url": constance_config.SUPPORT_PORTAL_URL or "",
+        "docs_url": link_settings.docs_url or "",
+        "support_url": link_settings.support_portal_url or "",
     }
 
 
@@ -2517,7 +2518,7 @@ def notify_users_about_rejected_allocation(serialized_managed_project):
             "reviewer_email": reviewer.email,
             "reviewer_organization": reviewer.organization,
             "review_comment": managed_project.review_comment or "",
-            "site_name": constance_config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
         }
         logger.info(
             "OpenPortal - sending rejection notification to %s for project %s",

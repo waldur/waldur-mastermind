@@ -70,10 +70,10 @@ from django.db.models import (
 )
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import fields as core_fields
 from waldur_core.core import hooks as core_hooks
 from waldur_core.core.models import User
+from waldur_core.core.settings_groups import UserProfileSettings
 from waldur_core.core.utils import (
     REDACTED,
     fold_address_case,
@@ -86,6 +86,7 @@ from waldur_core.logging.models import (
     NotificationDelivery,
     NotificationSource,
 )
+from waldur_core.logging.settings_groups import EventDeliverySettings
 
 # What a row of the merged list is.
 OWN = 0
@@ -94,7 +95,7 @@ MATCHED_EMAIL_LOG = 2
 
 
 def is_enabled() -> bool:
-    return bool(config.NOTIFICATIONS_MATCH_BY_ADDRESS)
+    return bool(EventDeliverySettings.load().notifications_match_by_address)
 
 
 def matching_address(user) -> str | None:
@@ -149,7 +150,7 @@ def retention_cutoff():
 def history_cutoff():
     """The start of the user history kept (``delete_stale_user_revisions``);
     None when it is kept forever."""
-    return _days_ago(config.USER_REVISION_RETENTION_DAYS)
+    return _days_ago(UserProfileSettings.load().user_revision_retention_days)
 
 
 def matching_window_start(user, *, retention=False):

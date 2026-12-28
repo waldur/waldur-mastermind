@@ -34,13 +34,11 @@ from waldur_core.checklist.utils import (
     latest_answers_by_question,
     serialize_completion_answers,
 )
-from waldur_core.configuration import config
 from waldur_core.core import access, contributions, template_utils
 from waldur_core.core import fields as core_fields
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
-from waldur_core.core import validators as core_validators
 from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.fields import MappedChoiceField
@@ -61,7 +59,7 @@ from waldur_core.permissions.serializers import (
 from waldur_core.permissions.utils import check_pat_permission, has_permission
 from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import managers, models, utils, vies
-from waldur_core.structure.enums import ProjectKind
+from waldur_core.structure.enums import ProjectKind, SshKeyTypes
 from waldur_core.structure.filters import filter_visible_users
 from waldur_core.structure.managers import (
     count_customer_users,
@@ -74,7 +72,13 @@ from waldur_core.structure.registry import (
     get_resource_type,
     get_service_type,
 )
+from waldur_core.structure.settings_groups import (
+    OrganizationSettings,
+    ProjectSettings,
+    SshKeySettings,
+)
 from waldur_core.structure.utils_data_access import log_user_data_access_sync
+from waldur_core.structure.validators import get_project_name_regex_error
 from waldur_core.user_actions import serializers as user_action_serializers
 from waldur_core.users import feature_rules
 from waldur_core.users import serializers as users_serializers
@@ -929,10 +933,11 @@ class ProjectSerializer(
         if settings.WALDUR_CORE.get("OECD_FOS_2007_CODE_MANDATORY"):
             _require_on_create("oecd_fos_2007_code")
 
-        if config.PROJECT_END_DATE_MANDATORY:
+        project_settings = ProjectSettings.load()
+        if project_settings.end_date_mandatory:
             _require_on_create("end_date")
 
-        if config.AFFILIATION_REQUIRED_AT_PROJECT_CREATION:
+        if project_settings.affiliation_required:
             _require_on_create("affiliation", response_key="affiliation_uuid")
 
         # Enforce the configurable project-name pattern only when the name is
@@ -941,7 +946,7 @@ class ProjectSerializer(
         # are not blocked.
         name = attrs.get("name")
         if name is not None:
-            name_error = core_validators.get_project_name_regex_error(name)
+            name_error = get_project_name_regex_error(name)
             if name_error:
                 raise serializers.ValidationError({"name": name_error})
 
@@ -994,14 +999,11 @@ class CountrySerializerMixin(serializers.Serializer):
                 # Database not available or improperly configured, use defaults
                 return core_fields.COUNTRIES
 
-            if config.COUNTRIES:
-                if isinstance(config.COUNTRIES, list):
-                    if "," in config.COUNTRIES[0]:
-                        country_codes = config.COUNTRIES[0].split(",")
-                    else:
-                        country_codes = config.COUNTRIES
-                else:
-                    country_codes = config.COUNTRIES.split(",")
+            country_codes = OrganizationSettings.load().countries
+            if country_codes:
+                # Older forms stored the codes as one item.
+                if "," in country_codes[0]:
+                    country_codes = country_codes[0].split(",")
                 return [
                     item for item in core_fields.COUNTRIES if item[0] in country_codes
                 ]
@@ -1469,7 +1471,7 @@ class CustomerSerializer(
 
         # EU VAT rules decide the rate, so a manual one would be ignored anyway.
         # They follow the country, so only staff may change it.
-        if config.VAT_TAXATION_ENABLED:
+        if OrganizationSettings.load().vat_taxation_enabled:
             locked = {"default_tax_percent"} | (set() if acts_as_staff else {"country"})
             for field_name in locked & set(fields.keys()):
                 fields[field_name].read_only = True
@@ -1556,7 +1558,7 @@ class CustomerSerializer(
                     {"vat_code": _("VAT number has invalid format.")}
                 )
 
-        if config.VAT_TAXATION_ENABLED:
+        if OrganizationSettings.load().vat_taxation_enabled:
             self._verify_vat_code(attrs)
         return attrs
 
@@ -3161,7 +3163,8 @@ class SshKeySerializer(
 
         # Validate key type against allowlist
         key_type = value.split()[0]
-        allowed_types = config.SSH_KEY_ALLOWED_TYPES
+        ssh_key_settings = SshKeySettings.load()
+        allowed_types = ssh_key_settings.allowed_types
         if allowed_types and key_type not in allowed_types:
             raise serializers.ValidationError(
                 _(
@@ -3175,8 +3178,8 @@ class SshKeySerializer(
             )
 
         # Validate RSA key size
-        min_rsa_size = config.SSH_KEY_MIN_RSA_KEY_SIZE
-        if key_type == "ssh-rsa" and min_rsa_size > 0:
+        min_rsa_size = ssh_key_settings.min_rsa_key_size
+        if key_type == SshKeyTypes.RSA and min_rsa_size > 0:
             try:
                 parsed_key = cast(
                     "RSAPublicKey", load_ssh_public_key(value.encode("utf-8"))

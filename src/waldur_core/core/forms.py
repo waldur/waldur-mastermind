@@ -2,6 +2,35 @@ import json
 
 from django import forms
 
+from waldur_core.core.logos import LOGO_MAP, build_logo_url
+
+
+class StoredImage(str):
+    """The path of a stored image, with the link its widget shows."""
+
+    url: str = ""
+
+
+class StoredImageInput(forms.ClearableFileInput):
+    """Uploads the image of a setting, or clears the one it has.
+
+    The parent expects a file with a link. A setting holds a path, and its image is
+    served at an address of its own.
+    """
+
+    def is_initial(self, value):
+        return isinstance(value, str) and value != ""
+
+    def format_value(self, value):
+        return StoredImage(value) if self.is_initial(value) else None
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        image = context["widget"]["value"]
+        if image is not None and name in LOGO_MAP:
+            image.url = build_logo_url(LOGO_MAP[name])
+        return context
+
 
 class MultilingualImageField(forms.CharField):
     """

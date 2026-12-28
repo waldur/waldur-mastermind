@@ -5,10 +5,11 @@ from typing import TYPE_CHECKING, cast
 from celery import shared_task
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.media.validators import parse_email_list
+from waldur_core.onboarding.settings_groups import OnboardingSettings
 
 from . import enums
 from .models import OnboardingJustification, OnboardingVerification
@@ -134,7 +135,7 @@ def send_justification_review_notification(justification_uuid):
         "user_full_name": user.full_name,
         "organization_name": verification.legal_name,
         "created_at": verification.created.strftime("%Y-%m-%d %H:%M"),
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "link_to_homeport_dashboard": link_to_homeport_dashboard,
     }
 
@@ -164,7 +165,7 @@ def send_justification_submitted_notification(justification_uuid):
     """
     # The address list is the on/off switch; read it when sending, so emptying
     # it also stops mails already queued.
-    recipients = parse_email_list(config.ONBOARDING_NOTIFICATION_EMAILS)
+    recipients = parse_email_list(OnboardingSettings.load().notification_emails)
     if not recipients:
         return
 
@@ -195,7 +196,7 @@ def send_justification_submitted_notification(justification_uuid):
 
     context = {
         "created_at": justification.created.strftime("%Y-%m-%d %H:%M"),
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "review_url": core_utils.format_homeport_link(
             "support/onboarding/justifications/{uuid}/",
             uuid=justification.uuid.hex,
@@ -219,7 +220,7 @@ def send_customer_created_automatically_notification(verification_uuid):
     already know. Like the justification email, carries no applicant or
     organization data, only the register's name and a link.
     """
-    recipients = parse_email_list(config.ONBOARDING_NOTIFICATION_EMAILS)
+    recipients = parse_email_list(OnboardingSettings.load().notification_emails)
     if not recipients:
         return
 
@@ -241,7 +242,7 @@ def send_customer_created_automatically_notification(verification_uuid):
     context = {
         "created_at": customer.created.strftime("%Y-%m-%d %H:%M"),
         "validation_method": verification.get_validation_method_display(),
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
         "organization_url": core_utils.format_homeport_link(
             "organizations/{uuid}/", uuid=customer.uuid.hex
         ),

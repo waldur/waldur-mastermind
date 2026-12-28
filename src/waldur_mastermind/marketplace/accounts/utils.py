@@ -16,7 +16,6 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core.models import User
 from waldur_core.logging import event_logger
@@ -46,6 +45,7 @@ from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 logger = logging.getLogger(__name__)
@@ -978,7 +978,7 @@ def user_offerings_mapping(offerings):
         for user in users:
             for offering in project_offerings:
                 if (
-                    config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
+                    OfferingAccessSettings.load().enforce_user_consent_for_offerings
                     and offering.has_terms_of_service()
                 ):
                     if catalog_models.UserOfferingConsent.objects.filter(
@@ -1163,7 +1163,7 @@ def filter_offering_users_queryset_by_consent(queryset, offering=None):
     When ``offering`` is passed (single-offering callers such as glauth), skip
     the filter entirely if that offering has no active ToS.
     """
-    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+    if not OfferingAccessSettings.load().enforce_user_consent_for_offerings:
         return queryset
 
     if offering is not None:
@@ -1189,7 +1189,7 @@ def offering_consent_is_enforced(offering) -> bool:
     True when enforcement is enabled and the offering has an active Terms of
     Service. It does not check whether any user has accepted those terms.
     """
-    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+    if not OfferingAccessSettings.load().enforce_user_consent_for_offerings:
         return False
     return offering.has_terms_of_service()
 

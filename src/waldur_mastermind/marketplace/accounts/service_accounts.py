@@ -13,10 +13,10 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db.models import CharField
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.accounts.settings_groups import AccountSettings
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     ResourceStates,
@@ -324,22 +324,32 @@ def account_needs_backend(username) -> bool:
 # no call could address it, or another account still uses it.
 CLOSED_IN_WALDUR_ONLY = "Closed in Waldur only"
 
-ACCOUNT_BACKEND_SETTINGS = {
-    "course": ("COURSE_ACCOUNT_USE_API", "ENABLE_MOCK_COURSE_ACCOUNT_BACKEND"),
-    "service": ("SERVICE_ACCOUNT_USE_API", "ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND"),
+ACCOUNT_API_SETTINGS = {
+    "course": "COURSE_ACCOUNT_USE_API",
+    "service": "SERVICE_ACCOUNT_USE_API",
 }
+
+
+def _is_mocked(kind: str) -> bool:
+    mocks = AccountSettings.load()
+    return {
+        "course": mocks.enable_mock_course_account_backend,
+        "service": mocks.enable_mock_service_account_backend,
+    }[kind]
 
 
 def account_closing_enabled(kind: str) -> bool:
     """Whether accounts of this kind are closed at all: by the API or the mock."""
-    use_api, mock = ACCOUNT_BACKEND_SETTINGS[kind]
-    return bool(settings.WALDUR_CORE.get(use_api)) or bool(getattr(config, mock))
+    return bool(settings.WALDUR_CORE.get(ACCOUNT_API_SETTINGS[kind])) or _is_mocked(
+        kind
+    )
 
 
 def account_api_enabled(kind: str) -> bool:
     """Whether closing accounts of this kind calls the real API, with a token."""
-    use_api, mock = ACCOUNT_BACKEND_SETTINGS[kind]
-    return bool(settings.WALDUR_CORE.get(use_api)) and not getattr(config, mock)
+    return bool(
+        settings.WALDUR_CORE.get(ACCOUNT_API_SETTINGS[kind])
+    ) and not _is_mocked(kind)
 
 
 # The two builders below are the contract of close_course_accounts_task and
@@ -517,7 +527,7 @@ def is_closed_at_backend(account_data, envelope: str) -> bool:
 def rotate_service_account_api_key(
     service_account: accounts_models.ScopedServiceAccount,
 ):
-    if config.ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_service_account_backend:
         logger.info(
             f"Mock mode enabled for rotate_service_account_api_key: {service_account.username}"
         )
@@ -655,7 +665,7 @@ def create_service_account(service_account: dict, owner_username: str, scope_typ
     Makes a synchronous call to the webhook URL to create a service account.
     Raises exceptions on failure which should be handled by the viewset.
     """
-    if config.ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_service_account_backend:
         logger.info("Mock mode enabled for create_service_account")
         return generate_mock_service_account_creation_response(
             service_account, owner_username, scope_type
@@ -722,7 +732,7 @@ def close_service_account(
         )
         return
 
-    if config.ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_service_account_backend:
         logger.info(
             f"Mock mode enabled for delete_service_account: {service_account.username}"
         )
@@ -812,7 +822,7 @@ def close_service_account_by_username(
     row still claims belongs to that row's scope, not the deleted one, and is
     refused with AccountUsernameConflict.
     """
-    if config.ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_service_account_backend:
         logger.info(
             f"Mock mode enabled for close_service_account_by_username: {username}"
         )
@@ -888,7 +898,7 @@ def update_service_account(service_account: accounts_models.ScopedServiceAccount
     Makes a synchronous call to the webhook URL to update a service account email or/and description fields.
     Raises exceptions on failure which should be handled by the viewset.
     """
-    if config.ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_service_account_backend:
         logger.info(
             f"Mock mode enabled for update_service_account: {service_account.username}"
         )
@@ -990,7 +1000,7 @@ def post_course_account_to_url(
 def create_course_account(
     course_account: dict, owner_username: str, api_access_token: str | None = None
 ):
-    if config.ENABLE_MOCK_COURSE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_course_account_backend:
         logger.info("Mock mode enabled for create_course_account")
         return generate_mock_course_account_creation_response(
             course_account, owner_username
@@ -1084,7 +1094,7 @@ def close_course_account(
         )
         return
 
-    if config.ENABLE_MOCK_COURSE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_course_account_backend:
         logger.info(
             f"Mock mode enabled for delete_course_account: {course_account.user.username}"
         )
@@ -1188,7 +1198,7 @@ def close_course_account_by_username(
     backend doesn't have, or has closed already, needs nothing and is not an
     error.
     """
-    if config.ENABLE_MOCK_COURSE_ACCOUNT_BACKEND:
+    if AccountSettings.load().enable_mock_course_account_backend:
         logger.info(
             f"Mock mode enabled for close_course_account_by_username: {username}"
         )

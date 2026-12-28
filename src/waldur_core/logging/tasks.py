@@ -12,7 +12,6 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import hooks as core_hooks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.auth_utils import AUTH_METHOD_OIDC
@@ -23,6 +22,7 @@ from waldur_core.logging.circuit_breaker import stomp_circuit_breaker
 from waldur_core.logging.event_logger import get_event_groups
 from waldur_core.logging.exceptions import RabbitMQError
 from waldur_core.logging.models import BaseHook, Event, Feed, UserDataAccessLog
+from waldur_core.logging.settings_groups import EventDeliverySettings, LogSettings
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 
@@ -685,7 +685,8 @@ def delete_idle_ephemeral_event_consumers() -> None:
     """
     now = timezone.now()
     idle_hours = max(
-        MIN_EPHEMERAL_IDLE_HOURS, config.EVENT_CONSUMER_EPHEMERAL_IDLE_HOURS
+        MIN_EPHEMERAL_IDLE_HOURS,
+        EventDeliverySettings.load().event_consumer_ephemeral_idle_hours,
     )
     cutoff = now - timedelta(hours=idle_hours)
     rmq_backend = backend.RabbitMQManagementBackend()
@@ -739,7 +740,7 @@ def cleanup_user_data_access_logs() -> dict:
     Returns:
         dict with count of deleted records
     """
-    retention_days = config.USER_DATA_ACCESS_LOG_RETENTION_DAYS
+    retention_days = LogSettings.load().user_data_access_log_retention_days
     if not retention_days or retention_days <= 0:
         # 0 (or a negative value) keeps the logs; it never means "delete all".
         return {"deleted_count": 0, "retention_days": retention_days}
@@ -941,10 +942,11 @@ def cleanup_system_logs():
     Keeps newest logs, deletes oldest when count exceeds the configured limit.
     Runs periodically to maintain log volume within limits.
     """
-    if not config.SYSTEM_LOG_ENABLED:
+    log_settings = LogSettings.load()
+    if not log_settings.system_log_enabled:
         return
 
-    max_rows = config.SYSTEM_LOG_MAX_ROWS_PER_SOURCE
+    max_rows = log_settings.system_log_max_rows_per_source
 
     for source in models.SystemLog.SourceChoices.values:
         total_count = models.SystemLog.objects.filter(source=source).count()

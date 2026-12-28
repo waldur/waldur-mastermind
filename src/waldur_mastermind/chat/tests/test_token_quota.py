@@ -10,7 +10,7 @@ from waldur_core.configuration.testing import (
     override_config as override_constance_config,
 )
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.chat.models import TokenQuota
+from waldur_mastermind.chat.models import TokenLimit, TokenQuota
 from waldur_mastermind.chat.serializers import TokenQuotaUsageResponseSerializer
 from waldur_mastermind.chat.tasks import (
     reset_daily_token_usage,
@@ -238,12 +238,9 @@ class TokenQuotaInvalidConfigTest(test.APITestCase):
         self.quota = TokenQuota.for_user(self.user)
 
     @override_constance_config(AI_ASSISTANT_TOKEN_LIMIT_DAILY="not_a_number")
-    def test_invalid_string_config_raises_error(self):
-        """get_effective_limit raises ValueError when system default is invalid string."""
-        with self.assertRaises(ValueError) as ctx:
-            self.quota.get_effective_limit("daily")
-        self.assertIn("must be an integer", str(ctx.exception))
-        self.assertIn("AI_ASSISTANT_TOKEN_LIMIT_DAILY", str(ctx.exception))
+    def test_a_value_of_another_type_reads_as_the_default(self):
+        """The settings API and the Django admin refuse such a value."""
+        self.assertEqual(self.quota.get_effective_limit("daily"), TokenLimit.UNLIMITED)
 
     @override_constance_config(AI_ASSISTANT_TOKEN_LIMIT_WEEKLY=-5)
     def test_config_below_negative_one_raises_error(self):
@@ -251,6 +248,7 @@ class TokenQuotaInvalidConfigTest(test.APITestCase):
         with self.assertRaises(ValueError) as ctx:
             self.quota.get_effective_limit("weekly")
         self.assertIn("must be >= -1", str(ctx.exception))
+        self.assertIn("AI_ASSISTANT_TOKEN_LIMIT_WEEKLY", str(ctx.exception))
 
     @override_constance_config(AI_ASSISTANT_TOKEN_LIMIT_DAILY=1000)
     def test_user_invalid_limit_raises_error_on_save(self):
@@ -260,7 +258,7 @@ class TokenQuotaInvalidConfigTest(test.APITestCase):
         with self.assertRaises(Exception):  # Django ValidationError
             self.quota.full_clean()
 
-    @override_constance_config(AI_ASSISTANT_TOKEN_LIMIT_WEEKLY="invalid")
+    @override_constance_config(AI_ASSISTANT_TOKEN_LIMIT_WEEKLY=-5)
     def test_invalid_config_prevents_quota_check(self):
         """Invalid system config prevents quota validation."""
         # This should raise when trying to check effective limits

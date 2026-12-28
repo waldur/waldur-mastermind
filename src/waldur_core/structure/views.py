@@ -38,7 +38,6 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.checklist.models import ChecklistCompletion, Question
 from waldur_core.checklist.utils import latest_answers_by_question
-from waldur_core.configuration import config as constance_config
 from waldur_core.core import access, auth_hooks, filter_contributions, reauthentication
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
@@ -112,6 +111,7 @@ from waldur_core.structure.serializers_data_access import (
     UserDataAccessLogSerializer,
     UserDataAccessSerializer,
 )
+from waldur_core.structure.settings_groups import ProjectSettings
 from waldur_core.structure.utils import include_terminated_requested
 from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_core.user_actions import providers as user_action_providers
@@ -490,7 +490,7 @@ class CustomerViewSet(
         url_path="project-digest-config",
     )
     def project_digest_config(self, request, uuid=None):
-        if not constance_config.ENABLE_PROJECT_DIGEST:
+        if not ProjectSettings.load().digest_enabled:
             raise ValidationError(_("Project digest feature is disabled."))
 
         customer = self.get_object()
@@ -515,7 +515,7 @@ class CustomerViewSet(
         url_path="update-project-digest-config",
     )
     def update_project_digest_config(self, request, uuid=None):
-        if not constance_config.ENABLE_PROJECT_DIGEST:
+        if not ProjectSettings.load().digest_enabled:
             raise ValidationError(_("Project digest feature is disabled."))
 
         customer = self.get_object()
@@ -550,7 +550,7 @@ class CustomerViewSet(
         url_path="project-digest-config/send-test",
     )
     def project_digest_send_test(self, request, uuid=None):
-        if not constance_config.ENABLE_PROJECT_DIGEST:
+        if not ProjectSettings.load().digest_enabled:
             raise ValidationError(_("Project digest feature is disabled."))
 
         customer = self.get_object()
@@ -579,7 +579,7 @@ class CustomerViewSet(
         url_path="project-digest-config/preview",
     )
     def project_digest_preview(self, request, uuid=None):
-        if not constance_config.ENABLE_PROJECT_DIGEST:
+        if not ProjectSettings.load().digest_enabled:
             raise ValidationError(_("Project digest feature is disabled."))
 
         customer = self.get_object()

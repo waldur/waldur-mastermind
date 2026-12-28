@@ -15,12 +15,12 @@ from drf_spectacular.utils import extend_schema_field
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.validators import validate_name, validate_template_syntax
 from waldur_core.media import models as media_models
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 
 from . import managers
 from .enums import (
@@ -44,7 +44,7 @@ class BackendNameMixin(models.Model):
         super().save(*args, **kwargs)
 
         if not self.backend_name:
-            self.backend_name = config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+            self.backend_name = ServiceDeskSettings.load().active_backend_type
             super().save(update_fields=["backend_name"])
 
     class Meta:

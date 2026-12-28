@@ -1,7 +1,13 @@
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.marketplace_metrics import settings_groups
 
 
 class MarketplaceMetricsExtension(WaldurExtension):
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
+
     @staticmethod
     def django_app():
         return "waldur_mastermind.marketplace_metrics"

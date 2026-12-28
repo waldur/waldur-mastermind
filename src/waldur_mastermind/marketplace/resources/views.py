@@ -32,7 +32,6 @@ from rest_framework.generics import ListAPIView
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import filters as core_filters
 from waldur_core.core import models as core_models
@@ -116,6 +115,7 @@ from waldur_mastermind.marketplace.resources import releases as resources_releas
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.usage import services as usage_services
 from waldur_mastermind.marketplace.usage import utils as usage_utils
@@ -3707,7 +3707,7 @@ class ProviderOfferingResourcesMixin(_ProviderOfferingViewSetHost):
         users = core_models.User.objects.filter(id__in=user_ids)
 
         if (
-            config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
+            OfferingAccessSettings.load().enforce_user_consent_for_offerings
             and offering.has_terms_of_service()
         ):
             users = users.filter(

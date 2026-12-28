@@ -17,7 +17,7 @@ import unicodedata
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.contenttypes.models import ContentType
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import BrandingSettings
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.chat import deployment_profile
@@ -105,7 +105,7 @@ def deployment_block(today: str, currency: str) -> str:
         f"The platform's pricing currency is {currency}. Whenever you display, "
         f"quote, or compute a price, use {currency}.",
     ]
-    description = (config.SITE_DESCRIPTION or "").strip()
+    description = (BrandingSettings.load().site_description or "").strip()
     if description:
         lines.append(f"About this portal: {_clean(description, 300)}")
 

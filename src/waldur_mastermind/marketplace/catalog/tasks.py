@@ -8,9 +8,9 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Count, F, Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.models import RoleAvailability, UserRole
@@ -168,7 +168,7 @@ def send_tos_consent_notification(offering_uuid, user_uuid):
         "terms_of_service_link": tos_link,
         "tos_management_url": tos_management_url,
         "version": active_tos.version,
-        "site_name": config.SITE_NAME,
+        "site_name": SiteSettings.load().site_name,
     }
 
     logger.info(
@@ -226,7 +226,7 @@ def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
             "tos_management_url": tos_management_url,
             "old_version": old_version,
             "new_version": new_version,
-            "site_name": config.SITE_NAME,
+            "site_name": SiteSettings.load().site_name,
         }
 
         logger.info(

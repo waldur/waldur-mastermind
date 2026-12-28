@@ -38,7 +38,6 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.exceptions import PermissionDenied as RestPermissionDenied
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.core.validators import StateValidator
 from waldur_core.permissions import global_scope
@@ -73,6 +72,7 @@ from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
+from waldur_mastermind.marketplace.catalog.settings_groups import OfferingSettings
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -903,7 +903,7 @@ def blockers(
             )
     if rule.key == "offering.manage":
         if (
-            not config.ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT
+            not OfferingSettings.load().allow_service_provider_offering_management
             and target.state != OfferingStates.DRAFT
             and not (user is not None and user.is_staff)
         ):

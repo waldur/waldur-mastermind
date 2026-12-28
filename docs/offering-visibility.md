@@ -113,7 +113,7 @@ Use `require_membership` for portals where only registered organization members 
 
 ### Backend Files
 
-- `src/waldur_core/server/constance_settings.py` - Setting definition
+- `src/waldur_mastermind/marketplace/settings_groups.py` - Setting definition
 - `src/waldur_mastermind/marketplace/managers.py` - `filter_by_ordering_availability_for_user()` method
 - `src/waldur_mastermind/marketplace/catalog/serializers.py` - `is_accessible` field in `PublicOfferingDetailsSerializer`
 

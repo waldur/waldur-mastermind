@@ -11,10 +11,10 @@ from django.utils import timezone
 from rest_framework import exceptions
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.models import User, UserDetailsMatchMixin
+from waldur_core.permissions.settings_groups import RoleSettings
 
 from . import enums, global_scope, models, signals
 from .atomic_scopes import role_change_transaction
@@ -845,7 +845,7 @@ def count_active_project_managers(project):
 
 
 def validate_only_one_project_manager(scope, role):
-    if not config.ONLY_ONE_PROJECT_MANAGER:
+    if not RoleSettings.load().only_one_project_manager:
         return
 
     if scope._meta.model_name != "project":
@@ -868,7 +868,7 @@ def validate_single_role_per_scope(scope, user):
     Unlike the duplicate-grant guard in ``validate_role_grant``, this counts any
     active role the user holds in ``scope``, not only the one being granted.
     """
-    if not config.INVITATION_DISABLE_MULTIPLE_ROLES:
+    if not RoleSettings.load().invitation_disable_multiple_roles:
         return
 
     if has_user(scope, user):

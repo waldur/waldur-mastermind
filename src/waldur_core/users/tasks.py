@@ -13,8 +13,8 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.core.utils import (
     broadcast_mail,
     format_homeport_link,
@@ -25,6 +25,7 @@ from waldur_core.core.utils import (
 from waldur_core.structure import models as structure_models
 from waldur_core.users import models, utils
 from waldur_core.users.enums import InvitationState
+from waldur_core.users.settings_groups import UserAccountSettings
 from waldur_core.users.utils import generate_safe_username
 
 if TYPE_CHECKING:
@@ -286,7 +287,9 @@ def send_reminder_for_pending_invitations():
     The reminder is due INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION hours before
     expiration. The task runs hourly, so it goes out within an hour of that.
     """
-    lead_time = timedelta(hours=config.INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION)
+    lead_time = timedelta(
+        hours=UserAccountSettings.load().invitation_reminder_hours_before_expiration
+    )
     lifetime = settings.WALDUR_CORE["INVITATION_LIFETIME"]
     # When the lead time is not shorter than the lifetime, the invitation
     # email itself goes out within the reminder window.
@@ -327,7 +330,7 @@ def send_reminder_for_pending_invitations():
                 or invitation.created_by.email
                 or invitation.created_by.username
             )
-        ) or config.SITE_NAME
+        ) or SiteSettings.load().site_name
         context = utils.get_invitation_context(invitation, sender)
         context["link"] = utils.get_invitation_link(invitation.uuid)
         context["scope_link"] = utils.get_scope_link(

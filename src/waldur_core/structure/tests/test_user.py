@@ -2162,11 +2162,11 @@ class ProfileCompletenessTest(test.APITestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    @mock.patch("waldur_core.core.user_attributes.config")
-    def test_profile_completeness_returns_correct_structure(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number", "organization"]
-        mock_config.ENFORCE_MANDATORY_USER_ATTRIBUTES = True
-
+    @override_config(
+        MANDATORY_USER_ATTRIBUTES=["phone_number", "organization"],
+        ENFORCE_MANDATORY_USER_ATTRIBUTES=True,
+    )
+    def test_profile_completeness_returns_correct_structure(self):
         self.client.force_authenticate(self.user)
         url = factories.UserFactory.get_list_url("profile_completeness")
         response = self.client.get(url)
@@ -2177,11 +2177,11 @@ class ProfileCompletenessTest(test.APITestCase):
         self.assertIn("mandatory_fields", response.data)
         self.assertIn("enforcement_enabled", response.data)
 
-    @mock.patch("waldur_core.core.user_attributes.config")
-    def test_profile_completeness_shows_missing_fields(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number"]
-        mock_config.ENFORCE_MANDATORY_USER_ATTRIBUTES = False
-
+    @override_config(
+        MANDATORY_USER_ATTRIBUTES=["phone_number"],
+        ENFORCE_MANDATORY_USER_ATTRIBUTES=False,
+    )
+    def test_profile_completeness_shows_missing_fields(self):
         self.client.force_authenticate(self.user)
         url = factories.UserFactory.get_list_url("profile_completeness")
         response = self.client.get(url)
@@ -2190,11 +2190,11 @@ class ProfileCompletenessTest(test.APITestCase):
         self.assertFalse(response.data["is_complete"])
         self.assertIn("phone_number", response.data["missing_fields"])
 
-    @mock.patch("waldur_core.core.user_attributes.config")
-    def test_profile_completeness_shows_complete_when_filled(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number"]
-        mock_config.ENFORCE_MANDATORY_USER_ATTRIBUTES = False
-
+    @override_config(
+        MANDATORY_USER_ATTRIBUTES=["phone_number"],
+        ENFORCE_MANDATORY_USER_ATTRIBUTES=False,
+    )
+    def test_profile_completeness_shows_complete_when_filled(self):
         self.user.phone_number = "+1234567890"
         self.user.save()
 
@@ -2206,11 +2206,11 @@ class ProfileCompletenessTest(test.APITestCase):
         self.assertTrue(response.data["is_complete"])
         self.assertEqual(response.data["missing_fields"], [])
 
-    @mock.patch("waldur_core.core.user_attributes.config")
-    def test_me_endpoint_includes_profile_completeness(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = ["phone_number"]
-        mock_config.ENFORCE_MANDATORY_USER_ATTRIBUTES = True
-
+    @override_config(
+        MANDATORY_USER_ATTRIBUTES=["phone_number"],
+        ENFORCE_MANDATORY_USER_ATTRIBUTES=True,
+    )
+    def test_me_endpoint_includes_profile_completeness(self):
         self.client.force_authenticate(self.user)
         url = factories.UserFactory.get_list_url("me")
         response = self.client.get(url)
@@ -2222,11 +2222,10 @@ class ProfileCompletenessTest(test.APITestCase):
         self.assertIn("mandatory_fields", response.data["profile_completeness"])
         self.assertIn("enforcement_enabled", response.data["profile_completeness"])
 
-    @mock.patch("waldur_core.core.user_attributes.config")
-    def test_profile_completeness_shows_enforcement_status(self, mock_config):
-        mock_config.MANDATORY_USER_ATTRIBUTES = []
-        mock_config.ENFORCE_MANDATORY_USER_ATTRIBUTES = True
-
+    @override_config(
+        MANDATORY_USER_ATTRIBUTES=[], ENFORCE_MANDATORY_USER_ATTRIBUTES=True
+    )
+    def test_profile_completeness_shows_enforcement_status(self):
         self.client.force_authenticate(self.user)
         url = factories.UserFactory.get_list_url("profile_completeness")
         response = self.client.get(url)

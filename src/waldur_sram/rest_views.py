@@ -6,12 +6,12 @@ from rest_framework import exceptions, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 
-from waldur_core.configuration import config
 from waldur_core.core import filters as core_filters
 from waldur_core.core.permissions import IsStaff
 from waldur_core.core.views import ActionsViewSet
 
 from . import models, rules, serializers
+from .settings_groups import SramSettings
 
 if TYPE_CHECKING:
     ViewSetBase = viewsets.GenericViewSet
@@ -22,7 +22,7 @@ else:
 class SramIntegrationEnabledMixin(ViewSetBase):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not config.SRAM_INTEGRATION_ENABLED:
+        if not SramSettings.load().integration_enabled:
             raise exceptions.NotFound("SRAM integration is disabled.")
 
 

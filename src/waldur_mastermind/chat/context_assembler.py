@@ -5,16 +5,21 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_mastermind.chat import prompt_context
 from waldur_mastermind.chat.input_guards import SeverityLevel
 from waldur_mastermind.chat.models import Message, SystemPrompt
 from waldur_mastermind.chat.prompts.assembly import SYSTEM_PROMPT_TEMPLATE
 from waldur_mastermind.chat.prompts.rejection import REJECTION_SYSTEM_PROMPT_TEMPLATE
 from waldur_mastermind.chat.prompts.scope_boundary import build_scope_boundary
+from waldur_mastermind.chat.settings_groups import (
+    AssistantConversationSettings,
+    AssistantSettings,
+)
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.chat.tools.tool_sets import get_tool_set_for_access
+from waldur_mastermind.marketplace.settings_groups import MarketplaceBrandingSettings
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +56,7 @@ def _get_thread_messages(thread):
 
     Returns None if history limit is invalid, empty queryset if no messages.
     """
-    limit = config.AI_ASSISTANT_HISTORY_LIMIT
+    limit = AssistantConversationSettings.load().history_limit
     if not isinstance(limit, int) or limit <= 0:
         logger.warning(
             "Invalid AI_ASSISTANT_HISTORY_LIMIT value: %s.",
@@ -92,18 +97,19 @@ def _get_custom_instructions():
     Priority: active SystemPrompt > Constance override > none.
     """
     active = SystemPrompt.get_active()
+    assistant_settings = AssistantSettings.load()
     if active and active.custom_instructions and active.custom_instructions.strip():
         text = active.custom_instructions.strip()
     else:
-        text = (config.AI_ASSISTANT_SYSTEM_PROMPT_CUSTOM_INSTRUCTIONS or "").strip()
+        text = (assistant_settings.system_prompt_custom_instructions or "").strip()
     if not text:
         return ""
     # Resolve {assistant_name}/{organization} in admin-supplied text; unknown
     # placeholders are preserved literally by _SafeFormatDict.
     resolved = text.format_map(
         _SafeFormatDict(
-            assistant_name=config.AI_ASSISTANT_NAME,
-            organization=config.SITE_NAME,
+            assistant_name=assistant_settings.name,
+            organization=SiteSettings.load().site_name,
         )
     )
     return f"=== ADDITIONAL INSTRUCTIONS ===\n{resolved}"
@@ -152,19 +158,19 @@ def build_context(
     access = access or AccessContext(user)
     tool_names = get_tool_set_for_access(access, delegated)
     tools_prompt = tool_registry.get_tools_prompt(tool_names)
-    organization = config.SITE_NAME
+    organization = SiteSettings.load().site_name
     scope_boundary = build_scope_boundary(resolve_prompt_role(user), organization)
     custom_instructions = _get_custom_instructions()
     system_prompt = SYSTEM_PROMPT_TEMPLATE.format_map(
         _SafeFormatDict(
             scope_boundary=scope_boundary,
             tools=tools_prompt,
-            assistant_name=config.AI_ASSISTANT_NAME,
+            assistant_name=AssistantSettings.load().name,
             organization=organization,
             custom_instructions=custom_instructions,
             deployment_context=prompt_context.deployment_block(
                 today=timezone.localdate().isoformat(),
-                currency=config.CURRENCY_NAME or "EUR",
+                currency=MarketplaceBrandingSettings.load().currency_name or "EUR",
             ),
             user_context=prompt_context.user_block(access),
         )
@@ -206,7 +212,7 @@ def build_rejection_input(thread) -> list[dict] | None:
         return None
 
     rejection_prompt = REJECTION_SYSTEM_PROMPT_TEMPLATE.format(
-        organization=config.SITE_NAME,
+        organization=SiteSettings.load().site_name,
     )
     return [{"role": "system", "content": rejection_prompt}, *history]
 

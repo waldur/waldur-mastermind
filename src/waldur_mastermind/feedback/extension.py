@@ -1,12 +1,18 @@
 import datetime
 
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.feedback import settings_groups
 
 
 class FeedbackExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_mastermind.feedback"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def is_assembly():

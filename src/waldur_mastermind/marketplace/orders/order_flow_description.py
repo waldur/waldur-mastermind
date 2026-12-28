@@ -42,6 +42,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
 from waldur_mastermind.marketplace.orders.order_rules import Source
+from waldur_mastermind.marketplace.orders.settings_groups import OrderSettings
 
 BOOKING_OFFERING = "Marketplace.Booking"
 
@@ -525,7 +526,7 @@ class _Describer:
                 "The order must carry a start date.",
                 Source("plugin_option", "is_order_start_date_required"),
                 Source("constance", "ENABLE_ORDER_START_DATE"),
-                active=config.ENABLE_ORDER_START_DATE
+                active=OrderSettings.load().enable_order_start_date
                 and self.options.get("is_order_start_date_required"),
             )
         if kind.key == "update_limits":
@@ -614,7 +615,7 @@ class _Describer:
 
     def approval_notes(self):
         notes = []
-        if config.NOTIFY_STAFF_ABOUT_APPROVALS:
+        if OrderSettings.load().notify_staff_about_approvals:
             notes.append("Staff are notified about orders awaiting approval.")
         return notes
 
@@ -656,7 +657,7 @@ class _Describer:
         )
 
     def start_date_step(self) -> dict:
-        enabled = config.ENABLE_ORDER_START_DATE
+        enabled = OrderSettings.load().enable_order_start_date
         sources = [Source("constance", "ENABLE_ORDER_START_DATE")]
         if not enabled:
             return self.step(

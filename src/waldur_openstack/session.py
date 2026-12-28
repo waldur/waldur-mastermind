@@ -25,13 +25,13 @@ from novaclient import client as nova_client
 from novaclient import exceptions as nova_exceptions
 from novaclient.v2 import client as nova2_client
 
-from waldur_core.configuration import config
 from waldur_core.core.utils import QuietSession
 from waldur_core.structure.backend import current_backend_action
 from waldur_openstack.exceptions import (
     OpenStackAuthorizationFailed,
     OpenStackBackendError,
 )
+from waldur_openstack.settings_groups import OpenStackCallLogSettings
 
 logger = logging.getLogger(__name__)
 # Dedicated logger for per-call OpenStack HTTP traces; operators can raise it
@@ -112,8 +112,9 @@ class TimedSession(keystone_session.Session):
             should_log = failed
             if not should_log:
                 try:
-                    if config.OPENSTACK_LOG_CALLS_ENABLED:
-                        threshold_ms = config.OPENSTACK_LOG_CALLS_THRESHOLD_MS or 0
+                    call_log_settings = OpenStackCallLogSettings.load()
+                    if call_log_settings.enabled:
+                        threshold_ms = call_log_settings.threshold_ms
                         should_log = elapsed_ms >= threshold_ms
                 except Exception:
                     # Constance failures (DB unavailable during boot, etc.)

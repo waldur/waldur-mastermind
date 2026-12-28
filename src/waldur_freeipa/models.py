@@ -7,12 +7,12 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from model_utils import FieldTracker
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
+from waldur_freeipa.settings_groups import FreeIPASettings
 
 
 def validate_username(value):
-    if value in config.FREEIPA_BLACKLISTED_USERNAMES:
+    if value in FreeIPASettings.load().blacklisted_usernames:
         raise exceptions.ValidationError(
             _("%(value)s is not valid FreeIPA username."),
             params={"value": value},

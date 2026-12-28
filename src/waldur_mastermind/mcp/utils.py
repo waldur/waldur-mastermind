@@ -1,7 +1,7 @@
-from waldur_core.configuration import config
+from waldur_mastermind.mcp.settings_groups import McpSettings
 
 MCP_PATH = "/mcp"
 
 
 def is_mcp_enabled() -> bool:
-    return config.MCP_ENABLED
+    return McpSettings.load().enabled

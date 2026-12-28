@@ -17,7 +17,6 @@ from rest_framework import mixins
 from rest_framework import viewsets as rf_viewsets
 from rest_framework.exceptions import PermissionDenied
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import models as core_models
 from waldur_core.core.models import User
@@ -48,6 +47,7 @@ from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers,
     queries,
 )
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 if TYPE_CHECKING:
     # What the mixin below is mixed into.
@@ -369,7 +369,7 @@ class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericView
             self.request.user, service_provider
         )
         queryset = super().get_queryset().filter(id__in=user_ids)
-        if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+        if OfferingAccessSettings.load().enforce_user_consent_for_offerings:
             # Only users with active consent for ToS-required offerings or use offerings that don't require ToS
             queryset = queryset.filter(
                 Q(

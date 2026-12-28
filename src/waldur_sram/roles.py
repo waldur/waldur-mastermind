@@ -23,7 +23,6 @@ import re
 from django.contrib.contenttypes.models import ContentType
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.permissions.models import Role, RoleAvailability, UserRole
 from waldur_core.permissions.utils import (
     add_user,
@@ -34,6 +33,7 @@ from waldur_core.structure.models import Customer
 from waldur_core.users.scim.server.exceptions import ScimError
 
 from . import models
+from .settings_groups import SramSettings
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ def _customer_ct():
 
 
 def placeholder_template() -> Role | None:
-    name = (config.SRAM_PLACEHOLDER_ROLE_TEMPLATE or "").strip()
+    name = SramSettings.load().placeholder_role_template.strip()
     if not name:
         return None
     role = Role.objects.filter(name=name, content_type=_customer_ct()).first()

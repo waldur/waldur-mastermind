@@ -3,7 +3,6 @@ import logging
 from datetime import date, datetime
 from typing import TYPE_CHECKING, cast
 
-from django.conf import settings as django_settings
 from django.db import transaction
 from django.db.models import Avg, Count, Prefetch, Q, QuerySet
 from django.http import JsonResponse
@@ -26,9 +25,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 
-from waldur_core.configuration import config
 from waldur_core.configuration.models import (
-    Setting,
     SettingLocked,
     SettingRefused,
     Source,
@@ -50,6 +47,7 @@ from waldur_core.structure import (
     permissions as structure_permissions,
 )
 from waldur_core.structure.managers import get_connected_customers
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 from waldur_mastermind.notifications.models import BroadcastMessage
 
 # The Atlassian discovery service imports atlassian-python-api, which eagerly pulls
@@ -60,6 +58,12 @@ from waldur_mastermind.notifications.models import BroadcastMessage
 # of CLAUDE.md.
 from waldur_mastermind.support.backend.smax import SmaxServiceBackend
 from waldur_mastermind.support.backend.zammad import ZammadServiceBackend
+from waldur_mastermind.support.settings_groups import (
+    AtlassianConnectionSettings,
+    AtlassianSettings,
+    SmaxConnectionSettings,
+    ZammadConnectionSettings,
+)
 
 from . import backend, exceptions, executors, filters, models, serializers, tasks
 from . import permissions as support_permissions
@@ -175,7 +179,7 @@ class IssueViewSet(FacetsMixin, CheckExtensionMixin, core_views.ActionsViewSet):
             )
         if (
             sender
-            and config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE
+            and ServiceDeskSettings.load().active_backend_type
             == backend.SupportBackendType.BASIC
         ):
             # Only the built-in desk records the sender. On Atlassian, Zammad and
@@ -1580,7 +1584,7 @@ class SupportStatsViewSet(CheckExtensionMixin, generics.GenericAPIView):
         if not (user.is_staff or user.is_support):
             helpdesk_ids = (
                 get_provider_helpdesk_ids(user)
-                if config.WALDUR_SUPPORT_PROVIDER_ROUTING_ENABLED
+                if ServiceDeskSettings.load().provider_routing_enabled
                 else set()
             )
             if not helpdesk_ids:
@@ -1622,24 +1626,23 @@ class SupportStatsViewSet(CheckExtensionMixin, generics.GenericAPIView):
 _WEBHOOK_SECRET_HEADER = "HTTP_X_WEBHOOK_SECRET"
 
 
-def _webhook_shared_secret_check(request, constance_setting_name):
+def _webhook_shared_secret_check(request, expected: str, setting_key: str):
     """
-    Validate the inbound webhook against a shared secret stored in
-    Constance. Returns a Response on rejection, or None on success.
+    Validate the inbound webhook against ``expected``, the shared secret that
+    the setting ``setting_key`` holds. Returns a Response on rejection, or None on success.
 
     Opt-in: if the operator has not configured a secret, the check is
     skipped and the request is allowed through (preserves the legacy
     unauthenticated behaviour). Once a secret is set, requests must
     carry a matching `X-Webhook-Secret` header.
     """
-    expected = getattr(config, constance_setting_name, "") or ""
     if not expected:
         return None
     received = request.META.get(_WEBHOOK_SECRET_HEADER, "")
     if not received or not hmac.compare_digest(received, expected):
         logger.warning(
             "Inbound webhook rejected: invalid or missing X-Webhook-Secret for %s.",
-            constance_setting_name,
+            setting_key,
         )
         return response.Response(
             {"detail": "Invalid or missing X-Webhook-Secret header."},
@@ -1648,7 +1651,7 @@ def _webhook_shared_secret_check(request, constance_setting_name):
     return None
 
 
-def _webhook_shared_secret_access(constance_setting_name):
+def _webhook_shared_secret_access(setting_key: str):
     """What _webhook_shared_secret_check lets through, for the API schema.
 
     Change the two together.
@@ -1656,7 +1659,7 @@ def _webhook_shared_secret_access(constance_setting_name):
     return {
         "post": [
             access.custom(
-                f"No sign-in. When {constance_setting_name} is set, the "
+                f"No sign-in. When {setting_key} is set, the "
                 "X-Webhook-Secret header must match it. It is empty by default, "
                 "and then anyone may call."
             )
@@ -1671,7 +1674,11 @@ class WebHookReceiverView(CheckExtensionMixin, views.APIView):
     access_declarations = _webhook_shared_secret_access("JIRA_WEBHOOK_SHARED_SECRET")
 
     def post(self, request):
-        rejection = _webhook_shared_secret_check(request, "JIRA_WEBHOOK_SHARED_SECRET")
+        rejection = _webhook_shared_secret_check(
+            request,
+            AtlassianConnectionSettings.load().webhook_shared_secret,
+            "JIRA_WEBHOOK_SHARED_SECRET",
+        )
         if rejection is not None:
             return rejection
         serializer = self.serializer_class(data=request.data)
@@ -1914,7 +1921,9 @@ class ZammadWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
 
     def post(self, request):
         rejection = _webhook_shared_secret_check(
-            request, "ZAMMAD_WEBHOOK_SHARED_SECRET"
+            request,
+            ZammadConnectionSettings.load().webhook_shared_secret,
+            "ZAMMAD_WEBHOOK_SHARED_SECRET",
         )
         if rejection is not None:
             return rejection
@@ -2007,7 +2016,11 @@ class SmaxWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
     access_declarations = _webhook_shared_secret_access("SMAX_WEBHOOK_SHARED_SECRET")
 
     def post(self, request):
-        rejection = _webhook_shared_secret_check(request, "SMAX_WEBHOOK_SHARED_SECRET")
+        rejection = _webhook_shared_secret_check(
+            request,
+            SmaxConnectionSettings.load().webhook_shared_secret,
+            "SMAX_WEBHOOK_SHARED_SECRET",
+        )
         if rejection is not None:
             return rejection
         issue_id = request_object(request).get("id")
@@ -2102,34 +2115,37 @@ class IssueStatusViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
     destroy_permissions = [core_permissions.IsStaff]
 
 
-# Constance settings holding each auth method's credentials, mapped to the
+# The connection settings that hold each auth method's credentials, mapped to the
 # credentials serializer field that supplies them.
 ATLASSIAN_CREDENTIAL_SETTINGS = {
-    "api_token": {"ATLASSIAN_EMAIL": "email", "ATLASSIAN_TOKEN": "token"},
-    "personal_access_token": {
-        "ATLASSIAN_PERSONAL_ACCESS_TOKEN": "personal_access_token"
-    },
-    "basic": {"ATLASSIAN_USERNAME": "username", "ATLASSIAN_PASSWORD": "password"},
+    "api_token": {"email": "email", "token": "token"},
+    "personal_access_token": {"personal_access_token": "personal_access_token"},
+    "basic": {"username": "username", "password": "password"},
     "oauth2_client_credentials": {
-        "ATLASSIAN_OAUTH2_CLIENT_ID": "client_id",
-        "ATLASSIAN_OAUTH2_CLIENT_SECRET": "client_secret",
+        "oauth2_client_id": "client_id",
+        "oauth2_client_secret": "client_secret",
     },
 }
-ATLASSIAN_CREDENTIAL_KEYS = [
-    setting
-    for settings in ATLASSIAN_CREDENTIAL_SETTINGS.values()
-    for setting in settings
-] + ["ATLASSIAN_OAUTH2_ACCESS_TOKEN"]
+ATLASSIAN_CREDENTIAL_NAMES = [
+    name for names in ATLASSIAN_CREDENTIAL_SETTINGS.values() for name in names
+] + ["oauth2_access_token"]
 
-
-def _configured_setting(key):
-    """A setting's value, or an empty string while it holds its placeholder default.
-
-    Some Atlassian settings default to placeholders (https://example.com/,
-    USERNAME, PASSWORD) that must not be mistaken for configuration.
-    """
-    value = getattr(config, key)
-    return "" if value == django_settings.CONSTANCE_CONFIG[key][0] else value
+# Optional fields of the setup form, each stored if it has a value.
+ATLASSIAN_OPTIONAL_SETTINGS = [
+    "reporter_field",
+    "impact_field",
+    "organisation_field",
+    "project_field",
+    "affected_resource_field",
+    "caller_field",
+    "template_field",
+    "sla_field",
+    "resolution_sla_field",
+    "satisfaction_field",
+    "request_feedback_field",
+    "waldur_backend_id_field",
+    "default_offering_issue_type",
+]
 
 
 class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsViewSet):
@@ -2456,34 +2472,42 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
 
         data = serializer.validated_data
 
-        def save_setting(key, value):
-            Setting.objects.set(key, value, source=Source.API, user=request.user)
+        # Store the chosen method's credentials and clear every other one. The
+        # backend picks the first method it finds configured (OAuth 2.0 first), so
+        # a leftover credential would override the new one.
+        chosen = ATLASSIAN_CREDENTIAL_SETTINGS[data["auth_method"]]
+        connection = {
+            # A Cloud site URL is stored as its API gateway URL when the
+            # credentials need it.
+            "api_url": service.api_url,
+            "verify_ssl": data.get("verify_ssl", True),
+            **{
+                name: data[chosen[name]] if name in chosen else ""
+                for name in ATLASSIAN_CREDENTIAL_NAMES
+            },
+        }
+        options = {
+            "project_id": data["project_id"],
+            "use_old_api": data.get("use_old_api", False),
+            "custom_issue_field_mapping_enabled": data.get(
+                "custom_field_mapping_enabled", True
+            ),
+            **{
+                name: data[name]
+                for name in ATLASSIAN_OPTIONAL_SETTINGS
+                if data.get(name)
+            },
+        }
 
         # Save the settings
         try:
             # One transaction, so that a setting the deployment manages
             # leaves none of the others changed.
             with transaction.atomic():
-                # URL and options; a Cloud site URL is stored as its API gateway URL
-                # when the credentials need it.
-                save_setting("ATLASSIAN_API_URL", service.api_url)
-                save_setting("ATLASSIAN_VERIFY_SSL", data.get("verify_ssl", True))
-
-                # Store the chosen method's credentials and clear every other one.
-                # The backend picks the first method it finds configured (OAuth 2.0
-                # first), so a leftover credential would override the new one.
-                chosen = ATLASSIAN_CREDENTIAL_SETTINGS[data["auth_method"]]
-                for setting in ATLASSIAN_CREDENTIAL_KEYS:
-                    field = chosen.get(setting)
-                    save_setting(setting, data[field] if field else "")
-
-                # Project settings
-                save_setting("ATLASSIAN_PROJECT_ID", data["project_id"])
-                save_setting("ATLASSIAN_USE_OLD_API", data.get("use_old_api", False))
-                save_setting(
-                    "ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED",
-                    data.get("custom_field_mapping_enabled", True),
+                AtlassianConnectionSettings.change(
+                    connection, source=Source.API, user=request.user
                 )
+                AtlassianSettings.change(options, source=Source.API, user=request.user)
 
                 # Activate selected request types in database
                 if data.get("issue_types"):
@@ -2494,53 +2518,6 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
                         models.RequestType.objects.filter(name=name).update(
                             is_active=True, order=idx
                         )
-
-                # Optional field mappings
-                if data.get("reporter_field"):
-                    save_setting("ATLASSIAN_REPORTER_FIELD", data["reporter_field"])
-                if data.get("impact_field"):
-                    save_setting("ATLASSIAN_IMPACT_FIELD", data["impact_field"])
-                if data.get("organisation_field"):
-                    save_setting(
-                        "ATLASSIAN_ORGANISATION_FIELD", data["organisation_field"]
-                    )
-                if data.get("project_field"):
-                    save_setting("ATLASSIAN_PROJECT_FIELD", data["project_field"])
-                if data.get("affected_resource_field"):
-                    save_setting(
-                        "ATLASSIAN_AFFECTED_RESOURCE_FIELD",
-                        data["affected_resource_field"],
-                    )
-                if data.get("caller_field"):
-                    save_setting("ATLASSIAN_CALLER_FIELD", data["caller_field"])
-                if data.get("template_field"):
-                    save_setting("ATLASSIAN_TEMPLATE_FIELD", data["template_field"])
-                if data.get("sla_field"):
-                    save_setting("ATLASSIAN_SLA_FIELD", data["sla_field"])
-                if data.get("resolution_sla_field"):
-                    save_setting(
-                        "ATLASSIAN_RESOLUTION_SLA_FIELD",
-                        data["resolution_sla_field"],
-                    )
-                if data.get("satisfaction_field"):
-                    save_setting(
-                        "ATLASSIAN_SATISFACTION_FIELD", data["satisfaction_field"]
-                    )
-                if data.get("request_feedback_field"):
-                    save_setting(
-                        "ATLASSIAN_REQUEST_FEEDBACK_FIELD",
-                        data["request_feedback_field"],
-                    )
-                if data.get("waldur_backend_id_field"):
-                    save_setting(
-                        "ATLASSIAN_WALDUR_BACKEND_ID_FIELD",
-                        data["waldur_backend_id_field"],
-                    )
-                if data.get("default_offering_issue_type"):
-                    save_setting(
-                        "ATLASSIAN_DEFAULT_OFFERING_ISSUE_TYPE",
-                        data["default_offering_issue_type"],
-                    )
 
             return response.Response(
                 {
@@ -2588,31 +2565,41 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
             .values_list("name", flat=True)
         )
 
+        atlassian_connection_settings = AtlassianConnectionSettings.load()
+        defaults = AtlassianConnectionSettings()
+
+        def configured(name):
+            """Empty for a placeholder default (https://example.com/, USERNAME,
+            PASSWORD), which must not be mistaken for configuration."""
+            value = getattr(atlassian_connection_settings, name)
+            return "" if value == getattr(defaults, name) else value
+
+        atlassian_settings = AtlassianSettings.load()
         settings_data = {
-            "ATLASSIAN_API_URL": _configured_setting("ATLASSIAN_API_URL"),
-            "ATLASSIAN_PROJECT_ID": config.ATLASSIAN_PROJECT_ID,
-            "ATLASSIAN_VERIFY_SSL": config.ATLASSIAN_VERIFY_SSL,
-            "ATLASSIAN_USE_OLD_API": config.ATLASSIAN_USE_OLD_API,
+            "ATLASSIAN_API_URL": configured("api_url"),
+            "ATLASSIAN_PROJECT_ID": atlassian_settings.project_id,
+            "ATLASSIAN_VERIFY_SSL": atlassian_connection_settings.verify_ssl,
+            "ATLASSIAN_USE_OLD_API": atlassian_settings.use_old_api,
             # Issue types are now stored in RequestType model
             "ATLASSIAN_ISSUE_TYPES": active_request_types,
-            "ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED": config.ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED,
-            "ATLASSIAN_REPORTER_FIELD": config.ATLASSIAN_REPORTER_FIELD,
-            "ATLASSIAN_IMPACT_FIELD": config.ATLASSIAN_IMPACT_FIELD,
-            "ATLASSIAN_ORGANISATION_FIELD": config.ATLASSIAN_ORGANISATION_FIELD,
-            "ATLASSIAN_PROJECT_FIELD": config.ATLASSIAN_PROJECT_FIELD,
-            "ATLASSIAN_AFFECTED_RESOURCE_FIELD": config.ATLASSIAN_AFFECTED_RESOURCE_FIELD,
-            "ATLASSIAN_CALLER_FIELD": config.ATLASSIAN_CALLER_FIELD,
-            "ATLASSIAN_TEMPLATE_FIELD": config.ATLASSIAN_TEMPLATE_FIELD,
-            "ATLASSIAN_SLA_FIELD": config.ATLASSIAN_SLA_FIELD,
-            "ATLASSIAN_RESOLUTION_SLA_FIELD": config.ATLASSIAN_RESOLUTION_SLA_FIELD,
-            "ATLASSIAN_SATISFACTION_FIELD": config.ATLASSIAN_SATISFACTION_FIELD,
-            "ATLASSIAN_REQUEST_FEEDBACK_FIELD": config.ATLASSIAN_REQUEST_FEEDBACK_FIELD,
-            "ATLASSIAN_WALDUR_BACKEND_ID_FIELD": config.ATLASSIAN_WALDUR_BACKEND_ID_FIELD,
-            "ATLASSIAN_DEFAULT_OFFERING_ISSUE_TYPE": config.ATLASSIAN_DEFAULT_OFFERING_ISSUE_TYPE,
+            "ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED": atlassian_settings.custom_issue_field_mapping_enabled,
+            "ATLASSIAN_REPORTER_FIELD": atlassian_settings.reporter_field,
+            "ATLASSIAN_IMPACT_FIELD": atlassian_settings.impact_field,
+            "ATLASSIAN_ORGANISATION_FIELD": atlassian_settings.organisation_field,
+            "ATLASSIAN_PROJECT_FIELD": atlassian_settings.project_field,
+            "ATLASSIAN_AFFECTED_RESOURCE_FIELD": atlassian_settings.affected_resource_field,
+            "ATLASSIAN_CALLER_FIELD": atlassian_settings.caller_field,
+            "ATLASSIAN_TEMPLATE_FIELD": atlassian_settings.template_field,
+            "ATLASSIAN_SLA_FIELD": atlassian_settings.sla_field,
+            "ATLASSIAN_RESOLUTION_SLA_FIELD": atlassian_settings.resolution_sla_field,
+            "ATLASSIAN_SATISFACTION_FIELD": atlassian_settings.satisfaction_field,
+            "ATLASSIAN_REQUEST_FEEDBACK_FIELD": atlassian_settings.request_feedback_field,
+            "ATLASSIAN_WALDUR_BACKEND_ID_FIELD": atlassian_settings.waldur_backend_id_field,
+            "ATLASSIAN_DEFAULT_OFFERING_ISSUE_TYPE": atlassian_settings.default_offering_issue_type,
             # Credentials info for pre-filling (secrets are not returned)
-            "ATLASSIAN_EMAIL": config.ATLASSIAN_EMAIL,
-            "ATLASSIAN_USERNAME": _configured_setting("ATLASSIAN_USERNAME"),
-            "ATLASSIAN_OAUTH2_CLIENT_ID": config.ATLASSIAN_OAUTH2_CLIENT_ID,
+            "ATLASSIAN_EMAIL": atlassian_connection_settings.email,
+            "ATLASSIAN_USERNAME": configured("username"),
+            "ATLASSIAN_OAUTH2_CLIENT_ID": atlassian_connection_settings.oauth2_client_id,
         }
         # The configured auth method, in the backend's order of preference
         settings_data["auth_method"] = next(
@@ -2621,15 +2608,15 @@ class AtlassianSettingsDiscoveryViewSet(CheckExtensionMixin, core_views.ActionsV
                 for method, configured in (
                     (
                         "oauth2_client_credentials",
-                        config.ATLASSIAN_OAUTH2_CLIENT_ID
-                        and config.ATLASSIAN_OAUTH2_CLIENT_SECRET,
+                        atlassian_connection_settings.oauth2_client_id
+                        and atlassian_connection_settings.oauth2_client_secret,
                     ),
                     (
                         "personal_access_token",
-                        config.ATLASSIAN_PERSONAL_ACCESS_TOKEN,
+                        atlassian_connection_settings.personal_access_token,
                     ),
-                    ("api_token", config.ATLASSIAN_TOKEN),
-                    ("basic", _configured_setting("ATLASSIAN_PASSWORD")),
+                    ("api_token", atlassian_connection_settings.token),
+                    ("basic", configured("password")),
                 )
                 if configured
             ),

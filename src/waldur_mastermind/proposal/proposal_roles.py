@@ -34,7 +34,6 @@ from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, 
 from django.utils import timezone
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
@@ -61,6 +60,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
     parse_contributor_source,
 )
+from waldur_mastermind.proposal.settings_groups import ReviewerSettings
 
 # How a step or a contribution names a role in configuration strings:
 # ``proposal_role:<pk or uuid>``.
@@ -632,7 +632,7 @@ def detect_conflicts(
     fails is logged and records nothing: the assignment is checked against
     what is on record, as before.
     """
-    if not config.COI_DETECTION_ENABLED:
+    if not ReviewerSettings.load().coi_detection_enabled:
         return []
     if proposal.state in CLOSED_PROPOSAL_STATES:
         return []

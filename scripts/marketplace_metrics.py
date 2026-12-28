@@ -91,10 +91,12 @@ PRE_SERIALIZER_FIELDS = "waldur_core.core.signals.pre_serializer_fields"
 # as public when one of the parts after ``waldur_mastermind.marketplace`` is
 # one of these; ``models`` is public but reported apart, as read-model access.
 # An aggregate's ``*_checks`` module is its rules, which another app's
-# serializer calls as the marketplace's own do (#1578).
+# serializer calls as the marketplace's own do (#1578). ``settings_groups`` is
+# read by other apps as ``config.<KEY>`` was, with the types declared.
 PUBLIC_SURFACE = {
     "models",
     "enums",
+    "settings_groups",
     "services",
     "queries",
     "events",
@@ -885,7 +887,7 @@ def external_imports(files: Iterable[SourceFile]) -> dict[str, list[Site]]:
     Counts each imported name (``from x import a, b`` is two) of a module
     outside ``waldur_mastermind.marketplace`` whose target is inside it.
     ``bypass`` targets are outside the public surface (``PUBLIC_SURFACE``:
-    models, enums, services, queries, events, plugins, processors,
+    models, enums, settings_groups, services, queries, events, plugins, processors,
     api_extensions, and the kernel modules in ``PUBLIC_KERNEL_MODULES``).
     ``read_model`` targets (``models``) are allowed and
     reported apart. Imports carrying a ``tach-ignore`` directive are skipped,

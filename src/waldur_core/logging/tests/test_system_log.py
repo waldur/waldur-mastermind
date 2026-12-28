@@ -10,10 +10,12 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.configuration import registry
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.tests.helpers import dropped_connection, lost_default_connection
 from waldur_core.logging.log import DatabaseLogHandler, _close_lost_connection
 from waldur_core.logging.models import SystemLog
+from waldur_core.logging.settings_groups import LogSettings
 from waldur_core.logging.tests.factories import SystemLogFactory
 from waldur_core.structure.tests import fixtures as structure_fixtures
 
@@ -271,6 +273,14 @@ class DatabaseLogHandlerTest(test.APITestCase):
         self.assertEqual(SystemLog.objects.count(), 1)
 
 
+# The whole settings group: reading one that is not overridden would be the first
+# to meet the lost connection, before the write under test.
+LOG_SETTINGS = {
+    **{key: registry.default(key) for key in LogSettings.keys().values()},
+    "SYSTEM_LOG_ENABLED": True,
+}
+
+
 class DatabaseLogHandlerLostConnectionTest(SimpleTestCase):
     """A process that logs outside requests and tasks must not keep a lost connection.
 
@@ -313,7 +323,7 @@ class DatabaseLogHandlerLostConnectionTest(SimpleTestCase):
             )
         )
 
-    @override_config(SYSTEM_LOG_ENABLED=True)
+    @override_config(**LOG_SETTINGS)
     def test_a_batch_that_hit_a_lost_connection_is_written_on_a_new_one(self):
         handler = DatabaseLogHandler(buffer_size=1)
         wrapper = connections[DEFAULT_DB_ALIAS]
@@ -328,7 +338,7 @@ class DatabaseLogHandlerLostConnectionTest(SimpleTestCase):
         self.assertEqual(len(messages), 1)
         self.assertIn("through the lost connection", messages[0])
 
-    @override_config(SYSTEM_LOG_ENABLED=True)
+    @override_config(**LOG_SETTINGS)
     def test_a_batch_that_finds_the_connection_dropped_is_written_on_a_new_one(self):
         """The usual case: the write itself is the first to meet the dropped
         connection, which psycopg still reported open."""
@@ -345,7 +355,7 @@ class DatabaseLogHandlerLostConnectionTest(SimpleTestCase):
         self.assertEqual(len(messages), 1)
         self.assertIn("first through the dropped connection", messages[0])
 
-    @override_config(SYSTEM_LOG_ENABLED=True)
+    @override_config(**LOG_SETTINGS)
     def test_a_batch_is_written_after_django_replaced_the_lost_connection(self):
         """bulk_create makes a batch it splits into several inserts one
         transaction. When that fails on a lost connection, Django closes it and
@@ -369,7 +379,7 @@ class DatabaseLogHandlerLostConnectionTest(SimpleTestCase):
         self.assertEqual(bulk_create.call_count, 2)
         self.assertEqual(len(self.stored_messages()), 1)
 
-    @override_config(SYSTEM_LOG_ENABLED=True)
+    @override_config(**LOG_SETTINGS)
     def test_a_retry_that_loses_its_connection_too_leaves_none_behind(self):
         handler = DatabaseLogHandler(buffer_size=1)
         wrapper = connections[DEFAULT_DB_ALIAS]
@@ -386,7 +396,7 @@ class DatabaseLogHandlerLostConnectionTest(SimpleTestCase):
 
         self.assertEqual(self.stored_messages(), [])
 
-    @override_config(SYSTEM_LOG_ENABLED=True)
+    @override_config(**LOG_SETTINGS)
     def test_a_batch_is_dropped_while_the_database_is_still_down(self):
         handler = DatabaseLogHandler(buffer_size=1)
         wrapper = connections[DEFAULT_DB_ALIAS]
@@ -412,7 +422,7 @@ class DatabaseLogHandlerLostConnectionTest(SimpleTestCase):
 
             self.assertIs(wrapper.connection, lost)
 
-    @override_config(SYSTEM_LOG_ENABLED=True)
+    @override_config(**LOG_SETTINGS)
     def test_a_live_connection_survives_a_failed_write(self):
         handler = DatabaseLogHandler(buffer_size=1)
         wrapper = connections[DEFAULT_DB_ALIAS]

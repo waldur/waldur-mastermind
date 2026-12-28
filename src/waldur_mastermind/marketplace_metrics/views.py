@@ -14,7 +14,6 @@ from rest_framework import decorators, exceptions, permissions, status, views
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import views as core_views
 from waldur_core.core.exceptions import IncorrectStateException
@@ -34,6 +33,7 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.permissions import is_staff
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums, filters, ingest, models, otlp, packs, query, serializers, tasks
 
@@ -50,7 +50,7 @@ class RetentionPolicyViewSet(core_views.ActionsViewSet):
     }
 
     def perform_destroy(self, instance):
-        if instance.name == config.METRICS_DEFAULT_RETENTION_POLICY:
+        if instance.name == MetricsSettings.load().default_retention_policy:
             raise IncorrectStateException(
                 _("Cannot remove the default retention policy.")
             )

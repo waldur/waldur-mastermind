@@ -17,7 +17,6 @@ from waldur_core.checklist import locks as checklist_locks
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.mixins import UserChecklistMixin
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import exceptions as core_exceptions
 from waldur_core.core import validators as core_validators
@@ -27,6 +26,7 @@ from waldur_core.core.views import ActionsViewSet
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import permissions as structure_permissions
+from waldur_mastermind.marketplace.settings_groups import ServiceDeskSettings
 
 from . import audience, enums, exports, filters, models, serializers, tasks, utils
 
@@ -377,7 +377,7 @@ class FeedbackCollectorViewSet(ActionsViewSet):
 
 
 def support_is_enabled(report):
-    if not config.WALDUR_SUPPORT_ENABLED:
+    if not ServiceDeskSettings.load().enabled:
         raise exceptions.ValidationError("Support is disabled.")
 
 

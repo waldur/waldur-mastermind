@@ -36,7 +36,6 @@ from drf_spectacular.utils import OpenApiParameter
 from rest_framework import exceptions, status
 from rest_framework.throttling import ScopedRateThrottle
 
-from waldur_core.configuration import config
 from waldur_core.core.auth_utils import (
     AUTH_METHOD_OIDC,
     AUTH_METHOD_PAT,
@@ -50,6 +49,7 @@ from waldur_core.core.serializers import (
     ReauthenticationChallengeSerializer,
     ReauthenticationThrottledSerializer,
 )
+from waldur_core.core.settings_groups import SessionSettings
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.passkeys import policy as passkey_policy
@@ -159,7 +159,9 @@ def is_method_available(user: User, method: str) -> bool:
 
 
 def grant_lifetime() -> timedelta:
-    return timedelta(seconds=config.REAUTHENTICATION_GRANT_LIFETIME_SECONDS)
+    return timedelta(
+        seconds=SessionSettings.load().reauthentication_grant_lifetime_seconds
+    )
 
 
 # The actions whose grant is not used up by its first use. Each hands the user
@@ -175,7 +177,9 @@ REUSABLE_ACTIONS = (
 
 def reuse_window() -> timedelta:
     # A negative setting means no reuse, not a window that ended in the past.
-    return timedelta(seconds=max(0, config.REAUTHENTICATION_REVEAL_REUSE_SECONDS))
+    return timedelta(
+        seconds=max(0, SessionSettings.load().reauthentication_reveal_reuse_seconds)
+    )
 
 
 def reuse_seconds(action) -> int:

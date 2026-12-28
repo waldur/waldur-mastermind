@@ -17,9 +17,9 @@ from typing import Any
 from django.db.models import Case, F, IntegerField, Value, When
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core.fields import StringUUID
 from waldur_core.core.models import User
+from waldur_core.user_actions.settings_groups import UserActionsSettings
 
 from . import models
 from .providers import (
@@ -61,7 +61,7 @@ def is_legacy_queue_enabled() -> bool:
     read only by the frontend, and it now gates the standalone user-actions
     page rather than this feed.
     """
-    return config.USER_ACTIONS_ENABLED
+    return UserActionsSettings.load().enabled
 
 
 def _hex_uuid(value):

@@ -24,7 +24,6 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.utils import html
 
-from waldur_core.configuration import config
 from waldur_core.core import access, contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
@@ -110,6 +109,7 @@ from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,
     serialize_secret_statuses,
 )
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_mastermind.marketplace.shared import (
     spending_limit_serializers as shared_spending_limit_serializers,
 )
@@ -1019,7 +1019,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     def _load_requires_reconsent(user, resources) -> dict:
         """``get_user_requires_reconsent`` for a page of resources, by resource
         id."""
-        if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+        if not OfferingAccessSettings.load().enforce_user_consent_for_offerings:
             return {}
         if user.is_staff or user.is_support:
             return {}

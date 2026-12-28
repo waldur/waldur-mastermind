@@ -27,7 +27,6 @@ from rest_framework import viewsets as rf_viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import serializers as core_serializers
@@ -52,6 +51,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import queries as resources_queries
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.reporting import serializers as stats_serializers
 
@@ -481,7 +481,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 sp_offerings = catalog_models.Offering.objects.filter(
                     customer=sp.customer
                 )
-                if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+                if OfferingAccessSettings.load().enforce_user_consent_for_offerings:
                     consented_user_ids = (
                         catalog_models.UserOfferingConsent.objects.filter(
                             offering__in=sp_offerings,

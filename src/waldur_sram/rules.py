@@ -25,7 +25,6 @@ from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import add_user, validate_role_grant
@@ -33,6 +32,7 @@ from waldur_core.structure.models import Customer, Project
 
 from . import models
 from .roles import RULE_SOURCE_PREFIX
+from .settings_groups import SramSettings
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ _FORMAT_ERRORS = (KeyError, IndexError, ValueError, AttributeError, TypeError)
 
 def enabled() -> bool:
     """While SRAM is switched off, nothing SRAM-made is maintained."""
-    return bool(config.SRAM_INTEGRATION_ENABLED)
+    return SramSettings.load().integration_enabled
 
 
 def validate_pattern(pattern: str, match: str) -> None:

@@ -10,11 +10,11 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
 
-from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums
 
@@ -166,7 +166,7 @@ class MetricDefinition(
     @property
     def late_data_window(self):
         """Days back a point may be timestamped: its own, else the global."""
-        return self.late_data_days or config.METRICS_LATE_DATA_DAYS
+        return self.late_data_days or MetricsSettings.load().late_data_days
 
 
 PACK_KEY_VALIDATOR = RegexValidator(

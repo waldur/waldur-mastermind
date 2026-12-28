@@ -4,8 +4,8 @@ from celery import shared_task
 from django.core.exceptions import ObjectDoesNotExist
 from python_freeipa import exceptions as freeipa_exceptions
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_freeipa.settings_groups import FreeIPASettings
 
 from . import models, utils
 from .backend import FreeIPABackend
@@ -24,11 +24,12 @@ def schedule_sync():
         )
         return
 
-    if not config.FREEIPA_ENABLED:
+    freeipa_settings = FreeIPASettings.load()
+    if not freeipa_settings.enabled:
         logger.debug("Skipping FreeIPA synchronization because plugin is disabled.")
         return
 
-    if not config.FREEIPA_GROUP_SYNCHRONIZATION_ENABLED:
+    if not freeipa_settings.group_synchronization_enabled:
         logger.debug(
             "Skipping FreeIPA group synchronization because this feature is disabled."
         )
@@ -44,7 +45,7 @@ def sync_groups():
     This task is used by Celery beat in order to periodically
     schedule FreeIPA group synchronization.
     """
-    if not config.FREEIPA_ENABLED:
+    if not FreeIPASettings.load().enabled:
         return
 
     schedule_sync()
@@ -66,7 +67,7 @@ def schedule_sync_names():
 @shared_task(name="waldur_freeipa.sync_names")
 def sync_names():
     """Synchronize user names between Waldur and FreeIPA backend."""
-    if not config.FREEIPA_ENABLED:
+    if not FreeIPASettings.load().enabled:
         return
 
     FreeIPABackend().synchronize_names()

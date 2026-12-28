@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib import admin
 
-from waldur_core.configuration import config
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import models, retention
 
@@ -27,7 +27,10 @@ class RetentionPolicyAdmin(admin.ModelAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         # Definitions without a policy follow the default one by its name.
-        if obj is not None and obj.name == config.METRICS_DEFAULT_RETENTION_POLICY:
+        if (
+            obj is not None
+            and obj.name == MetricsSettings.load().default_retention_policy
+        ):
             return ("name",)
         return ()
 

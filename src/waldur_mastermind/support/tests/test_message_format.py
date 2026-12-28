@@ -229,7 +229,7 @@ class IssueDescriptionFooterTest(TestCase):
     def render(self, resource):
         project = resource.project
         return render_issue_template(
-            "ATLASSIAN_DESCRIPTION_TEMPLATE",
+            "",
             "description",
             {
                 "description": "Body",

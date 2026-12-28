@@ -62,10 +62,10 @@ from django.template.loader import get_template
 from django.template.smartif import TokenBase
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import Notification, NotificationTemplate
 from waldur_core.core.service_access import names_calls
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.core.templatetags import waldur_dates
 from waldur_core.structure.notifications import ProposalSection
 from waldur_mastermind.proposal.models import (
@@ -209,7 +209,7 @@ def _now():
     return timezone.now()
 
 
-_SITE = ("site_name", "The portal's name.", lambda: config.SITE_NAME)
+_SITE = ("site_name", "The portal's name.", lambda: SiteSettings.load().site_name)
 _PROPOSAL = ("proposal_name", "The proposal's name.", "Example proposal")
 _CALL = ("call_name", "The call's name.", "Example call")
 _ROUND = ("round_name", "The round's name.", "Example round")
@@ -329,7 +329,7 @@ _URL = "https://portal.example/"
 # otherwise are given with it. One without an example here is its context's
 # default, or its own name in words.
 _EXAMPLES = {
-    "site_name": lambda: config.SITE_NAME,
+    "site_name": lambda: SiteSettings.load().site_name,
     "proposal_name": "Example proposal",
     "call_name": "Example call",
     "round_name": "Example round",

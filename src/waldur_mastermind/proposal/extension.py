@@ -1,12 +1,18 @@
 from datetime import timedelta
 
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.proposal import settings_groups
 
 
 class ProposalExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_mastermind.proposal"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def is_assembly():

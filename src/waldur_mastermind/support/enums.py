@@ -1,11 +1,6 @@
 from django.db import models
 
-
-class SupportBackendType(models.TextChoices):
-    BASIC = "basic", "Basic"
-    ATLASSIAN = "atlassian", "Atlassian"
-    ZAMMAD = "zammad", "Zammad"
-    SMAX = "smax", "SMAX"
+from waldur_mastermind.marketplace.enums import SupportBackendType  # noqa: F401
 
 
 class ProviderHelpdeskBackendTypes(models.TextChoices):
@@ -48,3 +43,20 @@ class SupportWebhookEvent(models.IntegerChoices):
 
 
 JIRA_WEBHOOK_EVENT_MAP = {label: value for value, label in SupportWebhookEvent.choices}
+
+
+class ZammadArticleTypes(models.TextChoices):
+    """The article types of Zammad, by its names."""
+
+    EMAIL = "email", "email"
+    PHONE = "phone", "phone"
+    WEB = "web", "web"
+    NOTE = "note", "note"
+    SMS = "sms", "sms"
+    CHAT = "chat", "chat"
+    FAX = "fax", "fax"
+    TWITTER_STATUS = "twitter status", "twitter status"
+    TWITTER_DIRECT_MESSAGE = "twitter direct-message", "twitter direct-message"
+    FACEBOOK_FEED_POST = "facebook feed post", "facebook feed post"
+    FACEBOOK_FEED_COMMENT = "facebook feed comment", "facebook feed comment"
+    TELEGRAM_PERSONAL_MESSAGE = "telegram personal-message", "telegram personal-message"

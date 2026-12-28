@@ -13,7 +13,6 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.chat.anonymous.helpers import build_anonymous_messages
 from waldur_mastermind.chat.context_assembler import (
@@ -29,6 +28,10 @@ from waldur_mastermind.chat.health_checks import (
     LLMResponseHealthCheck,
 )
 from waldur_mastermind.chat.llm_streamer import LLMStreamer
+from waldur_mastermind.chat.settings_groups import (
+    AssistantModelSettings,
+    AssistantSettings,
+)
 from waldur_mastermind.chat.tools.marketplace.helpers import (
     is_public_marketplace_enabled,
 )
@@ -253,24 +256,27 @@ class Command(BaseCommand):
 
         # Display configuration
         self.stdout.write(self.style.SUCCESS("Configuration:"))
-        self.stdout.write(f"  AI_ASSISTANT_ENABLED: {config.AI_ASSISTANT_ENABLED}")
+        self.stdout.write(f"  AI_ASSISTANT_ENABLED: {AssistantSettings.load().enabled}")
+        assistant_model_settings = AssistantModelSettings.load()
         self.stdout.write(
-            f"  AI_ASSISTANT_BACKEND_TYPE: {config.AI_ASSISTANT_BACKEND_TYPE}"
+            f"  AI_ASSISTANT_BACKEND_TYPE: {assistant_model_settings.backend_type}"
         )
-        self.stdout.write(f"  AI_ASSISTANT_MODEL: {config.AI_ASSISTANT_MODEL}")
+        self.stdout.write(f"  AI_ASSISTANT_MODEL: {assistant_model_settings.model}")
 
         # Mask the token for security
-        if config.AI_ASSISTANT_API_URL:
-            self.stdout.write(f"  AI_ASSISTANT_API_URL: {config.AI_ASSISTANT_API_URL}")
+        if assistant_model_settings.api_url:
+            self.stdout.write(
+                f"  AI_ASSISTANT_API_URL: {assistant_model_settings.api_url}"
+            )
         else:
             self.stdout.write(self.style.WARNING("  AI_ASSISTANT_API_URL: [not set]"))
 
-        if config.AI_ASSISTANT_API_TOKEN:
+        if assistant_model_settings.api_token:
             # Show first 8 chars and mask the rest
             token_preview = (
-                config.AI_ASSISTANT_API_TOKEN[:8]
+                assistant_model_settings.api_token[:8]
                 + "..."
-                + config.AI_ASSISTANT_API_TOKEN[-4:]
+                + assistant_model_settings.api_token[-4:]
             )
             self.stdout.write(f"  AI_ASSISTANT_API_TOKEN: {token_preview}")
         else:
@@ -597,6 +603,7 @@ class Command(BaseCommand):
                         try:
                             start_time = time.time()
 
+                            assistant_model_settings = AssistantModelSettings.load()
                             if scenario.role == "anonymous":
                                 # Same construction as the anonymous view:
                                 # no user (which selects the anonymous
@@ -605,10 +612,10 @@ class Command(BaseCommand):
                                 messages = build_anonymous_messages(input_text)
                                 streamer = LLMStreamer(
                                     messages,
-                                    config.AI_ASSISTANT_API_URL,
-                                    config.AI_ASSISTANT_API_TOKEN,
+                                    assistant_model_settings.api_url,
+                                    assistant_model_settings.api_token,
                                     user=None,
-                                    worker_timeout=config.AI_ASSISTANT_STREAM_TIMEOUT_SECONDS,
+                                    worker_timeout=assistant_model_settings.stream_timeout_seconds,
                                     tool_choice_override="required",
                                 )
                             else:
@@ -622,11 +629,11 @@ class Command(BaseCommand):
                                 # --preload-tools.
                                 streamer = LLMStreamer(
                                     messages,
-                                    config.AI_ASSISTANT_API_URL,
-                                    config.AI_ASSISTANT_API_TOKEN,
+                                    assistant_model_settings.api_url,
+                                    assistant_model_settings.api_token,
                                     user=run_user,
                                     preload_all_tools=preload_tools,
-                                    worker_timeout=config.AI_ASSISTANT_STREAM_TIMEOUT_SECONDS,
+                                    worker_timeout=assistant_model_settings.stream_timeout_seconds,
                                 )
 
                             # Iterate through stream to complete the request
@@ -844,8 +851,9 @@ class Command(BaseCommand):
             )
 
         assistant = options["assistant"] or options["judge"]
+        assistant_model_settings = AssistantModelSettings.load()
         if assistant and not (
-            config.AI_ASSISTANT_API_URL and config.AI_ASSISTANT_MODEL
+            assistant_model_settings.api_url and assistant_model_settings.model
         ):
             raise CommandError(
                 "--assistant needs AI_ASSISTANT_API_URL and AI_ASSISTANT_MODEL set."
@@ -856,13 +864,14 @@ class Command(BaseCommand):
             token = (
                 os.environ.get(token_env, "")
                 if token_env
-                else config.AI_ASSISTANT_API_TOKEN
+                else assistant_model_settings.api_token
             )
             judge = docs_evaluation.JudgeConfig(
-                url=options["judge_url"] or config.AI_ASSISTANT_API_URL,
+                url=options["judge_url"] or assistant_model_settings.api_url,
                 token=token,
-                model=options["judge_model"] or config.AI_ASSISTANT_MODEL,
-                backend=options["judge_backend"] or config.AI_ASSISTANT_BACKEND_TYPE,
+                model=options["judge_model"] or assistant_model_settings.model,
+                backend=options["judge_backend"]
+                or assistant_model_settings.backend_type,
             )
 
         # Creating users and switching settings logs an event each; the

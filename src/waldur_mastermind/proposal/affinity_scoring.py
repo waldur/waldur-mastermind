@@ -13,7 +13,6 @@ from typing import Any, TypedDict, cast
 
 from django.db.models import Prefetch
 
-from waldur_core.configuration import config as constance_config
 from waldur_mastermind.proposal import models, reviewer_standing
 from waldur_mastermind.proposal.enums import (
     AffinityMatrixScopes,
@@ -25,6 +24,7 @@ from waldur_mastermind.proposal.enums import (
     ReviewerStandings,
     SuggestionSourceTypes,
 )
+from waldur_mastermind.proposal.settings_groups import ReviewerSettings
 
 
 def tokenize(text: str) -> list[str]:
@@ -507,7 +507,7 @@ def expertise_match_by_user(
     users already sit on the call's panel or team, as pool members do.
     Users left out get no score.
     """
-    if not user_ids or not constance_config.REVIEWER_PROFILES_ENABLED:
+    if not user_ids or not ReviewerSettings.load().reviewer_profiles_enabled:
         return {}
     profiles = list(
         models.ReviewerProfile.objects.eligible()
@@ -886,7 +886,7 @@ def compute_suggestions_for_call_configurable(
         .prefetch_related("expertise_set", "publications")
     )
 
-    if not constance_config.REVIEWER_PROFILES_ENABLED:
+    if not ReviewerSettings.load().reviewer_profiles_enabled:
         reviewers = reviewers.none()
     # The call's reviewer eligibility, when it sets one, admits the rest.
     admits = reviewer_standing.admission_check(call)

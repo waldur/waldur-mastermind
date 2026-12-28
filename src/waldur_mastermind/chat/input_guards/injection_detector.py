@@ -2,7 +2,6 @@ import logging
 import re
 import unicodedata
 
-from waldur_core.configuration import config
 from waldur_mastermind.chat.input_guards.base import (
     BaseDetector,
     DetectionAction,
@@ -10,6 +9,7 @@ from waldur_mastermind.chat.input_guards.base import (
     SeverityLevel,
 )
 from waldur_mastermind.chat.input_guards.injection_patterns import ALL_PATTERNS
+from waldur_mastermind.chat.settings_groups import AssistantConversationSettings
 
 logger = logging.getLogger(__name__)
 
@@ -195,9 +195,9 @@ class RegexDetector(BaseDetector):
 
     def _is_allowlisted(self, text: str) -> bool:
         try:
-            allowlist_raw = getattr(config, "AI_ASSISTANT_INJECTION_ALLOWLIST", "")
+            allowlist_raw = AssistantConversationSettings.load().injection_allowlist
         except Exception:
-            logger.exception("Failed to read AI_ASSISTANT_INJECTION_ALLOWLIST config")
+            logger.exception("Failed to read AI_ASSISTANT_INJECTION_ALLOWLIST")
             return False
         allowlist = [
             phrase.strip() for phrase in allowlist_raw.split(",") if phrase.strip()

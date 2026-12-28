@@ -30,13 +30,13 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from waldur_core.configuration import config
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import PosixIdSources
 from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
+from waldur_mastermind.marketplace.posix.settings_groups import PosixIdPoolSettings
 
 logger = logging.getLogger(__name__)
 
@@ -838,7 +838,7 @@ def get_pool_stats(pool: posix_models.PosixIdPool) -> dict:
     range, so project groups count against the group GID range when the pool
     has one. A range the pool does not manage is reported as ``None``.
     """
-    stats = {"utilization_threshold": config.POSIX_ID_POOL_UTILIZATION_THRESHOLD}
+    stats = {"utilization_threshold": PosixIdPoolSettings.load().utilization_threshold}
     for ns in RANGES:
         if not pool.manages(ns):
             stats[ns] = None

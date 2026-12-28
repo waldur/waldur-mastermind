@@ -4,11 +4,11 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums, models, query, retention
 from .models import ATTRIBUTE_KEY_VALIDATOR
@@ -24,7 +24,7 @@ class RetentionPolicySerializer(serializers.ModelSerializer):
         raw = attrs.get("raw_days", getattr(self.instance, "raw_days", 90))
         hourly = attrs.get("hourly_days", getattr(self.instance, "hourly_days", 400))
         daily = attrs.get("daily_days", getattr(self.instance, "daily_days", None))
-        default = config.METRICS_DEFAULT_RETENTION_POLICY
+        default = MetricsSettings.load().default_retention_policy
         if (
             self.instance is not None
             and self.instance.name == default

@@ -8,7 +8,7 @@ from django.db.models import Exists, Max, OuterRef, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from waldur_core.configuration import config
+from waldur_mastermind.marketplace_metrics.settings_groups import MetricsSettings
 
 from . import enums, models
 
@@ -23,7 +23,7 @@ def default_policy():
     If it is missing, an unsaved policy with the model's defaults stands in,
     so those definitions are still trimmed instead of kept forever.
     """
-    name = config.METRICS_DEFAULT_RETENTION_POLICY
+    name = MetricsSettings.load().default_retention_policy
     policy = models.RetentionPolicy.objects.filter(name=name).first()
     if policy is None:
         logger.warning(
@@ -76,12 +76,12 @@ def late_data_error(late_data_days, policy, definition=None):
 def longest_window_served(policy):
     """The longest late-data window of the definitions this policy keeps."""
     served = Q(retention_policy=policy)
-    if policy.name == config.METRICS_DEFAULT_RETENTION_POLICY:
+    if policy.name == MetricsSettings.load().default_retention_policy:
         served |= Q(retention_policy__isnull=True)
     longest = models.MetricDefinition.objects.filter(served).aggregate(
         longest=Max("late_data_days")
     )["longest"]
-    return max(longest or 0, config.METRICS_LATE_DATA_DAYS)
+    return max(longest or 0, MetricsSettings.load().late_data_days)
 
 
 def raw_days_error(policy, raw):
@@ -96,7 +96,7 @@ def raw_days_error(policy, raw):
     longest = (
         longest_window_served(policy)
         if policy is not None and policy.pk is not None
-        else config.METRICS_LATE_DATA_DAYS
+        else MetricsSettings.load().late_data_days
     )
     if raw <= longest:
         return (
@@ -245,7 +245,9 @@ def purge(offering_metric_id):
 
 
 def purge_archived():
-    cutoff = timezone.now() - datetime.timedelta(days=config.METRICS_ARCHIVE_GRACE_DAYS)
+    cutoff = timezone.now() - datetime.timedelta(
+        days=MetricsSettings.load().archive_grace_days
+    )
     for offering_metric_id in models.OfferingMetric.objects.filter(
         state=enums.OfferingMetricStates.ARCHIVED, modified__lt=cutoff
     ).values_list("id", flat=True):

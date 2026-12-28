@@ -19,7 +19,6 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.core.user_attributes import (
     remove_user_from_isd,
@@ -60,6 +59,7 @@ from waldur_core.users.scim.server.ssh_keys import (
     remove_ssh_keys,
     sync_ssh_keys,
 )
+from waldur_core.users.settings_groups import ScimInboundSettings, UserAccountSettings
 
 if TYPE_CHECKING:
     from django.db.models import Field
@@ -77,15 +77,15 @@ class UsersBaseView(APIView):
 
 
 def _allowed_fields() -> set[str]:
-    return set(config.SCIM_INBOUND_ALLOWED_ATTRIBUTES or [])
+    return set(ScimInboundSettings.load().allowed_attributes)
 
 
 def scim_source() -> str:
-    return config.SCIM_INBOUND_SOURCE_NAME or "scim:default"
+    return ScimInboundSettings.load().source_name or "scim:default"
 
 
 def _ssh_keys_enabled() -> bool:
-    return bool(config.SCIM_INBOUND_SSH_KEYS_ENABLED)
+    return ScimInboundSettings.load().ssh_keys_enabled
 
 
 def _extension_block(body: dict) -> dict:
@@ -124,7 +124,7 @@ def _find_user(body: dict) -> User | None:
     if candidate:
         return candidate
 
-    if getattr(config, "OIDC_MATCHMAKING_BY_EMAIL", False):
+    if UserAccountSettings.load().oidc_matchmaking_by_email:
         primary_email = _primary_email(body.get("emails"))
         if primary_email:
             matches = User.all_objects.filter(email__iexact=primary_email)

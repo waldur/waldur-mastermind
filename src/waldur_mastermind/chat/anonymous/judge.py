@@ -11,7 +11,8 @@ import httpx
 import openai
 from django.contrib.auth.models import AnonymousUser
 
-from waldur_core.configuration import config
+from waldur_core.core.settings_groups import BrandingSettings
+from waldur_mastermind.chat.settings_groups import AssistantModelSettings
 from waldur_mastermind.chat.tools.marketplace.helpers import (
     offerings_queryset_for,
     strip_html_to_text,
@@ -135,7 +136,7 @@ def render_judge_system_prompt(rubric: list[tuple[str, str]] | None = None) -> s
     if rubric is None:
         rubric = build_intent_rubric()
 
-    site_description = (config.SITE_DESCRIPTION or "").strip()
+    site_description = (BrandingSettings.load().site_description or "").strip()
     framing = (
         f"a service-discovery chatbot for {site_description}"
         if site_description
@@ -471,13 +472,14 @@ def build_judge_messages(
 
 
 def call_judge_llm(messages: "list[ChatCompletionMessageParam]") -> JudgeResponse:
+    assistant_model_settings = AssistantModelSettings.load()
     client = openai.OpenAI(
-        api_key=config.AI_ASSISTANT_API_TOKEN,
-        base_url=config.AI_ASSISTANT_API_URL,
+        api_key=assistant_model_settings.api_token,
+        base_url=assistant_model_settings.api_url,
         timeout=httpx.Timeout(60.0, connect=5.0),
     )
     response = client.chat.completions.create(
-        model=config.AI_ASSISTANT_MODEL,
+        model=assistant_model_settings.model,
         messages=messages,
         max_tokens=JUDGE_MAX_TOKENS,
         # temperature=0.0 for reproducible verdicts; some providers reject it but it's widely supported.

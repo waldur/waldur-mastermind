@@ -1,9 +1,9 @@
 from datetime import timedelta
-from unittest import mock
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, GlobalRole, ProjectRole
 from waldur_core.permissions.utils import grant_global_role
@@ -124,14 +124,13 @@ class PendingOrderProviderTest(APITestCase):
         self.assertGreater(len(view_actions), 0)
         self.assertEqual(len(approve_actions), 0)
 
-    @mock.patch("waldur_mastermind.marketplace.user_actions.config")
-    def test_configurable_pending_order_hours(self, mock_config):
+    @override_config(USER_ACTIONS_PENDING_ORDER_HOURS=12)
+    def test_configurable_pending_order_hours(self):
         """Test that pending order hours can be configured via constance"""
         # Add APPROVE_ORDER permission to admin role
         ProjectRole.ADMIN.add_permission(PermissionEnum.APPROVE_ORDER)
 
         # Configure to 12 hours instead of default 24
-        mock_config.USER_ACTIONS_PENDING_ORDER_HOURS = 12
 
         # Create an order that's been pending for 15 hours (> 12 but < 24)
         cutoff = timezone.now() - timedelta(hours=15)
@@ -147,14 +146,13 @@ class PendingOrderProviderTest(APITestCase):
         # Should detect the order since 15h > 12h configured threshold
         self.assertEqual(len(actions), 1)
 
-    @mock.patch("waldur_mastermind.marketplace.user_actions.config")
-    def test_configurable_pending_order_hours_excludes_recent(self, mock_config):
+    @override_config(USER_ACTIONS_PENDING_ORDER_HOURS=48)
+    def test_configurable_pending_order_hours_excludes_recent(self):
         """Test that orders within configured hours are not shown"""
         # Add APPROVE_ORDER permission to admin role
         ProjectRole.ADMIN.add_permission(PermissionEnum.APPROVE_ORDER)
 
         # Configure to 48 hours instead of default 24
-        mock_config.USER_ACTIONS_PENDING_ORDER_HOURS = 48
 
         # Create an order that's been pending for 30 hours (< 48)
         cutoff = timezone.now() - timedelta(hours=30)
@@ -309,10 +307,9 @@ class ExpiringResourceProviderTest(APITestCase):
         actions = self.provider.get_actions_for_user(self.fixture.user)
         self.assertEqual(len(actions), 0)
 
-    @mock.patch("waldur_mastermind.marketplace.user_actions.config")
-    def test_per_offering_reminder_schedule(self, mock_config):
+    @override_config(USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS=[30, 14, 7, 1])
+    def test_per_offering_reminder_schedule(self):
         """Test that offering-specific reminder schedules are used"""
-        mock_config.USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS = [30, 14, 7, 1]
 
         # Configure offering with annual subscription reminder schedule
         resource = self.fixture.resource
@@ -346,10 +343,9 @@ class ExpiringResourceProviderTest(APITestCase):
         # 25 days is in the middle third of schedule → medium urgency
         self.assertEqual(action["urgency"], "medium")
 
-    @mock.patch("waldur_mastermind.marketplace.user_actions.config")
-    def test_per_offering_reminder_schedule_high_urgency(self, mock_config):
+    @override_config(USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS=[30, 14, 7, 1])
+    def test_per_offering_reminder_schedule_high_urgency(self):
         """Test that urgency is high for resources nearing expiration"""
-        mock_config.USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS = [30, 14, 7, 1]
 
         # Configure offering with annual subscription reminder schedule
         resource = self.fixture.resource
@@ -380,10 +376,9 @@ class ExpiringResourceProviderTest(APITestCase):
         # 5 days: active = [90, 60, 30, 14, 7], position = 4, which is >= 2*third → high urgency
         self.assertEqual(action["urgency"], "high")
 
-    @mock.patch("waldur_mastermind.marketplace.user_actions.config")
-    def test_resource_outside_reminder_schedule_not_shown(self, mock_config):
+    @override_config(USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS=[30, 14, 7, 1])
+    def test_resource_outside_reminder_schedule_not_shown(self):
         """Test that resources outside reminder schedule are not shown"""
-        mock_config.USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS = [30, 14, 7, 1]
 
         # Configure offering with monthly subscription (max 30 days)
         resource = self.fixture.resource
@@ -438,10 +433,7 @@ class ExpiringResourceProviderTest(APITestCase):
         offering.plugin_options = {}  # No reminder config
         offering.save()
 
-        with mock.patch(
-            "waldur_mastermind.marketplace.user_actions.config"
-        ) as mock_config:
-            mock_config.USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS = [60, 30, 7]
+        with override_config(USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS=[60, 30, 7]):
             reminders = provider._get_reminder_schedule(offering)
 
         self.assertEqual(reminders, [60, 30, 7])

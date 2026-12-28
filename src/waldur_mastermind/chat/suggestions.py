@@ -14,7 +14,6 @@ from typing import cast
 
 from django.db.models import Q
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.managers import (
@@ -53,6 +52,7 @@ from waldur_mastermind.proposal.models import (
     Review,
     ReviewerProfile,
 )
+from waldur_mastermind.proposal.settings_groups import ReviewerSettings
 
 
 @dataclass(frozen=True)
@@ -93,7 +93,7 @@ def has_paused_resource(access: AccessContext) -> bool:
 
 def has_review_work(access: AccessContext) -> bool:
     user = access.user
-    if config.REVIEWER_PROFILES_ENABLED and (
+    if ReviewerSettings.load().reviewer_profiles_enabled and (
         ReviewerProfile.objects.filter(user=user).exists()
     ):
         return True

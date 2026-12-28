@@ -13,7 +13,7 @@ import traceback
 
 from django.db import connection
 
-from waldur_core.configuration import config
+from waldur_core.logging.settings_groups import LogSettings
 
 
 class EventFormatter(logging.Formatter):
@@ -399,7 +399,7 @@ class DatabaseLogHandler(logging.Handler):
         now = time.time()
         if now - self._enabled_last_check > self._ENABLED_CHECK_INTERVAL:
             try:
-                self._enabled = config.SYSTEM_LOG_ENABLED
+                self._enabled = LogSettings.load().system_log_enabled
             except Exception:
                 # DB may not be ready during startup, or the connection is lost
                 _close_lost_connection()

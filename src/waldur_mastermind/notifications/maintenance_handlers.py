@@ -9,13 +9,15 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 from rest_framework import serializers
 
-from waldur_core.configuration import config
 from waldur_core.core import contributions
 from waldur_mastermind.marketplace.enums import MaintenanceState
 from waldur_mastermind.notifications.maintenance_utils import (
     MaintenanceAnnouncementTemplate,
 )
 from waldur_mastermind.notifications.models import AdminAnnouncement
+from waldur_mastermind.notifications.settings_groups import (
+    MaintenanceAnnouncementSettings,
+)
 
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.maintenance.models import MaintenanceAnnouncement
@@ -93,9 +95,10 @@ def _compute_announcement_window(maintenance):
     reflected. Honours the trailing buffer Constance setting so the banner
     stays visible briefly after completion.
     """
-    notify_before_minutes = config.MAINTENANCE_ANNOUNCEMENT_NOTIFY_BEFORE_MINUTES
+    maintenance_announcement_settings = MaintenanceAnnouncementSettings.load()
+    notify_before_minutes = maintenance_announcement_settings.notify_before_minutes
     trailing_buffer_minutes = int(
-        config.MAINTENANCE_ANNOUNCEMENT_TRAILING_BUFFER_MINUTES
+        maintenance_announcement_settings.trailing_buffer_minutes
     )
 
     start_reference = maintenance.actual_start or maintenance.scheduled_start

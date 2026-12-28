@@ -25,7 +25,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
+from waldur_auth_social.settings_groups import ProviderTokenSettings
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 
@@ -83,9 +83,10 @@ def tokens_needed() -> bool:
     endpoints staff have allowed; a cluster monitor alone is a read-only
     workspace.
     """
+    provider_token_settings = ProviderTokenSettings.load()
     return bool(
-        (config.FIRECREST_ALLOWED_API_URLS or "").strip()
-        or (config.SLURM_MONITOR_ALLOWED_API_URLS or "").strip()
+        provider_token_settings.firecrest_allowed_api_urls.strip()
+        or provider_token_settings.slurm_monitor_allowed_api_urls.strip()
     )
 
 
@@ -333,7 +334,9 @@ def forget_stale_oauth_tokens():
     otherwise those of users who have not signed in for the configured days."""
     tokens = OAuthToken.objects.select_related("user")
     if tokens_needed():
-        cutoff = timezone.now() - timedelta(days=config.OIDC_TOKEN_MAX_IDLE_DAYS)
+        cutoff = timezone.now() - timedelta(
+            days=ProviderTokenSettings.load().oidc_token_max_idle_days
+        )
         tokens = tokens.filter(
             Q(user__last_login__lt=cutoff) | Q(user__last_login__isnull=True)
         )

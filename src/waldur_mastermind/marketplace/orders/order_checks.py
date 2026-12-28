@@ -27,7 +27,6 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import NAME_LENGTH
 from waldur_core.permissions import models as permission_models
@@ -64,6 +63,7 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
 from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
+from waldur_mastermind.marketplace.orders.settings_groups import OrderSettings
 from waldur_mastermind.marketplace.resources import flag_attribution, option_references
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.limits import validate_limits
@@ -180,7 +180,7 @@ def clean_new_order(
 def offering_requires_start_date(offering: catalog_models.Offering) -> bool:
     """Orders for new resources of the offering must carry a start date."""
     return bool(
-        config.ENABLE_ORDER_START_DATE
+        OrderSettings.load().enable_order_start_date
         and LifecyclePluginOptions.of(offering).is_order_start_date_required
     )
 

@@ -15,7 +15,6 @@ from dateutil.relativedelta import relativedelta
 from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
-from waldur_core.configuration import config
 from waldur_core.core.chart_spec import ChartSpec, chart, series
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
@@ -42,6 +41,7 @@ from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.enums import PaymentTypes
 from waldur_mastermind.invoices.models import InvoiceItem
 from waldur_mastermind.invoices.utils import monthly_costs
+from waldur_mastermind.marketplace.settings_groups import MarketplaceBrandingSettings
 
 _SCOPE = {
     "customer_uuid": STRING,
@@ -369,7 +369,7 @@ class ChartCostsTool(BaseTool):
                     "price": _amount(row.get("price")),
                 }
             )
-        currency = config.CURRENCY_NAME or "EUR"
+        currency = MarketplaceBrandingSettings.load().currency_name or "EUR"
         total = sum(row["price"] for row in rows)
         return {
             "type": "success",

@@ -8,7 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase
 
-from waldur_core.configuration import config, registry
+from waldur_core.configuration import config
 from waldur_core.core import logos
 
 
@@ -255,26 +255,8 @@ class DumpConstanceSettingsCommandTest(TestCase):
 
     def test_complex_data_types(self):
         """Test handling of list and dict data types"""
-        # Find settings with complex types
-        list_settings = []
-        dict_settings = []
-
-        for name, options in registry.definitions().items():
-            if len(options) >= 3:
-                config_type = options[2]
-                if config_type == "list_field":
-                    list_settings.append(name)
-                elif config_type == "dict_field":
-                    dict_settings.append(name)
-
-        # Set test values if we have such fields
-        if list_settings:
-            test_list_field = list_settings[0]
-            setattr(self.config, test_list_field, ["item1", "item2", "item3"])
-
-        if dict_settings:
-            test_dict_field = dict_settings[0]
-            setattr(self.config, test_dict_field, {"key1": "value1", "key2": "value2"})
+        config.FREEIPA_BLACKLISTED_USERNAMES = ["item1", "item2", "item3"]
+        config.DOCKER_RUN_OPTIONS = {"key1": "value1", "key2": "value2"}
 
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
             output_file = f.name
@@ -285,29 +267,16 @@ class DumpConstanceSettingsCommandTest(TestCase):
             with open(output_file) as f:
                 settings_data = yaml.safe_load(f)
 
-            # Verify complex types are preserved
-            if list_settings and list_settings[0] in settings_data:
-                self.assertIsInstance(settings_data[list_settings[0]], list)
-                self.assertEqual(
-                    settings_data[list_settings[0]], ["item1", "item2", "item3"]
-                )
-
-            if dict_settings and dict_settings[0] in settings_data:
-                self.assertIsInstance(settings_data[dict_settings[0]], dict)
-                self.assertEqual(
-                    settings_data[dict_settings[0]],
-                    {"key1": "value1", "key2": "value2"},
-                )
-
+            self.assertEqual(
+                settings_data["FREEIPA_BLACKLISTED_USERNAMES"],
+                ["item1", "item2", "item3"],
+            )
+            self.assertEqual(
+                settings_data["DOCKER_RUN_OPTIONS"],
+                {"key1": "value1", "key2": "value2"},
+            )
         finally:
-            if os.path.exists(output_file):
-                os.unlink(output_file)
-
-            # Clean up
-            if list_settings:
-                setattr(self.config, list_settings[0], [])
-            if dict_settings:
-                setattr(self.config, dict_settings[0], {})
+            os.unlink(output_file)
 
     def test_sensitive_field_detection(self):
         """Test that sensitive fields are properly detected and redacted"""

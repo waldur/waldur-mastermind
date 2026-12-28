@@ -21,8 +21,8 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.fields import get_error_detail
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace import billing_mode
@@ -140,10 +140,11 @@ def prepare_resource_for_update_completion(
     resource, invoke renewal billing, and update the final billed cost on the
     renewal history entry.
     """
+    site_settings = SiteSettings.load()
     email_context: dict[str, Any] = {
         "resource_name": resource.name,
-        "support_email": config.SITE_EMAIL,
-        "support_phone": config.SITE_PHONE,
+        "support_email": site_settings.site_email,
+        "support_phone": site_settings.site_phone,
         "order_user": order.created_by.get_full_name() if order.created_by else "",
     }
     plan_changed = bool(order.plan and resource.plan != order.plan)

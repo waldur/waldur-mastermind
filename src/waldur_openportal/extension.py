@@ -1,10 +1,16 @@
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_openportal import settings_groups
 
 
 class OpenPortalExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_openportal"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def django_urls():

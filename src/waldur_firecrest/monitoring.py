@@ -26,7 +26,7 @@ from urllib.parse import quote, urlparse
 
 import requests
 
-from waldur_core.configuration import config
+from waldur_auth_social.settings_groups import ProviderTokenSettings
 from waldur_core.core.chart_spec import MAX_SERIES, ChartSpec, chart, series
 
 from . import allowlist, insights
@@ -55,13 +55,15 @@ class MonitorException(Exception):
 
 
 def allowed_api_urls() -> set[str]:
-    return set(allowlist.parse(config.SLURM_MONITOR_ALLOWED_API_URLS))
+    return set(
+        allowlist.parse(ProviderTokenSettings.load().slurm_monitor_allowed_api_urls)
+    )
 
 
 def token_audience(api_url) -> allowlist.TokenAudience | None:
-    return allowlist.parse(config.SLURM_MONITOR_ALLOWED_API_URLS).get(
-        api_url.rstrip("/")
-    )
+    return allowlist.parse(
+        ProviderTokenSettings.load().slurm_monitor_allowed_api_urls
+    ).get(api_url.rstrip("/"))
 
 
 def is_monitoring_enabled(offering) -> bool:

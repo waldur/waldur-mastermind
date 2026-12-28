@@ -10,7 +10,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import F, Q, Sum
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import hooks
@@ -23,6 +22,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.task_names import task_name
 from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.marketplace.usage.settings_groups import UsagePollingSettings
 
 # Delayed import to avoid circular import with handlers.py
 from waldur_mastermind.marketplace.usage.utils import evaluate_usage_limit_restriction
@@ -364,7 +364,7 @@ def refresh_component_usage_summary(
 )
 def cleanup_usage_poll_records():
     """Delete ComponentUsagePollRecord entries older than the retention period."""
-    retention_months = getattr(config, "USAGE_POLL_RECORD_RETENTION_MONTHS", 3)
+    retention_months = UsagePollingSettings.load().record_retention_months
     cutoff = timezone.now() - timedelta(days=retention_months * 30)
     deleted, _ = usage_models.ComponentUsagePollRecord.objects.filter(
         last_poll_time__lt=cutoff

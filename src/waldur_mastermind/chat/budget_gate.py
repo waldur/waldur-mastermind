@@ -12,8 +12,8 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 from rest_framework.views import exception_handler as drf_exception_handler
 
-from waldur_core.configuration import config
 from waldur_mastermind.chat.models import GlobalAssistantBudget
+from waldur_mastermind.chat.settings_groups import AssistantLimitSettings
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
@@ -79,13 +79,13 @@ def global_daily_usage() -> dict[str, int]:
 
 
 def global_daily_limits() -> dict[str, int]:
-    """Daily token cap from Constance. ``0`` (or missing) means no cap configured.
+    """Daily token cap from the settings. ``0`` means no cap configured.
 
     The per-minute burst cap (``AI_ASSISTANT_GLOBAL_REQUESTS_PER_MINUTE``) is enforced
     separately by ``enforce_global_budget``; it is not surfaced here because
     "requests today" is not a tracked metric — we only count the current minute.
     """
-    token_cap = int(getattr(config, "AI_ASSISTANT_GLOBAL_DAILY_TOKEN_BUDGET", 0) or 0)
+    token_cap = int(AssistantLimitSettings.load().global_daily_token_budget)
     return {"tokens": max(token_cap, 0)}
 
 
@@ -101,7 +101,7 @@ def enforce_global_budget() -> None:
     budget = GlobalAssistantBudget.get(lock=True)
     budget.ensure_period_reset()
 
-    minute_cap = int(config.AI_ASSISTANT_GLOBAL_REQUESTS_PER_MINUTE)
+    minute_cap = int(AssistantLimitSettings.load().global_requests_per_minute)
     if minute_cap > 0 and budget.minute_request_usage >= minute_cap:
         raise CapacityException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

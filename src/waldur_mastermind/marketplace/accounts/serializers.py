@@ -20,7 +20,6 @@ from rest_framework.permissions import SAFE_METHODS
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import utils as checklist_utils
-from waldur_core.configuration import config
 from waldur_core.core import access, contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
@@ -54,6 +53,7 @@ from waldur_mastermind.marketplace.enums import (
     RobotAccountStates,
     ServiceAccountState,
 )
+from waldur_mastermind.marketplace.settings_groups import OfferingAccessSettings
 
 
 class AccountOptionsChangeSerializer(serializers.Serializer):
@@ -344,7 +344,7 @@ def _load_offering_user_consents(offering_users, ctx: contributions.RenderContex
 
     enforce_consent = ctx.memo(
         "accounts.enforce_user_consent",
-        lambda: config.ENFORCE_USER_CONSENT_FOR_OFFERINGS,
+        lambda: OfferingAccessSettings.load().enforce_user_consent_for_offerings,
     )
 
     rows = {}
@@ -849,10 +849,7 @@ class OfferingUserSerializer(
         """Get DEFAULT_OFFERING_USER_ATTRIBUTES config with response-level memoization."""
         return contributions.RenderContext(self.context).memo(
             "accounts.default_offering_user_attributes",
-            lambda: (
-                config.DEFAULT_OFFERING_USER_ATTRIBUTES
-                or ["username", "full_name", "email"]
-            ),
+            catalog_models.OfferingUserAttributeConfig.get_default_exposed_fields,
         )
 
     def _get_exposed_attributes_cached(self, offering):

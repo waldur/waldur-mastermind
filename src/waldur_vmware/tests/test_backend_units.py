@@ -283,8 +283,10 @@ class AddDeviceTest(test.APITestCase):
         key = self.attach(
             "VM Network",
             devices_after,
-            matches=lambda device: self.backend._backing_identity(device.backing)
-            == self.backend._backing_identity(requested.backing),
+            matches=lambda device: (
+                self.backend._backing_identity(device.backing)
+                == self.backend._backing_identity(requested.backing)
+            ),
         )
 
         self.assertEqual(key, "204")
@@ -305,8 +307,10 @@ class AddDeviceTest(test.APITestCase):
             self.attach(
                 "VM Network",
                 devices_after,
-                matches=lambda device: self.backend._backing_identity(device.backing)
-                == self.backend._backing_identity(requested.backing),
+                matches=lambda device: (
+                    self.backend._backing_identity(device.backing)
+                    == self.backend._backing_identity(requested.backing)
+                ),
             )
 
     def test_no_new_device_is_an_error(self):

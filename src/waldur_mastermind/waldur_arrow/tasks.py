@@ -19,13 +19,13 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.usage import models as usage_models
+from waldur_mastermind.waldur_arrow.settings_groups import ArrowSyncSettings
 
 from . import billing_changes, models
 from .backend import ArrowBackendError, ArrowClient, ArrowCredentials, get_arrow_client
@@ -267,7 +267,7 @@ def check_validated_billing():
                 logger.info(f"Marked billing sync {sync.uuid} as validated")
 
                 # Trigger auto-reconciliation if enabled
-                if getattr(config, "ARROW_AUTO_RECONCILIATION", False):
+                if ArrowSyncSettings.load().auto_reconciliation:
                     reconcile_arrow_billing.delay(
                         year=period_year,
                         month=period_month,
@@ -289,7 +289,7 @@ def sync_arrow_consumption_scheduled():
     Updates ArrowConsumptionRecord and ComponentUsage for each resource with
     an arrow_license_reference attribute.
     """
-    if not getattr(config, "ARROW_CONSUMPTION_SYNC_ENABLED", False):
+    if not ArrowSyncSettings.load().consumption_sync_enabled:
         logger.info("Arrow consumption sync is disabled, skipping")
         return
 
@@ -711,7 +711,7 @@ def check_billing_export_scheduled():
     Runs every 6 hours.
     Checks the previous month; the current one is not final yet.
     """
-    if not getattr(config, "ARROW_CONSUMPTION_SYNC_ENABLED", False):
+    if not ArrowSyncSettings.load().consumption_sync_enabled:
         logger.info("Arrow consumption sync is disabled, skipping billing check")
         return
 

@@ -7,13 +7,17 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from waldur_core.configuration import config
 from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     EESSI_METADATA_MARKERS,
     EESSICatalogLoader,
 )
 from waldur_mastermind.marketplace.software_catalog.loaders.spack import (
     SpackCatalogLoader,
+)
+from waldur_mastermind.marketplace.software_catalog.settings_groups import (
+    EessiCatalogSettings,
+    SoftwareCatalogSettings,
+    SpackCatalogSettings,
 )
 
 from . import models, push
@@ -41,8 +45,7 @@ def update_software_catalogs():
 
         try:
             # Check if catalog is enabled
-            enabled = getattr(config, catalog_config["enabled_setting"], False)
-            if not enabled:
+            if not catalog_config["enabled"]:
                 logger.info(f"{catalog_name} catalog update is disabled via settings")
                 results[catalog_name.lower()] = {
                     "status": "skipped",
@@ -163,7 +166,7 @@ def _update_single_catalog_row(loader, catalog):
     catalog.save(update_fields=["last_update_attempt"])
 
     try:
-        update_existing = config.SOFTWARE_CATALOG_UPDATE_EXISTING_PACKAGES
+        update_existing = SoftwareCatalogSettings.load().update_existing_packages
         stats = loader.load_catalog(
             update_existing=update_existing,
             dry_run=False,
@@ -257,28 +260,30 @@ def catalog_config_for(catalog):
 
 def _get_catalog_configs():
     """Return the list of known catalog configurations."""
+    eessi_catalog_settings = EessiCatalogSettings.load()
+    spack_catalog_settings = SpackCatalogSettings.load()
     return [
         {
             "name": "EESSI",
-            "enabled_setting": "SOFTWARE_CATALOG_EESSI_UPDATE_ENABLED",
+            "enabled": eessi_catalog_settings.update_enabled,
             "loader_class": EESSICatalogLoader,
             "loader_kwargs": {
                 "catalog_name": "EESSI",
-                "catalog_version": config.SOFTWARE_CATALOG_EESSI_VERSION or "auto",
-                "api_base_url": config.SOFTWARE_CATALOG_EESSI_API_URL,
-                "include_extensions": config.SOFTWARE_CATALOG_EESSI_INCLUDE_EXTENSIONS,
+                "catalog_version": eessi_catalog_settings.version or "auto",
+                "api_base_url": eessi_catalog_settings.api_url,
+                "include_extensions": eessi_catalog_settings.include_extensions,
             },
             "catalog_type": "binary_runtime",
             "metadata_markers": EESSI_METADATA_MARKERS,
         },
         {
             "name": "Spack",
-            "enabled_setting": "SOFTWARE_CATALOG_SPACK_UPDATE_ENABLED",
+            "enabled": spack_catalog_settings.update_enabled,
             "loader_class": SpackCatalogLoader,
             "loader_kwargs": {
                 "catalog_name": "Spack",
-                "catalog_version": config.SOFTWARE_CATALOG_SPACK_VERSION or "auto",
-                "data_url": config.SOFTWARE_CATALOG_SPACK_DATA_URL,
+                "catalog_version": spack_catalog_settings.version or "auto",
+                "data_url": spack_catalog_settings.data_url,
             },
             "catalog_type": "source_package",
             "metadata_markers": SPACK_METADATA_MARKERS,
@@ -337,7 +342,7 @@ def import_software_catalog(name, catalog_type):
     catalog.save(update_fields=["last_update_attempt"])
 
     try:
-        update_existing = config.SOFTWARE_CATALOG_UPDATE_EXISTING_PACKAGES
+        update_existing = SoftwareCatalogSettings.load().update_existing_packages
         loader.load_catalog(
             update_existing=update_existing, dry_run=False, catalog=catalog
         )
@@ -384,7 +389,7 @@ def update_single_software_catalog(catalog_uuid_hex):
     loader = loader_class(**loader_kwargs)
 
     try:
-        update_existing = config.SOFTWARE_CATALOG_UPDATE_EXISTING_PACKAGES
+        update_existing = SoftwareCatalogSettings.load().update_existing_packages
         catalog.last_update_attempt = timezone.now()
         catalog.save(update_fields=["last_update_attempt"])
 
@@ -431,11 +436,12 @@ def cleanup_old_software_catalogs():
 
     This task respects the SOFTWARE_CATALOG_CLEANUP_ENABLED setting.
     """
-    if not config.SOFTWARE_CATALOG_CLEANUP_ENABLED:
+    software_catalog_settings = SoftwareCatalogSettings.load()
+    if not software_catalog_settings.cleanup_enabled:
         logger.info("Software catalog cleanup is disabled")
         return {"status": "disabled", "deleted_count": 0, "duplicates_deleted": 0}
 
-    retention_days = config.SOFTWARE_CATALOG_RETENTION_DAYS
+    retention_days = software_catalog_settings.retention_days
     cutoff_date = timezone.now() - timedelta(days=retention_days)
 
     logger.info(
@@ -510,7 +516,7 @@ def _stale_catalogs(cutoff_date):
     """
     refreshed_sources = Q(pk__in=[])
     for catalog_config in _get_catalog_configs():
-        if getattr(config, catalog_config["enabled_setting"], False):
+        if catalog_config["enabled"]:
             refreshed_sources |= _source_catalogs_q(catalog_config)
 
     stale_upstream = refreshed_sources & Q(

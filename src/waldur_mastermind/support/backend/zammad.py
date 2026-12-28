@@ -10,8 +10,8 @@ from django.core.files.base import ContentFile
 from django.utils.timezone import now
 from rest_framework.exceptions import ValidationError
 
-from waldur_core.configuration import config
 from waldur_core.core.models import User as WaldurUser
+from waldur_core.core.settings_groups import SiteSettings
 from waldur_mastermind.support import models
 from waldur_mastermind.support.backend.zammad_utils import (
     User as ZammadUser,
@@ -20,8 +20,13 @@ from waldur_mastermind.support.backend.zammad_utils import (
     ZammadBackend,
     ZammadBackendError,
 )
+from waldur_mastermind.support.settings_groups import (
+    ZammadConnectionSettings,
+    ZammadSettings,
+)
 
 from . import (
+    ProviderSettingsMixin,
     SupportBackend,
     SupportBackendType,
     attachment_backend_name_for,
@@ -50,23 +55,18 @@ def reraise_exceptions(msg=None):
     return wrap
 
 
-class ZammadServiceBackend(SupportBackend):
+class ZammadServiceBackend(ProviderSettingsMixin, SupportBackend):
     def __init__(self, settings_override=None):
         self._settings_override = settings_override or {}
         self.manager = ZammadBackend(settings_override=self._settings_override)
 
     backend_name = SupportBackendType.ZAMMAD
 
-    def _get_config(self, key, default=None):
-        """Get config value from provider settings override or Constance."""
-        if key in self._settings_override:
-            return self._settings_override[key]
-        return getattr(config, key, default)
-
     #: Where the backend connects and with which credentials. A provider
     #: helpdesk takes all of these from the operator or none of them.
     connection_settings = ("ZAMMAD_API_URL", "ZAMMAD_TOKEN")
     desk_settings = ("ZAMMAD_API_URL",)
+    connection_group = ZammadConnectionSettings
 
     @classmethod
     def from_settings(cls, settings_dict):
@@ -88,7 +88,7 @@ class ZammadServiceBackend(SupportBackend):
             return False
 
         return now() - comment.created < datetime.timedelta(
-            minutes=self._get_config("ZAMMAD_COMMENT_COOLDOWN_DURATION")
+            minutes=self._load_settings(ZammadSettings).comment_cooldown_duration
         )
 
     def attachment_destroy_is_available(self, attachment=None):
@@ -99,7 +99,7 @@ class ZammadServiceBackend(SupportBackend):
             return True
 
         return now() - attachment.created < datetime.timedelta(
-            minutes=self._get_config("ZAMMAD_COMMENT_COOLDOWN_DURATION")
+            minutes=self._load_settings(ZammadSettings).comment_cooldown_duration
         )
 
     def comment_update_is_available(self, comment=None):
@@ -126,11 +126,11 @@ class ZammadServiceBackend(SupportBackend):
             support_user.backend_id,
             # support user in this case is always connected to a waldur user
             cast(WaldurUser, support_user.user).email,
-            tags=[self._get_config("SITE_NAME")],
+            tags=[self._load_settings(SiteSettings).site_name],
         )
         issue.backend_id = zammad_issue.id
         issue.key = zammad_issue.id
-        issue.link = f"{self._get_config('ZAMMAD_API_URL').strip('/')}/#ticket/zoom/{zammad_issue.id}"
+        issue.link = f"{self._load_settings(ZammadConnectionSettings).api_url.strip('/')}/#ticket/zoom/{zammad_issue.id}"
         issue.backend_name = self.backend_name
         issue.status = zammad_issue.status
         issue.set_ok()

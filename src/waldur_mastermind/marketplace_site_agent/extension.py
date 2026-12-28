@@ -1,10 +1,16 @@
+from waldur_core.configuration.groups import declared_in
 from waldur_core.core import WaldurExtension
+from waldur_mastermind.marketplace_site_agent import settings_groups
 
 
 class MarketplaceSiteAgentExtension(WaldurExtension):
     @staticmethod
     def django_app():
         return "waldur_mastermind.marketplace_site_agent"
+
+    @staticmethod
+    def settings_groups():
+        return declared_in(settings_groups)
 
     @staticmethod
     def is_assembly():
