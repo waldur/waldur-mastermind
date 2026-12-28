@@ -411,6 +411,49 @@ access to the proposal, and its contribution slots end. The call's managers
 Recusing the holder revokes the role; dismissing or waiving the conflict
 gives the access back, after the holder confirms if the step asks for it.
 
+### Reviewers Declare on Accepting an Assignment
+
+On a call where any enabled step has `requires_coi_confirmation`, a reviewer
+confirms having no conflict when accepting the assignment:
+
+```http
+POST /api/assignment-items/{uuid}/accept/
+{"coi_confirmed": true}
+```
+
+Without it, or while a conflict is on record between them and the proposal,
+the request is refused and no review is created. The review keeps
+`coi_confirmed`, `coi_confirmed_at` and `coi_declaration_text`; submitting it
+does not ask again. A review without the confirmation still needs it on submit.
+Only the reviewer can confirm: staff accepting for them get a 403.
+
+Until then the proposal itself is closed to the reviewer.
+`GET /api/my-assignment-batches/{uuid}/` carries, per item,
+`coi_confirmation_required`, `coi_declaration_text` and a `conflict_check` as
+above, with the summary only as far as `invitation_proposal_disclosure` allows.
+
+A reviewer who has a conflict reports it instead of accepting. This works on
+any call, and only for the reviewer themselves:
+
+```http
+POST /api/assignment-items/{uuid}/report-conflict/
+{
+    "coi_type": "INST_SAME",
+    "description": "We work in the same department."
+}
+```
+
+The conflict is recorded as above, next to any already standing, which is
+settled on its own. The item becomes `coi_blocked`, and so does every other
+assignment of the proposal the reviewer has yet to answer; the call's managers
+receive `proposal.conflict_reported`. Dismissing or waiving the conflict, or
+`force-unblock`, returns the item to `pending` with its original deadline and
+sends its batch again; the reviewer still confirms on accepting. An item that
+can no longer be answered (the proposal decided or no longer going through the
+step, the reviewer out of the pool, on the applicant team or without the expert
+contract the call requires) becomes `expired` instead, and `force-unblock` is
+refused. Recusing keeps it blocked.
+
 ## Best Practices
 
 1. **Run detection early**: Trigger COI detection as soon as the reviewer pool is finalized

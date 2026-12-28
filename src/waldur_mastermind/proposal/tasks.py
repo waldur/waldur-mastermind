@@ -852,8 +852,9 @@ def notify_call_managers_about_withdrawn_proposal(proposal_uuid, user_uuid, reas
 @shared_task(
     name="waldur_mastermind.proposal.notify_call_managers_about_reported_conflict"
 )
-def notify_call_managers_about_reported_conflict(coi_uuid):
-    """Tell the call's managers that an evaluator role's holder reported a
+def notify_call_managers_about_reported_conflict(coi_uuid, assignment_item_uuid=None):
+    """Tell the call's managers that an evaluator role's holder, or the
+    reviewer offered the assignment ``assignment_item_uuid``, reported a
     conflict of interest with the proposal: they settle it. Not those on
     the proposal's applicant team, who hear nothing of its evaluators."""
     coi = (
@@ -866,8 +867,15 @@ def notify_call_managers_about_reported_conflict(coi_uuid):
     if coi is None or coi.proposal is None:
         return
     proposal = coi.proposal
+    item = (
+        proposal_models.AssignmentItem.objects.filter(uuid=assignment_item_uuid).first()
+        if assignment_item_uuid
+        else None
+    )
     assignment = (
-        proposal_models.ProposalRoleAssignment.objects.filter(
+        None
+        if item
+        else proposal_models.ProposalRoleAssignment.objects.filter(
             proposal=proposal, user=coi.user
         )
         .select_related("role")
@@ -884,6 +892,7 @@ def notify_call_managers_about_reported_conflict(coi_uuid):
         "proposal_name": proposal.name,
         "reported_by": coi.user.full_name or coi.user.username,
         "role_name": assignment.role.name if assignment else "",
+        "is_review_assignment": item is not None,
         "coi_type": dict(proposal_models.COITypes.choices).get(
             coi.coi_type, coi.coi_type
         ),

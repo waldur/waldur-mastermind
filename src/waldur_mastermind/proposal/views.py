@@ -100,6 +100,7 @@ from waldur_mastermind.proposal import (
     affinity_scoring,
     applicant_capacity,
     archive,
+    assignment_declarations,
     assignments,
     budgets,
     bulk_decisions,
@@ -109,6 +110,7 @@ from waldur_mastermind.proposal import (
     call_templates,
     call_transfer,
     change_requests,
+    coi_declarations,
     coi_detection,
     contribution_approvals,
     contribution_deadlines,
@@ -16452,7 +16454,11 @@ class ConflictOfInterestViewSet(ActionsViewSet):
         serializer = serializers.COIStatusUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        coi = models.ConflictOfInterest.objects.select_for_update().get(pk=coi.pk)
+        # Not its key: a reviewer reporting it meanwhile, who holds the
+        # proposal saving it waits for, links it to their assignment.
+        coi = models.ConflictOfInterest.objects.select_for_update(no_key=True).get(
+            pk=coi.pk
+        )
         if coi.status != COIStatuses.PENDING:
             raise exceptions.ValidationError(
                 {
@@ -16489,6 +16495,7 @@ class ConflictOfInterestViewSet(ActionsViewSet):
     def dismiss(self, request, uuid=None):
         """Dismiss a detected conflict (mark as not a real conflict)."""
         coi, _data = self._resolve(request, COIStatuses.DISMISSED)
+        self._lock_pool_entries(coi)
         coi.save()
 
         self._unblock_related_assignments(coi)
@@ -16514,6 +16521,7 @@ class ConflictOfInterestViewSet(ActionsViewSet):
                 {"management_plan": _("Management plan is required when waiving.")}
             )
         coi.management_plan = data["management_plan"]
+        self._lock_pool_entries(coi)
         coi.save()
 
         self._unblock_related_assignments(coi)
@@ -16603,34 +16611,44 @@ class ConflictOfInterestViewSet(ActionsViewSet):
                 )
             )
 
+    def _lock_pool_entries(self, coi):
+        """The pool entries of the conflict's person, before saving it locks
+        the proposal: the order of ``assignment_declarations.lock``."""
+        if coi.proposal and coi.user_id:
+            list(
+                models.CallReviewerPool.objects.select_for_update(of=("self",))
+                .filter(call=coi.proposal.round.call, reviewer__user=coi.user_id)
+                .order_by("pk")
+            )
+
     def _unblock_related_assignments(self, coi):
         """
-        Unblock assignment items that were blocked by this COI.
+        Unblock the assignment items of this reviewer-proposal pair.
 
-        Only unblocks items if no other unresolved COIs remain for
-        the same reviewer-proposal pair.
+        Only once no other conflict of interest stands between them; an item
+        that can no longer be answered lapses instead.
         """
-        if not coi.proposal or not coi.reviewer:
+        if not coi.proposal or not coi.user_id:
             return
-
-        blocked_items = models.AssignmentItem.objects.filter(
-            proposal=coi.proposal,
-            batch__reviewer_pool_entry__reviewer=coi.reviewer,
-            status=models.AssignmentItemStatuses.COI_BLOCKED,
+        # Read under its lock: a decision made meanwhile is seen.
+        proposal = models.Proposal.objects.select_for_update(of=("self",)).get(
+            pk=coi.proposal_id
+        )
+        blocked_items = (
+            models.AssignmentItem.objects.select_for_update(of=("self",))
+            .filter(
+                proposal=proposal,
+                batch__reviewer_pool_entry__reviewer__user=coi.user_id,
+                status=models.AssignmentItemStatuses.COI_BLOCKED,
+            )
+            .order_by("pk")
         )
 
         for item in blocked_items:
-            # Check if there are other unresolved COIs (pending or recused)
-            # excluding the one being dismissed/waived
-            other_blocking_cois = item.coi_records.filter(
-                status__in=[COIStatuses.PENDING, COIStatuses.RECUSED],
-            ).exclude(pk=coi.pk)
-
-            if not other_blocking_cois.exists():
-                item.status = models.AssignmentItemStatuses.PENDING
-                item.has_coi = False
-                item.save(update_fields=["status", "has_coi"])
-                item.coi_records.remove(coi)
+            item.proposal = proposal
+            if not assignment_declarations.unsettled_conflicts(item).exists():
+                assignment_declarations.settle(item)
+                item.coi_records.clear()
 
     # The update route is included: it was ungated, so the reviewer a conflict
     # is about could PATCH their own record.
@@ -18554,7 +18572,7 @@ class AssignmentItemViewSet(ActionsViewSet):
     ]
     # Responding is the reviewer's own consent; managers intervene through
     # reassign / force_accept.
-    accept_permissions = decline_permissions = [
+    accept_permissions = decline_permissions = report_conflict_permissions = [
         proposal_permissions.user_is_assignment_reviewer
     ]
     # Items come from the call's assignment generation, same as their batch.
@@ -18584,7 +18602,13 @@ class AssignmentItemViewSet(ActionsViewSet):
         return queryset.filter(models.filter_assignment_items(user))
 
     @extend_schema(
-        description="Accept this assignment item. Creates a Review record.",
+        description=(
+            "Accept this assignment item. Creates a Review record. On a call "
+            "asking its reviewers to confirm having no conflict of interest, "
+            "coi_confirmed must be true: the review keeps the confirmation, "
+            "and the full proposal opens to the reviewer. Only the reviewer "
+            "can confirm."
+        ),
         request=serializers.AssignmentItemAcceptSerializer,
         responses={200: serializers.AssignmentItemResponseSerializer},
     )
@@ -18593,16 +18617,14 @@ class AssignmentItemViewSet(ActionsViewSet):
         """Accept the assignment and create a Review record."""
         item: models.AssignmentItem = self.get_object()
 
+        serializer = serializers.AssignmentItemAcceptSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
         with transaction.atomic():
-            # The pool entry first, in the order revoking the reviewer's role
-            # locks it and then their items: a reviewer removed meanwhile is
-            # seen, and takes on no review.
-            entry = models.CallReviewerPool.objects.select_for_update().get(
-                pk=item.batch.reviewer_pool_entry_id
-            )
-            # Locked, so two concurrent answers cannot both find it pending
-            item = models.AssignmentItem.objects.select_for_update().get(pk=item.pk)
-            item.batch.reviewer_pool_entry = entry
+            # Locked, so two concurrent answers cannot both find it pending. A
+            # reviewer removed from the pool meanwhile is seen, and takes on
+            # no review.
+            item = assignment_declarations.lock(item)
 
             # Block responses to expired batches
             if item.batch.is_expired:
@@ -18610,7 +18632,10 @@ class AssignmentItemViewSet(ActionsViewSet):
                     expired_response_error(_("assignment"), item.expires_at)
                 )
 
-            review = item.accept(user=request.user)
+            review = item.accept(
+                user=request.user,
+                coi_confirmed=serializer.validated_data["coi_confirmed"],
+            )
             activity.log_review_event(review, EventType.REVIEW_ACCEPTED)
 
         return response.Response(
@@ -18653,6 +18678,56 @@ class AssignmentItemViewSet(ActionsViewSet):
         return response.Response(
             {
                 "detail": _("Assignment declined."),
+                "review_uuid": None,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        description=(
+            "Report a conflict of interest with the proposal instead of "
+            "accepting the assignment. It blocks the assignment, and the "
+            "call's managers are told: dismissing or waiving the conflict "
+            "gives the assignment back. Only the reviewer can report it."
+        ),
+        request=serializers.ReportConflictSerializer,
+        responses={200: serializers.AssignmentItemResponseSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="report-conflict")
+    def report_conflict(self, request, uuid=None):
+        """Report a conflict of interest instead of accepting the assignment."""
+        item: models.AssignmentItem = self.get_object()
+
+        serializer = serializers.ReportConflictSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            # Locked, so two concurrent answers cannot both find it pending
+            item = assignment_declarations.lock(item)
+
+            # Block responses to expired batches
+            if item.batch.is_expired:
+                raise exceptions.ValidationError(
+                    expired_response_error(_("assignment"), item.expires_at)
+                )
+
+            coi = assignment_declarations.report_conflict(
+                item,
+                request.user,
+                data["coi_type"],
+                data["description"],
+                data.get("severity"),
+            )
+            transaction.on_commit(
+                lambda: tasks.notify_call_managers_about_reported_conflict.delay(
+                    coi.uuid.hex, item.uuid.hex
+                )
+            )
+
+        return response.Response(
+            {
+                "detail": _("Conflict of interest reported."),
                 "review_uuid": None,
             },
             status=status.HTTP_200_OK,
@@ -18854,43 +18929,42 @@ class AssignmentItemViewSet(ActionsViewSet):
     def force_unblock(self, request, uuid=None):
         """Force-unblock a COI-blocked assignment item with a reason."""
         item: models.AssignmentItem = self.get_object()
+        serializer = serializers.ForceUnblockSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
 
+        with transaction.atomic():
+            # Locked, so a conflict settled meanwhile is seen
+            item = assignment_declarations.lock(item)
+            return self._force_unblock(
+                item, request.user, serializer.validated_data["override_reason"]
+            )
+
+    def _force_unblock(self, item, user, reason):
         if item.status != models.AssignmentItemStatuses.COI_BLOCKED:
             return response.Response(
                 {"error": _("Only COI-blocked items can be force-unblocked.")},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not item.batch.reviewer_pool_entry.is_accepted:
+        # An assignment that could not be answered is not given back.
+        lapse_reason = assignment_declarations.lapse_reason(item)
+        if lapse_reason is not None:
             return response.Response(
-                {"error": _("The reviewer is no longer in this call's reviewer pool.")},
+                {"error": lapse_reason},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = serializers.ForceUnblockSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        item.status = models.AssignmentItemStatuses.PENDING
-        item.has_coi = False
-        item.override_reason = serializer.validated_data["override_reason"]
-        item.overridden_by = request.user
-        item.overridden_at = timezone.now()
-        item.save(
-            update_fields=[
-                "status",
-                "has_coi",
-                "override_reason",
-                "overridden_by",
-                "overridden_at",
-            ]
+        assignment_declarations.give_back(
+            item,
+            override_reason=reason,
+            overridden_by=user,
+            overridden_at=timezone.now(),
         )
         call = item.batch.call
         event_logger.emit(
             "%(user)s lifted the conflict of interest block on the assignment of "
             "%(proposal)s to %(reviewer)s: %(reason)s"
             % {
-                "user": event_logger.literal(
-                    request.user.full_name or request.user.username
-                ),
+                "user": event_logger.literal(user.full_name or user.username),
                 "proposal": event_logger.literal(item.proposal.name),
                 "reviewer": event_logger.literal(
                     entry.reviewer.user.full_name
@@ -19088,6 +19162,15 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
         )
 
         disclosure = utils.proposal_disclosure_for_reviewer(batch.call)
+        coi_required = coi_declarations.required_of_reviewers(batch.call)
+        coi_declaration_text = (
+            coi_declarations.for_reviewer(batch.call, batch.call_step)
+            if coi_required
+            else ""
+        )
+        exposed = (
+            proposal_roles.conflict_check_fields(batch.call) if coi_required else set()
+        )
         items = []
         # While no signed expert contract covers its round, an item tells the
         # reviewer nothing of its proposal; one they accepted reads on
@@ -19096,17 +19179,27 @@ class MyAssignmentBatchViewSet(viewsets.ViewSet):
             expert_contracts.in_force_q(user, "proposal__round")
             | Q(status=models.AssignmentItemStatuses.ACCEPTED)
         )
-        for item in listed.select_related("proposal", "batch"):
+        for item in listed.select_related(
+            "proposal", "batch__reviewer_pool_entry__reviewer__user"
+        ):
+            disclosed = utils.disclosed_proposal_fields(item, disclosure)
             items.append(
                 {
                     "uuid": item.uuid,
-                    **utils.disclosed_proposal_fields(item, disclosure),
+                    **disclosed,
                     "status": item.effective_status,
                     "status_display": item.get_effective_status_display(),
                     "expires_at": item.expires_at,
                     "is_expired": item.is_expired,
                     "affinity_score": item.affinity_score,
                     "has_coi": item.has_coi,
+                    "coi_confirmation_required": coi_required,
+                    "coi_declaration_text": coi_declaration_text,
+                    "conflict_check": assignment_declarations.conflict_check(
+                        item, disclosed["proposal_summary"], exposed
+                    )
+                    if coi_required
+                    else None,
                 }
             )
 

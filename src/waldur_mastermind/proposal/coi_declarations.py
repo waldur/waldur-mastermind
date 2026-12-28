@@ -40,15 +40,30 @@ def for_step(call_step) -> str:
     ]
 
 
+def requiring_steps():
+    """The enabled steps asking for the confirmation. One of them on a call
+    is enough for the call to ask its reviewers, whichever step it is: the
+    confirmation is the review's, not the step's."""
+    return models.CallWorkflowStep.objects.filter(
+        is_enabled=True, requires_coi_confirmation=True
+    )
+
+
+def required_of_reviewers(call) -> bool:
+    """Whether ``call`` asks its reviewers to confirm having no conflict of
+    interest, on accepting an assignment or, at the latest, on submitting
+    their review."""
+    return requiring_steps().filter(call=call).exists()
+
+
 def _call_default(call) -> str:
     return resolve("", call.coi_declaration_text)[0]
 
 
 def _first_step(call, **filters):
     return (
-        models.CallWorkflowStep.objects.filter(
-            call=call, is_enabled=True, requires_coi_confirmation=True, **filters
-        )
+        requiring_steps()
+        .filter(call=call, **filters)
         .select_related("call")
         .order_by("order", "id")
         .first()
@@ -66,20 +81,26 @@ def for_assignment(assignment) -> str:
     return for_step(step) if step is not None else _call_default(call)
 
 
-def for_review(review) -> str:
-    """The declaration a reviewer confirms with their review: that of the
-    step it contributes to; for a review outside a step, that of the call's
-    first step its reviewers contribute to asking for one."""
-    contribution = getattr(review, "contribution", None)
-    if contribution is not None:
-        call_step = contribution.proposal_step.call_step
-        if call_step.requires_coi_confirmation:
-            return for_step(call_step)
-    call = review.proposal.round.call
+def for_reviewer(call, call_step=None) -> str:
+    """The declaration a reviewer of ``call`` confirms: that of
+    ``call_step``, the one their review contributes to, when it asks for one;
+    otherwise that of the call's first step its reviewers contribute to
+    asking for one."""
+    if call_step is not None and call_step.requires_coi_confirmation:
+        return for_step(call_step)
     step = _first_step(call, contributor_source=ContributorSources.ASSIGNED_REVIEWERS)
     if step is None:
         step = _first_step(call)
     return for_step(step) if step is not None else _call_default(call)
+
+
+def for_review(review) -> str:
+    """The declaration a reviewer confirms with their review."""
+    contribution = getattr(review, "contribution", None)
+    return for_reviewer(
+        review.proposal.round.call,
+        contribution.proposal_step.call_step if contribution is not None else None,
+    )
 
 
 def record_contribution_confirmation(contribution, user):

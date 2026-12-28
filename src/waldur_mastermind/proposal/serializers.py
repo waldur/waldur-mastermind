@@ -1485,11 +1485,7 @@ class ProposalReviewSerializer(
         # True when the call has an enabled workflow step that requires the
         # reviewer to attest absence of conflict of interest. Drives the
         # confirmation checkbox in the review-submission UI.
-        return models.CallWorkflowStep.objects.filter(
-            call=obj.proposal.round.call_id,
-            is_enabled=True,
-            requires_coi_confirmation=True,
-        ).exists()
+        return coi_declarations.required_of_reviewers(obj.proposal.round.call_id)
 
     @extend_schema_field(serializers.CharField())
     def get_coi_declaration_text(self, obj):
@@ -1724,12 +1720,11 @@ class ReviewSubmitSerializer(serializers.ModelSerializer):
         # A conflict-of-interest attestation is required only when the call has
         # an enabled workflow step configured with requires_coi_confirmation.
         # The flag is per-step, but the attestation is per-review, so any such
-        # enabled step on the call triggers the requirement.
-        requires_coi = models.CallWorkflowStep.objects.filter(
-            call=review.proposal.round.call_id,
-            is_enabled=True,
-            requires_coi_confirmation=True,
-        ).exists()
+        # enabled step on the call triggers the requirement. A review accepted
+        # from an assignment already carries the attestation.
+        requires_coi = coi_declarations.required_of_reviewers(
+            review.proposal.round.call_id
+        )
         coi_confirmed = attrs.get("coi_confirmed", review.coi_confirmed)
         if requires_coi and not coi_confirmed:
             raise serializers.ValidationError(
@@ -13295,8 +13290,14 @@ class SendAllAssignmentBatchesResponseSerializer(serializers.Serializer):
 class AssignmentItemAcceptSerializer(serializers.Serializer):
     """Serializer for accepting an assignment item."""
 
-    # No fields needed - just confirms acceptance
-    pass
+    coi_confirmed = serializers.BooleanField(
+        default=False,
+        help_text=(
+            "The reviewer confirms having no conflict of interest with the "
+            "proposal, in the words of the item's coi_declaration_text. "
+            "Required where the item's coi_confirmation_required says so."
+        ),
+    )
 
 
 class AssignmentItemDeclineSerializer(serializers.Serializer):
@@ -13358,6 +13359,27 @@ class SuggestAlternativeReviewersSerializer(serializers.Serializer):
     )
 
 
+class ConflictCheckApplicantSerializer(serializers.Serializer):
+    full_name = serializers.CharField(required=False, allow_null=True)
+    organization = serializers.CharField(required=False, allow_null=True)
+    affiliations = serializers.JSONField(required=False, allow_null=True)
+
+
+class ConflictCheckSerializer(serializers.Serializer):
+    """What an evaluator reads to decide on a conflict of interest."""
+
+    proposal_name = serializers.CharField()
+    project_summary = serializers.CharField(allow_blank=True)
+    applicants = ConflictCheckApplicantSerializer(
+        many=True,
+        help_text=(
+            "The applicant team, with only the attributes the call shows its "
+            "evaluators."
+        ),
+    )
+    requested_offerings = serializers.ListField(child=serializers.CharField())
+
+
 # Serializer for reviewer's view of their own assignments
 class MyAssignmentBatchSerializer(serializers.Serializer):
     """Serializer for reviewer's view of their pending assignment batches."""
@@ -13400,6 +13422,21 @@ class MyAssignmentItemSerializer(serializers.Serializer):
     )
     affinity_score = serializers.FloatField(allow_null=True)
     has_coi = serializers.BooleanField()
+    coi_confirmation_required = serializers.BooleanField(
+        help_text="Whether accepting the item takes confirming no conflict of "
+        "interest with the proposal, which opens to the reviewer only then."
+    )
+    coi_declaration_text = serializers.CharField(
+        allow_blank=True,
+        help_text="The declaration to confirm. Empty for the platform's "
+        "standard one, and when none is required.",
+    )
+    conflict_check = ConflictCheckSerializer(
+        allow_null=True,
+        help_text="What the reviewer reads to decide on a conflict of interest "
+        "before accepting, where the confirmation is required. Null once the "
+        "item is answered or while a conflict is on record.",
+    )
 
 
 class MyAssignmentBatchDetailSerializer(MyAssignmentBatchSerializer):
@@ -13680,27 +13717,6 @@ class CallProposalRoleSerializer(
                     }
                 )
         return attrs
-
-
-class ConflictCheckApplicantSerializer(serializers.Serializer):
-    full_name = serializers.CharField(required=False, allow_null=True)
-    organization = serializers.CharField(required=False, allow_null=True)
-    affiliations = serializers.JSONField(required=False, allow_null=True)
-
-
-class ConflictCheckSerializer(serializers.Serializer):
-    """What a role's holder reads to decide on a conflict of interest."""
-
-    proposal_name = serializers.CharField()
-    project_summary = serializers.CharField(allow_blank=True)
-    applicants = ConflictCheckApplicantSerializer(
-        many=True,
-        help_text=(
-            "The applicant team, with only the attributes the call shows its "
-            "evaluators."
-        ),
-    )
-    requested_offerings = serializers.ListField(child=serializers.CharField())
 
 
 class ReportConflictSerializer(serializers.Serializer):

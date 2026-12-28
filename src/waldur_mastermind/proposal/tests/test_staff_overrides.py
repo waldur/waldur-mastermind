@@ -8,6 +8,7 @@ from waldur_mastermind.proposal.enums import (
     AssignmentItemStatuses,
     COIStatuses,
     COITypes,
+    ProposalStates,
     ReviewerPoolInvitationStatuses,
 )
 
@@ -34,7 +35,9 @@ class BaseStaffOverrideTest(test.APITestCase):
         )
 
         self.round = factories.RoundFactory(call=self.call)
-        self.proposal = factories.ProposalFactory(round=self.round)
+        self.proposal = factories.ProposalFactory(
+            round=self.round, state=ProposalStates.IN_REVIEW
+        )
 
 
 class AutoUnblockOnCOIDismissTest(BaseStaffOverrideTest):

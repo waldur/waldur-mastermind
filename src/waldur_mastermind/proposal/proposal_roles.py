@@ -1380,13 +1380,26 @@ CONFLICT_CHECK_ATTRIBUTES = ("full_name", "organization", "affiliations")
 def conflict_check(assignment):
     """What the holder of ``assignment`` reads to decide whether they have a
     conflict of interest with its proposal, before the proposal opens to
-    them: its title and summary, its applicant team as far as the call
-    shows applicants to its evaluators, and the offerings it requests."""
+    them (``conflict_check_of_proposal``)."""
     proposal = assignment.proposal
-    call = proposal.round.call
-    exposed = set(
+    return conflict_check_of_proposal(
+        proposal, conflict_check_fields(proposal.round.call)
+    )
+
+
+def conflict_check_fields(call) -> set[str]:
+    """The applicant attributes ``call`` shows its evaluators to decide on a
+    conflict of interest."""
+    return set(
         models.CallApplicantVisibilityConfig.get_exposed_fields_for_call(call)
     ) & set(CONFLICT_CHECK_ATTRIBUTES)
+
+
+def conflict_check_of_proposal(proposal, exposed):
+    """What tells an evaluator whether they have a conflict of interest with
+    ``proposal``: its title and summary, the ``exposed`` attributes of its
+    applicant team (``conflict_check_fields``), and the offerings it
+    requests."""
     team = [
         {attribute: getattr(member, attribute, None) for attribute in sorted(exposed)}
         for member in User.objects.filter(
@@ -1427,10 +1440,19 @@ def report_conflict(assignment, coi_type, description, severity=None):
         raise serializers.ValidationError(
             "A conflict of interest is already recorded for you and this proposal."
         )
+    return record_reported_conflict(
+        assignment.user, proposal, coi_type, description, severity
+    )
+
+
+def record_reported_conflict(user, proposal, coi_type, description, severity=None):
+    """Record the conflict of interest ``user`` reports having with
+    ``proposal``, as pending; the severity is the call's for the type unless
+    given."""
     call = proposal.round.call
     return models.ConflictOfInterest.objects.create(
-        user=assignment.user,
-        reviewer=models.ReviewerProfile.objects.filter(user=assignment.user).first(),
+        user=user,
+        reviewer=models.ReviewerProfile.objects.filter(user=user).first(),
         call=call,
         proposal=proposal,
         coi_type=coi_type,

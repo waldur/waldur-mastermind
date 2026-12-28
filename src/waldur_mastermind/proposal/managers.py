@@ -29,7 +29,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.managers import MixinManager
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-from . import call_team, expert_contracts, models, proposal_roles
+from . import call_team, coi_declarations, expert_contracts, models, proposal_roles
 from .enums import (
     CLOSED_CONTRIBUTION_STATUSES,
     SENT_TO_REVIEWER_BATCH_STATUSES,
@@ -772,7 +772,8 @@ def get_assigned_proposals(user):
     is no longer accepted: a reviewer who left the pool, or whose call role
     was revoked, is no longer deciding. Nor, on a call requiring expert
     contracts, while no signed contract of theirs covers the proposal's
-    round.
+    round. Nor on a call asking its reviewers to confirm having no conflict
+    of interest: they do on accepting, and read it through the review.
     """
     return (
         models.AssignmentItem.objects.filter(
@@ -784,6 +785,13 @@ def get_assigned_proposals(user):
             status=AssignmentItemStatuses.PENDING,
         )
         .filter(expert_contracts.in_force_q(user, "proposal__round"))
+        .exclude(
+            Exists(
+                coi_declarations.requiring_steps().filter(
+                    call_id=OuterRef("batch__call_id")
+                )
+            )
+        )
         .order_by()
         .values_list("proposal_id", flat=True)
     )
