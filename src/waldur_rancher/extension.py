@@ -11,7 +11,6 @@ class RancherExtension(WaldurExtension):
             # TODO: consider removing this
             "SYSTEM_VOLUME_MIN_SIZE": 64,
             "READ_ONLY_MODE": False,
-            "DISABLE_AUTOMANAGEMENT_OF_USERS": False,
             "DISABLE_SSH_KEY_INJECTION": False,
             "DISABLE_DATA_VOLUME_CREATION": False,
         }

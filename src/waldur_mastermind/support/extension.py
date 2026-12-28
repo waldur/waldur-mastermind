@@ -7,7 +7,6 @@ from waldur_mastermind.support import settings_groups
 
 class SupportExtension(WaldurExtension):
     class Settings:
-        SUPPRESS_NOTIFICATION_EMAILS = False
         ISSUE_FEEDBACK_ENABLE = False
         # Measured in days
         ISSUE_FEEDBACK_TOKEN_PERIOD = 7

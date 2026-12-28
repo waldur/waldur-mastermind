@@ -17,7 +17,12 @@ from lxml import etree
 from waldur_core.structure import vies
 from waldur_core.structure.models import Customer
 from waldur_core.structure.settings_groups import OrganizationSettings
-from waldur_core.structure.vies import EU_COUNTRIES, EU_SERVICE_CODES, ISO_CODES
+from waldur_core.structure.vies import (
+    EU_COUNTRIES,
+    EU_SERVICE_CODES,
+    ISO_CODES,
+    get_vat_country,
+)
 from waldur_mastermind.invoices.settings_groups import InvoiceSettings
 
 from . import models
@@ -175,11 +180,13 @@ def ensure_vat_rates(year: int, month: int):
 
 
 def get_operator_country() -> str:
+    """The country set for the issuer, else that of its VAT number. Raises VATError."""
     issuer = settings.WALDUR_INVOICES.get("ISSUER_DETAILS") or {}
-    country = issuer.get("country_code") or settings.WALDUR_CORE.get(
-        "SELLER_COUNTRY_CODE"
-    )
-    country = (country or "").upper()
+    country = (
+        issuer.get("country_code")
+        or settings.WALDUR_CORE.get("SELLER_COUNTRY_CODE")
+        or get_vat_country(issuer.get("vat_code") or "")
+    ).upper()
     if country not in EU_COUNTRIES:
         raise VATError(
             f"Operator country {country!r} is not an EU member state. "

@@ -2,53 +2,37 @@
 
 ## Configuration
 
-1. Define active backend.
+These are runtime settings: staff change them in **Administration**, and a
+deployment sets them from a YAML file with `waldur override_settings FILE`.
 
-    ``` python
-    # For Service Desk
-    WALDUR_SUPPORT.update({
-        'ACTIVE_BACKEND': 'waldur_mastermind.support.backend.atlassian:ServiceDeskBackend',
-    })
-    # For JIRA
-    WALDUR_SUPPORT.update({
-        'ACTIVE_BACKEND': 'waldur_mastermind.support.backend.atlassian:JiraBackend',
-    })
+1. Select the backend, for Jira and Service Desk alike:
+
+    ``` yaml
+    WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE: atlassian
     ```
 
-2. Setup connection. Define server URL and user details to connect JIRA
-    or Service Desk to Waldur:
+2. Set the server URL and the credentials Waldur connects with:
 
-    ``` python
-    WALDUR_SUPPORT['CREDENTIALS'].update({
-        'server': <server URL>,
-        'username': <Atlassian user username>,
-        'password': <Atlassian user password>,
-    })
+    ``` yaml
+    ATLASSIAN_API_URL: <server URL>
+    ATLASSIAN_USERNAME: <Atlassian user username>
+    ATLASSIAN_PASSWORD: <Atlassian user password>
     ```
 
-3. Project setup. Define project key.
+3. Set the project:
 
-    ``` python
-    WALDUR_SUPPORT['PROJECT'].update({
-        'key': <project key>,
-    })
+    ``` yaml
+    ATLASSIAN_PROJECT_ID: <project key>
     ```
 
-4. Project issues setup.
+4. Make sure that the project's issues have the fields Waldur fills in. The
+    default field names can be changed:
 
-    4.1. Make sure that selected project supports registered types of issues: `WALDUR_SUPPORT['ISSUE']['types']`.
-
-    4.2. Make sure that project issues have fields that corresponds to
-    `impact_field`, `reporter_field`, `caller_field`. It is
-    possible to override default field names:
-
-> ``` python
-> WALDUR_SUPPORT['ISSUE'].update({
->     'impact_field': <issue impact field name in JIRA or Service desk>,
->     'reporter_field': <issue reporter field name in JIRA or Service desk>,
->     'caller_field': <issue caller field name in JIRA or Service desk>,
-> })
-> ```
+    ``` yaml
+    ATLASSIAN_IMPACT_FIELD: <issue impact field name>
+    ATLASSIAN_REPORTER_FIELD: <issue reporter field name>
+    ATLASSIAN_CALLER_FIELD: <issue caller field name>
+    ```
 
 ## Web hook installation
 
