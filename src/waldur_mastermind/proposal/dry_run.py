@@ -570,7 +570,8 @@ class _Run:
             )
         except ValidationError as error:
             raise DryRunError(
-                f"The call's configuration cannot be replayed: {error.detail}"
+                "The call's configuration cannot be replayed. "
+                + call_transfer.refusal_message(document, error)
             )
         self.copy_holders(real, call)
         models.Call.objects.filter(pk=call.pk).update(

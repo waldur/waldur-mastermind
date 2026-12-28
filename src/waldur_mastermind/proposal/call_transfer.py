@@ -33,6 +33,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Field, Model, Prefetch, Q
+from django.utils.text import Truncator
 from django.utils.translation import gettext
 from rest_framework import serializers
 from rest_framework.settings import api_settings
@@ -209,28 +210,48 @@ def _dump(instance, exclude=frozenset()):
     }
 
 
-def _portable_form_name(checklist, call=None):
-    """A form's name in a call document.
+def _form_names(call) -> dict[int, str]:
+    """The names a call document gives the step forms of ``call``, by pk.
 
     Importing a form the call can already use a form of that name for saves
     the call's copy with the call's name appended (``_Importer._form_name``).
     Exported as it is, that name gains a second call name on the next import,
     and a third on the one after; the document names the form as it was
     defined instead.
+
+    An import tells the forms apart by name, so each has its own: the call's
+    name stays where another form has the name without it, and forms of the
+    very same name are numbered.
     """
-    name = checklist.name
-    if call is None or checklist.checklist_type != (
-        checklist_enums.ChecklistTypes.WORKFLOW_STEP
+    max_length = _max_length(checklist_models.Checklist, "name")
+    forms = []
+    for pk, name in (
+        checklist_models.Checklist.objects.filter(
+            pk__in=call.workflow_steps.values("checklist"),
+            checklist_type=checklist_enums.ChecklistTypes.WORKFLOW_STEP,
+        )
+        .order_by("pk")
+        .values_list("pk", "name")
     ):
-        return name
-    return utils.form_name_without_call(name, call.name) or name
+        short = utils.form_name_without_call(name, call.name)
+        forms.append((short is not None, pk, short or name, name))
+    names = {}
+    # A form that has a name as its own goes before one that is a copy.
+    for _is_copy, pk, short, name in sorted(forms):
+        suffixes = (f" ({n})" for n in itertools.count(2))
+        candidates = itertools.chain(
+            [short, name], (name[: max_length - len(s)] + s for s in suffixes)
+        )
+        taken = set(names.values())
+        names[pk] = next(c for c in candidates if c not in taken)
+    return names
 
 
-def _checklist_ref(checklist, call=None):
+def _checklist_ref(checklist, form_names=None):
     if not checklist:
         return None
     return {
-        "name": _portable_form_name(checklist, call),
+        "name": (form_names or {}).get(checklist.pk, checklist.name),
         "checklist_type": checklist.checklist_type,
     }
 
@@ -321,9 +342,9 @@ class _OtherForms:
     """Names the questions of the forms ``call`` uses, for a question of
     another of its forms that reads them: by form, and position in it."""
 
-    def __init__(self, call):
-        self.call = call
-        self.form_ids = utils.call_form_ids(call) if call is not None else set()
+    def __init__(self, call, form_names):
+        self.form_names = form_names
+        self.form_ids = utils.call_form_ids(call)
         self.positions = {}
 
     def ref(self, question):
@@ -338,14 +359,14 @@ class _OtherForms:
                 for index, other in enumerate(_dump_order(checklist.questions))
             }
         return {
-            "form": _checklist_ref(checklist, self.call),
+            "form": _checklist_ref(checklist, self.form_names),
             "question": self.positions[checklist.pk][question.pk],
             # The form is found by name, so it may be another version of it.
             "question_text": question.description,
         }
 
 
-def _dump_checklist(checklist, call=None):
+def _dump_checklist(checklist, call, form_names):
     """The definition of an evaluation form: its questions, their options and
     the dependencies between them. A dependency names the question it depends
     on by its position in ``questions``; a question of a repeating group names
@@ -355,7 +376,7 @@ def _dump_checklist(checklist, call=None):
     the questions it adds up as ``sum_of``. A question of another form of the
     call, which a condition or a pre-fill reads, is named by that form and its
     position there, as ``earlier_conditions`` and ``prefill_from``."""
-    other_forms = _OtherForms(call)
+    other_forms = _OtherForms(call, form_names)
     questions = _dump_order(
         checklist.questions.select_related(
             "required_when_question", "prefill_from__checklist"
@@ -440,7 +461,7 @@ def _dump_checklist(checklist, call=None):
         entries.append(entry)
     return {
         **_dump(checklist),
-        "name": _portable_form_name(checklist, call),
+        "name": form_names.get(checklist.pk, checklist.name),
         "questions": entries,
     }
 
@@ -660,6 +681,7 @@ def export_call(call, sections=None):
         ]
 
     if sections["workflow_steps"]:
+        form_names = _form_names(call)
         # The evaluator roles the steps assign and are completed by.
         data["proposal_roles"] = [
             _dump(role) for role in call.proposal_roles.order_by("created", "id")
@@ -684,7 +706,7 @@ def export_call(call, sections=None):
                     call, step.contributor_source
                 ),
                 "delegable_to": _portable_contributor_source(call, step.delegable_to),
-                "checklist": _checklist_ref(step.checklist, call),
+                "checklist": _checklist_ref(step.checklist, form_names),
                 "notification_rules": [_dump_rule(r) for r in step.ordered_rules],
                 "criteria": [_dump(c) for c in step.ordered_criteria],
             }
@@ -725,7 +747,9 @@ def export_call(call, sections=None):
                 == checklist_enums.ChecklistTypes.WORKFLOW_STEP
             ):
                 forms.setdefault(checklist.pk, checklist)
-        data["checklists"] = [_dump_checklist(c, call) for c in forms.values()]
+        data["checklists"] = [
+            _dump_checklist(c, call, form_names) for c in forms.values()
+        ]
 
     for section, configs in _ONE_TO_ONE_CONFIGS.items():
         if not sections[section]:
@@ -757,12 +781,55 @@ def resolve_sections(overrides=None):
     return sections
 
 
-def _first_message(error) -> str:
-    """The first message of a validation error, as one sentence."""
+def _first_error(error) -> tuple[str, str]:
+    """The first message of a validation error, as one sentence, after the
+    place in the document it is about, such as "workflow_steps[1].name"."""
+    path = []
     detail = error.detail
     while isinstance(detail, dict | list):
-        detail = next(iter(detail.values() if isinstance(detail, dict) else detail))
-    return str(detail)
+        if isinstance(detail, dict):
+            key, detail = next(iter(detail.items()))
+            if key != api_settings.NON_FIELD_ERRORS_KEY:
+                path.append(str(key))
+        else:
+            detail = detail[0]
+    return ".".join(path), str(detail)
+
+
+def _first_message(error) -> str:
+    return _first_error(error)[1]
+
+
+# "checklists[3].questions[1]": the keys of a place in the document, each
+# with the position it names in a list.
+_PLACE_PART = re.compile(r"(\w+)(?:\[(\d+)\])?")
+_PLACE_NAME_LENGTH = 60
+
+
+def refusal_message(document, error) -> str:
+    """The first message of an import's validation ``error``, after the names
+    of the form, step or field it is about. The error gives their positions in
+    ``document``, which mean nothing to whoever has not seen it."""
+    path, message = _first_error(error)
+    place = []
+    value = document
+    for key, position in _PLACE_PART.findall(path):
+        value = value.get(key) if isinstance(value, dict) else None
+        name = None
+        if position:
+            entries = value if isinstance(value, list) else []
+            value = next(iter(entries[int(position) :]), None)
+            if isinstance(value, dict):
+                # A question is named by its text.
+                name = value.get("name") or value.get("description")
+        # An entry without a name, such as a notification rule, is named by
+        # its list: its fields would read as those of the step it is in.
+        place.append(
+            Truncator(name).chars(_PLACE_NAME_LENGTH)
+            if name
+            else key.replace("_", " ").capitalize()
+        )
+    return f"{' → '.join(place)}: {message}" if place else message
 
 
 class _Importer:
@@ -1515,7 +1582,8 @@ class _Importer:
             except serializers.ValidationError as exc:
                 # The offering on this portal may not price the component,
                 # or bound it differently: the rest of the call still imports.
-                self.warn(f"{c_context}: {exc.detail}; component rule left out.")
+                place, message = _first_error(exc)
+                self.warn(f"{place}: {message} Component rule left out.")
                 continue
             conflicts = budgets.rule_template_conflicts(rule)
             if conflicts:
@@ -1563,7 +1631,8 @@ class _Importer:
             try:
                 self._validate(pool, p_context)
             except serializers.ValidationError as exc:
-                self.warn(f"{p_context}: {exc.detail}; pool left out.")
+                place, message = _first_error(exc)
+                self.warn(f"{place}: {message} Pool left out.")
                 continue
             pool.save()
             seen.add(index)

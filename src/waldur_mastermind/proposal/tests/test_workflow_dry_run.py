@@ -26,6 +26,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.core.tests.helpers import ApiTestCaseHost
@@ -1077,6 +1078,49 @@ class ErrorTest(DryRunMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
         self.assertNotIn("internal detail", json.dumps(response.data))
         self.assertNotIn("Traceback", response.content.decode())
+
+
+class RefusedCopyTest(DryRunMixin, test.APITestCase):
+    """A run copies the call as an import does, and an import refuses some of
+    what a call may hold, such as two options of one name."""
+
+    def setUp(self):
+        super().setUp()
+        self.call = self.import_template("extreme_scale")
+        step = self.call.workflow_steps.get(key="consolidated_report")
+        question = step.checklist.questions.get(description="Recommendation")
+        response = self.client.post(
+            checklist_factories.QuestionOptionFactory.get_admin_list_url(),
+            {
+                "question": checklist_factories.QuestionFactory.get_admin_url(question),
+                "label": "Fund",
+                "order": 9,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.refusal = (
+            "The call's configuration cannot be replayed. "
+            f"{step.checklist.name} → Recommendation → Options: "
+            "Option 'Fund' is listed twice."
+        )
+
+    def test_a_run_says_in_words_what_is_refused_and_where(self):
+        response = self.dry(self.call)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["detail"], self.refusal)
+
+    def test_so_does_the_preview_of_a_mail(self):
+        response = self.client.get(
+            factories.CallFactory.get_protected_url(self.call, "notification_preview"),
+            {
+                "step": "consolidated_report",
+                "trigger": NotificationRuleTriggers.STEP_STARTED,
+                "recipient": NotificationRuleRecipients.CALL_MANAGERS,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["detail"], [self.refusal])
 
 
 class ReviewSlotTest(DryRunMixin, test.APITestCase):

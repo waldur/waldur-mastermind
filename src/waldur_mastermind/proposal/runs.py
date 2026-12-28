@@ -20,6 +20,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.managers import get_connected_offerings
 from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders.queries import error_text
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
@@ -414,7 +415,7 @@ def close_run(proposal, run, state, user):
         try:
             apply_extension(proposal, run, user)
         except serializers.ValidationError as exc:
-            raise ValueError(f"The extension cannot be applied: {exc.detail}")
+            raise ValueError(f"The extension cannot be applied: {error_text(exc)}")
     if state == ProposalRunStates.APPROVED and run.phase == WorkflowPhases.CLOSING:
         proposal.completed_at = timezone.now()
         proposal.completed_by = user
