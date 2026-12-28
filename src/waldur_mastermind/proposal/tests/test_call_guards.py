@@ -23,8 +23,10 @@ from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
 from waldur_mastermind.proposal import budgets, models, provider_calls, utils
 from waldur_mastermind.proposal.enums import (
     CallStates,
+    ProposalRunStates,
     ProposalStates,
     RequestedOfferingStates,
+    WorkflowPhases,
 )
 
 from . import factories
@@ -243,14 +245,82 @@ class ComponentGuardTest(CallGuardsBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_a_rename_carries_into_the_call(self):
+        step_instance = factories.ProposalWorkflowStepInstanceFactory(
+            proposal=self.proposal,
+            call_step=factories.CallWorkflowStepFactory(call=self.call),
+        )
+        contribution = factories.StepContributionFactory(
+            proposal_step=step_instance,
+            requested_offering=self.requested,
+            recommended_limits={"cpu_hours": 80},
+        )
+        change_request = models.ProposalChangeRequest.objects.create(
+            proposal=self.proposal,
+            step_instance=step_instance,
+            contribution=contribution,
+            message="Revise.",
+        )
+        version = models.StepContributionVersion.objects.create(
+            contribution=contribution,
+            change_request=change_request,
+            recommended_limits={"cpu_hours": 60},
+        )
+        other_requested = factories.RequestedOfferingFactory(call=self.call)
+        ranking = models.ProposalRanking.objects.create(
+            round=self.round,
+            proposal=self.proposal,
+            rank=1,
+            recommended_resources={
+                self.requested.uuid.hex: {"cpu_hours": 70},
+                other_requested.uuid.hex: {"cpu_hours": 10},
+            },
+        )
+        own_resource = marketplace_factories.ResourceFactory(
+            offering=self.offering, plan=self.plan
+        )
+        other_resource = marketplace_factories.ResourceFactory()
+        run = models.ProposalRun.objects.create(
+            proposal=self.proposal,
+            phase=WorkflowPhases.EXTENSION,
+            state=ProposalRunStates.OPEN,
+            requested_limits={
+                own_resource.uuid.hex: {"cpu_hours": 120},
+                other_resource.uuid.hex: {"cpu_hours": 15},
+            },
+            granted_limits={own_resource.uuid.hex: {"cpu_hours": 110}},
+        )
+
         response = self.component_action(
             "update_offering_component", {"type": "core_hours"}
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.rule.refresh_from_db()
         self.request.refresh_from_db()
+        contribution.refresh_from_db()
+        version.refresh_from_db()
+        ranking.refresh_from_db()
+        run.refresh_from_db()
         self.assertEqual(self.rule.component_type, "core_hours")
         self.assertEqual(self.request.limits, {"core_hours": 100})
+        self.assertEqual(contribution.recommended_limits, {"core_hours": 80})
+        self.assertEqual(version.recommended_limits, {"core_hours": 60})
+        self.assertEqual(
+            ranking.recommended_resources,
+            {
+                self.requested.uuid.hex: {"core_hours": 70},
+                other_requested.uuid.hex: {"cpu_hours": 10},
+            },
+        )
+        self.assertEqual(
+            run.requested_limits,
+            {
+                own_resource.uuid.hex: {"core_hours": 120},
+                other_resource.uuid.hex: {"cpu_hours": 15},
+            },
+        )
+        self.assertEqual(
+            run.granted_limits, {own_resource.uuid.hex: {"core_hours": 110}}
+        )
 
     def test_a_rule_keeps_the_limit_period_it_was_set_up_with(self):
         self.component.limit_period = "month"

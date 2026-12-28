@@ -1,7 +1,8 @@
+from django.apps import apps
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace.enums import OfferingMergeAreas, OfferingMergeEffects
-from waldur_mastermind.marketplace.offering_merge import coverage
+from waldur_mastermind.marketplace.offering_merge import coverage, engine
 
 
 class MergeCoverageRegistryTest(SimpleTestCase):
@@ -53,6 +54,21 @@ class MergeCoverageRegistryTest(SimpleTestCase):
             self.assertIn(entry.strategy, coverage.STRATEGIES, label)
             if entry.kind != coverage.GENERIC:
                 entry.model._meta.get_field(entry.field_name)
+            for unique_field in entry.unique_with:
+                entry.model._meta.get_field(unique_field)
+            if entry.owner_path:
+                owner_label, _lookup = engine._resolve_owner(
+                    entry.model, entry.owner_path
+                )
+                apps.get_model(owner_label)._meta.get_field("offering")
+            if entry.names_components:
+                if entry.rename == coverage.UUID_COMPONENT_TYPES:
+                    self.assertTrue(entry.key_model, label)
+                    key_model = apps.get_model(entry.key_model)
+                    key_model._meta.get_field("uuid")
+                    key_model._meta.get_field("offering")
+                else:
+                    self.assertTrue(entry.offering_path, label)
 
     def test_every_entry_declares_an_area_and_derives_an_effect(self):
         for label, entry in coverage.MERGE_COVERAGE.items():

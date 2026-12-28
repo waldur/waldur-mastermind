@@ -22,6 +22,7 @@ may see.
 """
 
 import dataclasses
+from collections.abc import Callable
 
 from django.utils.translation import gettext as _
 from rest_framework import exceptions
@@ -191,3 +192,53 @@ def components_removed(offering, types) -> None:
     types = list(types)
     for remover in _removers:
         remover(offering, types)
+
+
+# --- Offering merges ---------------------------------------------------------
+
+_merge_row_describers: dict[str, Callable] = {}
+
+
+def register_merge_row_describer(model_label: str, describer) -> None:
+    """Register ``describer(model, pks)``, returning ``{pk: (uuid, text)}`` for
+    a page of rows of ``model_label`` that an offering merge changes, in a
+    number of queries that does not grow with the page."""
+    _merge_row_describers[model_label] = describer
+
+
+def merge_row_describer(model_label: str) -> Callable | None:
+    return _merge_row_describers.get(model_label)
+
+
+@dataclasses.dataclass(frozen=True)
+class MergeUndo:
+    """An offering merge about to be undone."""
+
+    target_id: int
+    # Primary keys of the resources the merge moved to the target.
+    moved_resources: list[int]
+    # Model label -> primary keys of its rows the merge moved to the target.
+    moved_rows: Callable[[str], list[int]]
+
+
+@dataclasses.dataclass(frozen=True)
+class Stranded:
+    """Rows made since the merge that its undo cannot move back."""
+
+    model: str
+    rows: list[int]
+    reason: str
+
+
+_merge_undo_checks: list = []
+
+
+def register_merge_undo_check(check) -> None:
+    """Register ``check(undo)``, returning the ``Stranded`` rows that forbid
+    undoing a merge."""
+    if check not in _merge_undo_checks:
+        _merge_undo_checks.append(check)
+
+
+def stranded_by_merge_undo(undo: MergeUndo) -> list[Stranded]:
+    return [stranded for check in _merge_undo_checks for stranded in check(undo)]

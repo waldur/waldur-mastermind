@@ -2,8 +2,8 @@
 
 Every model field that references an ``Offering``, ``Plan``, ``OfferingComponent``
 or ``PlanComponent`` — by foreign key, many-to-many, generic foreign key, stored
-UUID, or component types used as JSON keys — has an entry here saying what a
-merge does with it. ``find_uncovered_relations`` walks the relations of the four
+UUID, or component types used as JSON keys or stored by name — has an entry here
+saying what a merge does with it. ``find_uncovered_relations`` walks the relations of the four
 models across all installed apps and reports any foreign key or many-to-many the
 registry does not list; a unit test fails on it, so a new relation cannot be
 added without deciding its merge strategy.
@@ -59,6 +59,7 @@ M2M = "m2m"  # ManyToManyField with an auto-created through table
 GENERIC = "generic"  # GenericForeignKey (content type + object id)
 UUID = "uuid"  # a UUIDField holding the offering's uuid
 JSON_KEYS = "json_keys"  # JSON document whose keys are renamed
+TYPE_VALUE = "type_value"  # a text field holding one component type
 SNAPSHOT = "snapshot"  # JSON document holding a copy of offering data
 
 # Execution phases: history first, then resources and orders, then the rest.
@@ -69,6 +70,8 @@ REST = 3
 # JSON_KEYS renames.
 COMPONENT_TYPES = "component_types"
 ANSWER_KEYS = "answer_keys"
+# Moved object uuid -> an object keyed by the component types of its offering.
+UUID_COMPONENT_TYPES = "uuid_component_types"
 
 MERGED_MODELS = ("Offering", "Plan", "OfferingComponent", "PlanComponent")
 
@@ -91,7 +94,7 @@ class CoverageEntry:
     # GENERIC: names of the content type and object id fields.
     ct_field: str = "content_type"
     id_field: str = "object_id"
-    # JSON_KEYS / SNAPSHOT: lookup path from the row to its offering.
+    # JSON_KEYS / TYPE_VALUE / SNAPSHOT: lookup path from the row to its offering.
     offering_path: str = ""
     # JSON_KEYS: which rename applies.
     rename: str = ""
@@ -101,6 +104,13 @@ class CoverageEntry:
     resource_path: str = ""
     # JSON_KEYS: path to a plan that must be mapped for the row to be renamed.
     mapped_plan_path: str = ""
+    # JSON_KEYS / TYPE_VALUE: lookup path to the row whose offering the merge
+    # repoints, when the row has no offering of its own. Undo uses it to find
+    # the source, and the rows created after the merge.
+    owner_path: str = ""
+    # JSON_KEYS (UUID_COMPONENT_TYPES): model label of the moved rows whose
+    # uuids key the outer object (e.g. "marketplace.Resource").
+    key_model: str = ""
 
     @property
     def model_label(self) -> str:
@@ -119,11 +129,17 @@ class CoverageEntry:
         return str(OfferingMergeAreas(self.area).label)
 
     @property
+    def names_components(self) -> bool:
+        """Whether a merge renames component types, or answers, in the field."""
+        return self.kind in (JSON_KEYS, TYPE_VALUE)
+
+    @property
     def effect(self) -> str:
         """What a merge does to the rows, as one word for the UI.
 
         A JSON document is never repointed: the row stays where it is and its
-        keys are renamed, so a ``repoint`` of a JSON field is a rewrite.
+        keys are renamed, so a ``repoint`` of a JSON field is a rewrite. So is
+        one of a field that holds a component type.
 
         A ``not_applicable`` entry has no effect to report — a merge does
         nothing to it, and it is left out of the preview entirely — so asking
@@ -132,7 +148,7 @@ class CoverageEntry:
         if self.strategy == REPOINT:
             return (
                 OfferingMergeEffects.REWRITTEN
-                if self.kind == JSON_KEYS
+                if self.names_components
                 else OfferingMergeEffects.MOVED
             )
         effect = {
@@ -437,6 +453,94 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         REPOINT,
         "Via plan_mapping: an award not yet provisioned is provisioned on the "
         "target plan, like the call's own RequestedOffering.plan.",
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.RequestedResource.limits",
+        REPOINT,
+        "Requests of a moved RequestedOffering name the target's components.",
+        kind=JSON_KEYS,
+        offering_path="requested_offering__offering",
+        owner_path="requested_offering",
+        rename=COMPONENT_TYPES,
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.AwardedResource.limits",
+        REPOINT,
+        "An award not yet provisioned is ordered with the target's components.",
+        kind=JSON_KEYS,
+        offering_path="requested_offering__offering",
+        owner_path="requested_offering",
+        rename=COMPONENT_TYPES,
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.CallResourceTemplate.limits",
+        REPOINT,
+        "Templates of a moved RequestedOffering fill in requests on the target.",
+        kind=JSON_KEYS,
+        offering_path="requested_offering__offering",
+        owner_path="requested_offering",
+        rename=COMPONENT_TYPES,
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.CallOfferingComponent.component_type",
+        REPOINT,
+        "The call's rules keep bounding what is requested of the component.",
+        kind=TYPE_VALUE,
+        offering_path="requested_offering__offering",
+        owner_path="requested_offering",
+        unique_with=("requested_offering",),
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.StepContribution.recommended_limits",
+        REPOINT,
+        "Per-offering assessments recommend amounts of the target's components.",
+        kind=JSON_KEYS,
+        offering_path="requested_offering__offering",
+        owner_path="requested_offering",
+        rename=COMPONENT_TYPES,
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.StepContributionVersion.recommended_limits",
+        REPOINT,
+        "Saved versions of reopened assessments keep the target's components.",
+        kind=JSON_KEYS,
+        offering_path="contribution__requested_offering__offering",
+        owner_path="contribution__requested_offering",
+        rename=COMPONENT_TYPES,
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.ProposalRanking.recommended_resources",
+        REPOINT,
+        "Committee recommendations per call offering name the target's components.",
+        kind=JSON_KEYS,
+        rename=UUID_COMPONENT_TYPES,
+        key_model="proposal.RequestedOffering",
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.ProposalRun.requested_limits",
+        REPOINT,
+        "Limits an extension asks for, per resource; those of moved resources "
+        "are renamed.",
+        kind=JSON_KEYS,
+        rename=UUID_COMPONENT_TYPES,
+        key_model="marketplace.Resource",
+        area=OfferingMergeAreas.OFFERING_CONFIGURATION,
+    ),
+    E(
+        "proposal.ProposalRun.granted_limits",
+        REPOINT,
+        "Same format as ProposalRun.requested_limits.",
+        kind=JSON_KEYS,
+        rename=UUID_COMPONENT_TYPES,
+        key_model="marketplace.Resource",
         area=OfferingMergeAreas.OFFERING_CONFIGURATION,
     ),
     E(

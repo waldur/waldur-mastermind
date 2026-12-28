@@ -1196,6 +1196,7 @@ depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.catalog",
+    "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",

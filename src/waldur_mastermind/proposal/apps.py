@@ -47,6 +47,7 @@ class ProposalConfig(AppConfig):
             managers,
             models,
             offering_impact,
+            offering_merge,
             order_link,
             permissions,
             project_link,
@@ -83,6 +84,13 @@ class ProposalConfig(AppConfig):
         marketplace_dependents.register_provider(offering_impact.provider)
         marketplace_dependents.register_component_renamer(
             offering_impact.rename_component
+        )
+        # An offering merge names the calls' rows it changes, and is not
+        # undone from under what they provisioned since.
+        for model_label, describer in offering_merge.ROW_DESCRIBERS.items():
+            marketplace_dependents.register_merge_row_describer(model_label, describer)
+        marketplace_dependents.register_merge_undo_check(
+            offering_merge.provisioned_since_merge
         )
 
         # Which award an order provisions.

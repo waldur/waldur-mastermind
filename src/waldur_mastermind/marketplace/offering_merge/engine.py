@@ -66,11 +66,13 @@ from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
 from django.db import models as django_models
+from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
 from waldur_core.core import utils as core_utils
 from waldur_core.quotas import fields as quotas_fields
+from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
@@ -180,6 +182,39 @@ def _rename_answers(value, key_mapping: dict, type_mapping: dict):
     if isinstance(result.get("old_limits"), dict):
         result["old_limits"] = _rename_keys(result["old_limits"], type_mapping)
     return result
+
+
+def _rename_uuid_keys(value, type_mappings: dict[str, dict]):
+    """Rename the component types of a document keyed by a moved object's uuid.
+
+    ``type_mappings`` has the mapping of each moved row; what the document says
+    of other rows stays as it is.
+    """
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: _rename_keys(item, type_mappings.get(key, {}))
+        for key, item in value.items()
+    }
+
+
+def _rename_component(entry: coverage.CoverageEntry, value, type_mapping: dict):
+    """``value`` of a field that names the components of one offering."""
+    if entry.kind == coverage.TYPE_VALUE:
+        return type_mapping.get(value, value)
+    return _rename_keys(value, type_mapping)
+
+
+def _named_types(entry: coverage.CoverageEntry, value) -> set[str]:
+    """Component types ``value`` names, for non-UUID-keyed entries."""
+    if entry.kind == coverage.TYPE_VALUE:
+        return {value} if isinstance(value, str) and value else set()
+    if not isinstance(value, dict):
+        return set()
+    if entry.rename == coverage.ANSWER_KEYS:
+        old_limits = value.get("old_limits")
+        return set(old_limits) if isinstance(old_limits, dict) else set()
+    return set(value)
 
 
 # --- Invoice snapshots -------------------------------------------------------
@@ -338,6 +373,52 @@ def _attname(model: type[django_models.Model], field_name: str) -> str:
     return cast(django_models.Field, model._meta.get_field(field_name)).attname
 
 
+def _resolve_owner(
+    model: type[django_models.Model], owner_path: str
+) -> tuple[str, str]:
+    """(owner model label, ORM lookup to owner pk) for a possibly multi-hop FK path."""
+    *prefix, last = owner_path.split("__")
+    current = model
+    for part in prefix:
+        fk = cast(django_models.ForeignKey, current._meta.get_field(part))
+        current = fk.related_model
+    owner_field = cast(django_models.ForeignKey, current._meta.get_field(last))
+    lookup = "__".join([*prefix, owner_field.attname])
+    return owner_field.related_model._meta.label, lookup
+
+
+def _rows_naming_uuids(entry: coverage.CoverageEntry, uuids):
+    """(pk, document) of the rows whose document has one of ``uuids`` as a key."""
+    keys = list(uuids)
+    if not keys:
+        return []
+    attname = _attname(entry.model, entry.field_name)
+    return (
+        entry.model._base_manager.filter(**{f"{attname}__has_any_keys": keys})
+        .order_by("pk")
+        .values_list("pk", attname)
+    )
+
+
+def _type_collisions(
+    entry: coverage.CoverageEntry, rows: list[tuple[int, Any, Any]]
+) -> list[int]:
+    """Primary keys of ``rows`` whose ``new`` values collide on ``unique_with``."""
+    if not rows or not entry.unique_with:
+        return []
+    unique_attnames = tuple(_attname(entry.model, name) for name in entry.unique_with)
+    scopes = {
+        pk: scope
+        for pk, *scope in entry.model._base_manager.filter(
+            pk__in=[pk for pk, _old, _new in rows]
+        ).values_list("pk", *unique_attnames)
+    }
+    by_key = defaultdict(list)
+    for pk, _old, new in rows:
+        by_key[(*scopes[pk], new)].append(pk)
+    return sorted(pk for pks in by_key.values() if len(pks) > 1 for pk in pks)
+
+
 def resolve_relation(entry: coverage.CoverageEntry):
     """(model holding the reference, its attname, unique-set attnames, related model)."""
     model = entry.model
@@ -403,12 +484,19 @@ class _MergeContext:
         }
 
         # Moved resource id -> the source offering it leaves.
-        self.resource_offering = dict(
+        self.resource_offering: dict[int, int] = {}
+        self.resource_offering_by_uuid: dict[str, int] = {}
+        for pk, resource_uuid, offering_id in (
             resources_models.Resource.objects.filter(offering_id__in=self.source_ids)
             .order_by("pk")
-            .values_list("pk", "offering_id")
-        )
+            .values_list("pk", "uuid", "offering_id")
+        ):
+            self.resource_offering[pk] = offering_id
+            self.resource_offering_by_uuid[resource_uuid.hex] = offering_id
         self.resource_ids = list(self.resource_offering)
+        self._uuids_by_model: dict[str, dict[str, int]] = {
+            resources_models.Resource._meta.label: self.resource_offering_by_uuid
+        }
         self.invoice_writes: list[_Write] = []
         self.invoice_summary: dict = {}
 
@@ -612,7 +700,7 @@ class _MergeContext:
         """Source components that moved rows reference, and so need a target.
 
         Usage and quota history, priced plan components of mapped plans, and
-        component types used as keys of the moved rows' JSON documents.
+        component types the moved rows name, mostly as keys of JSON documents.
         """
         component_ids = [component.id for component in self.source_components]
         referenced = set()
@@ -635,25 +723,61 @@ class _MergeContext:
             for component in self.source_components
         }
         for entry in coverage.MERGE_COVERAGE.values():
-            if entry.kind != coverage.JSON_KEYS:
+            if not entry.names_components:
                 continue
-            for offering_id, value, _pk in self._json_rows(entry):
-                if not isinstance(value, dict):
-                    continue
-                keys = set(value)
-                if entry.rename == coverage.ANSWER_KEYS:
-                    old_limits = value.get("old_limits")
-                    keys = set(old_limits) if isinstance(old_limits, dict) else set()
-                for key in keys:
-                    component_id = by_type.get((offering_id, key))
+            for offering_id, value, _pk in self._naming_rows(entry):
+                for named_offering_id, component_type in self._named_components(
+                    entry, offering_id, value
+                ):
+                    component_id = by_type.get((named_offering_id, component_type))
                     if component_id is not None:
                         referenced.add(component_id)
         return referenced
 
-    def _json_rows(self, entry: coverage.CoverageEntry):
-        """(offering id, JSON value, pk) of the moved rows of a JSON entry."""
+    def _moved_uuids(self, model_label: str) -> dict[str, int]:
+        """Moved row uuid (hex) -> source offering id, cached per model."""
+        cached = self._uuids_by_model.get(model_label)
+        if cached is not None:
+            return cached
+        model = apps.get_model(model_label)
+        moved = {
+            obj_uuid.hex: offering_id
+            for obj_uuid, offering_id in model._base_manager.filter(
+                offering_id__in=self.source_ids
+            )
+            .order_by("pk")
+            .values_list("uuid", "offering_id")
+        }
+        self._uuids_by_model[model_label] = moved
+        return moved
+
+    def _named_components(self, entry: coverage.CoverageEntry, offering_id, value):
+        """(offering id, component type) of every component ``value`` names."""
+        if entry.kind == coverage.TYPE_VALUE:
+            return [(offering_id, value)]
+        if not isinstance(value, dict):
+            return []
+        documents = [(offering_id, value)]
+        if entry.rename == coverage.ANSWER_KEYS:
+            documents = [(offering_id, value.get("old_limits"))]
+        elif entry.rename == coverage.UUID_COMPONENT_TYPES:
+            moved = self._moved_uuids(entry.key_model)
+            documents = [(moved.get(key), item) for key, item in value.items()]
+        return [
+            (named_offering_id, component_type)
+            for named_offering_id, document in documents
+            if isinstance(document, dict)
+            for component_type in document
+        ]
+
+    def _naming_rows(self, entry: coverage.CoverageEntry):
+        """(offering id, value, pk) of the moved rows of an entry that names
+        components. A document keyed by uuid has no one offering: None."""
         model = entry.model
         attname = _attname(model, entry.field_name)
+        if entry.rename == coverage.UUID_COMPONENT_TYPES:
+            rows = _rows_naming_uuids(entry, self._moved_uuids(entry.key_model))
+            return [(None, value, pk) for pk, value in rows]
         qs = model._base_manager.filter(
             **{f"{entry.offering_path}__in": self.source_ids}
         )
@@ -877,8 +1001,8 @@ class _MergeContext:
                 self.counts[entry.label] = len(component_ids) * len(periods)
             elif entry.kind in (coverage.FK, coverage.M2M):
                 self._plan_relation(entry)
-            elif entry.kind == coverage.JSON_KEYS:
-                self._plan_json_keys(entry)
+            elif entry.names_components:
+                self._plan_renames(entry)
             elif entry.kind == coverage.SNAPSHOT:
                 self.counts[entry.label] = entry.model._base_manager.filter(
                     **{f"{entry.offering_path}__in": self.source_ids}
@@ -948,19 +1072,42 @@ class _MergeContext:
         if write.rows:
             self.writes.append(write)
 
-    def _plan_json_keys(self, entry: coverage.CoverageEntry):
+    def _plan_renames(self, entry: coverage.CoverageEntry):
         model = entry.model
         attname = _attname(model, entry.field_name)
         key_mapping = _key_mapping(self.merge)
-        write = _Write(entry, model, attname, is_json=True)
-        for offering_id, value, pk in self._json_rows(entry):
+        uuid_mappings = (
+            {
+                obj_uuid: self.component_type_map[offering_id]
+                for obj_uuid, offering_id in self._moved_uuids(entry.key_model).items()
+            }
+            if entry.rename == coverage.UUID_COMPONENT_TYPES
+            else {}
+        )
+        write = _Write(entry, model, attname, is_json=entry.kind == coverage.JSON_KEYS)
+        renamed = []
+        for offering_id, value, pk in self._naming_rows(entry):
             type_mapping = self.component_type_map.get(offering_id, {})
-            if entry.rename == coverage.COMPONENT_TYPES:
-                new = _rename_keys(value, type_mapping)
-            else:
+            if entry.rename == coverage.ANSWER_KEYS:
                 new = _rename_answers(value, key_mapping, type_mapping)
-            if new != value:
-                write.rows.append((pk, value, new))
+            elif entry.rename == coverage.UUID_COMPONENT_TYPES:
+                new = _rename_uuid_keys(value, uuid_mappings)
+            else:
+                new = _rename_component(entry, value, type_mapping)
+            renamed.append((pk, value, new))
+        write.rows = [(pk, old, new) for pk, old, new in renamed if new != old]
+        if entry.kind == coverage.TYPE_VALUE:
+            collisions = _type_collisions(entry, renamed)
+            if collisions:
+                self.blockers.append(
+                    _issue(
+                        entry.collision_blocker or "unique_collision",
+                        f"{len(collisions)} {model._meta.label} row(s) would collide "
+                        "with existing rows of the target.",
+                        model=model._meta.label,
+                        rows=collisions,
+                    )
+                )
         self.counts[entry.label] = len(write.rows)
         if write.rows:
             self.writes.append(write)
@@ -1130,8 +1277,8 @@ class _MergeContext:
             return []
         write = self._write_for(entry.label)
         changed = {pk: new for pk, _old, new in write.rows} if write else {}
-        if entry.kind == coverage.JSON_KEYS:
-            # Only rows whose document actually changes are planned or counted.
+        if entry.names_components:
+            # Only rows whose value actually changes are planned or counted.
             return list(write.rows) if write else []
         return [(pk, old, changed.get(pk)) for pk, old in self._covered_rows(entry)]
 
@@ -1525,8 +1672,32 @@ def _journal(merge, model, attname, rows):
     )
 
 
-def _apply(merge: offering_merge_models.OfferingMerge, write: _Write):
-    _journal(merge, write.model, write.attname, write.rows)
+def _vacate_types(write: _Write):
+    """Take the rows of a ``type_value`` write off the types they hold.
+
+    The type is unique among the rows of one call offering, so writing ``b``
+    over ``a`` fails while another row still has the ``b`` it is about to lose.
+    """
+    if write.entry.kind != coverage.TYPE_VALUE:
+        return
+    overlapping = {old for _pk, old, _new in write.rows} & {
+        new for *_, new in write.rows
+    }
+    if not overlapping:
+        return
+    pks = [pk for pk, old, _new in write.rows if old in overlapping]
+    write.model._base_manager.filter(pk__in=pks).update(
+        **{
+            write.attname: Concat(
+                django_models.Value("offering-merge:"),
+                Cast("pk", django_models.TextField()),
+            )
+        }
+    )
+
+
+def _write_rows(write: _Write):
+    _vacate_types(write)
     manager = write.model._base_manager
     if write.is_json:
         for pk, _old, new in write.rows:
@@ -1540,6 +1711,11 @@ def _apply(merge: offering_merge_models.OfferingMerge, write: _Write):
             manager.filter(pk__in=pks[start : start + BATCH_SIZE]).update(
                 **{write.attname: new}
             )
+
+
+def _apply(merge: offering_merge_models.OfferingMerge, write: _Write):
+    _journal(merge, write.model, write.attname, write.rows)
+    _write_rows(write)
 
 
 def rewrite_invoice_snapshots(
@@ -2133,14 +2309,14 @@ def _unique_attnames(model) -> tuple[str, ...]:
     return tuple(_attname(model, name) for name in entry.unique_with)
 
 
-def _json_fields() -> dict[tuple[str, str], coverage.CoverageEntry]:
+def _renamed_fields() -> dict[tuple[str, str], coverage.CoverageEntry]:
     return {
         (
             entry.model._meta.label,
             _attname(entry.model, entry.field_name),
         ): (entry)
         for entry in coverage.MERGE_COVERAGE.values()
-        if entry.kind == coverage.JSON_KEYS
+        if entry.names_components
     }
 
 
@@ -2148,9 +2324,10 @@ class _UndoPlan:
     """What undoing a merge writes, and why it may be refused. Reads only.
 
     Foreign keys the merge wrote are restored from the journal and must still
-    hold the value the merge wrote. JSON documents are not restored from the
-    journal: the inverse key rename is applied to their current value, so limit
-    changes and usage reports made since the merge survive. Usage, quota and
+    hold the value the merge wrote. JSON documents, and fields that hold a
+    component type, are not restored from the journal: the inverse rename is
+    applied to their current value, so limit changes and usage reports made
+    since the merge survive. Usage, quota and
     order rows created since the merge for the moved resources are moved back
     to the source along with them.
     """
@@ -2158,7 +2335,7 @@ class _UndoPlan:
     def __init__(self, merge: offering_merge_models.OfferingMerge, changes):
         self.merge = merge
         self.blockers: list[dict] = []
-        json_fields = _json_fields()
+        renamed_fields = _renamed_fields()
         self.journal = defaultdict(dict)  # (label, attname) -> {pk: change}
         for change in changes:
             self.journal[(change.model, change.field)][change.object_id] = change
@@ -2167,7 +2344,7 @@ class _UndoPlan:
         self.fk_changes = [
             change
             for change in changes
-            if (change.model, change.field) not in json_fields
+            if (change.model, change.field) not in renamed_fields
             and change.model != invoice_item_label
         ]
 
@@ -2186,11 +2363,12 @@ class _UndoPlan:
 
         self._check_fk_drift()
         self._check_pending_orders()
+        self._check_dependents()
         self.usage_moves = {
             model: self._plan_usage_moves(model) for model in _USAGE_MODELS
         }
         self.order_moves = self._plan_order_moves()
-        self.json_writes = [self._plan_json(entry) for entry in json_fields.values()]
+        self.renames = [self._plan_renames(entry) for entry in renamed_fields.values()]
         self._plan_invoice_items()
 
     def _build_inverse_mappings(self):
@@ -2213,6 +2391,7 @@ class _UndoPlan:
                 offering_id__in=source_ids
             ).values_list("pk", "offering_id", "type")
         }
+        self.target_types = set(target_components)
         self.target_component_ids = set(target_components.values())
         self.source_component_ids = set(source_components.values())
         self.inverse_types = defaultdict(dict)
@@ -2301,6 +2480,16 @@ class _UndoPlan:
                     orders=sorted(order_uuid.hex for order_uuid in pending),
                 )
             )
+
+    def _check_dependents(self):
+        """Refuse undo when an app built on the merged offerings forbids it."""
+        undo = dependents.MergeUndo(
+            target_id=self.merge.target_id,
+            moved_resources=list(self.resource_source),
+            moved_rows=lambda label: list(self.journal[(label, "offering_id")]),
+        )
+        for stranded in dependents.stranded_by_merge_undo(undo):
+            self._unmappable(stranded.model, stranded.rows, stranded.reason)
 
     def _unmappable(self, label, pks, reason):
         self.blockers.append(
@@ -2406,11 +2595,35 @@ class _UndoPlan:
             )
         return None
 
-    def _plan_json(self, entry) -> _Write:
+    def _knew(self, entry) -> bool:
+        """Whether the merge renamed ``entry``, rather than was executed before
+        the registry listed it. Its rows then still name the source's types."""
+        return entry.label in (self.merge.preview or {}).get("counts", {})
+
+    def _rows_with_source(self, entry):
+        """(pk, value, source offering id) of the rows ``entry`` renames back."""
         model = entry.model
         attname = _attname(model, entry.field_name)
-        journalled = set(self.journal[(model._meta.label, attname)])
         manager = model._base_manager
+        if entry.owner_path:
+            if not self._knew(entry):
+                return []
+            owner_label, owner_lookup = _resolve_owner(model, entry.owner_path)
+            owners = {
+                pk: change.old_value
+                for pk, change in self.journal[(owner_label, "offering_id")].items()
+            }
+            if not owners:
+                return []
+            return [
+                (pk, value, owners[owner_id])
+                for pk, owner_id, value in manager.filter(
+                    **{f"{owner_lookup}__in": list(owners)}
+                )
+                .order_by("pk")
+                .values_list("pk", owner_lookup, attname)
+            ]
+        journalled = set(self.journal[(model._meta.label, attname)])
         if entry.resource_path == "pk":
             qs = manager.filter(pk__in=list(self.resource_source))
             resource_field = "pk"
@@ -2425,23 +2638,119 @@ class _UndoPlan:
         else:
             qs = manager.filter(pk__in=list(journalled))
             resource_field = "pk"
-        write = _Write(entry, model, attname, is_json=True)
+        rows = []
         for pk, resource_id, value in qs.order_by("pk").values_list(
             "pk", resource_field, attname
         ):
             if entry.resource_path == "":
                 resource_id = None
             source_id = self._row_source(entry, pk, resource_id)
-            if source_id is None:
-                continue
-            types = self.inverse_types.get(source_id, {})
-            if entry.rename == coverage.COMPONENT_TYPES:
-                new = _rename_keys(value, types)
-            else:
-                new = _rename_answers(value, self.inverse_keys, types)
-            if new != value:
-                write.rows.append((pk, value, new))
+            if source_id is not None:
+                rows.append((pk, value, source_id))
+        return rows
+
+    def _plan_renames(self, entry) -> _Write:
+        attname = _attname(entry.model, entry.field_name)
+        label = entry.model._meta.label
+        write = _Write(
+            entry, entry.model, attname, is_json=entry.kind == coverage.JSON_KEYS
+        )
+        unmappable = []
+        if entry.rename == coverage.UUID_COMPONENT_TYPES:
+            renamed, unmappable = self._uuid_documents(entry, attname)
+        else:
+            journalled = self.journal[(label, attname)]
+            renamed = []
+            for pk, value, source_id in self._rows_with_source(entry):
+                types = self.inverse_types.get(source_id, {})
+                change = journalled.get(pk)
+                preserved = (
+                    _named_types(entry, change.new_value) - set(types)
+                    if change is not None
+                    else set()
+                )
+                if (
+                    _named_types(entry, value) - set(types) - preserved
+                ) & self.target_types:
+                    unmappable.append(pk)
+                if entry.rename == coverage.ANSWER_KEYS:
+                    new = _rename_answers(value, self.inverse_keys, types)
+                else:
+                    new = _rename_component(entry, value, types)
+                renamed.append((pk, value, new))
+        if unmappable:
+            self._unmappable(
+                label,
+                unmappable,
+                "their component has no source counterpart.",
+            )
+        write.rows = [(pk, old, new) for pk, old, new in renamed if new != old]
+        if entry.kind == coverage.TYPE_VALUE:
+            colliding = [
+                pk
+                for pk in _type_collisions(entry, renamed)
+                if pk not in set(unmappable)
+            ]
+            if colliding:
+                self._unmappable(
+                    label,
+                    colliding,
+                    "two of them would name the same component of the source.",
+                )
         return write
+
+    def _moved_uuid_sources(self, model_label: str) -> dict[str, int]:
+        """Moved row uuid (hex) -> source offering id, from the journal."""
+        moved = {
+            pk: change.old_value
+            for pk, change in self.journal[(model_label, "offering_id")].items()
+        }
+        if not moved:
+            return {}
+        model = apps.get_model(model_label)
+        return {
+            obj_uuid.hex: moved[pk]
+            for pk, obj_uuid in model._base_manager.filter(
+                pk__in=list(moved)
+            ).values_list("pk", "uuid")
+        }
+
+    def _uuid_documents(self, entry, attname: str):
+        """((pk, value, new value) list, unmappable pks) for UUID-keyed documents."""
+        if not self._knew(entry):
+            return [], []
+        sources_by_uuid = self._moved_uuid_sources(entry.key_model)
+        types = {
+            obj_uuid: self.inverse_types.get(source_id, {})
+            for obj_uuid, source_id in sources_by_uuid.items()
+        }
+        journalled = self.journal[(entry.model._meta.label, attname)]
+        renamed = []
+        unmappable = []
+        for pk, value in _rows_naming_uuids(entry, types):
+            change = journalled.get(pk)
+            after_merge = (
+                change.new_value
+                if change is not None and isinstance(change.new_value, dict)
+                else {}
+            )
+            if isinstance(value, dict) and any(
+                (
+                    set(item)
+                    - set(types[obj_uuid])
+                    - (
+                        set(after_merge[obj_uuid]) - set(types[obj_uuid])
+                        if isinstance(after_merge.get(obj_uuid), dict)
+                        else set()
+                    )
+                )
+                & self.target_types
+                for obj_uuid, item in value.items()
+                if obj_uuid in types and isinstance(item, dict)
+            ):
+                unmappable.append(pk)
+            renamed.append((pk, value, _rename_uuid_keys(value, types)))
+        return renamed, unmappable
 
     def _plan_invoice_items(self):
         """Restore rewritten invoice items; move new items of moved resources back.
@@ -2694,9 +3003,8 @@ class _UndoPlan:
         for pk, update in self.order_moves.items():
             orders_models.Order.objects.filter(pk=pk).update(**update)
 
-        for write in self.json_writes:
-            for pk, _old, new in write.rows:
-                write.model._base_manager.filter(pk=pk).update(**{write.attname: new})
+        for write in self.renames:
+            _write_rows(write)
 
         manager = _invoice_models()[1]._base_manager
         for pk, update in [*self.invoice_restores, *self.invoice_moves]:
