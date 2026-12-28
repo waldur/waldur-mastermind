@@ -168,6 +168,36 @@ class AdoptPackTest(test.APITestCase):
         self.assertEqual(archived.state, enums.OfferingMetricStates.ARCHIVED)
         self.assertEqual(archived.display_name, "Kept")
 
+    def test_medians_are_averaged_across_a_project_and_the_rest_added_up(self):
+        self.pack = models.MetricPack.objects.get(key="slurm-job-outcomes")
+
+        response = self.adopt(self.fixture.owner)
+
+        Aggregations = enums.ProjectAggregations
+        self.assertEqual(
+            {item["key"]: item["project_aggregation"] for item in response.data},
+            {
+                "slurm.jobs.finished": Aggregations.SUM,
+                "slurm.jobs.queued": Aggregations.SUM,
+                "slurm.jobs.running": Aggregations.SUM,
+                "slurm.job.wait_time.median": Aggregations.MEAN,
+            },
+        )
+
+    def test_a_counter_under_the_median_key_is_added_up(self):
+        # Seeding reuses a definition staff made with the key, whatever its kind.
+        models.MetricDefinition.objects.filter(key="slurm.job.wait_time.median").update(
+            kind=enums.MetricKinds.COUNTER
+        )
+        self.pack = models.MetricPack.objects.get(key="slurm-job-outcomes")
+
+        self.adopt(self.fixture.owner)
+
+        adopted = models.OfferingMetric.objects.get(
+            offering=self.offering, definition__key="slurm.job.wait_time.median"
+        )
+        self.assertEqual(adopted.project_aggregation, enums.ProjectAggregations.SUM)
+
     def test_a_private_definition_with_a_pack_key_counts_as_reported(self):
         private = factories.MetricDefinitionFactory(
             key=self.definitions[0].key, owner_customer=self.fixture.customer

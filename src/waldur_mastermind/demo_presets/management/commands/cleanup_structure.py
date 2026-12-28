@@ -80,6 +80,7 @@ from waldur_mastermind.marketplace.software_catalog.models import (
     SoftwareVersion,
 )
 from waldur_mastermind.marketplace.usage.models import ComponentUsage
+from waldur_mastermind.marketplace_metrics import packs as metric_packs
 from waldur_mastermind.policy.models import (
     CustomerEstimatedCostPolicy,
     ProjectEstimatedCostPolicy,
@@ -206,6 +207,7 @@ class Command(BaseCommand):
             "offering_sites": {"deleted": 0, "errors": 0},
             "offering_promises": {"deleted": 0, "errors": 0},
             "infosystem_templates": {"deleted": 0, "errors": 0},
+            "metric_packs": {"deleted": 0, "errors": 0},
             # OpenStack backend model stats
             "openstack_volumes": {"deleted": 0, "errors": 0},
             "openstack_instances": {"deleted": 0, "errors": 0},
@@ -568,6 +570,10 @@ class Command(BaseCommand):
             ("user_agreements", "structure_useragreement"),
             ("payments", "invoices_payment"),
             ("payment_profiles", "invoices_paymentprofile"),
+            # Metric packs go too: truncating the customers takes every metric
+            # definition with it, and seeding skips a pack that still exists,
+            # so an empty one would never be filled again.
+            ("metric_packs", "marketplace_metrics_metricpack"),
             ("customers", "structure_customer"),
         ]
 
@@ -592,6 +598,8 @@ class Command(BaseCommand):
             for stat_key, table_name in tables:
                 self.stdout.write(f"Deleting {stat_key}...")
                 self._fast_delete_table(cursor, stat_key, table_name)
+            # What migrate seeds, and only migrate would bring back.
+            metric_packs.seed_packs()
             # Deleted row by row, not truncated: truncating the collectors
             # would cascade to every audience rule, the surveys' included.
             # After the truncates, which a row delete's pending foreign key
