@@ -96,7 +96,7 @@ SRC_ROOT = PROJECT_ROOT / "src"
 #     graph fans it out to its 25 direct dependents like any other.
 #   - `pyproject.toml` — 7 full runs for version bumps and tool config. Only a
 #     change to what gets installed matters; see pyproject_affects_tests().
-#   - this script — its own tests are run instead, see SELECTOR_SOURCES.
+#   - this script — its own tests are run instead, see TOOL_TESTS.
 #   - `server/openapi_settings.py` and, for an inert change,
 #     `server/constance_settings.py` — see OPENAPI_SETTINGS below.
 FULL_RUN_TRIGGERS = [
@@ -105,9 +105,13 @@ FULL_RUN_TRIGGERS = [
     "conftest.py",  # Root conftest affects all tests.
 ]
 
-# Changing the selector should exercise the selector's tests, not the suite.
-SELECTOR_SOURCES = ("tests/select_tests.py", "tests/build_dependency_graph.py")
-SELECTOR_TESTS = "tests/test_select_tests.py"
+# Changing the selector or the splitter should exercise their tests, not the suite.
+TOOL_TESTS = {
+    "tests/select_tests.py": "tests/test_select_tests.py",
+    "tests/build_dependency_graph.py": "tests/test_select_tests.py",
+    "tests/split_tests.py": "tests/test_split_tests.py",
+    "tests/test_durations.json": "tests/test_split_tests.py",
+}
 
 # Tests that inspect every route or every model, wherever it is defined. They
 # live in waldur_core, which other apps depend on but which depends on none of
@@ -1157,10 +1161,9 @@ def select_paths(
         if check(*endpoints):
             return ["src"]
 
-    extra_paths = []
-    if any(f in SELECTOR_SOURCES for f in changed_files):
-        log("Test selector changed; adding its own tests.")
-        extra_paths.append(SELECTOR_TESTS)
+    extra_paths = sorted({TOOL_TESTS[f] for f in changed_files if f in TOOL_TESTS})
+    if extra_paths:
+        log(f"Test tooling changed; adding its own tests: {extra_paths}")
 
     all_apps = set(dependency_map)
     relevant = [f for f in changed_files if not is_test_irrelevant(f)]

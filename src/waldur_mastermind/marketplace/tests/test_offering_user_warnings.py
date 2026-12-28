@@ -44,7 +44,8 @@ LONG_AGO = timezone.now() - datetime.timedelta(days=3)
 
 
 class WarningsTestBase(APITestCase):
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
         # The roles a deployment lets fix an account, and so see its warnings.
         for role in (
             CustomerRole.OWNER,
@@ -52,19 +53,19 @@ class WarningsTestBase(APITestCase):
             OfferingRole.MANAGER,
         ):
             role.add_permission(PermissionEnum.UPDATE_OFFERING_USER)
-        self.fixture = fixtures.MarketplaceFixture()
-        self.offering = self.fixture.offering
-        self.offering.type = SITE_AGENT_OFFERING
-        self.offering.plugin_options = dict(PLUGIN_OPTIONS)
-        self.offering.save()
-        self.project = self.fixture.project
-        self.resource = factories.ResourceFactory(
-            offering=self.offering,
-            project=self.project,
+        cls.fixture = fixtures.MarketplaceFixture()
+        cls.offering = cls.fixture.offering
+        cls.offering.type = SITE_AGENT_OFFERING
+        cls.offering.plugin_options = dict(PLUGIN_OPTIONS)
+        cls.offering.save()
+        cls.project = cls.fixture.project
+        cls.resource = factories.ResourceFactory(
+            offering=cls.offering,
+            project=cls.project,
             state=ResourceStates.OK,
             backend_id="account-1",
         )
-        self.provider = self.fixture.offering_owner
+        cls.provider = cls.fixture.offering_owner
 
     def member(self, username):
         """A project member whose account is created only by the test."""

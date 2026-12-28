@@ -1,6 +1,6 @@
 [run]
 omit =
-  *tests*
-  *migrations*
+  */tests/*
+  */migrations/*
   */test_settings.py
 branch = True

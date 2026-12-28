@@ -108,6 +108,14 @@ def pytest_runtest_call(item):
         yield
 
 
+@pytest.fixture(autouse=True, scope="class")
+def _clear_role_cache_of_class():
+    # When setUpTestData fails, no test runs to clear the roles it cached, and
+    # the next class would use roles that were rolled back.
+    yield
+    RoleManager.clear_cache()
+
+
 @pytest.fixture(autouse=True)
 def _clear_role_cache():
     RoleManager.clear_cache()
@@ -115,8 +123,16 @@ def _clear_role_cache():
     RoleManager.clear_cache()
 
 
-@pytest.fixture(autouse=True)
-def _system_roles_view_team(monkeypatch):
+@pytest.fixture(scope="session")
+def session_monkeypatch():
+    """For what must hold in setUpTestData too, which runs before the fixtures
+    of a single test."""
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        yield monkeypatch
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _system_roles_view_team(session_monkeypatch):
     # permissions.yaml grants CUSTOMER.VIEW_TEAM / PROJECT.VIEW_TEAM to every
     # customer- and project-scoped system role, and import_roles applies it on
     # every deployment. Tests never run import_roles (CI even skips the
@@ -140,7 +156,7 @@ def _system_roles_view_team(monkeypatch):
                 role.add_permission(permission)
         return role
 
-    monkeypatch.setattr(RoleManager, "get_system_role", get_system_role)
+    session_monkeypatch.setattr(RoleManager, "get_system_role", get_system_role)
 
 
 @pytest.fixture(autouse=True)
@@ -189,8 +205,8 @@ def _database_log_handler_state(monkeypatch):
         monkeypatch.setattr(handler, "_enabled_last_check", math.inf)
 
 
-@pytest.fixture(autouse=True)
-def _immediate_on_commit(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _immediate_on_commit(session_monkeypatch):
     # transaction.on_commit callbacks are not executed in TestCase because
     # each test is wrapped in a transaction that gets rolled back instead of
     # committed. Patch on_commit to execute callbacks immediately so that
@@ -206,20 +222,20 @@ def _immediate_on_commit(monkeypatch):
         except Exception:
             logging.getLogger(__name__).exception("on_commit callback failed")
 
-    monkeypatch.setattr(transaction, "on_commit", on_commit)
+    session_monkeypatch.setattr(transaction, "on_commit", on_commit)
 
 
-@pytest.fixture(autouse=True)
-def _raise_domain_event_subscriber_failures(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _raise_domain_event_subscriber_failures(session_monkeypatch):
     # In production an on-commit subscriber's failure is logged, so one
     # subscriber cannot stop the others. A test must see it fail instead.
     from waldur_core.core import events
 
-    monkeypatch.setattr(events, "robust_on_commit", False)
+    session_monkeypatch.setattr(events, "robust_on_commit", False)
 
 
-@pytest.fixture(autouse=True)
-def _eager_component_usage_billing(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _eager_component_usage_billing(session_monkeypatch):
     # In production, the post_save signal for ComponentUsage schedules
     # process_component_usage_billing on the celery worker. In tests there's
     # no broker, so patch this one task's .delay to call the function inline.
@@ -228,7 +244,7 @@ def _eager_component_usage_billing(monkeypatch):
     # tasks across the codebase).
     from waldur_mastermind.invoices import billing_usage
 
-    monkeypatch.setattr(
+    session_monkeypatch.setattr(
         billing_usage.process_component_usage_billing,
         "delay",
         lambda *args, **kwargs: billing_usage.process_component_usage_billing(
@@ -237,15 +253,15 @@ def _eager_component_usage_billing(monkeypatch):
     )
 
 
-@pytest.fixture(autouse=True)
-def _eager_offering_api_key_models(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _eager_offering_api_key_models(session_monkeypatch):
     # In production, saving an offering that changes its keys' models schedules
     # send_offering_api_key_models on the celery worker once the save commits.
     # Run it inline here, as the billing task above, so tests that save an
     # offering see its keys sent their models.
     from waldur_mastermind.marketplace import tasks
 
-    monkeypatch.setattr(
+    session_monkeypatch.setattr(
         tasks.send_offering_api_key_models,
         "delay",
         lambda *args, **kwargs: tasks.send_offering_api_key_models(*args, **kwargs),

@@ -9,8 +9,7 @@ empties the migration loader.
 
 A migration run costs minutes, nearly all of it Django rendering the
 historical model states, so a class migrates once, in ``setUpClass``, and
-checks the result in one test (``OneMigrationRun``). Separate test methods
-would each pay for the run again on CI, where the shards split up a class.
+checks the result in one test (``OneMigrationRun``).
 The classes carry the ``nightly`` marker: merge request pipelines
 leave them out, the nightly sweep runs them.
 """

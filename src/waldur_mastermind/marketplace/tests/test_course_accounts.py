@@ -42,9 +42,34 @@ COURSE_ACCOUNT_TOKEN_URL = "http://example.com/api/token"
 )
 @ddt
 class CourseAccountPermissionTest(test.APITestCase):
-    def setUp(self):
-        self.fixture = fixtures.MarketplaceFixture()
+    @classmethod
+    def setUpTestData(cls):
+        cls.fixture = fixtures.MarketplaceFixture()
+        cls.test_user = cls.fixture.user
 
+        # Create a course project for course accounts
+        cls.course_project = structure_factories.ProjectFactory(
+            customer=cls.fixture.project.customer,
+            kind=ProjectKind.COURSE,
+            end_date=datetime.date.today() + datetime.timedelta(days=30),
+        )
+
+        # Add MANAGE_COURSE_ACCOUNT permission to relevant roles
+        CustomerRole.OWNER.add_permission(PermissionEnum.MANAGE_COURSE_ACCOUNT)
+        ProjectRole.MANAGER.add_permission(PermissionEnum.MANAGE_COURSE_ACCOUNT)
+        ProjectRole.ADMIN.add_permission(PermissionEnum.MANAGE_COURSE_ACCOUNT)
+
+        # Setup users with appropriate roles for both projects
+        cls.fixture.project.add_user(cls.fixture.manager, ProjectRole.MANAGER)
+        cls.fixture.project.add_user(cls.fixture.admin, ProjectRole.ADMIN)
+        cls.fixture.project.customer.add_user(cls.fixture.owner, ProjectRole.MANAGER)
+
+        # Add users to course project as well
+        cls.course_project.add_user(cls.fixture.manager, ProjectRole.MANAGER)
+        cls.course_project.add_user(cls.fixture.admin, ProjectRole.ADMIN)
+        cls.course_project.add_user(cls.fixture.owner, ProjectRole.MANAGER)
+
+    def setUp(self):
         # Setup respx for API mocking
         respx.start()
 
@@ -52,7 +77,6 @@ class CourseAccountPermissionTest(test.APITestCase):
         self.test_username = "test_user"
         self.test_email = "test_user@example.com"
         self.test_token = "test-token"
-        self.test_user = self.fixture.user
 
         course_account_response = {
             "tempAccount": {
@@ -88,28 +112,6 @@ class CourseAccountPermissionTest(test.APITestCase):
                 },
             )
         )
-
-        # Create a course project for course accounts
-        self.course_project = structure_factories.ProjectFactory(
-            customer=self.fixture.project.customer,
-            kind=ProjectKind.COURSE,
-            end_date=datetime.date.today() + datetime.timedelta(days=30),
-        )
-
-        # Add MANAGE_COURSE_ACCOUNT permission to relevant roles
-        CustomerRole.OWNER.add_permission(PermissionEnum.MANAGE_COURSE_ACCOUNT)
-        ProjectRole.MANAGER.add_permission(PermissionEnum.MANAGE_COURSE_ACCOUNT)
-        ProjectRole.ADMIN.add_permission(PermissionEnum.MANAGE_COURSE_ACCOUNT)
-
-        # Setup users with appropriate roles for both projects
-        self.fixture.project.add_user(self.fixture.manager, ProjectRole.MANAGER)
-        self.fixture.project.add_user(self.fixture.admin, ProjectRole.ADMIN)
-        self.fixture.project.customer.add_user(self.fixture.owner, ProjectRole.MANAGER)
-
-        # Add users to course project as well
-        self.course_project.add_user(self.fixture.manager, ProjectRole.MANAGER)
-        self.course_project.add_user(self.fixture.admin, ProjectRole.ADMIN)
-        self.course_project.add_user(self.fixture.owner, ProjectRole.MANAGER)
 
     def tearDown(self):
         respx.stop()
