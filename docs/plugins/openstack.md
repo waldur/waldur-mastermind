@@ -1465,7 +1465,6 @@ These settings are configured in `waldur_core.server.settings` or `local_setting
 | `DEFAULT_BLACKLISTED_USERNAMES` | list[str] | `["admin", "service"]` | Usernames that cannot be created by Waldur in OpenStack |
 | `MAX_CONCURRENT_PROVISION` | dict | `{"OpenStack.Instance": 4, "OpenStack.Volume": 4, "OpenStack.Snapshot": 4}` | Maximum parallel provisioning operations per resource type |
 | `REQUIRE_AVAILABILITY_ZONE` | bool | `False` | Make availability zone selection mandatory during provisioning |
-| `SUBNET` | dict | Pool from `.10` to `.200` | Default IP allocation pool range for auto-created internal subnets |
 | `TENANT_CREDENTIALS_VISIBLE` | bool | `False` | Expose auto-generated tenant credentials to project users |
 
 Settings marked as public (`ALLOW_CUSTOMER_USERS_OPENSTACK_CONSOLE_ACCESS`, `REQUIRE_AVAILABILITY_ZONE`, `ALLOW_DIRECT_EXTERNAL_NETWORK_CONNECTION`, `TENANT_CREDENTIALS_VISIBLE`) are sent to the frontend and affect UI behavior.

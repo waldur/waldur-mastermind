@@ -188,6 +188,17 @@ class PublicConstanceSettingsTest(test.APITestCase):
             "https://api.example.com/mcp",
         )
 
+    @override_waldur_core_settings(SUPPORT_PORTAL_URL="https://static.example.com")
+    @override_config(SUPPORT_PORTAL_URL="https://runtime.example.com")
+    def test_support_portal_url_is_the_runtime_setting(self):
+        response = self.client.get("/api/configuration/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["WALDUR_CORE"]["SUPPORT_PORTAL_URL"],
+            "https://runtime.example.com",
+        )
+
 
 class LogoUrlConfigurationTest(test.APITestCase):
     def setUp(self):

@@ -329,8 +329,7 @@ It allows to get user data based on userid aka CUID.
 Default value:
 
 ```python
-WALDUR_CORE = {'ATTACHMENT_LINK_MAX_AGE': datetime.timedelta(seconds=3600),
- 'AUTHENTICATION_METHODS': ['LOCAL_SIGNIN'],
+WALDUR_CORE = {'AUTHENTICATION_METHODS': ['LOCAL_SIGNIN'],
  'BACKEND_FIELDS_EDITABLE': True,
  'CHANGELOG_ENABLED': True,
  'COURSE_ACCOUNT_TOKEN_CLIENT_ID': '',
@@ -350,7 +349,6 @@ WALDUR_CORE = {'ATTACHMENT_LINK_MAX_AGE': datetime.timedelta(seconds=3600),
  'ENABLE_PROJECT_KIND_COURSE': False,
  'EVENT_RETENTION_DAYS': 0,
  'EXTENSIONS_AUTOREGISTER': True,
- 'EXTERNAL_LINKS': [],
  'HOMEPORT_SENTRY_DSN': None,
  'HOMEPORT_SENTRY_ENVIRONMENT': 'waldur-production',
  'HOMEPORT_SENTRY_TRACES_SAMPLE_RATE': 0.01,
@@ -369,8 +367,6 @@ WALDUR_CORE = {'ATTACHMENT_LINK_MAX_AGE': datetime.timedelta(seconds=3600),
  'LOCAL_IDP_MANAGEMENT_URL': '',
  'LOCAL_IDP_NAME': 'Local DB',
  'LOCAL_IDP_PROTECTED_FIELDS': [],
- 'LOGGING_REPORT_DIRECTORY': '/var/log/waldur',
- 'LOGGING_REPORT_INTERVAL': datetime.timedelta(days=7),
  'MASTERMIND_URL': '',
  'MATOMO_SITE_ID': None,
  'MATOMO_URL_BASE': None,
@@ -422,27 +418,16 @@ WALDUR_CORE = {'ATTACHMENT_LINK_MAX_AGE': datetime.timedelta(seconds=3600),
                       'fe80::/10',
                       'fec0::/10',
                       'ff00::/8'],
- 'SUPPORT_PORTAL_URL': '',
  'TOKEN_LIFETIME': datetime.timedelta(seconds=3600),
  'TRANSLATION_DOMAIN': '',
  'TRUSTED_PROXY_COUNT': 1,
  'USER_MANAGEMENT_API_TIMEOUT': 5,
  'USER_MANDATORY_FIELDS': ['first_name', 'last_name', 'email'],
- 'USER_REGISTRATION_HIDDEN_FIELDS': ['registration_method',
-                                     'job_title',
-                                     'phone_number',
-                                     'organization'],
  'USE_ATOMIC_TRANSACTION': True,
  'VALIDATE_INVITATION_EMAIL': False,
  'WEB_SHELL_ENABLED': False,
  'WEB_SHELL_URL': ''}
 ```
-
-#### ATTACHMENT_LINK_MAX_AGE
-
-**Type:** timedelta
-
-Max age of secure token for media download.
 
 #### AUTHENTICATION_METHODS
 
@@ -564,12 +549,6 @@ Delete events older than this many days, together with their feed entries, in a 
 
 Defines whether extensions should be automatically registered.
 
-#### EXTERNAL_LINKS
-
-**Type:** List[ExternalLink]
-
-Render external links in dropdown in header. Each item should be object with label and url fields. For example: {"label": "Helpdesk", "url": "`https://example.com/`"}
-
 #### HOMEPORT_SENTRY_DSN
 
 **Type:** Optional[str]
@@ -677,18 +656,6 @@ The name of local auth.
 **Type:** List[str]
 
 The list of protected fields for local IdP.
-
-#### LOGGING_REPORT_DIRECTORY
-
-**Type:** str
-
-Directory where log files are located.
-
-#### LOGGING_REPORT_INTERVAL
-
-**Type:** timedelta
-
-Files older that specified interval are filtered out.
 
 #### MASTERMIND_URL
 
@@ -834,12 +801,6 @@ Send service account creation and deletion requests to API.
 
 IP ranges that Waldur refuses to connect to when it calls a remote Waldur (remote offerings, offering import and sync). Every address a host resolves to is checked; IPv4 addresses embedded in IPv6 (IPv4-mapped, NAT64 64:ff9b::/96, 6to4, Teredo) are checked in their IPv4 form, so a range blocks every encoding of its addresses. Remove a range to let Waldur reach a remote Waldur on that network, e.g. 127.0.0.0/8 and ::1/128 for a remote Waldur on localhost during development. The default covers the standard non-routable ranges only; add your own internal ranges, such as publicly routed cloud host endpoints (Azure's 168.63.129.16), network-specific NAT64 prefixes or internal global IPv6. Behind an egress proxy from the environment (http_proxy, https_proxy), Waldur tunnels to the checked address with CONNECT, so the check holds there too. Plain-http remotes and ports other than 443 also use CONNECT; a proxy that only allows CONNECT to SSL ports (squid's default 'http_access deny CONNECT !SSL_ports') refuses them with 'The proxy refused the tunnel' unless it allows CONNECT to those ports.
 
-#### SUPPORT_PORTAL_URL
-
-**Type:** str
-
-Support portal URL is rendered as a shortcut on dashboard
-
 #### TOKEN_LIFETIME
 
 **Type:** timedelta
@@ -869,12 +830,6 @@ Timeout in seconds, at most 30, for each connect, read, write and pool operation
 **Type:** List[str]
 
 List of user profile attributes that would be required for filling in HomePort. Note that backend will not be affected. If a mandatory field is missing in profile, a profile edit view will be forced upon user on any HomePort logged in action. Possible values are: description, email, full_name, job_title, organization, phone_number
-
-#### USER_REGISTRATION_HIDDEN_FIELDS
-
-**Type:** List[str]
-
-List of user profile attributes that would be concealed on registration form in HomePort. Possible values are: job_title, registration_method, phone_number
 
 #### USE_ATOMIC_TRANSACTION
 
@@ -1077,8 +1032,6 @@ WALDUR_OPENSTACK = {'ALLOW_CUSTOMER_USERS_OPENSTACK_CONSOLE_ACCESS': True,
                               'OpenStack.Snapshot': 4,
                               'OpenStack.Volume': 4},
  'REQUIRE_AVAILABILITY_ZONE': False,
- 'SUBNET': {'ALLOCATION_POOL_END': '{first_octet}.{second_octet}.{third_octet}.200',
-            'ALLOCATION_POOL_START': '{first_octet}.{second_octet}.{third_octet}.10'},
  'TENANT_CREDENTIALS_VISIBLE': False}
 ```
 
@@ -1118,12 +1071,6 @@ Maximum parallel executions of provisioning operations for OpenStack resources
 
 If true, specification of availability zone during provisioning will become mandatory
 
-#### SUBNET
-
-**Type:** Mapping[str, str]
-
-Default allocation pool for auto-created internal network
-
 #### TENANT_CREDENTIALS_VISIBLE
 
 **Type:** bool
@@ -1154,24 +1101,9 @@ Settings for integration of Waldur with Datacite PID service. Collection DOI is 
 Default value:
 
 ```python
-WALDUR_SLURM = {'ALLOCATION_PREFIX': 'waldur_allocation_',
- 'CUSTOMER_PREFIX': 'waldur_customer_',
- 'DEFAULT_LIMITS': {'CPU': 16000, 'GPU': 400, 'RAM': 102400000},
- 'ENABLED': False,
- 'PROJECT_PREFIX': 'waldur_project_'}
+WALDUR_SLURM = {'DEFAULT_LIMITS': {'CPU': 16000, 'GPU': 400, 'RAM': 102400000},
+ 'ENABLED': False}
 ```
-
-#### ALLOCATION_PREFIX
-
-**Type:** str
-
-Prefix for SLURM account name corresponding to Waldur allocation
-
-#### CUSTOMER_PREFIX
-
-**Type:** str
-
-Prefix for SLURM account name corresponding to Waldur organization.
 
 #### DEFAULT_LIMITS
 
@@ -1185,60 +1117,13 @@ Default limits of account that are set when SLURM account is provisioned.
 
 Enable support for SLURM plugin in a deployment
 
-#### PROJECT_PREFIX
-
-**Type:** str
-
-Prefix for SLURM account name corresponding to Waldur project.
-
 ### WALDUR_USER_ACTIONS plugin
 
 Default value:
 
 ```python
-WALDUR_USER_ACTIONS = {'CLEANUP_EXECUTION_HISTORY_DAYS': 90,
- 'DEFAULT_SILENCE_DURATION_DAYS': 7,
- 'ENABLED': False,
- 'HIGH_URGENCY_NOTIFICATION_THRESHOLD': 1,
- 'MAX_ACTIONS_PER_USER': 100,
- 'NOTIFICATION_ENABLED': False}
+WALDUR_USER_ACTIONS = {}
 ```
-
-#### CLEANUP_EXECUTION_HISTORY_DAYS
-
-**Type:** int
-
-Number of days to keep action execution history.
-
-#### DEFAULT_SILENCE_DURATION_DAYS
-
-**Type:** int
-
-Default number of days to silence actions when no duration is specified.
-
-#### ENABLED
-
-**Type:** bool
-
-Enable the user actions notification system.
-
-#### HIGH_URGENCY_NOTIFICATION_THRESHOLD
-
-**Type:** int
-
-Number of high urgency actions that trigger immediate notification.
-
-#### MAX_ACTIONS_PER_USER
-
-**Type:** int
-
-Maximum number of actions to store per user.
-
-#### NOTIFICATION_ENABLED
-
-**Type:** bool
-
-Enable daily digest notifications for user actions.
 
 ### Other variables
 
