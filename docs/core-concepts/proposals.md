@@ -1292,8 +1292,11 @@ different `requested_offering_uuid`. The new offering is held to the rules for a
 request, and the amounts, sent or already stored, have to suit it. What belonged to the
 previous offering is dropped: its options and purchase order, unless new ones are sent
 along, and the answers to its questions. The same goes for the purchase order and
-answers of draft requests whose template a call manager points at another offering. Once
-a per-offering step has opened its slots, the offerings stay as they are.
+answers of draft requests whose template a call manager points at another offering.
+
+Requests are added, moved and removed while the proposal is a draft, and afterwards while
+a request for changes unlocks the resources. Once a per-offering step has opened its
+slots, the offerings stay as they are, and only the amounts and attributes may change.
 
 `Call.resource_template_selection_mode` sets how many templates a proposal may
 hold:
