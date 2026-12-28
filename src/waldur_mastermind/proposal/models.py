@@ -112,6 +112,7 @@ from waldur_mastermind.proposal.enums import (
 )
 
 from . import (
+    assignment_declarations,
     call_team,
     expert_contracts,
     managers,
@@ -5509,7 +5510,8 @@ def reads_whole_proposal_q(user):
         # assignment grants none.
         | Q(pk__in=managers.get_reviewed_proposals(user))
         # An assignment sent to the reviewer and not declined: they read the
-        # proposal to decide whether to take it.
+        # proposal to decide whether to take it, unless the call asks them to
+        # declare having no conflict of interest first.
         | Q(pk__in=managers.get_assigned_proposals(user))
         # A contribution of their own to one of the proposal's steps that
         # still counts. An offering's slot is its team's: a provider's branch.
@@ -7613,8 +7615,9 @@ class Review(
     )
 
     # Reviewer's per-proposal attestation of absence of conflict of interest.
-    # Enforced at review submission only when the call has an enabled workflow
-    # step with ``requires_coi_confirmation`` set. This is the "no conflict"
+    # Asked for only when the call has an enabled workflow step with
+    # ``requires_coi_confirmation`` set: on accepting the assignment, and at
+    # submission of a review created without it. This is the "no conflict"
     # counterpart to the ConflictOfInterest model (which records conflicts that
     # *do* exist); keeping it here avoids polluting that manager-resolution queue.
     coi_confirmed = models.BooleanField(
@@ -9804,9 +9807,24 @@ class AssignmentItem(
     def get_effective_status_display(self) -> str:
         return str(AssignmentItemStatuses(self.effective_status).label)
 
-    def accept(self, user=None):
+    @property
+    def is_step_skipped(self) -> bool:
+        """Whether the proposal's evaluation track left out the step the
+        review was asked for, after the offer was made."""
+        return (
+            self.batch.call_step_id is not None
+            and self.proposal.workflow_step_instances.filter(
+                call_step_id=self.batch.call_step_id,
+                status=enums.WorkflowStepInstanceStatuses.SKIPPED,
+            ).exists()
+        )
+
+    def accept(self, user=None, coi_confirmed=False):
         """
         Accept this assignment and create a Review record.
+
+        ``coi_confirmed`` is the reviewer's confirmation of having no conflict
+        of interest, required where the call asks its reviewers for one.
         """
         # No new review for a proposal of an archived call (archive.py).
         if self.batch.call.state == CallStates.ARCHIVED:
@@ -9825,14 +9843,7 @@ class AssignmentItem(
             raise ValidationError(
                 _("This proposal is no longer under evaluation and cannot be reviewed.")
             )
-        # Its evaluation track left the step out after the offer was made.
-        if (
-            self.batch.call_step_id is not None
-            and self.proposal.workflow_step_instances.filter(
-                call_step_id=self.batch.call_step_id,
-                status=enums.WorkflowStepInstanceStatuses.SKIPPED,
-            ).exists()
-        ):
+        if self.is_step_skipped:
             raise ValidationError(
                 _("The proposal skips the step this review was asked for.")
             )
@@ -9860,11 +9871,16 @@ class AssignmentItem(
         if message:
             raise ValidationError(message)
 
+        confirmation = assignment_declarations.confirmation_for_review(
+            self, user, coi_confirmed
+        )
+
         # Create review in IN_REVIEW state so reviewer can immediately start working
         review = Review.objects.create(
             proposal=self.proposal,
             reviewer=reviewer_profile.user,
             state=Review.States.IN_REVIEW,
+            **confirmation,
         )
 
         self.status = AssignmentItemStatuses.ACCEPTED
@@ -9873,7 +9889,7 @@ class AssignmentItem(
         self.save(update_fields=["status", "responded_at", "review"])
 
         # Update batch status if all items are handled
-        self._check_batch_completion()
+        self.check_batch_completion()
 
         return review
 
@@ -9890,20 +9906,24 @@ class AssignmentItem(
         self.save(update_fields=["status", "responded_at", "decline_reason"])
 
         # Update batch status if all items are handled
-        self._check_batch_completion()
+        self.check_batch_completion()
 
         # Trigger auto-reassignment if configured
         self._handle_auto_reassignment()
 
-    def _check_batch_completion(self):
-        """Check if all items in the batch have been handled."""
-        pending_count = self.batch.items.filter(
-            status=AssignmentItemStatuses.PENDING
-        ).count()
-        if pending_count == 0:
-            self.batch.status = AssignmentBatchStatuses.RESPONDED
-            self.batch.responded_at = timezone.now()
-            self.batch.save(update_fields=["status", "responded_at"])
+    def check_batch_completion(self):
+        """Mark the batch responded once all its items have been handled.
+
+        Locked, so an item given back meanwhile is counted
+        (``assignment_declarations.give_back``).
+        """
+        batch = AssignmentBatch.objects.select_for_update().get(pk=self.batch_id)
+        if batch.items.filter(status=AssignmentItemStatuses.PENDING).exists():
+            return
+        batch.status = AssignmentBatchStatuses.RESPONDED
+        batch.responded_at = timezone.now()
+        batch.save(update_fields=["status", "responded_at"])
+        self.batch = batch
 
     def _handle_auto_reassignment(self):
         """Handle automatic reassignment if configured."""

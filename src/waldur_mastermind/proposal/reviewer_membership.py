@@ -279,6 +279,24 @@ def close_assignments_without_contract(contract, deleted=False, created=False):
         close_pending_assignments(entry, CONTRACT_REASON, round_ids=lost)
 
 
+def lock_entry_on_role_revoke(sender, instance, scope_deleted=False, **kwargs):
+    """Lock the pool entry of whoever loses the reviewer role before the other
+    receivers end what the role gave them, which locks proposals: the order in
+    which answering an assignment takes the two
+    (``assignment_declarations.lock``). Connected first.
+
+    Outside a transaction no lock outlives its receiver, so there is none to
+    order."""
+    if scope_deleted or not transaction.get_connection().in_atomic_block:
+        return
+    pool = _pool_of(instance.scope)
+    if pool is None or not _is_call_reviewer_role(instance.role):
+        return
+    entry = _entry_of(pool[0], instance.user, pool[1])
+    if entry is not None:
+        models.CallReviewerPool.objects.select_for_update().filter(pk=entry.pk).first()
+
+
 def leave_pool_on_role_revoke(sender, instance, scope_deleted=False, **kwargs):
     """Whoever loses the reviewer role on the call, or on a round of it, is
     no longer an accepted member of that pool: their entry is marked

@@ -1183,7 +1183,16 @@ class ConflictReportedContext(BaseModel):
     )
     proposal_name: str = Field(description="Name of the proposal.")
     reported_by: str = Field(description="Full name of who reported the conflict.")
-    role_name: str = Field(description="The evaluator role they hold on it.")
+    role_name: str = Field(
+        description="The evaluator role they hold on it; empty for a reviewer."
+    )
+    is_review_assignment: bool = Field(
+        default=False,
+        description=(
+            "Whether a reviewer reported it instead of accepting their "
+            "assignment, rather than the holder of an evaluator role."
+        ),
+    )
     coi_type: str = Field(description="The kind of conflict, as reported.")
     description: str = Field(description="What the conflict is, in their words.")
     call_name: str = Field(description="Name of the call.")
@@ -1881,8 +1890,9 @@ class ProposalSection(NotificationSection):
     conflict_reported = Notification(
         key="conflict_reported",
         description=(
-            "Notifies call managers that the holder of an evaluator role "
-            "reported a conflict of interest with a proposal."
+            "Notifies call managers that the holder of an evaluator role, or a "
+            "reviewer offered an assignment, reported a conflict of interest "
+            "with a proposal."
         ),
         context_model=ConflictReportedContext,
     )

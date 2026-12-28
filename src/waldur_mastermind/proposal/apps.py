@@ -107,6 +107,12 @@ class ProposalConfig(AppConfig):
             subclasses=False,
         )
 
+        # Before every other receiver of the call's revoked roles.
+        permission_signals.role_revoked.connect(
+            reviewer_membership.lock_entry_on_role_revoke,
+            dispatch_uid="waldur_mastermind.proposal.lock_entry_on_role_revoke",
+        )
+
         permission_signals.role_revoked.connect(
             handlers.clear_panel_chair_on_role_revoked,
             dispatch_uid="waldur_mastermind.proposal.clear_panel_chair_on_role_revoked",
