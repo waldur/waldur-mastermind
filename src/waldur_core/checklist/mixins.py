@@ -87,6 +87,11 @@ class UserChecklistMixin(BaseChecklistMixin):
     submit_answers unless a viewset sets its own.
     """
 
+    # Whether the people answering a checklist fill in one form together. Each
+    # has a row per question and the latest one stands for it, so clearing an
+    # answer then deletes everyone's: a colleague's would otherwise show again.
+    answers_are_shared = False
+
     # Default permissions - should be overridden by inheriting viewsets
     checklist_permissions = [PATScopeAwareIsAdminUser]
     completion_status_permissions = [PATScopeAwareIsAdminUser]
@@ -243,6 +248,7 @@ class UserChecklistMixin(BaseChecklistMixin):
                     "completion": completion,
                     "request": request,
                     "effective_question": self.checklist_effective_question(completion),
+                    "answers_are_shared": self.answers_are_shared,
                 },
             )
             serializer.is_valid(raise_exception=True)
@@ -340,7 +346,10 @@ class UserChecklistMixin(BaseChecklistMixin):
         )
 
     def save_answers(self, completion, validated_answers, user):
-        """Save validated answers of ``AnswerSubmitSerializer``; a null answer deletes it."""
+        """Save validated answers of ``AnswerSubmitSerializer``.
+
+        A null answer deletes the user's own, or everyone's where
+        ``answers_are_shared``."""
         for answer_data in validated_answers:
             question = answer_data["question"]
             answer_value = answer_data["answer_data"]
@@ -348,11 +357,12 @@ class UserChecklistMixin(BaseChecklistMixin):
 
             if answer_value is None:
                 # Remove answer (hard delete)
-                checklist_models.Answer.objects.filter(
-                    completion=completion,
-                    question=question,
-                    user=user,
-                ).delete()
+                cleared = checklist_models.Answer.objects.filter(
+                    completion=completion, question=question
+                )
+                if not self.answers_are_shared:
+                    cleared = cleared.filter(user=user)
+                cleared.delete()
             else:
                 # Create or update answer using direct foreign key.
                 # File processing (for file/multiple_files questions) is handled

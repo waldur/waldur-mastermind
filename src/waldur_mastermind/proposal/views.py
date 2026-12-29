@@ -8194,6 +8194,9 @@ class ProposalViewSet(
     facet_fields = filters.PROPOSAL_FACETS
     disabled_actions = ["update", "partial_update", "checklist_template"]
     model = models.Proposal
+    # The proposal's team fills in its application form and its resource
+    # requests' questions together.
+    answers_are_shared = True
     # The PDF reads in a transaction of its own and renders after it ends.
     non_atomic_actions = ("pdf",)
     # The proposals of an archived call are read-only: every write to one is
@@ -12889,33 +12892,17 @@ class ProposalViewSet(
             submit_serializer = checklist_serializers.AnswerSubmitSerializer(
                 data=request.data,
                 many=True,
-                context={"completion": completion, "request": request},
+                context={
+                    "completion": completion,
+                    "request": request,
+                    "answers_are_shared": self.answers_are_shared,
+                },
             )
             submit_serializer.is_valid(raise_exception=True)
 
-            for answer_data in submit_serializer.validated_data:
-                question = answer_data["question"]
-                answer_value = answer_data["answer_data"]
-                completion.note_saved(question, answer_value)
-
-                if answer_value is None:
-                    # Remove answer (hard delete)
-                    checklist_models.Answer.objects.filter(
-                        completion=completion,
-                        question=question,
-                        user=request.user,
-                    ).delete()
-                else:
-                    # Create or update answer using direct foreign key
-                    checklist_models.Answer.objects.update_or_create(
-                        completion=completion,
-                        question=question,
-                        user=request.user,
-                        defaults={"answer_data": answer_value},
-                    )
-
-        # Update completion status to reflect any changes from additions/removals
-        completion.update_completion_status()
+            self.save_answers(
+                completion, submit_serializer.validated_data, request.user
+            )
         self._note_change_for_applicant(request, obj, "Compliance answers")
 
         # Return updated completion status
