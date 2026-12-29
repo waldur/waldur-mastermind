@@ -1,3 +1,4 @@
+import logging
 import os
 import string
 import subprocess
@@ -7,6 +8,7 @@ from typing import Any
 from unittest import mock
 
 import requests
+import sentry_sdk
 from celery.exceptions import Retry
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -16,6 +18,8 @@ from py_vapid import Vapid01
 from pywebpush import WebPushException
 from pywebpush import webpush as real_webpush
 from rest_framework.test import APITestCase
+from sentry_sdk.integrations.logging import LoggingIntegration
+from sentry_sdk.transport import Transport
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.os_notifications import gates, sender, tasks
@@ -38,6 +42,15 @@ def make_notification(**overrides):
     )
     fields.update(overrides)
     return sender.Notification(**fields)
+
+
+class _Events(Transport):
+    def __init__(self):
+        super().__init__()
+        self.events = []
+
+    def capture_envelope(self, envelope):
+        self.events.extend(item.payload.json for item in envelope.items)
 
 
 def http_error(status_code, headers=None):
@@ -355,6 +368,37 @@ class DeliverTest(TestCase):
                 subscription = self.reload()
                 self.assertIsNotNone(subscription)
                 self.assertEqual(subscription.failures, 0)
+
+    def test_deliver_error_event_carries_no_push_endpoint(self):
+        # Sentry's HTTP breadcrumb of the POST holds the full endpoint, and the
+        # ERROR logged for the refusal becomes a Sentry event that carries it.
+        def refuse(**kwargs):
+            sentry_sdk.add_breadcrumb(
+                type="http",
+                category="httplib",
+                data={"url": kwargs["subscription_info"]["endpoint"]},
+            )
+            raise http_error(403)
+
+        self.webpush.side_effect = refuse
+        transport = _Events()
+        client = sentry_sdk.Client(
+            dsn="https://key@sentry.invalid/1",
+            default_integrations=False,
+            integrations=[LoggingIntegration(event_level=logging.ERROR)],
+            transport=transport,
+        )
+
+        with (
+            sentry_sdk.isolation_scope() as scope,
+            self.assertLogs("waldur_core.os_notifications", level="ERROR"),
+        ):
+            scope.set_client(client)
+            self.deliver()
+        client.flush()
+
+        self.assertTrue(transport.events)
+        self.assertNotIn(TOKEN, str(transport.events))
 
     def test_deliver_400_counts_failure_and_fifth_deletes(self):
         self.webpush.side_effect = http_error(400)
