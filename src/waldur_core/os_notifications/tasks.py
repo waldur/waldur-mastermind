@@ -3,6 +3,7 @@ import logging
 from datetime import timedelta
 
 import requests
+import sentry_sdk
 from celery import shared_task
 from django.core.exceptions import ValidationError
 from django.db.models import F
@@ -61,7 +62,10 @@ def _post(subscription, payload, ttl, urgency, topic):
         raise BadVapid
 
     try:
-        with NoRedirectSession() as session:
+        # A scope of its own: Sentry's HTTP breadcrumb of this POST holds the
+        # endpoint (the push token), and an error logged after it would carry
+        # it to Sentry.
+        with sentry_sdk.isolation_scope(), NoRedirectSession() as session:
             return pywebpush.webpush(
                 subscription_info={
                     "endpoint": subscription.endpoint,
