@@ -37,7 +37,9 @@ def cache_usage(key, day, hours, resource=DESTINATION):
     if cached:
         report = cached.get_report()
     else:
-        report = openportal.ProjectUsageReport(openportal.ProjectIdentifier(key))
+        report = openportal.ProjectUsageReport(
+            openportal.ProjectIdentifier(key), unit=openportal.UsageUnit("NHR")
+        )
     daily = openportal.DailyProjectUsageReport()
     daily.add_unattributed_usage(openportal.Usage.from_hours(hours))
     report.set_report(day, daily)
@@ -259,6 +261,57 @@ class RemoteProjectUsageReportTest(RemoteProjectReportTestBase):
         self.assertEqual(self.usage_by_day(data), {datetime.date(2026, 10, 1): 2.0})
         self.assertEqual(data["start"], "2026-09-21")
         self.assertEqual(data["end"], "2026-10-02")
+
+    def set_award_units(self, units):
+        self.award.last_confirmed_details = {"allocation": f"100 {units}"}
+        self.award.save()
+
+    def relabel(self, key, month, usage_unit, component_units=None):
+        cached = models.CachedProjectUsageReport.objects.get(
+            project_identifier=key, month=month
+        )
+        if usage_unit:
+            cached.report["usage_unit"] = usage_unit
+        else:
+            cached.report.pop("usage_unit")
+        cached.report["component_units"] = component_units or {}
+        cached.save()
+
+    def test_a_month_from_before_units_adds_up_with_a_labelled_one(self):
+        gpu_hours = {"name": "GPUHR", "counts_per_unit": 3600}
+        core_hours = {"name": "CPUHR", "counts_per_unit": 3600}
+        for key, month in ((X_KEY, 9), (Y_KEY, 10)):
+            cached = models.CachedProjectUsageReport.objects.get(
+                project_identifier=key, month=month
+            )
+            for day in cached.report["reports"].values():
+                day["components"] = {"cpu": {"unknown": {"seconds": 3600}}}
+            cached.save()
+        self.set_award_units("GPUHR")
+        self.relabel(X_KEY, 9, None)
+        self.relabel(Y_KEY, 10, gpu_hours, {"cpu": core_hours})
+
+        data = self.get_ok("usage-report")
+
+        self.assertEqual(data["total_hours"], 8.0)
+        self.assertEqual(data["report"]["usage_unit"], gpu_hours)
+        self.assertEqual(data["report"]["component_units"], {"cpu": core_hours})
+
+    def test_a_month_in_another_unit_is_left_out(self):
+        self.relabel(X_KEY, 9, {"name": "GBP", "counts_per_unit": 1000000})
+
+        with self.assertLogs("waldur_openportal.utils", "ERROR"):
+            data = self.get_ok("usage-report")
+
+        self.assertEqual(data["total_hours"], 3.0)
+
+    def test_a_currency_award_keeps_its_months_from_before_units(self):
+        self.set_award_units("GBP")
+        self.relabel(X_KEY, 9, None)
+        self.relabel(Y_KEY, 10, None)
+
+        self.assertEqual(self.get_ok("usage-report")["total_hours"], 8.0)
+        self.assertEqual(self.get_ok("total-usage")["total_hours"], 8.0)
 
     def test_usage_on_another_destination_is_not_counted(self):
         cache_usage(Y_KEY, datetime.date(2026, 10, 4), 9.0, resource="elsewhere")

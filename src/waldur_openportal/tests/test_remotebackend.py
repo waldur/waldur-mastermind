@@ -88,6 +88,10 @@ class RemoteBackendFixture(TestCase):
         allocation.get_project_details.return_value = (
             details if details is not None else award_details(project_id=PROJECT)
         )
+        if isinstance(allocation.remote_project, mock.Mock):
+            allocation.remote_project.get_usage_unit.return_value = (
+                openportal.UsageUnit("NHR")
+            )
         return allocation
 
 
@@ -588,11 +592,18 @@ class UsageReportTest(RemoteBackendFixture):
     """
 
     def report(self, dates, hours, is_complete=False):
-        return mock.Mock(
-            dates=dates,
-            is_complete=is_complete,
-            total_usage=mock.Mock(hours=hours),
+        report = openportal.ProjectUsageReport(
+            openportal.ProjectIdentifier("sp01.test"), unit=openportal.UsageUnit("NHR")
         )
+        for index, date in enumerate(dates):
+            daily = openportal.DailyProjectUsageReport()
+            daily.add_unattributed_usage(
+                openportal.Usage.from_hours(0 if index else hours)
+            )
+            if is_complete:
+                daily.set_complete()
+            report.set_report(date, daily)
+        return report
 
     def test_an_empty_report_changes_nothing(self):
         allocation = self.make_allocation()
@@ -642,11 +653,11 @@ class UsageReportTest(RemoteBackendFixture):
         """
         allocation = self.make_allocation()
         allocation.node_usage = 10.0
-        report = self.report([datetime.date(2026, 1, 15)], 10.001, is_complete=True)
+        report = self.report([datetime.date(2026, 1, 15)], 10.01, is_complete=True)
 
         self.backend._update_usage_from_report(allocation, report)
 
-        self.assertEqual(allocation.node_usage, 10.001)
+        self.assertEqual(allocation.node_usage, 10.01)
 
     def test_a_past_month_does_not_overwrite_the_current_usage(self):
         allocation = self.make_allocation()
@@ -890,12 +901,15 @@ class SyncUsageTest(RemoteBackendFixture):
         return mock.Mock(is_complete=is_complete, node_usage=0)
 
     def usage_report(self, hours=10.0, is_complete=True):
-        return mock.Mock(
-            is_complete=is_complete,
-            total_usage=mock.Mock(hours=hours, seconds=int(hours * 3600)),
-            to_json=mock.Mock(return_value=json.dumps({"total": hours})),
-            dates=[],
+        report = openportal.ProjectUsageReport(
+            openportal.ProjectIdentifier("sp01.test"), unit=openportal.UsageUnit("NHR")
         )
+        daily = openportal.DailyProjectUsageReport()
+        daily.add_unattributed_usage(openportal.Usage.from_hours(hours))
+        if is_complete:
+            daily.set_complete()
+        report.set_report(datetime.date(2026, 10, 1), daily)
+        return report
 
     def test_both_the_current_and_the_previous_month_are_collected(self):
         self.backend.sync_usage(self.make_allocation())
@@ -916,6 +930,38 @@ class SyncUsageTest(RemoteBackendFixture):
         previous, current = self.reports
         self.assertTrue(previous.is_complete)
         self.assertFalse(current.is_complete)
+
+    def test_a_report_in_another_unit_than_the_award_is_not_counted(self):
+        allocation = self.make_allocation()
+        allocation.node_usage = 0
+        allocation.remote_project.get_usage_unit.return_value = openportal.UsageUnit(
+            "GPUHR"
+        )
+
+        with self.assertLogs("waldur_openportal.remotebackend", "ERROR"):
+            self.backend.sync_usage(allocation)
+
+        self.assertEqual(allocation.node_usage, 0)
+        self.assertEqual([r.node_usage for r in self.reports], [0, 0])
+        self.cache.update_or_create.assert_not_called()
+
+    def test_a_report_in_money_is_counted_in_money(self):
+        allocation = self.make_allocation()
+        allocation.node_usage = 0
+        pounds = openportal.UsageUnit("GBP")
+        allocation.remote_project.get_usage_unit.return_value = pounds
+        report = openportal.ProjectUsageReport(
+            openportal.ProjectIdentifier("sp01.test"), unit=pounds
+        )
+        daily = openportal.DailyProjectUsageReport()
+        daily.add_unattributed_usage(openportal.Usage.from_seconds(12_500_000))
+        report.set_report(datetime.date(2026, 10, 1), daily)
+        self.client.get_usage_report.return_value = report
+
+        self.backend.sync_usage(allocation)
+
+        self.assertEqual(allocation.node_usage, 12.5)
+        self.assertEqual([r.node_usage for r in self.reports], [12.5, 12.5])
 
     def test_a_month_already_complete_is_not_fetched_again(self):
         self.historical.get_or_create.side_effect = [

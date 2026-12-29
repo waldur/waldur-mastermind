@@ -364,7 +364,9 @@ class RemoteProjectTotalUsageTest(test.APITestCase):
         self.cache_usage("projx.here", datetime.date(2026, 9, 20), 5.0)
 
     def cache_usage(self, key, day, hours):
-        report = openportal.ProjectUsageReport(openportal.ProjectIdentifier(key))
+        report = openportal.ProjectUsageReport(
+            openportal.ProjectIdentifier(key), unit=openportal.UsageUnit("NHR")
+        )
         daily = openportal.DailyProjectUsageReport()
         daily.add_unattributed_usage(openportal.Usage.from_hours(hours))
         report.set_report(day, daily)

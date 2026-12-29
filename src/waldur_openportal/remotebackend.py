@@ -23,7 +23,7 @@ from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_openportal import events, remote_project_service
 from waldur_openportal.remoteclient import RemoteOpenPortalClient
 
-from . import exceptions, models
+from . import exceptions, models, usage_units
 
 logger = logging.getLogger(__name__)
 
@@ -856,7 +856,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
         if report.is_complete:
             logger.debug(f"Forced update as usage report for {allocation} is complete")
         else:
-            delta = float(allocation.node_usage) - float(report.total_usage.hours)
+            delta = float(allocation.node_usage) - usage_units.get_total(report)
 
             # usage is a decimal with 2 d.p. - only changes of more than 0.01 are significant
             if abs(delta) < 0.015:
@@ -871,7 +871,7 @@ class RemoteOpenPortalBackend(ServiceBackend):
 
         if update_current:
             # only update this month's usage if we are updating the current month
-            allocation.node_usage = report.total_usage.hours
+            allocation.node_usage = usage_units.get_total(report)
             allocation.save(update_fields=["node_usage"])
 
     def _adjust_project_credits_for_reconciliation(
@@ -1179,15 +1179,29 @@ class RemoteOpenPortalBackend(ServiceBackend):
             if is_report_complete:
                 logger.debug(f"Skipping {month} as report is complete")
             else:
-                report = self.client.get_usage_report(project, month)
+                remote_project = getattr(allocation, "remote_project", None)
+                unit = (
+                    remote_project.get_usage_unit()
+                    if remote_project is not None
+                    else usage_units.get_usage_unit(None)
+                )
+                report = usage_units.with_units(
+                    self.client.get_usage_report(project, month), unit.name
+                )
                 got_usage_report = True
+                if report.unit != unit:
+                    logger.error(
+                        f"Usage report for {allocation} is in {report.unit}, "
+                        f"but the award is in {unit} - not counting it"
+                    )
+                    continue
 
                 if report.total_usage.seconds > 0:
                     self._update_usage_from_report(
                         allocation, report, update_current=is_current_month
                     )
 
-                historical_report.node_usage = report.total_usage.hours
+                historical_report.node_usage = usage_units.get_total(report)
                 historical_report.is_complete = (
                     not is_current_month
                 ) and report.is_complete

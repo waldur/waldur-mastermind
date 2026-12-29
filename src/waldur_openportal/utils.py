@@ -36,7 +36,7 @@ from waldur_core.users.utils import (
 from waldur_mastermind.invoices import ledger as invoice_ledger
 from waldur_mastermind.invoices import models as invoice_models
 
-from . import config, exceptions, models, utils
+from . import config, exceptions, models, usage_units, utils
 
 if TYPE_CHECKING:
     import openportal
@@ -1398,7 +1398,9 @@ def _fold_users_usage(report):
     """
     import openportal
 
-    folded = openportal.ProjectUsageReport(report.project)
+    folded = openportal.ProjectUsageReport(report.project, unit=report.unit)
+    for component, unit in report.component_units.items():
+        folded.set_component_unit(component, unit)
     counts = {}
     for date in report.dates:
         for daily in report.get_report(date).daily_reports(with_usage_only=False):
@@ -1475,6 +1477,7 @@ def get_remote_project_usage_report(
     if identifier is None:
         return RemoteProjectReport(start, end, None, windows)
 
+    unit = remote_project.get_usage_unit()
     pieces = []
     for (
         window,
@@ -1484,9 +1487,14 @@ def get_remote_project_usage_report(
     ) in _iter_remote_project_cached_reports(
         remote_project, windows, models.CachedProjectUsageReport, start, end
     ):
-        piece = cached_report.get_report().filter(
-            openportal.DateRange(first_day, last_day)
-        )
+        cached = cached_report.get_report(unit.name)
+        if cached.unit != unit:
+            logger.error(
+                f"Usage report {cached_report} is in {cached.unit}, but the award "
+                f"{remote_project} is in {unit} - not counting it"
+            )
+            continue
+        piece = cached.filter(openportal.DateRange(first_day, last_day))
         if _hides_users(window, visible_project_ids):
             piece = _fold_users_usage(piece)
         piece.remap_project(identifier)
@@ -1495,7 +1503,7 @@ def get_remote_project_usage_report(
     if pieces:
         report = openportal.ProjectUsageReport.combine(pieces)
     else:
-        report = openportal.ProjectUsageReport(identifier)
+        report = openportal.ProjectUsageReport(identifier, unit=unit)
     return RemoteProjectReport(start, end, report, windows)
 
 
@@ -1566,7 +1574,7 @@ def get_remote_project_total_hours(remote_project) -> float:
     usage report over its whole span, so the two cannot disagree.
     """
     report = get_remote_project_usage_report(remote_project).report
-    return float(report.total_usage.hours) if report is not None else 0.0
+    return usage_units.get_total(report) if report is not None else 0.0
 
 
 def refresh_remote_project(remote_project):

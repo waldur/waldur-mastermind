@@ -28,9 +28,9 @@ dependencies = [
   # Public holidays for the call working calendar, computed offline.
   "holidays>=0.60",
   "lxml>=6.1.0",
-  # 0.92+ requires a unit on every usage report before figures are added;
-  # held until the usage reports are ported to units [#1652].
-  "openportal>=0.91.0,<0.92.0",
+  # Capped at the next minor release: 0.92 and 0.95 both changed behaviour in
+  # one. Agents may be older, but the bridge has to be on 0.91 or later [#1659].
+  "openportal>=0.95.0,<0.96.0",
   "Pillow>=13.0.0,<14.0.0",
   # Was pinned to git main in August 2025 because the ISO data in the then-latest
   # release (24.6.1) was stale. Upstream released 26.2.16 in February 2026, which

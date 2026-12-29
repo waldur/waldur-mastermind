@@ -26,6 +26,27 @@ class ProjectTemplateOfferingsRoundTripTest(test.APITestCase):
         self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
         self.url = f"/api/openportal-project-template/{self.template.uuid.hex}/"
 
+    def test_units_are_stored_as_openportal_spells_them(self):
+        response = self.client.patch(
+            self.url,
+            {"allocation_units_mapping": {"gbp": 0.5, "GPU hours": 2, "Credits": 1}},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.template.refresh_from_db()
+        self.assertEqual(
+            self.template.allocation_units_mapping,
+            {"GBP": 0.5, "GPUHR": 2, "credits": 1},
+        )
+
+    def test_units_have_to_be_an_object(self):
+        response = self.client.patch(
+            self.url, {"allocation_units_mapping": ["gbp"]}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_offerings_data_carries_each_offerings_url(self):
         data = self.client.get(self.url).data
 
