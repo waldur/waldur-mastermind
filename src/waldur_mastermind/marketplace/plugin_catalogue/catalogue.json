@@ -4255,6 +4255,543 @@
     },
     {
       "component_schema": null,
+      "name": "k8s-custom-resource",
+      "package": "waldur-site-agent-k8s-custom-resource",
+      "roles": [
+        "order_processing"
+      ],
+      "secret_settings": [],
+      "sensitive_component_settings": [],
+      "sensitive_settings": [
+        "annotations",
+        "kubeconfig_context",
+        "kubeconfig_path",
+        "labels",
+        "name",
+        "name_pattern",
+        "params",
+        "resource",
+        "resource.group",
+        "resource.kind",
+        "resource.namespace",
+        "resource.version",
+        "spec",
+        "status",
+        "status.endpoints[].url",
+        "status.failure_reasons",
+        "status.metadata",
+        "status.ready_condition",
+        "status.timeout_minutes",
+        "termination",
+        "termination.delete_delay_minutes",
+        "termination.delete_when",
+        "termination.patch",
+        "termination.progress",
+        "termination.timeout_minutes"
+      ],
+      "settings_schema": {
+        "$defs": {
+          "EndpointSchema": {
+            "additionalProperties": false,
+            "description": "An access endpoint written to the Waldur resource.",
+            "properties": {
+              "name": {
+                "description": "Endpoint name, shown in Waldur",
+                "minLength": 1,
+                "title": "Name",
+                "type": "string"
+              },
+              "url": {
+                "description": "Template for the URL, seeing ``status``",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Url",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url"
+            ],
+            "title": "EndpointSchema",
+            "type": "object"
+          },
+          "ParamSchema": {
+            "additionalProperties": false,
+            "description": "A named value computed from the order; templates use it as ``params.<name>``.",
+            "properties": {
+              "pattern": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Regular expression the value must match in full",
+                "title": "Pattern"
+              },
+              "required": {
+                "default": false,
+                "description": "Reject the order when the value is missing or empty",
+                "title": "Required",
+                "type": "boolean"
+              },
+              "reserved": {
+                "description": "Refused values, compared case-insensitively",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Reserved",
+                "type": "array"
+              },
+              "type": {
+                "default": "str",
+                "description": "Type the rendered text is converted to",
+                "enum": [
+                  "str",
+                  "int",
+                  "bool",
+                  "json"
+                ],
+                "title": "Type",
+                "type": "string"
+              },
+              "value": {
+                "description": "Template for the value",
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "title": "ParamSchema",
+            "type": "object"
+          },
+          "ResourceKindSchema": {
+            "additionalProperties": false,
+            "description": "The kind of custom resource the offering's orders become.",
+            "properties": {
+              "group": {
+                "description": "API group, e.g. k8s.waldur.com",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Group",
+                "type": "string"
+              },
+              "kind": {
+                "description": "Kind, e.g. ManagedKubernetesCluster",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Kind",
+                "type": "string"
+              },
+              "namespace": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Namespace of the resources; required for a namespaced kind, unused otherwise",
+                "sensitive": true,
+                "title": "Namespace"
+              },
+              "version": {
+                "description": "Version, e.g. v1alpha1; must be served by the CRD",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Version",
+                "type": "string"
+              }
+            },
+            "required": [
+              "group",
+              "version",
+              "kind"
+            ],
+            "title": "ResourceKindSchema",
+            "type": "object"
+          },
+          "StatusSchema": {
+            "additionalProperties": false,
+            "description": "How the resource's status is read.",
+            "properties": {
+              "endpoints": {
+                "description": "Access endpoints written to the resource when ready",
+                "items": {
+                  "$ref": "#/$defs/EndpointSchema"
+                },
+                "title": "Endpoints",
+                "type": "array"
+              },
+              "failure_reasons": {
+                "description": "Reasons of a False ready condition that mean the resource failed",
+                "items": {
+                  "type": "string"
+                },
+                "sensitive": true,
+                "title": "Failure Reasons",
+                "type": "array"
+              },
+              "metadata": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Templates, seeing ``status``, written to the resource's backend metadata",
+                "sensitive": true,
+                "title": "Metadata",
+                "type": "object"
+              },
+              "ready_condition": {
+                "default": "Ready",
+                "description": "Condition whose True status means the resource is ready",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Ready Condition",
+                "type": "string"
+              },
+              "timeout_minutes": {
+                "anyOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Err a create order still not ready after this long",
+                "sensitive": true,
+                "title": "Timeout Minutes"
+              }
+            },
+            "title": "StatusSchema",
+            "type": "object"
+          },
+          "TerminationSchema": {
+            "additionalProperties": false,
+            "description": "A termination that asks the resource to wind down before it is deleted.",
+            "properties": {
+              "delete_delay_minutes": {
+                "default": 0,
+                "description": "Delete only this long after deletion was first seen granted, and still granted",
+                "minimum": 0,
+                "sensitive": true,
+                "title": "Delete Delay Minutes",
+                "type": "integer"
+              },
+              "delete_when": {
+                "description": "Template, seeing ``status`` and ``metadata``, that renders true once the resource may be deleted; a missing value counts as not yet",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Delete When",
+                "type": "string"
+              },
+              "patch": {
+                "description": "Template, seeing ``resource``, rendering the merge patch applied first, as YAML",
+                "minLength": 1,
+                "multiline": true,
+                "sensitive": true,
+                "title": "Patch",
+                "type": "string"
+              },
+              "progress": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Template, seeing ``status`` and ``metadata``, saying what deletion waits for",
+                "sensitive": true,
+                "title": "Progress"
+              },
+              "timeout_minutes": {
+                "anyOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Err a termination whose deletion is still not granted after this long",
+                "sensitive": true,
+                "title": "Timeout Minutes"
+              }
+            },
+            "required": [
+              "patch",
+              "delete_when"
+            ],
+            "title": "TerminationSchema",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Settings of the k8s-custom-resource backend.",
+        "properties": {
+          "allocation_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for resource (allocation) backend ids",
+            "title": "Allocation Prefix"
+          },
+          "annotations": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Templates for the resource's annotations",
+            "sensitive": true,
+            "title": "Annotations",
+            "type": "object"
+          },
+          "api_keys_per_resource": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of API keys a new or restored resource starts with (default 2). Only for backends that manage API keys; ignored where users request their own keys",
+            "title": "Api Keys Per Resource"
+          },
+          "backend_id_max_retries": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Attempts to find a unique backend id (default 50)",
+            "title": "Backend Id Max Retries"
+          },
+          "check_all_offerings": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Check backend id uniqueness against every offering, not only this one",
+            "title": "Check All Offerings"
+          },
+          "check_backend_id_uniqueness": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Check a new backend id against the offering's history",
+            "title": "Check Backend Id Uniqueness"
+          },
+          "customer_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for customer-level backend ids",
+            "title": "Customer Prefix"
+          },
+          "default_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Account new user associations are created under",
+            "title": "Default Account"
+          },
+          "kubeconfig_context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Context in the kubeconfig; its current context when unset",
+            "sensitive": true,
+            "title": "Kubeconfig Context"
+          },
+          "kubeconfig_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Kubeconfig of the cluster; in-cluster config when unset",
+            "sensitive": true,
+            "title": "Kubeconfig Path"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Templates for the resource's labels",
+            "sensitive": true,
+            "title": "Labels",
+            "type": "object"
+          },
+          "name": {
+            "default": "{{ resource.slug }}",
+            "description": "Template for the resource's name",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Name",
+            "type": "string"
+          },
+          "name_pattern": {
+            "default": "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?",
+            "description": "Regular expression the name must match in full",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Name Pattern",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/$defs/ParamSchema"
+            },
+            "description": "Named values computed from the order, in order",
+            "sensitive": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "periodic_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Periodic limits subscription (event mode)",
+            "title": "Periodic Limits"
+          },
+          "project_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for project-level backend ids",
+            "title": "Project Prefix"
+          },
+          "resource": {
+            "$ref": "#/$defs/ResourceKindSchema",
+            "description": "The kind of custom resource to create",
+            "sensitive": true
+          },
+          "soft_delete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "On termination, keep the backend resource and only remove its users",
+            "title": "Soft Delete"
+          },
+          "spec": {
+            "description": "Template rendering the resource's spec as YAML",
+            "minLength": 1,
+            "multiline": true,
+            "sensitive": true,
+            "title": "Spec",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/StatusSchema",
+            "description": "How the resource's status is read",
+            "sensitive": true
+          },
+          "termination": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TerminationSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Patch the resource and wait for a grant before deleting it; delete at once when unset",
+            "sensitive": true
+          }
+        },
+        "required": [
+          "resource",
+          "spec"
+        ],
+        "title": "K8sCustomResourceBackendSettingsSchema",
+        "type": "object"
+      },
+      "version": "1.0.9rc2"
+    },
+    {
+      "component_schema": null,
       "name": "k8s-namespace",
       "package": "waldur-site-agent-k8s-ut-namespace",
       "roles": [
