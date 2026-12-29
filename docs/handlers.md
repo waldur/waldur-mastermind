@@ -149,6 +149,7 @@ td:nth-child(4) {
 | `delete_service_settings_on_scope_delete` | `Django Signal (pre_delete)` | `waldur_vmware.Port` | If VM that contains service settings were deleted - all settings |
 | `delete_service_settings_on_scope_delete` | `Django Signal (pre_delete)` | `waldur_vmware.Disk` | If VM that contains service settings were deleted - all settings |
 | `delete_stale_event_subscriptions` | `Django Signal (post_delete)` | `authtoken.Token` | Delete stale event subscriptions for a user when their token is deleted. |
+| `delete_subscriptions_on_deactivation` | `Django Signal (post_save)` | `core.User` | Delete a user's push subscriptions when the user is deactivated. |
 | `drop_conditions_on_question_delete` | `Django Signal (pre_delete)` | `checklist.Question` | The questions required by the answer to a deleted question become |
 | `drop_public_settings_cache` | `Django Signal (post_save)` | `core.Feature` | Settings and feature flags are part of the public configuration. |
 | `drop_public_settings_cache` | `Django Signal (post_delete)` | `core.Feature` | Settings and feature flags are part of the public configuration. |
@@ -841,12 +842,12 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 757
+Total unique handlers found: 758
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 4 handlers
 - **waldur_autoprovisioning**: 1 handlers
-- **waldur_core**: 337 handlers
+- **waldur_core**: 338 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
 - **waldur_mastermind**: 350 handlers

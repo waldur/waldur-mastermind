@@ -211,6 +211,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ResourceGlauthAccessMixin`](#resourceglauthaccessmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_glauth_resource_access` | No description available |
 | [`MultiOfferingAgentMixin`](#multiofferingagentmixin) | `waldur_mastermind.marketplace_site_agent.tests.test_pat_template` | No description available |
 | [`SiteAgentFixtureMixin`](#siteagentfixturemixin) | `waldur_mastermind.marketplace_site_agent.tests.test_pat_template` | No description available |
+| [`ChatPushTestMixin`](#chatpushtestmixin) | `waldur_mastermind.matrix_chat.tests.test_os_push` | No description available |
 | [`RegisteredScopeMixin`](#registeredscopemixin) | `waldur_mastermind.matrix_chat.tests.test_room_scopes` | Registers Customer, for the test only, as a kind of room scope whose members... |
 | [`AppserviceErrorCountMixin`](#appserviceerrorcountmixin) | `waldur_mastermind.matrix_chat.views` | Counts the view's 4xx and 5xx answers for the webhook_errors diagnostic |
 | [`MatrixEnabledWriteGuardMixin`](#matrixenabledwriteguardmixin) | `waldur_mastermind.matrix_chat.views` | Reject mutating requests while the Matrix integration is disabled |
@@ -272,6 +273,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |
+| [`SharedAnswersMixin`](#sharedanswersmixin) | `waldur_mastermind.proposal.tests.test_shared_answer_clearing` | Two managers of one proposal answering the same form |
 | [`SingleManagerMixin`](#singlemanagermixin) | `waldur_mastermind.proposal.tests.test_single_proposal_manager` | No description available |
 | [`SingleRequestMixin`](#singlerequestmixin) | `waldur_mastermind.proposal.tests.test_single_request_per_offering` | No description available |
 | [`ExtendedContributionMixin`](#extendedcontributionmixin) | `waldur_mastermind.proposal.tests.test_step_contributions` | Two holders of an evaluator role each assess the proposal in a step with a... |
@@ -2713,6 +2715,12 @@ Capture what a consumer queue receives and check it against a contract.
 
 **Description:** No description available.
 
+### ChatPushTestMixin
+
+**Module:** `waldur_mastermind.matrix_chat.tests.test_os_push`
+
+**Description:** No description available.
+
 ### RegisteredScopeMixin
 
 **Module:** `waldur_mastermind.matrix_chat.tests.test_room_scopes`
@@ -3335,6 +3343,14 @@ earlier proposal was rejected with a report in.
 **Module:** `waldur_mastermind.proposal.tests.test_reviewer_registry`
 
 **Description:** No description available.
+
+### SharedAnswersMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_shared_answer_clearing`
+
+**Description:**
+
+Two managers of one proposal answering the same form.
 
 ### SingleManagerMixin
 

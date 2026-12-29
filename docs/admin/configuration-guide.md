@@ -1613,6 +1613,12 @@ Common footer in html format for all emails.
 
 Show each user, in their list of notifications, the mail sent to their address before it was recorded against their account: only mail sent since they took the address, while no other account has it, and never sensitive mail or mail that carried a secret. Mail sent to a wrong address can then be read by whoever holds that address. It trusts the addresses accounts hold, including those set by identity providers or staff without proof that the user owns the mailbox: turn it on only where every source of addresses verifies them. Turning it off deletes what users have marked as read of that mail.
 
+#### OS_NOTIFICATIONS_ENABLED
+
+**Type:** bool
+
+Let people get OS notifications from Waldur on their computer or phone when no Waldur tab is open, for example when someone mentions them in a project chat. Waldur sends them through the browser makers' push services, so the server needs outbound HTTPS to fcm.googleapis.com, updates.push.services.mozilla.com, web.push.apple.com and *.notify.windows.com. Notifications carry the sender's name and the site name, never message text.
+
 #### MAINTENANCE_ANNOUNCEMENT_NOTIFY_BEFORE_MINUTES
 
 **Type:** int
