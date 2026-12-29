@@ -13,6 +13,7 @@ from waldur_core.core.routers import SortedDefaultRouter as DefaultRouter
 from waldur_core.core.settings_groups import SiteSettings
 from waldur_core.logging import urls as logging_urls
 from waldur_core.onboarding import urls as onboarding_urls
+from waldur_core.os_notifications import urls as os_notifications_urls
 from waldur_core.passkeys import urls as passkeys_urls
 from waldur_core.permissions import urls as permissions_urls
 from waldur_core.structure import urls as structure_urls
@@ -52,6 +53,7 @@ from waldur_mastermind.proposal.views import (
 router = DefaultRouter()
 logging_urls.register_in(router)
 onboarding_urls.register_in(router)
+os_notifications_urls.register_in(router)
 permissions_urls.register_in(router)
 passkeys_urls.register_in(router)
 structure_urls.register_in(router)
@@ -212,6 +214,7 @@ urlpatterns += [
     re_path(r"^api/", include("waldur_core.checklist.urls")),
     re_path(r"^api/", include("waldur_core.user_actions.urls")),
     *passkeys_urls.urlpatterns,
+    *os_notifications_urls.urlpatterns,
     re_path(r"^api/", include(onboarding_urls)),
 ]
 

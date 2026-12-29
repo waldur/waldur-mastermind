@@ -13,6 +13,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
 from waldur_core.core.models import Notification
+from waldur_core.os_notifications.settings_groups import OsNotificationSettings
 from waldur_core.structure.models import Project
 from waldur_mastermind.matrix_chat import matrix_client, models
 from waldur_mastermind.matrix_chat.settings_groups import MatrixSettings
@@ -42,10 +43,22 @@ def is_chat_mail_enabled() -> bool:
 def is_mail_active() -> bool:
     """Whether chat mail can go out: both staff switches on, Matrix included.
 
-    Asks and new-chat marks are recorded only then. Rows kept while mail is
-    off would all go out the moment staff switch it on.
+    Asks are recorded only then. Rows kept while mail is off would all go out
+    the moment staff switch it on.
     """
     return is_active() and is_chat_mail_enabled()
+
+
+def marks_new_chats() -> bool:
+    """Whether a first join is marked as a new chat.
+
+    The chat mail and the "you were added" OS push both read the mark, so
+    either keeps it. While mail is off, its run drops the marks the push has
+    had time to read.
+    """
+    return is_active() and (
+        is_chat_mail_enabled() or OsNotificationSettings.load().enabled
+    )
 
 
 @dataclasses.dataclass(frozen=True)

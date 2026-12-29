@@ -25,6 +25,7 @@ import asyncio
 import dataclasses
 import logging
 import random
+import threading
 import time
 import traceback
 from typing import TYPE_CHECKING, cast
@@ -59,6 +60,7 @@ from waldur_mastermind.matrix_chat import (
     history_reader,
     matrix_client,
     models,
+    os_push,
     recovery_keys,
     tasks,
     tickets,
@@ -141,6 +143,9 @@ DRAFT_SLOTS = 2
 MAX_PENDING_COMMANDS = 100
 # Ids a failed ask recording names, so one big sync logs a short line.
 MAX_LOGGED_IDS = 5
+# Asks waiting for the running push batch, beyond which they are not pushed:
+# a broker that blocks publishers for good would otherwise grow it without end.
+MAX_PENDING_PUSHES = 500
 # Attempts at posting a draft's preview, which goes out directly, not from the
 # outbox: its content holds the conversation's summary.
 PREVIEW_ATTEMPTS = 3
@@ -223,6 +228,62 @@ def _worker(fn):
     return sync_to_async(call, thread_sensitive=False)
 
 
+def _in_daemon_thread(fn, *args):
+    """Run ``fn`` in a daemon thread with a database connection of its own; a
+    future of what it returns.
+
+    For work that may block without end, like a publish to a broker that
+    blocks publishers: the event loop's shutdown and the process's exit wait
+    for an executor's threads, as ``_worker`` uses, but not for a daemon one.
+    """
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+
+    def settle(result, error):
+        if future.done():
+            return
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(result)
+
+    def run():
+        # Whatever happens, the future settles: one left pending would hold
+        # back every later batch until the bot restarts.
+        result = error = None
+        try:
+            result = fn(*args)
+        except BaseException as caught:  # noqa: BLE001 - handed to the awaiting task
+            error = caught
+        finally:
+            try:
+                connections.close_all()
+            except Exception as caught:  # noqa: BLE001 - fn's outcome still stands
+                logger.warning(
+                    "Matrix bot could not close the database connections of a "
+                    "push thread (%s)",
+                    type(caught).__name__,
+                )
+            finally:
+                try:
+                    loop.call_soon_threadsafe(settle, result, error)
+                except RuntimeError:
+                    pass  # the loop has closed: no one waits for it any more
+
+    threading.Thread(target=run, name="matrix-bot-pushes", daemon=True).start()
+    return future
+
+
+async def _pushed(queued, lost):
+    try:
+        await queued
+    except asyncio.CancelledError:
+        raise
+    # A SystemExit from the thread too: a task re-raises it out of the event loop.
+    except BaseException as error:  # noqa: BLE001 - pushes are lost, the bot goes on
+        _log_lost_asks("push asks", "asks are not pushed", error, lost)
+
+
 @dataclasses.dataclass(frozen=True)
 class BotSettings:
     """What the bot reads from Constance, read once before its event loop starts:
@@ -291,6 +352,11 @@ class MatrixBot:
         self._describe_now = asyncio.Event()
         # Commands being answered, and the slots they take.
         self._commands = set()
+        # The batch of ask pushes being queued, never more than one; never
+        # waited for on shutdown.
+        self._pushes = set()
+        # Asks that arrived meanwhile, pushed as the next batch.
+        self._pending_pushes = []
         self._command_slots = asyncio.Semaphore(COMMAND_SLOTS)
         self._draft_slots = asyncio.Semaphore(DRAFT_SLOTS)
         # (room, member) of the drafts being made: one at a time for each.
@@ -761,12 +827,14 @@ class MatrixBot:
                 )
 
     async def _record_asks(self, response):
-        """Record whom each message asked for, for the chat mail.
+        """Record whom each message asked for, for the chat mail, and queue
+        their OS notifications.
 
         Not gated like commands: the first sync after a fresh store replays
         history, which the ask log skips by age and by event id. A failure
         never stops the sync loop, and is logged by type, ids and where it was
-        raised: its traceback's frames hold decrypted content.
+        raised: its traceback's frames hold decrypted content. Recording and
+        pushing fail apart, so neither loses the other's asks.
         """
         items = []
         # (room id, event id) of the message being read.
@@ -806,22 +874,68 @@ class MatrixBot:
                             )
                         )
                     reading = None
-            if items:
-                await _db(asks.record_events)(items, self.user_id)
         except Exception as error:  # noqa: BLE001 - asks are lost, the sync goes on
             lost = [(item.room_id, item.event_id) for item in items]
             if reading is not None:
                 lost.append(reading)
-            # No frame locals: extract_tb leaves them out unless asked.
-            raised_at = traceback.extract_tb(error.__traceback__)[-1]
-            logger.error(
-                "Matrix bot could not record asks (%s at %s:%s); messages whose "
-                "asks are lost: %s; in rooms: %s",
-                type(error).__name__,
-                raised_at.filename,
-                raised_at.lineno,
-                _some_ids([event_id for _, event_id in lost]),
-                _some_ids(list(dict.fromkeys(room_id for room_id, _ in lost))),
+            _log_lost_asks("record asks", "asks are lost", error, lost)
+            return
+        if not items:
+            return
+        lost = [(item.room_id, item.event_id) for item in items]
+        try:
+            await _db(asks.record_events)(items, self.user_id)
+        except Exception as error:  # noqa: BLE001 - asks are lost, the sync goes on
+            _log_lost_asks("record asks", "asks are lost", error, lost)
+        self._start_pushes(items, lost)
+
+    def _start_pushes(self, items, lost):
+        """Queue the asks' pushes without the sync waiting for the broker.
+
+        A broker that blocks publishers can hold a publish for good, so the
+        pushes run apart, one batch at a time: asks arriving meanwhile wait,
+        up to a bound, and go as the next batch once the running one is done.
+        """
+        try:
+            if self._pushes:
+                room = max(MAX_PENDING_PUSHES - len(self._pending_pushes), 0)
+                self._pending_pushes.extend(items[:room])
+                if dropped := items[room:]:
+                    logger.warning(
+                        "Matrix bot has too many asks waiting to be pushed; "
+                        "messages whose asks are not pushed: %s",
+                        _some_ids([item.event_id for item in dropped]),
+                    )
+                return
+            self._run_pushes(items)
+        # Its caller never raises, and the sync's later steps must still run.
+        except Exception as error:  # noqa: BLE001 - pushes are lost, the sync goes on
+            _log_lost_asks("push asks", "asks are not pushed", error, lost)
+
+    def _run_pushes(self, items):
+        lost = [(item.room_id, item.event_id) for item in items]
+        # Started here rather than in the task, so it runs even if the loop
+        # ends before the task does.
+        queued = _in_daemon_thread(os_push.queue_asks, items, self.user_id)
+        task = asyncio.create_task(_pushed(queued, lost), name="pushes")
+        self._pushes.add(task)
+        task.add_done_callback(self._pushes_done)
+
+    def _pushes_done(self, task):
+        self._pushes.discard(task)
+        # Cancelled by the loop's shutdown: nothing more is started.
+        if task.cancelled() or not self._pending_pushes:
+            return
+        # A fresh list, as the thread reads its batch while more asks arrive.
+        items, self._pending_pushes = self._pending_pushes, []
+        try:
+            self._run_pushes(items)
+        except Exception as error:  # noqa: BLE001 - pushes are lost, the bot goes on
+            _log_lost_asks(
+                "push asks",
+                "asks are not pushed",
+                error,
+                [(item.room_id, item.event_id) for item in items],
             )
 
     # Commands.
@@ -1465,6 +1579,22 @@ class MatrixBot:
             store = getattr(self.client, "store", None)
             if store is not None:
                 store.database.close()
+
+
+def _log_lost_asks(action, outcome, error, lost):
+    """Log a failure of the ask step by type, ids and where it was raised."""
+    # No frame locals: extract_tb leaves them out unless asked.
+    raised_at = traceback.extract_tb(error.__traceback__)[-1]
+    logger.error(
+        "Matrix bot could not %s (%s at %s:%s); messages whose %s: %s; in rooms: %s",
+        action,
+        type(error).__name__,
+        raised_at.filename,
+        raised_at.lineno,
+        outcome,
+        _some_ids([event_id for _, event_id in lost]),
+        _some_ids(list(dict.fromkeys(room_id for room_id, _ in lost))),
+    )
 
 
 def _some_ids(ids):

@@ -57,6 +57,9 @@ SENDERS_SHOWN = 3
 # Under the 5-minute beat, so a slow homeserver delays mail by a run, not
 # until the 20-minute soft limit.
 RUN_DEADLINE = datetime.timedelta(minutes=4)
+# While mail is off, a new-chat mark is kept this long for the "you were added"
+# OS push, which reads it seconds after the join; the next run drops it.
+NEW_CHAT_MARK_KEPT = datetime.timedelta(minutes=5)
 # A homeserver that times out every member's read costs each one 10 s per
 # page; after this many in a row, it is down for all of them.
 HOMESERVER_FAILURES_MAX = 5
@@ -134,9 +137,9 @@ def drop_pending(now: datetime.datetime) -> None:
     moves instead; the mail gap then counts from here, as if mailed.
     """
     models.MatrixAsk.objects.filter(settled_at__isnull=True).update(settled_at=now)
-    models.MatrixRoomMember.objects.filter(new_chat_pending_at__isnull=False).update(
-        new_chat_pending_at=None
-    )
+    models.MatrixRoomMember.objects.filter(
+        new_chat_pending_at__lt=now - NEW_CHAT_MARK_KEPT
+    ).update(new_chat_pending_at=None)
     models.MatrixUserProfile.objects.filter(email_level=models.EmailLevels.ALL).update(
         last_chat_mail_at=now
     )
@@ -194,7 +197,7 @@ def unread_bound(
     return max(time for time in times if time is not None)
 
 
-def _joined_members() -> QuerySet[models.MatrixRoomMember]:
+def joined_project_members() -> QuerySet[models.MatrixRoomMember]:
     # Only project rooms have a page the mail can link to, and only a member
     # still in the room can open it.
     return models.MatrixRoomMember.objects.filter(
@@ -222,7 +225,7 @@ def _pending_asks() -> QuerySet[models.MatrixAsk]:
 
 
 def _pending_new_chats() -> QuerySet[models.MatrixRoomMember]:
-    return _joined_members().filter(new_chat_pending_at__isnull=False)
+    return joined_project_members().filter(new_chat_pending_at__isnull=False)
 
 
 def _not_paused(now: datetime.datetime) -> Q:
@@ -254,7 +257,7 @@ def candidate_profiles(now: datetime.datetime) -> QuerySet[models.MatrixUserProf
     if now >= morning_at:
         # morning_due, as a query.
         can_be_due |= Q(
-            Exists(_joined_members().filter(user=OuterRef("user"))),
+            Exists(joined_project_members().filter(user=OuterRef("user"))),
             Q(morning_done_on__isnull=True) | Q(morning_done_on__lt=morning_at.date()),
             Q(last_chat_mail_at__isnull=True) | Q(last_chat_mail_at__lt=morning_at),
             email_level=models.EmailLevels.ALL,
@@ -413,7 +416,7 @@ def collect(profile: models.MatrixUserProfile, now: datetime.datetime) -> Pendin
     rooms.update({room_pk: m.room for room_pk, m in new_chat_in.items()})
     if unlisted:
         for member in (
-            _joined_members()
+            joined_project_members()
             .filter(user=user, room__room_id__in=unlisted)
             .select_related("room")
             .prefetch_related("room__scope__customer")

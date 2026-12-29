@@ -406,6 +406,12 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": timedelta(minutes=5),
         "args": (),
     },
+    # Delete push subscriptions not seen for 60 days - daily at 4:30 AM
+    "expire-os-notification-subscriptions": {
+        "task": "waldur_core.os_notifications.expire_subscriptions",
+        "schedule": crontab(hour=4, minute=30),
+        "args": (),
+    },
 }
 
 for ext in WaldurExtension.get_extensions():

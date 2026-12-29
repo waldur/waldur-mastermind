@@ -423,6 +423,19 @@ class ChatMailTest(TestCase):
         self.assertSettled(ask)
         self.assertIsNone(self._new_chat_at(self.bob))
 
+    def test_mail_off_keeps_a_new_chat_mark_the_os_push_may_still_read(self):
+        # The "you were added" push reads the mark seconds after the join; a
+        # run landing in between must not clear it under the push. Older
+        # marks still go, so none is mailed once mail is back on.
+        Notification.objects.filter(key=asks.NOTIFICATION_KEY).update(enabled=False)
+        self._new_chat(self.bob, MINUTE)
+        self._new_chat(self.alice, 2 * HOUR)
+
+        self.assertEqual(chat_mail.run(NOW), 0)
+
+        self.assertEqual(self._new_chat_at(self.bob), NOW - MINUTE)
+        self.assertIsNone(self._new_chat_at(self.alice))
+
     def test_switching_mail_on_mails_no_old_unread_at_level_all(self):
         # Level All lists unread messages, which no ask row holds: what came
         # while mail was off must not fill the next morning mail.

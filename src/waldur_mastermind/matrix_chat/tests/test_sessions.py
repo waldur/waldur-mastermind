@@ -9,6 +9,7 @@ from django.test import override_settings
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core import auth_utils
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.matrix_chat import models, views
 from waldur_mastermind.matrix_chat.matrix_client import (
@@ -91,7 +92,7 @@ class MatrixSessionTest(test.APITestCase):
         )
         self.client.force_authenticate(self.user)
 
-        with mock.patch.object(views, "get_auth_method", return_value="pat"):
+        with mock.patch.object(auth_utils, "get_auth_method", return_value="pat"):
             response = self.client.post(self.url)
 
         self.assertIsNone(response.data["recovery_key"])

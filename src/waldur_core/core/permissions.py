@@ -2,7 +2,7 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from waldur_core.core import access
 from waldur_core.core.access import has_lookup, requires_object
-from waldur_core.core.auth_utils import is_pat_auth
+from waldur_core.core.auth_utils import is_delegated, is_pat_auth
 from waldur_core.core.models import TokenScopedUser
 from waldur_core.permissions.utils import check_pat_staff_scope, check_pat_support_scope
 
@@ -304,6 +304,16 @@ class TokenCarriesUserRole(BasePermission):
         if is_support and not has_support_access(request):
             return False
         return True
+
+
+class IsOwnSignIn(BasePermission):
+    """Only the user's own sign-in: not a personal access token, an identity
+    provider token or staff impersonating the user (see ``is_delegated``)."""
+
+    message = "This is only available to the user's own sign-in."
+
+    def has_permission(self, request, view):
+        return not is_delegated(request)
 
 
 class TokenNotBound(BasePermission):

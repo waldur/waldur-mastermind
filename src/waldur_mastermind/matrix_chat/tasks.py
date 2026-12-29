@@ -33,6 +33,7 @@ from . import (
     livekit_client,
     matrix_client,
     models,
+    os_push,
     project_facts,
     scopes,
     tickets,
@@ -154,13 +155,13 @@ def _record_membership(room, user, defaults):
     # themselves, and their web session predates the join, so the mail's
     # "seen in Waldur" check couldn't drop it. Chat mail is only about
     # project rooms, so a mark in any other would never be settled. Nor is
-    # one kept while chat mail is off, which would go out once it's on.
+    # one kept while nothing reads it.
     if (
         room.content_type_id == ContentType.objects.get_for_model(Project).id
         and defaults.get("membership_state") == models.MembershipStates.JOINED
         and before in (None, models.MembershipStates.INVITED)
         and not defaults.get("manually_joined")
-        and asks.is_mail_active()
+        and asks.marks_new_chats()
     ):
         defaults = {**defaults, "new_chat_pending_at": timezone.now()}
     member, _ = models.MatrixRoomMember.objects.update_or_create(
@@ -579,6 +580,10 @@ def invite_user_to_room(room_uuid, user_uuid, role_name=None):
                 _announce_role(
                     room, user, matrix_user_id, role_name, welcome=not was_joined
                 )
+                # Only a project role adds one person to a chat that already
+                # exists; a customer role fans out over every project room.
+                if not was_joined:
+                    os_push.queue_added(user.pk, room.pk)
 
         logger.info("Invited user %s to room %s", matrix_user_id, room.room_id)
     except Exception:
@@ -1964,6 +1969,32 @@ def send_chat_mail():
         # frames hold notification rows. The next beat picks up the rest.
         logger.warning("Chat mail run stopped early: %s", type(e).__name__)
         return {"status": "stopped"}
+
+
+@shared_task(name="waldur_mastermind.matrix_chat.push_ask", bind=True, max_retries=1)
+def push_ask(self, room_pk, event_id, sender, target_user_pk, kind, origin_ts_ms):
+    """Push a held chat ask to the target's browsers if it is still unread.
+
+    Never pushed without the homeserver confirming that: an unreadable recheck
+    is tried once more, then the ask is left to the chat mail.
+    """
+    outcome = os_push.push_ask(
+        room_pk, event_id, sender, target_user_pk, kind, origin_ts_ms
+    )
+    if outcome != os_push.Outcome.UNCONFIRMED:
+        return outcome
+    # Checked here rather than left to retry(), which would fail the task.
+    if self.request.retries < self.max_retries:
+        raise self.retry(countdown=os_push.HOLD_SECONDS)
+    logger.info("Dropped the push of chat ask %s: its read state is unknown", event_id)
+    return outcome
+
+
+@shared_task(name="waldur_mastermind.matrix_chat.push_added")
+def push_added(user_pk):
+    """Push the chats a project role added the user to, held for a moment so
+    that roles granted together give one push."""
+    return os_push.push_added(user_pk)
 
 
 @shared_task(name="waldur_mastermind.matrix_chat.cleanup_old_chat_asks")

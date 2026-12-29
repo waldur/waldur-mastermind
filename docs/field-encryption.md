@@ -29,6 +29,7 @@ accepted limitations. For the resource API key lifecycle specifically, see
 | `matrix_chat.MatrixBotIdentity.access_token` | whole value | the Matrix bot's access token for its own device |
 | `matrix_chat.MatrixHistoryExport.data_key` | whole value | key a Matrix history export's files are encrypted under; without it the export is unreadable |
 | `matrix_chat.MatrixTicketDraft.content` | whole value | a pending `!ticket` support ticket draft, which holds a summary of the room's conversation; erased once the draft is sent, cancelled or expires |
+| `os_notifications.VapidKey.private_key` | whole value | the private key Waldur signs OS notifications (Web Push) with; every browser subscription is bound to its public key, so losing it breaks them all |
 | `waldur_auth_social.IdentityProvider.client_secret` | whole value | the OIDC client secret Waldur signs users in and refreshes tokens with |
 | `waldur_auth_social.OAuthToken.refresh_token` | whole value | refresh token of a user's last OIDC sign-in, kept only while the HPC workspace is enabled; access tokens are not stored |
 | `infosystem.DRStore.secret_key` | whole value | S3 secret key of a disaster-recovery package store |

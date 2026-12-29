@@ -18,6 +18,7 @@ from waldur_core.core import settings_groups as core_groups
 from waldur_core.core.metadata import WaldurConfiguration
 from waldur_core.logging import settings_groups as logging_groups
 from waldur_core.onboarding import settings_groups as onboarding_groups
+from waldur_core.os_notifications import settings_groups as os_notifications_groups
 from waldur_core.permissions import settings_groups as permissions_groups
 from waldur_core.server.admin.settings import *
 from waldur_core.server.celery_settings import *
@@ -73,6 +74,7 @@ INSTALLED_APPS = (
     "waldur_core.user_actions",
     "waldur_core.changelog",
     "waldur_core.passkeys",
+    "waldur_core.os_notifications",
     "rest_framework",
     "rest_framework.authtoken",
     "django_filters",
@@ -225,6 +227,8 @@ REST_FRAMEWORK = {
         # user out of password auth simply by grinding assertions.
         "passkey_signin": "30/min",
         "passkey_registration": "20/min",
+        # Browsers post their push subscription again on every app load.
+        "os_notification_subscription": "30/min",
         # Re-authentication before account changes, per user. Wrong passwords
         # also count toward the login lockout; this bounds the grants and
         # ceremonies a token holder can create.
@@ -366,6 +370,7 @@ SETTINGS_GROUPS = declared_in(
     core_groups,
     logging_groups,
     onboarding_groups,
+    os_notifications_groups,
     permissions_groups,
     structure_groups,
     user_actions_groups,
