@@ -1767,14 +1767,14 @@ wheels = [
 
 [[package]]
 name = "openportal"
-version = "0.91.0"
+version = "0.95.1"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/97/14/94be21f57f0c4c4b9e7f3c4cf4f208413e5b81fecea2ea286a2074231cb8/openportal-0.91.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:f1e4322b9f4b244ae1ec1070f13f24a5dcd7e354304e05526a49f180747d9311", size = 2939300, upload-time = "2026-08-04T10:51:13.834Z" },
-    { url = "https://files.pythonhosted.org/packages/92/ee/bb6954df39571a0e88eccb10595332548e0c9694c905f349289e49639f60/openportal-0.91.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:1d77c6fc4ead6153c351cbfd4b364994d050e4e99ee884ecd90d01ccbeff3542", size = 2931568, upload-time = "2026-08-04T10:51:08.224Z" },
-    { url = "https://files.pythonhosted.org/packages/27/b5/86bb5c7b918e3e82276219ec39f8733ecf7d9bdbd226829a86c9b204b6c5/openportal-0.91.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:e0da673ecd70c4ef09e6d1bce544664eaf6afd3eab1fd8124f2b9f21d55fbf7f", size = 3024569, upload-time = "2026-08-04T10:51:11.237Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/7b/fe0b15bf48e2eb67679fa9f904129e576939f5ca2f57ee2e60699a9fb176/openportal-0.91.0-cp310-abi3-musllinux_1_1_aarch64.whl", hash = "sha256:3bd5ea58df4d8dcb5c45566f1dd32f612ec73aabcf2a47fca758926db15ad503", size = 3126631, upload-time = "2026-08-04T10:51:09.878Z" },
-    { url = "https://files.pythonhosted.org/packages/8e/9f/cfe0fb232bf179b5d5c62d8a99875ba10d1437d1a9963aa3db68e3f0f6e6/openportal-0.91.0-cp310-abi3-musllinux_1_1_x86_64.whl", hash = "sha256:04c0909b0860e51eac3efe033938d0ad8b8d2cb47c3507b34b614e860ea6673b", size = 3307872, upload-time = "2026-08-04T10:51:12.684Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/4a/54fc750dc45aee4d859a24a2fdc6c5bfc0f7242888f4015fd15f98c6b520/openportal-0.95.1-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:34164d9db398be680f0d7e8f6d8baa2b7b0209d61200e4ba30b43232781b2025", size = 3360951, upload-time = "2026-12-11T09:31:22.745Z" },
+    { url = "https://files.pythonhosted.org/packages/75/b7/2ddad7add0f0650033a5a47855a3dcdacded47532be935f13c3d5038bc14/openportal-0.95.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:22fd502c7d69a169cc5e874b537a77029af9c2617b94539511a25e8ad19ec1e0", size = 3606889, upload-time = "2026-12-11T09:31:14.319Z" },
+    { url = "https://files.pythonhosted.org/packages/13/fb/5ace0c23b43c5474854dfbb87bb42f404f51c34cce2850eb4528b99c79fb/openportal-0.95.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:86ebb7f0d67c1a7b2ec16170c8cc80b4f7881cb9619574d984647592e7bba1ee", size = 3803258, upload-time = "2026-12-11T09:31:18.589Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/0d/7bb4f408618e6d75a04be157ca10a8e9b3ffc01cdf23d5c328a574f6ea4a/openportal-0.95.1-cp310-abi3-musllinux_1_1_aarch64.whl", hash = "sha256:c78897773e56059324b0519ed1d2b0fcdb62242e48ff5b4570f3a0b90ad03cfb", size = 3788407, upload-time = "2026-12-11T09:31:16.539Z" },
+    { url = "https://files.pythonhosted.org/packages/81/32/a570c9616b07248fd3a56b5b02753d7745ef78c335d469e8427c8e7db9be/openportal-0.95.1-cp310-abi3-musllinux_1_1_x86_64.whl", hash = "sha256:d6613be0579b7039dd8e8803303888bb2f5de023638bf82201f218ea83cfa690", size = 4068746, upload-time = "2026-12-11T09:31:20.679Z" },
 ]
 
 [[package]]
@@ -3626,7 +3626,7 @@ requires-dist = [
     { name = "nh3", specifier = ">=0.2.18,<1.0.0" },
     { name = "oauthlib", specifier = ">=4.0.1,<5.0.0" },
     { name = "openai", specifier = ">=2.26.0,<3.0.0" },
-    { name = "openportal", specifier = ">=0.91.0,<0.92.0" },
+    { name = "openportal", specifier = ">=0.95.0,<0.96.0" },
     { name = "openpyxl", specifier = ">=3.1.5,<4.0.0" },
     { name = "openstacksdk", specifier = ">=4.7.1" },
     { name = "opentelemetry-proto", specifier = ">=1.37,<2" },

@@ -13,7 +13,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_openportal.settings_groups import MembershipSyncSettings
 
-from . import config, exceptions, models, utils
+from . import config, exceptions, models, usage_units, utils
 from .enums import MembershipSyncModes
 
 logger = logging.getLogger(__name__)
@@ -1819,7 +1819,8 @@ class OpenPortalBoard:
                     )
 
         report: openportal.ProjectUsageReport = openportal.ProjectUsageReport(
-            managed_project.get_remote_identifier()
+            managed_project.get_remote_identifier(),
+            unit=openportal.UsageUnit(usage_units.NODE_HOURS),
         )
         this_month = date.today().month
         this_year = date.today().year
@@ -1946,8 +1947,10 @@ class OpenPortalBoard:
 
         if scale_factor is None or scale_factor <= 0:
             logger.warning(f"Invalid scale factor: {scale_factor}")
-        elif scale_factor != 1.0:
-            report.scale_total(scale_factor)
+        else:
+            # The report is in node-hours; the award may be in another unit.
+            units = details.allocation.units if details.allocation else None
+            report.convert(usage_units.get_usage_unit(units), scale_factor)
 
         # now filter the report to the requested date range
         return report.filter(date_range)
@@ -2120,12 +2123,10 @@ class OpenPortalBoard:
 
             if project.has_local_identifier():
                 reports.append(
-                    # Provided by newer openportal builds; pinned to 0.91.x until #1652.
                     self.get_storage_report(
                         identifier=remote_identifier,
                         date_range=date_range,
-                        # Provided by newer openportal builds; pinned to 0.91.x until #1652.
-                    ).to_storage_report()  # ty: ignore[missing-attribute]
+                    ).to_storage_report()
                 )
 
         return openportal.StorageReport.combine(reports)

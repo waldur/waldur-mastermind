@@ -34,6 +34,11 @@ class ConvertToOpenPortalErrorTest(SimpleTestCase):
             exceptions.ManagedProjectPendingError,
             "awaiting approval",
         ),
+        (
+            "OpenPortalUnsupportedCommandError: no get_award here",
+            exceptions.OpenPortalUnsupportedCommandError,
+            "no get_award here",
+        ),
     )
     @unpack
     def test_error_class_is_recognised(self, raw, error_class, expected):

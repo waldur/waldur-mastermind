@@ -260,14 +260,17 @@ that removing the workaround silently breaks something. Each was found by
 running the packaged wheel, never by reading code or stubs — the SDK is a
 compiled Rust extension, so there is no source to read.
 
-Confirmed still present in **openportal 0.91.0**. Before deleting any of these
+Probed against **openportal 0.95.1**, which fixed the first two. Before deleting any of these
 workarounds, re-run the probe against the version you are on and paste the
 result into the commit message.
 
-### 7.1 `OpenPortalUnsupportedCommandError` does not exist
+### 7.1 `OpenPortalUnsupportedCommandError` did not exist
+
+*The SDK has it now. The plugin still raises its own, because it rebuilds
+errors from the job's message.*
 
 The port referenced `openportal.OpenPortalUnsupportedCommandError` in four
-places, as the older-portal fallback for `get_award`. The SDK has never defined
+places, as the older-portal fallback for `get_award`. The SDK did not define
 it:
 
 ```python
@@ -282,13 +285,15 @@ fallback that exists to keep older portals working is what breaks the request.
 
 The plugin defines the exception itself, in `waldur_openportal/exceptions.py`
 alongside the other plugin errors, and `board.refetch_award` raises it after
-matching on the remote's `"Unknown command"` message. If a future SDK adds a
-real one, switch to it — but check with the probe above, don't assume.
+matching on the remote's `"Unknown command"` message.
 
-### 7.2 The `allowed_domains` setter turns `[]` into `None`
+### 7.2 The `allowed_domains` setter turned `[]` into `None`
+
+*Fixed in 0.92: assignment keeps `[]`. `merge` also changed there: it replaces
+the list, where it used to add the two together.*
 
 For this field the two values mean opposite things: `None` is "no restriction",
-`[]` is "nothing allowed". Assignment cannot express the second:
+`[]` is "nothing allowed". Assignment could not express the second:
 
 ```python
 d = AwardDetails.from_json('{"allowed_domains": ["*.ac.uk"]}')
@@ -296,9 +301,9 @@ d.allowed_domains = []
 d.allowed_domains          # -> None,  not []
 ```
 
-`from_json` and `merge` both preserve `[]` — it is only the attribute setter
-that collapses it. So any code that computes a restriction and assigns it turns
-a lockdown into an open door, and does so quietly.
+`from_json` and `merge` both preserved `[]` — it was only the attribute setter
+that collapsed it. So any code that computed a restriction and assigned it turned
+a lockdown into an open door, and did so quietly.
 
 `RemoteProject.award_details()` therefore clears the field and merges the value
 in rather than assigning it. Order matters: `merge` only fills a field that is

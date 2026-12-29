@@ -21,7 +21,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 
-from . import models
+from . import models, usage_units
 
 logger = logging.getLogger(__name__)
 
@@ -250,9 +250,28 @@ class DailyProjectUsageReportSerializer(rf_serializers.Serializer):
     is_complete = rf_serializers.BooleanField()
 
 
+class UsageUnitSerializer(rf_serializers.Serializer):
+    name = rf_serializers.CharField(help_text='e.g. "NHR", "GPUHR" or "GBP"')
+    counts_per_unit = rf_serializers.IntegerField(
+        help_text="How many counts (the seconds of a Usage) make one unit: 3600 "
+        "for a unit of time, 1000000 for a currency."
+    )
+
+
 class ProjectUsageReportSerializer(rf_serializers.Serializer):
     project = rf_serializers.CharField(
         help_text='ProjectIdentifier string e.g. "aiproject.brics"'
+    )
+    usage_unit = UsageUnitSerializer(
+        required=False,
+        help_text="The unit of the usage figures. Absent from a cached report from "
+        "before units, whose figures have 3600 counts to the unit.",
+    )
+    component_units = rf_serializers.DictField(
+        child=UsageUnitSerializer(),
+        required=False,
+        help_text="component_name → its unit. A component that is not listed is in "
+        "usage_unit.",
     )
     reports = rf_serializers.DictField(
         child=DailyProjectUsageReportSerializer(),
@@ -547,6 +566,14 @@ class ProjectTemplateSerializer(
     )
 
     role_mapping_data = rf_serializers.SerializerMethodField()
+
+    def validate_allocation_units_mapping(self, value):
+        """An award's units are matched to the keys as openportal spells them."""
+        if not isinstance(value, dict):
+            raise rf_serializers.ValidationError(
+                _("Allocation units mapping must be an object of units and rates.")
+            )
+        return usage_units.canonicalize_mapping(value)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

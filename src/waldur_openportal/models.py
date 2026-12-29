@@ -31,7 +31,7 @@ from waldur_mastermind.marketplace.managers import (
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_openportal import exceptions, utils
 
-from . import config
+from . import config, usage_units
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
@@ -1051,8 +1051,8 @@ class CachedProjectUsageReport(models.Model):
     data to be served to the frontend without re-fetching from OpenPortal.
 
     The report field stores the JSON-serialised OpenPortal ProjectUsageReport
-    object. Use openportal.ProjectUsageReport.from_json(json.dumps(self.report))
-    to deserialise.
+    object. Use get_report() to deserialise: a report from before openportal
+    0.95 has no units, and get_report() supplies them.
     """
 
     year = models.PositiveSmallIntegerField()
@@ -1068,8 +1068,14 @@ class CachedProjectUsageReport(models.Model):
         unique_together = [("year", "month", "project_identifier", "resource")]
         indexes = [models.Index(fields=["project_identifier"])]
 
-    def get_report(self) -> "openportal.ProjectUsageReport":
-        return openportal.ProjectUsageReport.from_json(json.dumps(self.report))
+    def get_report(
+        self, units: str | None = usage_units.NODE_HOURS
+    ) -> "openportal.ProjectUsageReport":
+        """
+        The cached report. One from before openportal 0.95 names no unit and
+        is read as being in units, the ones of its award.
+        """
+        return usage_units.load_report(self.report, units)
 
     def __str__(self):
         status = "complete" if self.is_complete else "incomplete"
@@ -3494,6 +3500,19 @@ class RemoteProject(core_models.UuidMixin, models.Model):
     def get_last_confirmed_details(self) -> "openportal.AwardDetails | None":
         return self._load_award_details(self.last_confirmed_details)
 
+    def get_usage_unit(self) -> "openportal.UsageUnit":
+        """
+        The unit the award's usage is reported in: that of its allocation, the
+        one last sent winning over the one confirmed, as in award_details().
+        """
+        for details in (
+            self.get_last_sent_details(),
+            self.get_last_confirmed_details(),
+        ):
+            if details is not None and details.allocation is not None:
+                return usage_units.get_usage_unit(details.allocation.units)
+        return usage_units.get_usage_unit(None)
+
     def award_details(self) -> "openportal.AwardDetails":
         """
         Compute the best current view of the award by merging last_sent_details
@@ -3579,13 +3598,9 @@ class RemoteProject(core_models.UuidMixin, models.Model):
             result.award = extras_obj.award or None
             result.renewal = extras_obj.renewal or None
 
-            # allowed_domains cannot go through the attribute setter: it
-            # normalises an empty list to None, which would turn "nothing
-            # allowed" into "no restriction at all".  merge() does preserve an
-            # empty list, but only onto a field that is unset, so clear the
-            # field first and then merge the local value back in.
-            # Still true as of openportal 0.91.0; from_json and merge keep the
-            # empty list, only assignment drops it.  See
+            # An empty list means "nothing allowed", None "no restriction".
+            # Before openportal 0.92 the attribute setter turned the first into
+            # the second, so clear the field and merge the local value in.  See
             # docs/guides/how-to-reconcile-a-fork.md, section 7.
             result.allowed_domains = None
             if self.allowed_domains is not None:

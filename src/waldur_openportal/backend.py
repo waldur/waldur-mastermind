@@ -15,7 +15,7 @@ from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_openportal import events
 from waldur_openportal.client import OpenPortalClient
 
-from . import exceptions, models
+from . import exceptions, models, usage_units
 from . import utils as openportal_utils
 
 logger = logging.getLogger(__name__)
@@ -782,7 +782,9 @@ class OpenPortalBackend(ServiceBackend):
                 logger.debug(f"Skipping {month} as report is complete")
                 continue
 
-            report = self.client.get_usage_report(project, month)
+            report = usage_units.with_units(
+                self.client.get_usage_report(project, month)
+            )
 
             logger.debug(f"Total usage for project in {month} = {report.total_usage}")
             self._update_usage_from_report(

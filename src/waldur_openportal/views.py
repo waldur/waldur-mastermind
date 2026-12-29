@@ -43,7 +43,17 @@ from waldur_core.structure.filters import GenericRoleFilter
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.permissions import IsAdminOrOwner, _has_owner_access
 
-from . import config, exceptions, executors, filters, models, serializers, tasks, utils
+from . import (
+    config,
+    exceptions,
+    executors,
+    filters,
+    models,
+    serializers,
+    tasks,
+    usage_units,
+    utils,
+)
 from .board import credits_under_review, declines_increase_only, round_credits
 
 logger = logging.getLogger(__name__)
@@ -2050,7 +2060,7 @@ class RemoteProjectViewSet(core_views.ActionsViewSet):
             "start": result.start,
             "end": result.end,
             "total_hours": (
-                float(report.total_usage.hours) if report is not None else 0.0
+                usage_units.get_total(report) if report is not None else 0.0
             ),
             "report": json.loads(report.to_json()) if report is not None else None,
             "windows": self._report_windows(result.windows),

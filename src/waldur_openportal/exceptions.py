@@ -35,14 +35,10 @@ class OpenPortalUnsupportedCommandError(OpenPortalError):
     which normally means it runs an older OpenPortal version. Callers use
     this to fall back to whatever local state they already hold.
 
-    Defined here because the openportal SDK does not provide it, as of 0.91.0.
-    Catching a name the SDK lacks costs nothing until the fallback is needed,
-    and then raises AttributeError while handling the original error. Check
-    before switching to an SDK-provided one:
-
-        >>> hasattr(openportal, "OpenPortalUnsupportedCommandError")
-
-    See docs/guides/how-to-reconcile-a-fork.md, section 7.
+    The openportal SDK now has one of its own. This one is still what the
+    plugin raises: errors are rebuilt from the job's message, in
+    convert_to_openportal_error(). See docs/guides/how-to-reconcile-a-fork.md,
+    section 7.
     """
 
     def __init__(self, message=None):
@@ -141,6 +137,10 @@ def convert_to_openportal_error(error_message: str) -> OpenPortalError:
     elif error_message.startswith("ManagedProjectPendingError: "):
         return ManagedProjectPendingError(
             error_message.removeprefix("ManagedProjectPendingError: ")
+        )
+    elif error_message.startswith("OpenPortalUnsupportedCommandError: "):
+        return OpenPortalUnsupportedCommandError(
+            error_message.removeprefix("OpenPortalUnsupportedCommandError: ")
         )
     else:
         return OpenPortalOtherError(error_message)
