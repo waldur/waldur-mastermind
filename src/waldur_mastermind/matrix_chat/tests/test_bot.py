@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import threading
 from datetime import timedelta
 from typing import Any, cast
 from unittest import mock
@@ -31,6 +32,7 @@ from waldur_mastermind.matrix_chat import (
     bot_state,
     commands,
     models,
+    os_push,
     tasks,
 )
 from waldur_mastermind.matrix_chat.crypto import cross_signing
@@ -889,7 +891,27 @@ def _message(sender, mentions, event_id="$ask", sent_at_ms=SENT_AT_MS):
     )
 
 
+async def _drain_pushes(bot_instance):
+    """Wait for the pushes running and any they start; a wedge fails, not hangs."""
+
+    async def drain():
+        while bot_instance._pushes:
+            await asyncio.gather(*list(bot_instance._pushes))
+            # Awaiting a task already done doesn't yield, and its done callback,
+            # which starts the next batch, has yet to run.
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(drain(), 10)
+
+
 class RecordAsksTest(TestCase):
+    def setUp(self):
+        # Pushes are queued from a thread with a connection of its own, which
+        # would not see this test's data; tests of them patch it again.
+        patcher = mock.patch.object(os_push, "queue_asks", return_value=0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _bot(self, users=None):
         bot_instance = bot.MatrixBot("holder", _settings())
         bot_instance.client = mock.Mock()
@@ -1125,6 +1147,340 @@ class RecordAsksTest(TestCase):
         self.assertIn("2 ($read, $reading)", message)
         self.assertIn(ROOM_ID, message)
         self.assertNotIn("hello", message)
+
+    def _record_and_push(self, bot_instance, *responses):
+        """Record each response's asks, then wait for the pushes started."""
+
+        async def run():
+            for response in responses:
+                await bot_instance._record_asks(response)
+            await _drain_pushes(bot_instance)
+
+        async_to_sync(run)()
+
+    def test_record_asks_calls_queue(self):
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1) as record,
+            mock.patch.object(os_push, "queue_asks", return_value=1) as queue,
+        ):
+            self._record_and_push(bot_instance, response)
+
+        queue.assert_called_once_with(record.call_args.args[0], BOT_USER)
+        self.assertEqual([item.event_id for item in queue.call_args.args[0]], ["$ask"])
+        self.assertFalse(bot_instance._pushes)
+
+    def test_pushes_are_queued_off_the_database_thread(self):
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        threads = {}
+
+        def record(items, bot_user_id):
+            threads["record"] = threading.current_thread()
+            return 1
+
+        def queue(items, bot_user_id):
+            threads["queue"] = threading.current_thread()
+            return 1
+
+        with (
+            mock.patch.object(asks, "record_events", side_effect=record),
+            mock.patch.object(os_push, "queue_asks", side_effect=queue),
+        ):
+            self._record_and_push(bot_instance, response)
+
+        self.assertIsNot(threads["queue"], threads["record"])
+        # Neither the loop's shutdown nor the process's exit waits for it.
+        self.assertTrue(threads["queue"].daemon)
+
+    def test_sync_does_not_wait_for_a_blocked_broker(self):
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        publishing = threading.Event()
+        unblock = threading.Event()
+        published = threading.Event()
+        self.addCleanup(unblock.set)
+
+        def blocked_broker(items, bot_user_id):
+            publishing.set()
+            unblock.wait(30)
+            published.set()
+            return 1
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1) as record,
+            mock.patch.object(os_push, "queue_asks", side_effect=blocked_broker),
+        ):
+            steps, sleep = self._sync_once(bot_instance, response)
+            self.assertTrue(publishing.wait(5))
+
+        # The sync went on, and ended, with the publish still blocked.
+        self.assertFalse(published.is_set())
+        record.assert_called_once()
+        steps["_join_invited_rooms"].assert_awaited_once_with(response)
+        steps["ensure_rooms_encrypted"].assert_awaited_once()
+        sleep.assert_not_awaited()
+
+    def _blocked_queue(self, unblock):
+        """A queue_asks that blocks until ``unblock`` is set, and how many of it
+        ran at once at most."""
+        running = {"now": 0, "most": 0}
+        lock = threading.Lock()
+
+        def queue(items, bot_user_id):
+            with lock:
+                running["now"] += 1
+                running["most"] = max(running["most"], running["now"])
+            unblock.wait(30)
+            with lock:
+                running["now"] -= 1
+            return len(items)
+
+        return queue, running
+
+    def test_a_batch_waits_while_pushes_are_queued(self):
+        bot_instance = self._bot()
+        first = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        second = self._response(
+            {ROOM_ID: [_message(SENDER, {"user_ids": [BOB]}, "$second")]}
+        )
+        unblock = threading.Event()
+        self.addCleanup(unblock.set)
+        slow_broker, running = self._blocked_queue(unblock)
+
+        async def run():
+            await bot_instance._record_asks(first)
+            await bot_instance._record_asks(second)
+            unblock.set()
+            await _drain_pushes(bot_instance)
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1) as record,
+            mock.patch.object(os_push, "queue_asks", side_effect=slow_broker) as queue,
+            mock.patch.object(bot.logger, "warning") as warning,
+        ):
+            async_to_sync(run)()
+
+        self.assertEqual(record.call_count, 2)
+        self.assertEqual(
+            [[item.event_id for item in call.args[0]] for call in queue.call_args_list],
+            [["$ask"], ["$second"]],
+        )
+        self.assertEqual(running["most"], 1)
+        warning.assert_not_called()
+        self.assertFalse(bot_instance._pushes)
+        self.assertFalse(bot_instance._pending_pushes)
+
+    def test_a_burst_is_queued_after_the_running_batch_one_thread_at_a_time(self):
+        bot_instance = self._bot()
+        first = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        burst = [
+            self._response(
+                {ROOM_ID: [_message(SENDER, {"user_ids": [BOB]}, f"$burst{n}")]}
+            )
+            for n in range(3)
+        ]
+        unblock = threading.Event()
+        self.addCleanup(unblock.set)
+        slow_broker, running = self._blocked_queue(unblock)
+
+        async def run():
+            await bot_instance._record_asks(first)
+            for response in burst:
+                await bot_instance._record_asks(response)
+            unblock.set()
+            await _drain_pushes(bot_instance)
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1),
+            mock.patch.object(os_push, "queue_asks", side_effect=slow_broker) as queue,
+        ):
+            async_to_sync(run)()
+
+        self.assertEqual(
+            [[item.event_id for item in call.args[0]] for call in queue.call_args_list],
+            [["$ask"], ["$burst0", "$burst1", "$burst2"]],
+        )
+        self.assertEqual(running["most"], 1)
+        self.assertFalse(bot_instance._pushes)
+
+    def test_asks_beyond_the_pending_bound_are_dropped_with_one_warning(self):
+        bot_instance = self._bot()
+        first = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        burst = self._response(
+            {
+                ROOM_ID: [
+                    _message(SENDER, {"user_ids": [BOB]}, f"$burst{n}")
+                    for n in range(3)
+                ]
+            }
+        )
+        unblock = threading.Event()
+        self.addCleanup(unblock.set)
+        slow_broker, _ = self._blocked_queue(unblock)
+
+        async def run():
+            await bot_instance._record_asks(first)
+            await bot_instance._record_asks(burst)
+            unblock.set()
+            await _drain_pushes(bot_instance)
+
+        with (
+            mock.patch.object(bot, "MAX_PENDING_PUSHES", 2),
+            mock.patch.object(asks, "record_events", return_value=1),
+            mock.patch.object(os_push, "queue_asks", side_effect=slow_broker) as queue,
+            self.assertLogs(bot.logger, "WARNING") as logs,
+        ):
+            async_to_sync(run)()
+
+        self.assertEqual(
+            [item.event_id for item in queue.call_args_list[1].args[0]],
+            ["$burst0", "$burst1"],
+        )
+        (warning,) = logs.records
+        self.assertIn("$burst2", warning.getMessage())
+        self.assertNotIn("$burst1", warning.getMessage())
+
+    def test_a_cancelled_batch_starts_no_more(self):
+        bot_instance = self._bot()
+        first = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        second = self._response(
+            {ROOM_ID: [_message(SENDER, {"user_ids": [BOB]}, "$second")]}
+        )
+        unblock = threading.Event()
+        self.addCleanup(unblock.set)
+        slow_broker, _ = self._blocked_queue(unblock)
+
+        async def run():
+            await bot_instance._record_asks(first)
+            await bot_instance._record_asks(second)
+            # What the loop's shutdown does to it.
+            (task,) = bot_instance._pushes
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.sleep(0)
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1),
+            mock.patch.object(os_push, "queue_asks", side_effect=slow_broker) as queue,
+        ):
+            async_to_sync(run)()
+
+        queue.assert_called_once()
+        self.assertFalse(bot_instance._pushes)
+
+    def test_queue_failure_is_logged_without_frame_locals(self):
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+
+        def unreachable_broker(items, bot_user_id):
+            raise OSError("connection reset")
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1),
+            mock.patch.object(os_push, "queue_asks", side_effect=unreachable_broker),
+            self.assertLogs(bot.logger, "ERROR") as logs,
+        ):
+            self._record_and_push(bot_instance, response)
+
+        (queue_log,) = logs.records
+        self.assertIsNone(queue_log.exc_info)
+        message = queue_log.getMessage()
+        self.assertIn("push", message)
+        self.assertIn("OSError", message)
+        self.assertIn("test_bot.py:", message)
+        self.assertIn("$ask", message)
+        self.assertNotIn("hello", message)
+        self.assertFalse(bot_instance._pushes)
+
+    def test_a_push_thread_exiting_does_not_wedge_the_pushes(self):
+        bot_instance = self._bot()
+        first = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        second = self._response(
+            {ROOM_ID: [_message(SENDER, {"user_ids": [BOB]}, "$second")]}
+        )
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1),
+            mock.patch.object(
+                os_push, "queue_asks", side_effect=[SystemExit(1), 1]
+            ) as queue,
+            self.assertLogs(bot.logger, "ERROR") as logs,
+        ):
+            self._record_and_push(bot_instance, first)
+            self._record_and_push(bot_instance, second)
+
+        self.assertEqual(queue.call_count, 2)
+        (queue_log,) = logs.records
+        self.assertIn("SystemExit", queue_log.getMessage())
+        self.assertIn("$ask", queue_log.getMessage())
+        self.assertFalse(bot_instance._pushes)
+
+    def test_a_failed_connection_close_does_not_wedge_the_pushes(self):
+        bot_instance = self._bot()
+        first = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+        second = self._response(
+            {ROOM_ID: [_message(SENDER, {"user_ids": [BOB]}, "$second")]}
+        )
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1),
+            mock.patch.object(os_push, "queue_asks", return_value=1) as queue,
+            mock.patch.object(
+                bot.connections, "close_all", side_effect=OSError("connection reset")
+            ),
+            self.assertLogs(bot.logger, "WARNING") as logs,
+        ):
+            self._record_and_push(bot_instance, first)
+            self._record_and_push(bot_instance, second)
+
+        self.assertEqual(queue.call_count, 2)
+        # The asks were queued: only the close is reported.
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"] * 2)
+        self.assertIn("OSError", logs.records[0].getMessage())
+        self.assertFalse(bot_instance._pushes)
+
+    def test_a_thread_that_cannot_start_never_fails_the_sync(self):
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+
+        with (
+            mock.patch.object(asks, "record_events", return_value=1) as record,
+            # What Thread.start() raises when the process is out of threads.
+            mock.patch.object(
+                bot,
+                "_in_daemon_thread",
+                side_effect=RuntimeError("can't start new thread"),
+            ),
+            self.assertLogs(bot.logger, "ERROR") as logs,
+        ):
+            self._record_and_push(bot_instance, response)
+
+        record.assert_called_once()
+        (queue_log,) = logs.records
+        self.assertIn("push", queue_log.getMessage())
+        self.assertIn("RuntimeError", queue_log.getMessage())
+        self.assertIn("$ask", queue_log.getMessage())
+        self.assertFalse(bot_instance._pushes)
+
+    def test_record_failure_still_queues(self):
+        bot_instance = self._bot()
+        response = self._response({ROOM_ID: [_message(SENDER, {"user_ids": [BOB]})]})
+
+        with (
+            mock.patch.object(
+                asks, "record_events", side_effect=OSError("connection reset")
+            ),
+            mock.patch.object(os_push, "queue_asks", return_value=1) as queue,
+            self.assertLogs(bot.logger, "ERROR") as logs,
+        ):
+            self._record_and_push(bot_instance, response)
+
+        queue.assert_called_once()
+        (record_log,) = logs.records
+        self.assertIn("record", record_log.getMessage())
 
     def test_a_limited_timeline_after_a_gap_is_logged(self):
         # After a restart or an outage the homeserver sends only the newest

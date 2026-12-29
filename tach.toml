@@ -71,6 +71,7 @@ rename = [
     "playhouse:peewee",
     "pyVim:pyvmomi",
     "pyVmomi:pyvmomi",
+    "py_vapid:py-vapid",
     "rest_framework:djangorestframework",
     "reversion:django-reversion",
     "saml2:pysaml2",
@@ -103,6 +104,7 @@ depends_on = [
     "waldur_core.logging",
     "waldur_core.media",
     "waldur_core.onboarding",
+    "waldur_core.os_notifications",
     "waldur_core.passkeys",
     "waldur_core.permissions",
     "waldur_core.quotas",
@@ -754,6 +756,7 @@ depends_on = [
     "waldur_core.configuration",
     "waldur_core.logging",
     "waldur_core.media",
+    "waldur_core.os_notifications",
     "waldur_core.permissions",
     "waldur_core.structure",
     "waldur_mastermind.chat",
@@ -1547,6 +1550,13 @@ depends_on = [
 path = "waldur_core.media"
 layer = "kernel"
 depends_on = []
+
+[[modules]]
+path = "waldur_core.os_notifications"
+layer = "kernel"
+depends_on = [
+    "waldur_core.configuration",
+]
 
 [[modules]]
 path = "waldur_core.passkeys"

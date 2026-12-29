@@ -586,6 +586,23 @@ class NewChatMarkTest(TestCase):
         )
         self.assertIsNone(self._member().new_chat_pending_at)
 
+    @override_config(OS_NOTIFICATIONS_ENABLED=True)
+    def test_marked_for_the_os_push_while_chat_mail_is_off(self, mock_client):
+        # The "you were added" push reads the mark too, so OS push alone keeps
+        # it; the staff switch still stops both.
+        self._client(mock_client)
+        Notification.objects.filter(key=asks.NOTIFICATION_KEY).update(enabled=False)
+
+        tasks.sync_project_members_to_room(str(self.room.uuid))
+
+        self.assertIsNotNone(self._member().new_chat_pending_at)
+
+        models.MatrixRoomMember.objects.all().delete()
+        with override_config(MATRIX_CHAT_NOTIFICATIONS_ENABLED=False):
+            tasks.sync_project_members_to_room(str(self.room.uuid))
+
+        self.assertIsNone(self._member().new_chat_pending_at)
+
     def test_staff_join_button_does_not_mark_new_chat(self, mock_client):
         # Whoever pressed Join has the room open; "you were added" would be news
         # to nobody.

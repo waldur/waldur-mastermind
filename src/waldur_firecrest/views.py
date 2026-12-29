@@ -9,7 +9,7 @@ from rest_framework import exceptions, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from waldur_core.core.auth_utils import is_delegated
+from waldur_core.core import permissions as core_permissions
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import charts, pdf, scripts, serializers
@@ -81,16 +81,13 @@ def raise_for_monitor(error: MonitorException) -> NoReturn:
     raise FirecrestUnavailable(str(error))
 
 
-class IsOwnSignIn(permissions.BasePermission):
+class IsOwnSignIn(core_permissions.IsOwnSignIn):
     """The workspace acts on the cluster as the user, with their identity
     provider token, and no permission scopes that down. So only the user's own
     sign-in may use it, not a personal access token, an identity provider
     token or impersonation (see ``is_delegated``)."""
 
     message = "The HPC workspace is only available to your own sign-in."
-
-    def has_permission(self, request, view):
-        return not is_delegated(request)
 
 
 class HpcWorkspaceViewSet(viewsets.GenericViewSet):

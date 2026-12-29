@@ -10,13 +10,14 @@ class MatrixChatConfig(AppConfig):
         from django.db.models import signals
 
         from waldur_core.core.models import User
+        from waldur_core.os_notifications import gates as os_gates
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.permissions.models import RolePermission
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.structure.models import Project
         from waldur_mastermind.marketplace.orders.models import Order
 
-        from . import handlers, managers, models, scopes, unsubscribe
+        from . import asks, handlers, managers, models, os_push, scopes, unsubscribe
 
         # Project rooms are matrix_chat's own; other apps register their
         # kinds of rooms the same way from their own ready().
@@ -110,6 +111,13 @@ class MatrixChatConfig(AppConfig):
         )
 
         register_pat_filter(models.MatrixHistoryExport)(managers.pat_filter_exports)
+
+        # A queued or retried chat push stops once staff switch chat
+        # notifications off, as everything else from them does.
+        os_gates.register(
+            [models.AskKinds.MENTION, models.AskKinds.ROOM_MENTION, os_push.ADDED],
+            asks.is_active,
+        )
 
         if "corsheaders" in settings.INSTALLED_APPS:
             # Deployments that add django-cors-headers answer preflights

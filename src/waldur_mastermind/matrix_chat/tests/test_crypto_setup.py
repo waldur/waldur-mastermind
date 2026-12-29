@@ -9,6 +9,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core import auth_utils
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
@@ -166,11 +167,11 @@ class CryptoSetupViewTest(test.APITestCase):
 
     def test_oidc_access_token_is_refused(self, *mocks):
         # May belong to another client of the identity provider.
-        with mock.patch.object(views, "get_auth_method", return_value="oidc"):
+        with mock.patch.object(auth_utils, "get_auth_method", return_value="oidc"):
             self.assertEqual(self._lease().status_code, status.HTTP_403_FORBIDDEN)
 
     def test_personal_access_token_is_refused(self, *mocks):
-        with mock.patch.object(views, "get_auth_method", return_value="pat"):
+        with mock.patch.object(auth_utils, "get_auth_method", return_value="pat"):
             self.assertEqual(self._lease().status_code, status.HTTP_403_FORBIDDEN)
             self.assertEqual(
                 self._escrow("lease").status_code, status.HTTP_403_FORBIDDEN
@@ -552,11 +553,11 @@ class RecoveryKeyViewTest(test.APITestCase):
         key_info.assert_not_called()
 
     def test_personal_access_token_is_refused(self, key_info):
-        with mock.patch.object(views, "get_auth_method", return_value="pat"):
+        with mock.patch.object(auth_utils, "get_auth_method", return_value="pat"):
             self.assertEqual(self._show().status_code, status.HTTP_403_FORBIDDEN)
 
     def test_oidc_access_token_is_refused(self, key_info):
-        with mock.patch.object(views, "get_auth_method", return_value="oidc"):
+        with mock.patch.object(auth_utils, "get_auth_method", return_value="oidc"):
             self.assertEqual(self._show().status_code, status.HTTP_403_FORBIDDEN)
 
     def test_refusal_does_not_use_up_the_rate_limit(self, key_info):
@@ -564,7 +565,7 @@ class RecoveryKeyViewTest(test.APITestCase):
             mock.patch.object(
                 views.ScopedRateThrottle, "allow_request", return_value=True
             ) as allow,
-            mock.patch.object(views, "get_auth_method", return_value="pat"),
+            mock.patch.object(auth_utils, "get_auth_method", return_value="pat"),
         ):
             self.assertEqual(self._show().status_code, status.HTTP_403_FORBIDDEN)
 

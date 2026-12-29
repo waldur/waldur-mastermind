@@ -40,11 +40,7 @@ from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
 from waldur_core.configuration.models import Source
 from waldur_core.core import access
 from waldur_core.core import permissions as core_permissions
-from waldur_core.core.auth_utils import (
-    AUTH_METHOD_SESSION,
-    AUTH_METHOD_TOKEN,
-    get_auth_method,
-)
+from waldur_core.core.auth_utils import is_delegated
 from waldur_core.core.cors import add_public_cors_headers
 from waldur_core.core.models import User
 from waldur_core.core.utils import format_homeport_link, get_rate_limit_address
@@ -747,7 +743,7 @@ class MatrixTicketDraftViewSet(ActionsViewSet):
 
 
 # The password and session views refuse no kind of authentication; only the
-# recovery key is withheld from delegated callers (_is_delegated).
+# recovery key is withheld from delegated callers (is_delegated).
 DELEGABLE_MATRIX_ACCOUNT = access.owned(
     "The caller's own Matrix account, created if missing. Any authentication is "
     "accepted, including a scoped personal access token or a staff member "
@@ -962,7 +958,7 @@ class MatrixSessionView(views.APIView):
         tasks.prune_web_devices.delay(matrix_user_id, session["device_id"])
         recovery_key = (
             None
-            if _is_delegated(request)
+            if is_delegated(request)
             else recovery_keys.escrowed(
                 models.MatrixUserProfile.objects.filter(user=request.user)
                 .values_list("recovery_key", flat=True)
@@ -980,36 +976,15 @@ class MatrixSessionView(views.APIView):
         return _no_store(Response(serializer.data))
 
 
-# The ways the web UI authenticates: the user's Waldur API token, or a session.
-# Refused: a personal access token (scoped for a script) and an OIDC access
-# token (which may belong to another client of the identity provider). The API
-# token is not proof of an interactive sign-in, though: the user can copy it
-# into a script, and staff can fetch it. Binding key access to the sign-in
-# itself is a separate change.
-FIRST_PARTY_AUTH_METHODS = (AUTH_METHOD_TOKEN, AUTH_METHOD_SESSION)
-
-
-def _is_delegated(request):
-    """Whether the caller authenticated other than the way the web UI does.
-
-    An allowlist, so a new kind of authentication is refused until it is
-    considered. Staff impersonating a user come in with a token but act on the
-    user's behalf, so they are refused too.
-    """
-    return get_auth_method(request.auth) not in FIRST_PARTY_AUTH_METHODS or bool(
-        getattr(request.user, "impersonator", None)
-    )
-
-
-class IsOwnSignIn(permissions.BasePermission):
-    """Refuses delegated callers (see _is_delegated). A permission rather than a
-    check in the view, so a refused request is answered before the throttle
+# The API token counts as the user's own sign-in, though it is not proof of an
+# interactive one: the user can copy it into a script, and staff can fetch it.
+# Binding key access to the sign-in itself is a separate change.
+class IsOwnSignIn(core_permissions.IsOwnSignIn):
+    """Refuses delegated callers (see ``is_delegated``). A permission rather than
+    a check in the view, so a refused request is answered before the throttle
     and does not use up the user's own rate limit."""
 
     message = "Chat encryption keys are only available to the user's own sign-in."
-
-    def has_permission(self, request, view):
-        return not _is_delegated(request)
 
 
 CRYPTO_PERMISSIONS = [permissions.IsAuthenticated, IsOwnSignIn]
