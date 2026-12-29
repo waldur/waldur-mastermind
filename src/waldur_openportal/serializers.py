@@ -1,5 +1,6 @@
 import json
 import logging
+from typing import cast
 
 from django.core.validators import MinValueValidator
 from django.db.models import Q
@@ -21,7 +22,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 
-from . import models, usage_units
+from . import models, usage_units, utils
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +266,8 @@ class ProjectUsageReportSerializer(rf_serializers.Serializer):
     usage_unit = UsageUnitSerializer(
         required=False,
         help_text="The unit of the usage figures. Absent from a cached report from "
-        "before units, whose figures have 3600 counts to the unit.",
+        "before units whose award is not known: its figures have 3600 counts to "
+        "the unit.",
     )
     component_units = rf_serializers.DictField(
         child=UsageUnitSerializer(),
@@ -335,11 +337,36 @@ class ProjectStorageReportField(rf_serializers.JSONField):
     pass
 
 
+class CachedProjectUsageReportListSerializer(rf_serializers.ListSerializer):
+    def to_representation(self, data):
+        rows = list(data)
+        # Looked up at once for the whole list; the child reads it.
+        context = cast(dict, self.context)
+        context["award_units"] = utils.get_unlabelled_report_units(rows)
+        return super().to_representation(rows)
+
+
 class CachedProjectUsageReportSerializer(rf_serializers.ModelSerializer):
     report = ProjectUsageReportField()
 
+    def to_representation(self, instance):
+        award_units = self.context.get("award_units")
+        if award_units is None:
+            award_units = utils.get_unlabelled_report_units([instance])
+        data = super().to_representation(instance)
+        if instance.id in award_units:
+            try:
+                report = instance.get_report(award_units[instance.id])
+            except Exception as e:
+                # Returned as stored: one bad report must not fail the list.
+                logger.warning(f"Could not read usage report {instance}: {e}")
+            else:
+                data["report"] = json.loads(report.to_json())
+        return data
+
     class Meta:
         model = models.CachedProjectUsageReport
+        list_serializer_class = CachedProjectUsageReportListSerializer
         fields = (
             "id",
             "year",

@@ -1,3 +1,4 @@
+import collections
 import datetime
 import decimal
 import json
@@ -1181,10 +1182,10 @@ def get_remote_project_windows(remote_project) -> list[tuple]:
     window therefore starts at the creation of the award's allocation on that
     project, when that is earlier.
     """
-    attachments = list(
-        remote_project.attachments.select_related("project").order_by(
-            "attached_at", "id"
-        )
+    # all(), sorted here, so that a caller with many awards can prefetch them.
+    attachments = sorted(
+        remote_project.attachments.all(),
+        key=lambda attachment: (attachment.attached_at, attachment.id),
     )
     if not attachments:
         # No history recorded: all we know is the project holding it now.
@@ -1282,6 +1283,68 @@ def _months_overlapping(start: datetime.date, end: datetime.date) -> Q:
     return (Q(year__gt=start.year) | Q(year=start.year, month__gte=start.month)) & (
         Q(year__lt=end.year) | Q(year=end.year, month__lte=end.month)
     )
+
+
+def get_unlabelled_report_units(cached_reports) -> dict[int, str]:
+    """
+    {id: units} for the cached usage reports that name no unit, as those from
+    before openportal 0.95: the units of the award that the report's project
+    held on its destination in its month.
+
+    A report is left out if no award is known for it, or if awards in
+    different units shared the month: its figures cannot be told apart.
+    """
+    unlabelled = [
+        cached for cached in cached_reports if not cached.report.get("usage_unit")
+    ]
+    if not unlabelled:
+        return {}
+
+    # A report's key is "{shortname}.{portal}", and a shortname is set once.
+    project_ids = dict(
+        models.ProjectInfo.objects.filter(
+            shortname__in={_get_shortname(cached) for cached in unlabelled}
+        ).values_list("shortname", "project_id")
+    )
+    held = Q(attachments__project_id__in=project_ids.values()) | Q(
+        current_project_id__in=project_ids.values()
+    )
+    awards = (
+        models.RemoteProject.objects.filter(
+            held, destination__in={cached.resource for cached in unlabelled}
+        )
+        .distinct()
+        .select_related("remote_allocation", "current_project")
+        .prefetch_related("attachments__project")
+    )
+    windows = collections.defaultdict(list)
+    for award in awards:
+        try:
+            unit = award.get_usage_unit().name
+        except Exception as e:
+            logger.warning(f"Could not read the unit of {award}: {e}")
+            unit = None
+        for project, start, end in get_remote_project_windows(award):
+            if project is not None:
+                windows[project.id, award.destination].append((start, end, unit))
+
+    units = {}
+    for cached in unlabelled:
+        month_start = datetime.date(cached.year, cached.month, 1)
+        month_end = get_last_day_of_month(month_start)
+        project_id = project_ids.get(_get_shortname(cached))
+        found = {
+            unit
+            for start, end, unit in windows[project_id, cached.resource]
+            if _clip_to_range(start, end, month_start, month_end)
+        }
+        if len(found) == 1 and None not in found:
+            units[cached.id] = found.pop()
+    return units
+
+
+def _get_shortname(cached_report) -> str:
+    return cached_report.project_identifier.partition(".")[0]
 
 
 def _get_remote_project_report_identifier(remote_project, windows):
