@@ -144,8 +144,10 @@ class ComplianceAnswerLimitsTest(SubmitMixin, test.APITestCase):
         for user, answer_data, completed in (
             (author, True, True),
             (teammate, False, False),
-            # Clearing an answer brings back the author's.
-            (teammate, None, True),
+            (author, True, True),
+            # Clearing an answer clears it for the team, the author's too.
+            (teammate, None, False),
+            (author, True, True),
             (author, False, False),
             (author, True, True),
         ):

@@ -824,7 +824,11 @@ Content-Type: application/json
 
 ### Answer Removal
 
-Users can remove their answers by submitting `null` as the `answer_data` value. This performs a hard deletion of the answer record and automatically:
+Users can remove their answers by submitting `null` as the `answer_data` value. This performs a hard deletion of the answer record and automatically recalculates what depends on it (below).
+
+Answers are stored per user, and the latest one stands for the question. By default `null` deletes only the sender's own answer, so one another user gave earlier stands again. The forms a proposal's team fills in together, its application form and the questions of its resource requests, are shared: there `null` deletes the answer whoever gave it. A view opts in with `answers_are_shared` on `UserChecklistMixin`.
+
+Removing an answer:
 
 - **Recalculates completion percentage** - Removed answers no longer count toward completion
 - **Updates completion status** - Required questions with removed answers mark checklist as incomplete

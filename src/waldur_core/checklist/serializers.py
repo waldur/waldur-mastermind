@@ -2478,7 +2478,9 @@ class AnswerSubmitSerializer(serializers.Serializer):
     The context gives the ``completion`` answered and, optionally, an
     ``effective_question`` callable that takes each answered question and
     returns the one to hold its answer to: an app that owns the checklist
-    sets limits of its own there, on a copy, never saved."""
+    sets limits of its own there, on a copy, never saved. It also says with
+    ``answers_are_shared`` that saving no answer deletes everyone's, not only
+    the sender's own."""
 
     question_uuid = serializers.UUIDField()
     answer_data = AnyJSONField(allow_null=True)
@@ -2657,9 +2659,9 @@ class AnswerSubmitSerializer(serializers.Serializer):
         through other questions, else the first answer sent. Sending the
         group's corrected rows in the same request lets it through.
 
-        A group sent with no answer deletes only the sender's rows: if
-        another user's rows then stand, they are checked in every column
-        shown, and refused on that answer.
+        A group sent with no answer deletes only the sender's rows, unless
+        the form's answers are shared: if another user's rows then stand,
+        they are checked in every column shown, and refused on that answer.
 
         Only what the columns now shown add is reported: an error the rows
         already have with the cells shown before (a stale question, more rows
@@ -2862,6 +2864,8 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 # Saving no answer deletes the sender's own: another user's
                 # latest answer, if any, stands for the question after it.
                 answers.pop(question.id, None)
+                if self.context.get("answers_are_shared"):
+                    continue
                 request = self.context.get("request")
                 others = completion.answers.filter(question=question)
                 if request is not None:
