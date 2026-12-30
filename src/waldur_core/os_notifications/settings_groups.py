@@ -10,7 +10,7 @@ class OsNotificationSettings(
     SettingsGroup,
     slug="os-notifications",
     fieldset="Notifications",
-    prefix="OS_NOTIFICATIONS_",
+    prefix="PUSH_NOTIFICATIONS_",
 ):
     enabled: bool = setting(
         default=False,

@@ -104,7 +104,7 @@ class SendTest(TestCase):
         self.subscriptions = WebPushSubscriptionFactory.create_batch(2, user=self.user)
         WebPushSubscriptionFactory()
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=True)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=True)
     @mock.patch("waldur_core.os_notifications.tasks.deliver.delay")
     def test_send_queues_one_task_per_subscription(self, delay):
         notification = make_notification(urgency="high")
@@ -123,14 +123,14 @@ class SendTest(TestCase):
         self.assertEqual(urgency, "high")
         self.assertEqual(topic, sender.topic(notification.tag))
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=False)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=False)
     @mock.patch("waldur_core.os_notifications.tasks.deliver.delay")
     def test_send_noop_when_disabled(self, delay):
         self.assertEqual(sender.send(self.user, make_notification()), 0)
         delay.assert_not_called()
 
 
-@override_config(OS_NOTIFICATIONS_ENABLED=True)
+@override_config(PUSH_NOTIFICATIONS_ENABLED=True)
 class DeliverTest(TestCase):
     def setUp(self):
         # The payload's exp and the ttl sent are counted against the clock.
@@ -169,7 +169,7 @@ class DeliverTest(TestCase):
         return WebPushSubscription.objects.filter(pk=self.subscription.pk).first()
 
     def test_deliver_noop_when_disabled_at_run_time(self):
-        with override_config(OS_NOTIFICATIONS_ENABLED=False):
+        with override_config(PUSH_NOTIFICATIONS_ENABLED=False):
             self.deliver()
 
         self.webpush.assert_not_called()
@@ -508,7 +508,7 @@ class DeliverTest(TestCase):
                 self.assertNotIn(self.subscription.auth, output)
 
 
-@override_config(OS_NOTIFICATIONS_ENABLED=True)
+@override_config(PUSH_NOTIFICATIONS_ENABLED=True)
 class QueuedPushOwnerTest(APITestCase):
     def test_push_queued_for_the_old_owner_is_not_delivered_after_a_move(self):
         # A shared browser: Alice's push is queued, then Bob signs in on it.
