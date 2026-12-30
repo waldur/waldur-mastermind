@@ -18,6 +18,10 @@ previewed -- the one the request names, else the call's latest -- on the
 call's working calendar (``round_schedule``), as the call would set it. A
 step the round's plan does not reach is due its duration from now; one with
 no duration and no fixed date gets an example date.
+
+Mails sent without a rule may share a mail type -- the step mail tells of
+changes submitted and of a review no longer needed alike. They are previewed
+by the event of the workflow description (``ALWAYS_SENT``) sending them.
 """
 
 from datetime import timedelta
@@ -35,8 +39,11 @@ from waldur_mastermind.proposal import (
     tasks,
 )
 from waldur_mastermind.proposal.enums import (
+    REVIEW_CLOSED,
     ROLE_NAMING_RECIPIENTS,
+    ApprovalEvents,
     ChangeRequestParts,
+    ContributorSources,
     DeadlineRules,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
@@ -61,11 +68,48 @@ EXAMPLE_MESSAGE = "Example message of the request."
 EXAMPLE_DEADLINE_DAYS = 14
 EXAMPLE_SOURCE = "example"
 
+# What the step mail tells of on each event sent without a rule, by the
+# variant of the mail.
+EVENT_TRIGGERS = {
+    ("change_request", "applicant"): NotificationRuleTriggers.CHANGES_REQUESTED,
+    ("change_request", "call_team"): notification_rules.CHANGES_LAPSED,
+    ("changes_submitted", "call_team"): NotificationRuleTriggers.CHANGES_SUBMITTED,
+    ("contribution_approval", "call_team"): ApprovalEvents.REQUESTED,
+    ("reviews_closed", "call_team"): REVIEW_CLOSED,
+}
+# Those only the evaluators of the proposal are told of.
+EVALUATOR_TRIGGERS = frozenset({ApprovalEvents.REQUESTED, REVIEW_CLOSED})
+
+
+def types_of_event(event) -> list:
+    """The mail types sent on an always-sent ``event``."""
+    if event in notification_overrides.PREVIEW_ONLY:
+        return [notification_overrides.PREVIEW_ONLY[event]]
+    return [
+        notification_overrides.get_type(mail_type, variant)
+        for mail_type, variant in notification_overrides.ALWAYS_SENT_MAIL_TYPES.get(
+            event, []
+        )
+    ]
+
+
+def _type_of_event(event, mail_type, variant):
+    """The mail type named among those of ``event``; its first when none is."""
+    definitions = types_of_event(event)
+    if not definitions:
+        raise PreviewError({"event": ["Not a mail sent without a rule."]})
+    if not mail_type:
+        return definitions[0]
+    for definition in definitions:
+        if (definition.mail_type, definition.variant) == (mail_type, variant or ""):
+            return definition
+    raise PreviewError({"mail_type": ["Not a mail sent on this event."]})
+
 
 def resolve(call, params):
     """``(mail_type_def, step, trigger, recipient)`` the request names: a
-    notification rule's cell -- a step, a trigger and a recipient -- or a
-    mail type and its variant."""
+    notification rule's cell -- a step, a trigger and a recipient -- a mail
+    sent without a rule, by its event, or a mail type and its variant."""
     step_key = params.get("step")
     if step_key:
         call_step = models.CallWorkflowStep.objects.filter(
@@ -86,6 +130,10 @@ def resolve(call, params):
         )
         return definition, call_step, trigger, recipient
     mail_type = params.get("mail_type")
+    event = params.get("event")
+    if event:
+        definition = _type_of_event(event, mail_type, params.get("variant"))
+        return definition, None, None, None
     definition = notification_overrides.get_type(mail_type, params.get("variant"))
     if definition is None:
         raise PreviewError({"mail_type": ["Not a mail a call sends."]})
@@ -154,9 +202,13 @@ def _step_event_mail(run, call_step, trigger, recipient, days_before):
     outcome = _example_outcome(copy_step, trigger)
     if trigger == NotificationRuleTriggers.DEADLINE_APPROACHING and days_before is None:
         days_before = 3
-    evaluators = recipient in ROLE_NAMING_RECIPIENTS or (
-        recipient == NotificationRuleRecipients.RESPONSIBLE_ROLE
-        and copy_step.completer == ResponsibleRoles.PROPOSAL_ROLE
+    evaluators = (
+        recipient in ROLE_NAMING_RECIPIENTS
+        or trigger in EVALUATOR_TRIGGERS
+        or (
+            recipient == NotificationRuleRecipients.RESPONSIBLE_ROLE
+            and copy_step.completer == ResponsibleRoles.PROPOSAL_ROLE
+        )
     )
     context = tasks._step_event_context(
         instance,
@@ -179,6 +231,8 @@ def _step_event_mail(run, call_step, trigger, recipient, days_before):
     if trigger == NotificationRuleTriggers.CHANGES_REQUESTED:
         context["unlocked_parts"] = unlocked
         context["due_at"] = timezone.now() + timedelta(days=14)
+    if trigger == ApprovalEvents.REQUESTED:
+        context["due_at"] = timezone.now() + timedelta(days=EXAMPLE_DEADLINE_DAYS)
     if trigger == NotificationRuleTriggers.CHANGES_SUBMITTED and not is_applicant:
         context["submitted_requests"] = [
             {"step_name": context["step_name"], "unlocked_parts": unlocked}
@@ -196,15 +250,37 @@ def _step_event_mail(run, call_step, trigger, recipient, days_before):
     return mail, source
 
 
-def _mail_of_type(run, definition):
+def _step_told_of(run, event):
+    """The step an example step mail is about: the first one ``event`` can
+    happen on, else the first."""
+
+    def can_happen_on(step):
+        if event == "contribution_approval":
+            return step.approved_by_step_id is not None
+        if event == "reviews_closed":
+            return step.contributor_source_kind == ContributorSources.ASSIGNED_REVIEWERS
+        return True
+
+    steps = [
+        instance.call_step
+        for instance in run.proposal.workflow_step_instances.select_related(
+            "call_step"
+        ).order_by("order", "id")
+    ]
+    if not steps:
+        raise PreviewError({"step": ["The call has no step to word a mail of."]})
+    # The call may have none: both events are about somebody's contribution.
+    return next(
+        filter(can_happen_on, steps),
+        next((step for step in steps if step.collects_contributions), steps[0]),
+    )
+
+
+def mail_of_type(run, definition, event=None):
+    """``(mail, deadline source)`` of a mail type, as sent on ``event`` when
+    given."""
     if definition.mail_type == "workflow_step_event":
-        instance = (
-            run.proposal.workflow_step_instances.select_related("call_step")
-            .order_by("order", "id")
-            .first()
-        )
-        if instance is None:
-            raise PreviewError({"step": ["The call has no step to word a mail of."]})
+        call_step = _step_told_of(run, event)
         trigger = NotificationRuleTriggers.STEP_STARTED
         recipient = (
             NotificationRuleRecipients.APPLICANT
@@ -215,12 +291,14 @@ def _mail_of_type(run, definition):
             # An internal step is never told to the applicant: the
             # changes requested of them are.
             trigger = NotificationRuleTriggers.CHANGES_REQUESTED
+        event_trigger = EVENT_TRIGGERS.get((event, definition.variant))
         mail, source = _step_event_mail(
-            run, instance.call_step, trigger, recipient, None
+            run, call_step, event_trigger or trigger, recipient, None
         )
         # The mail type, not one step's mail: in the call's wording.
         mail.call_step = None
-        return mail, source
+        # None of these events names the step's deadline.
+        return mail, None if event_trigger else source
     if definition.mail_type == "proposal_state_changed":
         return tasks.proposal_state_update_mails(
             run.proposal, ProposalStates.IN_REVIEW, ProposalStates.ACCEPTED
@@ -240,6 +318,16 @@ def _mail_of_type(run, definition):
         ),
     }
     context.update({k: v for k, v in known.items() if k in context})
+    if event == "round_report_due":
+        days_left = tasks.ROUND_REPORT_REMINDER_DAYS[0]
+        context["days_left"] = days_left
+        context["due_at"] = timezone.now() + timedelta(days=days_left)
+    if event == "offering_team_digest":
+        due_at = timezone.now() + timedelta(days=EXAMPLE_DEADLINE_DAYS)
+        context["slots"] = [
+            {**slot, **{k: v for k, v in known.items() if k in slot}, "due_at": due_at}
+            for slot in context["slots"]
+        ]
     return tasks.Mail(
         definition.mail_type, context, [], audience=definition.audience, call=run.call
     ), None
@@ -272,7 +360,7 @@ def preview(call, params, draft=None):
                 run, call_step, trigger, recipient, params.get("days_before")
             )
         else:
-            mail, deadline_source = _mail_of_type(run, definition)
+            mail, deadline_source = mail_of_type(run, definition, params.get("event"))
         with dry_run._templates_cached():
             if draft is not None:
                 subject, text, html = notification_overrides.sandbox_render(

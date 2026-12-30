@@ -20,8 +20,10 @@ from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
     call_transfer,
+    dry_run,
     models,
     notification_overrides,
+    notification_preview,
     tasks,
     workflow_description,
     workflow_versions,
@@ -652,3 +654,120 @@ class PreviewTest(DryRunMixin, test.APITestCase):
             ).status_code,
             (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
         )
+
+
+class EventPreviewTest(DryRunMixin, test.APITestCase):
+    """The mails sent without a rule, previewed by their event."""
+
+    def setUp(self):
+        super().setUp()
+        self.call = self.import_template("regular_access")
+        self.manager = structure_factories.UserFactory()
+        self.call.add_user(self.manager, CallRole.MANAGER)
+
+    def preview(self, **params):
+        self.client.force_authenticate(self.manager)
+        return self.client.get(
+            factories.CallFactory.get_protected_url(self.call, "notification_preview"),
+            params,
+        )
+
+    def test_every_mail_sent_without_a_rule_has_a_preview(self):
+        events = [event for _, event, _ in workflow_description.ALWAYS_SENT]
+
+        def build(run):
+            mails = {
+                (event, definition.key): notification_preview.mail_of_type(
+                    run, definition, event
+                )[0]
+                for event in events
+                for definition in notification_preview.types_of_event(event)
+            }
+            with dry_run._templates_cached():
+                return {
+                    key: notification_overrides.render(mail)
+                    for key, mail in mails.items()
+                }
+
+        rendered = dry_run.with_sample_proposal(self.call, build)
+        self.assertEqual({event for event, _ in rendered}, set(events))
+        for key, (subject, text, html, _source) in rendered.items():
+            with self.subTest(key=key):
+                self.assertTrue(subject.strip())
+                self.assertTrue(text.strip())
+                self.assertTrue(html.strip())
+        # No two events read the same, or the list would show one for another.
+        subjects = [subject for subject, *_ in rendered.values()]
+        self.assertEqual(len(set(subjects)), len(subjects), sorted(subjects))
+
+    def test_events_of_one_mail_type_are_told_apart(self):
+        for event, variant, expected in (
+            ("change_request", "applicant", "Changes requested to"),
+            ("change_request", "call_team", "were not submitted in time"),
+            ("changes_submitted", "call_team", "Changes submitted to"),
+            ("contribution_approval", "call_team", "awaits your approval"),
+            ("reviews_closed", "call_team", "completed without your review"),
+        ):
+            with self.subTest(event=event, variant=variant):
+                response = self.preview(
+                    event=event, mail_type="workflow_step_event", variant=variant
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+                self.assertEqual(response.data["key"], f"workflow_step_event:{variant}")
+                self.assertIn(expected, response.data["subject"])
+                self.assertIsNone(response.data["deadline"])
+
+    def test_the_example_is_about_a_step_the_event_happens_on(self):
+        # No step here is approved by others: one people contribute to is named.
+        subject = self.preview(event="contribution_approval").data["subject"]
+        self.assertIn("Technical assessment", subject)
+
+        self.call = self.import_template("ai_for_science")
+        self.call.add_user(self.manager, CallRole.MANAGER)
+        approved = self.call.workflow_steps.get(approved_by_step__isnull=False)
+        subject = self.preview(event="contribution_approval").data["subject"]
+        self.assertIn(approved.name, subject)
+
+    def test_a_reminder_of_a_round_report_is_not_the_first_request(self):
+        first = self.preview(event="round_report_requested").data
+        reminder = self.preview(event="round_report_due").data
+        self.assertIn("Round report requested", first["subject"])
+        self.assertIn("Round report due in 7 days", reminder["subject"])
+
+    def test_mail_no_call_words_or_switches_off_still_has_a_preview(self):
+        digest = self.preview(event="offering_team_digest")
+        self.assertEqual(digest.status_code, status.HTTP_200_OK, digest.data)
+        self.assertEqual(digest.data["key"], "offering_team_digest")
+        self.assertIn(self.call.name, digest.data["text"])
+        message = self.preview(event="call_manager_message")
+        self.assertEqual(message.status_code, status.HTTP_200_OK, message.data)
+        self.assertEqual(message.data["key"], "proposal_manager_message")
+
+        for mail_type in ("offering_team_digest", "proposal_manager_message"):
+            with self.subTest(mail_type=mail_type):
+                response = self.client.put(
+                    factories.CallFactory.get_protected_url(
+                        self.call, "notification_settings"
+                    ),
+                    {"mail_type": mail_type, "is_enabled": False},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                response = self.client.post(
+                    factories.CallFactory.get_protected_url(
+                        self.call, "notification_overrides"
+                    ),
+                    {"mail_type": mail_type, "subject": "s", "body_text": "x"},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_mail_the_event_does_not_send_is_refused(self):
+        response = self.preview(event="no_such_event")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("event", response.data)
+        response = self.preview(event="reviews_closed", mail_type="review_assigned")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("mail_type", response.data)
