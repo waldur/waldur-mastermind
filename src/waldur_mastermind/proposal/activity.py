@@ -37,7 +37,7 @@ from waldur_core.logging.middleware import (
     reset_event_context,
     set_event_context,
 )
-from waldur_mastermind.proposal import permissions, proposal_roles
+from waldur_mastermind.proposal import models, permissions, proposal_roles
 from waldur_mastermind.proposal.enums import (
     NotificationRuleTriggers,
     StepKinds,
@@ -460,23 +460,28 @@ def log_panel_changed(proposal, previous, user):
     call team's to know.
     """
     panel_name = proposal.panel.name if proposal.panel_id else "none"
+    label = models.CallProposalFieldConfig.labels_for_call(proposal.round.call).get(
+        "panel"
+    )
     if user is None:
         with without_actor():
             _emit(
-                "Proposal {proposal_name} was routed to panel {panel_name}.",
+                "Proposal {proposal_name} was routed to {panel_label} {panel_name}.",
                 EventType.PROPOSAL_PANEL_CHANGED,
                 proposal,
                 previous_panel_name="none",
                 panel_name=panel_name,
+                panel_label=label or "panel",
             )
         return
     _emit(
-        "Panel of proposal {proposal_name} was changed from {previous_panel_name} "
+        "{panel_label} of proposal {proposal_name} was changed from {previous_panel_name} "
         "to {panel_name} by {actor}.",
         EventType.PROPOSAL_PANEL_CHANGED,
         proposal,
         previous_panel_name=previous.name if previous else "none",
         panel_name=panel_name,
+        panel_label=label or "Panel",
         actor=user.full_name or user.username,
     )
 

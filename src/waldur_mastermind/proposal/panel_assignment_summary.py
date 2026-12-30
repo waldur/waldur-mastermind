@@ -29,6 +29,7 @@ from django.db.models.functions import Coalesce
 
 from waldur_mastermind.proposal import (
     expert_availability,
+    exports,
     models,
     panels,
     proposal_roles,
@@ -367,11 +368,11 @@ def _yes(value) -> str:
     return "yes" if value else "no"
 
 
-def export_rows(data):
+def export_rows(call, data):
     """The summary as one table: a row per expert and proposal they hold a
     role on (or one for an expert holding none), a row per gap and a row
     per pending conflict, told apart by the first column."""
-    yield EXPORT_HEADERS
+    yield exports.labelled_headers(call, EXPORT_HEADERS, [])
     width = len(EXPORT_HEADERS)
 
     def padded(row):

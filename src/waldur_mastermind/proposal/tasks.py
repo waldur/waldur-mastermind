@@ -3438,10 +3438,15 @@ def lapse_change_requests():
     return lapsed
 
 
-def part_label(part):
-    """How a part a request for changes unlocks reads in mail."""
+def part_label(part, call):
+    """How a part a request for changes unlocks reads in mail: a field by the
+    label ``call`` gives it, if it gives one."""
+    labels = proposal_models.CallProposalFieldConfig.labels_for_call(call)
     if part.startswith(ChangeRequestParts.FIELD_PREFIX):
-        return part[len(ChangeRequestParts.FIELD_PREFIX) :].replace("_", " ")
+        name = part[len(ChangeRequestParts.FIELD_PREFIX) :]
+        return labels.get(name) or name.replace("_", " ")
+    if part == ChangeRequestParts.DOCUMENTS and "supporting_documentation" in labels:
+        return labels["supporting_documentation"]
     return {
         ChangeRequestParts.RUN_FORM: "form answers",
         ChangeRequestParts.RUN_REQUEST: "requested end date and resources",
@@ -3582,7 +3587,10 @@ def changes_submitted_mails(closed):
         context["submitted_requests"] = [
             {
                 "step_name": name,
-                "unlocked_parts": [part_label(part) for part in request.unlocked_parts],
+                "unlocked_parts": [
+                    part_label(part, request.proposal.round.call)
+                    for part in request.unlocked_parts
+                ],
             }
             for name, request in zip(names, requests)
         ]
@@ -3708,7 +3716,8 @@ def change_request_mails(change_request, event):
                     )
             if event == NotificationRuleTriggers.CHANGES_REQUESTED:
                 context["unlocked_parts"] = [
-                    part_label(part) for part in change_request.unlocked_parts
+                    part_label(part, change_request.proposal.round.call)
+                    for part in change_request.unlocked_parts
                 ]
                 context["due_at"] = change_request.due_at
             mails.append(

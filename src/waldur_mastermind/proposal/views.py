@@ -356,9 +356,10 @@ def validate_project_details_complete(proposal, fields=None):
             missing.append(field_name)
     errors = []
     if missing:
+        labels = models.CallProposalFieldConfig.labels_for_call(proposal.round.call)
         errors.append(
             _("The following required fields are empty: %(fields)s.")
-            % {"fields": ", ".join(sorted(missing))}
+            % {"fields": ", ".join(labels.get(name, name) for name in sorted(missing))}
         )
     if documents_error:
         errors.append(documents_error)
@@ -3130,7 +3131,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             basename = f"{call.slug}-{call_round.slug}-{call_panels[0].key}-assignments"
         return _export_response(
             file_format,
-            panel_assignment_summary.export_rows(data),
+            panel_assignment_summary.export_rows(call, data),
             basename,
             "Assignments",
         )
@@ -8793,7 +8794,8 @@ class ProposalViewSet(
                 activity.log_panel_changed(proposal, previous, request.user)
                 # The chair the workflow gave the proposal goes with the old
                 # panel, told as any holder whose role is revoked is.
-                reason = f"Moved to panel {panel.name if panel else 'none'}."
+                label = proposal.field_label("panel") or "panel"
+                reason = f"Moved to {label} {panel.name if panel else 'none'}."
                 for assignment in moved:
                     assignment = proposal_roles.revoke(
                         assignment, revoked_by=request.user, reason=reason
@@ -10675,6 +10677,9 @@ class ProposalViewSet(
                 ).data
             ),
             award=self._read_as_endpoint("awarded_resources"),
+        )
+        reads.labels = models.CallProposalFieldConfig.labels_for_call(
+            proposal.round.call
         )
         if reads.resources:
             # Read with the requests, and for the requests the reader reads.

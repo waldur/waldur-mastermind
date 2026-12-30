@@ -208,13 +208,23 @@ field, refuse a proposal whose required fields are empty.
   setting, a supporting document's content must be the format its extension
   names: a DOCX renamed `.pdf` is refused even where both are accepted, and a
   `.doc` must be a Word document, not another Office compound file.
+- **Labels.** `labels` gives the call its own words for the fields: `name`,
+  `project_summary`, `description`, `science_fields`,
+  `supporting_documentation`, `contact_emails`, and `panel` for the panel
+  evaluating the proposal, each of at most 60 characters. Only the labels a
+  call set are reported; clients show their own, translated default for the
+  rest. An update changes only the labels it names, and a blank label returns
+  the field to the default. Labels may change at any time, proposals or not.
+  The call's exports, the proposal PDF, the mail about requested changes, the
+  submission messages and the panel events use them. Where a label repeats
+  another column of an export, the later column is numbered: `Proposal ID (2)`.
 - **Tightening is locked once the call has proposals.** A field cannot be made
   required, the minimum cannot be raised, and the accepted formats cannot
   narrow, while the call has proposals:
   drafts that were complete would stop being submittable without anyone
   telling their applicants. Loosening is always allowed. Duplicate the call to
   run a stricter round; duplication and call export and import both carry the
-  field configuration, minimum and formats included.
+  field configuration, minimum, formats and labels included.
 
 ### Review States
 

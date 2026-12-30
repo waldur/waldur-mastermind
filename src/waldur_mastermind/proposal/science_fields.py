@@ -72,9 +72,10 @@ def describe(proposal):
     return "; ".join(f"{row.sub_domain.name} {row.share}%" for row in rows(proposal))
 
 
-def validate_entries(entries):
-    """Refuse a list breaking the rules that hold on every save. The total of
-    100 is checked on submit only (``Proposal.science_fields_error``)."""
+def validate_entries(entries, label=None):
+    """Refuse a list breaking the rules that hold on every save, naming the
+    field by the call's own ``label``, if it gave one. The total of 100 is
+    checked on submit only (``Proposal.science_fields_error``)."""
     if len(entries) > MAX_FIELDS:
         raise serializers.ValidationError(
             TOO_MANY_FIELDS_MESSAGE.format(max_length=MAX_FIELDS)
@@ -96,6 +97,11 @@ def validate_entries(entries):
         seen.add(sub_domain.pk)
     shares = sum(entry["share"] for entry in entries)
     if shares > FULL_SHARE:
+        if label:
+            raise serializers.ValidationError(
+                _('The shares given under "%(label)s" total %(total)s%%, over 100%%.')
+                % {"label": label, "total": shares}
+            )
         raise serializers.ValidationError(
             _("The shares of the science fields total %(total)s%%, over 100%%.")
             % {"total": shares}

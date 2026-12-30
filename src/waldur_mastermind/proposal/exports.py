@@ -310,6 +310,52 @@ PROPOSAL_HEADERS = [
     "Requested duration",
 ]
 
+# The columns headed by the call's own label of the field, where it has one.
+FIELD_HEADERS = {
+    "Name": "name",
+    "Proposal name": "name",
+    "Science fields": "science_fields",
+    "Panel": "panel",
+}
+
+
+def field_headers(call: models.Call, headers: list[str]) -> list[str]:
+    """``headers`` with the fields' columns headed by the call's labels."""
+    labels = models.CallProposalFieldConfig.labels_for_call(call)
+    return [labels.get(FIELD_HEADERS.get(header, ""), header) for header in headers]
+
+
+def unique_headers(headers) -> list[str]:
+    """``headers`` told apart: a repeated one -- the same question twice in a
+    form, two offerings of one name -- gets " (2)", " (3)" and so on."""
+    seen: dict[str, int] = {}
+    taken = set(headers)
+    result = []
+    for header in headers:
+        count = seen.get(header, 0) + 1
+        seen[header] = count
+        if count == 1:
+            result.append(header)
+            continue
+        candidate = f"{header} ({count})"
+        while candidate in taken:
+            count += 1
+            candidate = f"{header} ({count})"
+        seen[header] = count
+        taken.add(candidate)
+        result.append(candidate)
+    return result
+
+
+def labelled_headers(call: models.Call, headers: list[str], others) -> list[str]:
+    """The header row: ``field_headers``, then ``others``. A label may repeat
+    another column's header -- "Proposal ID" for the name, beside the
+    proposal's ID -- so a call with labels has its headers told apart."""
+    named = field_headers(call, headers)
+    row = [*named, *others]
+    return row if named == headers else unique_headers(row)
+
+
 # The offerings whose award the applicant declined, on calls that let them.
 DECLINED_HEADER = "Declined by applicant"
 
@@ -446,14 +492,17 @@ def proposal_rows(
 ) -> Iterator[list]:
     """One row per proposal; ``reads_step_scores`` says of which the reader
     reads the step scores."""
-    yield [
-        *PROPOSAL_HEADERS,
-        *(header for _, _, header in schema.component_columns),
-        *([DECLINED_HEADER] if schema.has_optional_offerings else []),
-        *PROPOSAL_REVIEW_HEADERS,
-        *(f"Average {header}" for _, header in schema.criterion_columns),
-        *schema.step_score_headers(),
-    ]
+    yield labelled_headers(
+        schema.call,
+        PROPOSAL_HEADERS,
+        [
+            *(header for _, _, header in schema.component_columns),
+            *([DECLINED_HEADER] if schema.has_optional_offerings else []),
+            *PROPOSAL_REVIEW_HEADERS,
+            *(f"Average {header}" for _, header in schema.criterion_columns),
+            *schema.step_score_headers(),
+        ],
+    )
     if schema.has_optional_offerings:
         queryset = queryset.prefetch_related(
             Prefetch(
@@ -601,16 +650,17 @@ def request_rows(call: models.Call, proposals) -> Iterator[list]:
     )
     questions = list(request_checklists.request_questions(checklist_ids))
     several_forms = len(checklist_ids) > 1
-    yield [
-        *REQUEST_HEADERS,
-        *(
+    yield labelled_headers(
+        call,
+        REQUEST_HEADERS,
+        [
             # The question's export alias, when set, heads its column.
             f"{question.checklist.name}: {question.export_alias or question.description}"
             if several_forms
             else question.export_alias or question.description
             for question in questions
-        ),
-    ]
+        ],
+    )
     requests = list(
         models.RequestedResource.objects.filter(
             proposal__in=proposals.order_by().values("pk")

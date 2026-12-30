@@ -45,7 +45,14 @@ CHANGED = WorkflowChangeTypes.CHANGED
 MOVED = WorkflowChangeTypes.MOVED
 
 COSMETIC_FIELDS = frozenset(
-    {"name", "description", "help_text", "user_guidance", "external_url"}
+    {
+        "name",
+        "description",
+        "help_text",
+        "user_guidance",
+        "external_url",
+        "proposal_field_config.labels",
+    }
 )
 # A step's identity and place: its key matches it, its place is a move.
 _STEP_IGNORED = frozenset({"key", "order"})

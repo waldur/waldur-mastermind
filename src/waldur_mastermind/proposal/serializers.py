@@ -2592,11 +2592,26 @@ class ProposalBudgetSerializer(serializers.Serializer):
     entries = ProposalBudgetEntrySerializer(many=True)
 
 
+class ProposalFieldLabelsSerializer(serializers.Serializer):
+    """The call's own labels of the Project details fields and of the panel.
+    A field without one keeps the default label."""
+
+    def get_fields(self):
+        return {
+            name: serializers.CharField(
+                required=False,
+                allow_blank=True,
+                max_length=enums.PROPOSAL_LABEL_MAX_LENGTH,
+            )
+            for name in enums.PROPOSAL_LABELLED_FIELDS
+        }
+
+
 class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
     """The per-call Project details field states, as a flat map of field -> state,
     how many supporting documents the call requires while that field is
-    required, the formats it accepts them in, and how many pages one in PDF
-    may have."""
+    required, the formats it accepts them in, how many pages one in PDF may
+    have, and the call's own labels of the fields."""
 
     supporting_documentation_types = serializers.ListField(
         child=serializers.ChoiceField(choices=DocumentFormats.choices),
@@ -2604,6 +2619,13 @@ class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
         help_text=(
             "The document formats a supporting document may have. Empty "
             "accepts every format."
+        ),
+    )
+    labels = ProposalFieldLabelsSerializer(
+        required=False,
+        help_text=(
+            "The call's own labels. A change touches only the labels it "
+            "names; a blank one returns the field to the default label."
         ),
     )
 
@@ -2616,6 +2638,7 @@ class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
             "minimum_supporting_documents",
             "supporting_documentation_types",
             "supporting_documents_max_pdf_pages",
+            "labels",
         ]
         extra_kwargs = {field: {"required": False} for field in fields}
 
@@ -6112,13 +6135,21 @@ class ProtectedCallSerializer(PublicCallSerializer):
         """Write the supplied field states onto the call's config row.
 
         A PATCH carries only the fields it changes, so the row is updated in
-        place rather than replaced. get_or_create covers calls that predate the
-        seeding handler.
+        place rather than replaced, its labels included. get_or_create covers
+        calls that predate the seeding handler.
         """
-        config, _ = models.CallProposalFieldConfig.objects.get_or_create(call=call)
-        for column, state in field_config_data.items():
-            setattr(config, column, state)
+        config, _ = (
+            models.CallProposalFieldConfig.objects.select_for_update().get_or_create(
+                call=call
+            )
+        )
+        for column, value in field_config_data.items():
+            if column == "labels":
+                value = models.clean_proposal_field_labels({**config.labels, **value})
+            setattr(config, column, value)
         config.save()
+        # Validation read the call's config already: answer with the saved one.
+        call.proposal_field_config = config
 
 
 class StepDiscussionViewerSerializer(serializers.Serializer):
@@ -6666,7 +6697,9 @@ class ProposalDocumentationListSerializer(serializers.ListSerializer):
 
 class ProposalScienceFieldListSerializer(serializers.ListSerializer):
     def validate(self, attrs):
-        return science_fields.validate_entries(attrs)
+        proposal = getattr(self.parent, "instance", None)
+        label = proposal.field_label("science_fields") if proposal else None
+        return science_fields.validate_entries(attrs, label)
 
 
 class ProposalScienceFieldSerializer(serializers.ModelSerializer):
@@ -6778,7 +6811,9 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
                         models.disguised_supporting_document_message(named_format)
                     )
                 raise serializers.ValidationError(
-                    models.supporting_document_format_message(formats)
+                    models.supporting_document_format_message(
+                        formats, proposal.field_label("supporting_documentation")
+                    )
                 )
         # DocumentValidator on the field has refused a file whose content is
         # another format than its name, so this is the format of both.
@@ -6822,7 +6857,12 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(str(error))
         if pages > limit:
             raise serializers.ValidationError(
-                models.supporting_document_pages_message(name, pages, limit)
+                models.supporting_document_pages_message(
+                    name,
+                    pages,
+                    limit,
+                    proposal.field_label("supporting_documentation"),
+                )
             )
 
 
