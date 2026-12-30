@@ -1613,7 +1613,7 @@ Common footer in html format for all emails.
 
 Show each user, in their list of notifications, the mail sent to their address before it was recorded against their account: only mail sent since they took the address, while no other account has it, and never sensitive mail or mail that carried a secret. Mail sent to a wrong address can then be read by whoever holds that address. It trusts the addresses accounts hold, including those set by identity providers or staff without proof that the user owns the mailbox: turn it on only where every source of addresses verifies them. Turning it off deletes what users have marked as read of that mail.
 
-#### OS_NOTIFICATIONS_ENABLED
+#### PUSH_NOTIFICATIONS_ENABLED
 
 **Type:** bool
 
@@ -3727,7 +3727,7 @@ Enable Matrix chat integration.
 
 **Type:** bool
 
-Notify members of chat activity: in-app toasts, desktop notifications and the chat mail. The mail also needs its notification type (matrix_chat.chat_digest) enabled. Nothing is recorded for the mail while this is off.
+Notify members of chat activity: in-app toasts, desktop notifications and the chat mail. The mail also needs its notification type (matrix_chat.chat_digest) enabled. Nothing is recorded for the mail while this is off. Notifications while Waldur is closed also need push notifications (PUSH_NOTIFICATIONS_ENABLED).
 
 #### MATRIX_AUTO_CREATE_PROJECT_ROOMS
 
