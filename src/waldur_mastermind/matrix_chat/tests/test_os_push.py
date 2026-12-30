@@ -72,7 +72,7 @@ class ChatPushTestMixin:
 
 
 @override_config(
-    OS_NOTIFICATIONS_ENABLED=True,
+    PUSH_NOTIFICATIONS_ENABLED=True,
     **CHAT_NOTIFICATIONS_ON,
 )
 class QueueAsksTest(ChatPushTestMixin, TestCase):
@@ -227,7 +227,7 @@ class QueueAsksTest(ChatPushTestMixin, TestCase):
         self.assertEqual(self._queue(self._event([BOB], age=timedelta(minutes=6))), 0)
         self.apply_async.assert_not_called()
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=False)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=False)
     def test_switch_off_queues_nothing(self):
         self.assertEqual(self._queue(self._event([BOB], room_wide=True)), 0)
         self.apply_async.assert_not_called()
@@ -306,7 +306,7 @@ def _row(event_id="$ask", read=False, ts=None):
 
 
 @override_config(
-    OS_NOTIFICATIONS_ENABLED=True,
+    PUSH_NOTIFICATIONS_ENABLED=True,
     SITE_NAME="Example Portal",
     **CHAT_NOTIFICATIONS_ON,
 )
@@ -589,7 +589,7 @@ class PushAskTest(ChatPushTestMixin, TestCase):
 
         self.send.assert_not_called()
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=False)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=False)
     def test_switch_off_at_send_time(self):
         self._push()
 
@@ -678,7 +678,7 @@ class AskTitleTest(SimpleTestCase):
 
 
 @override_config(
-    OS_NOTIFICATIONS_ENABLED=True,
+    PUSH_NOTIFICATIONS_ENABLED=True,
     SITE_NAME="Example Portal",
     **CHAT_NOTIFICATIONS_ON,
 )
@@ -946,7 +946,7 @@ class AddedPushTest(TestCase):
 
         self.assertEqual(self._push(), os_push.Outcome.SENT)
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=False)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=False)
     def test_switch_off_queues_nothing(self):
         self._invite()
 
@@ -969,7 +969,7 @@ class AddedPushTest(TestCase):
     def test_switch_off_at_send_time(self):
         self._invite()
 
-        with override_config(OS_NOTIFICATIONS_ENABLED=False):
+        with override_config(PUSH_NOTIFICATIONS_ENABLED=False):
             self.assertEqual(self._push(), os_push.Outcome.SKIPPED)
 
         self.send.assert_not_called()
@@ -1137,7 +1137,7 @@ class AddedTitleTest(SimpleTestCase):
         )
 
 
-@override_config(OS_NOTIFICATIONS_ENABLED=True, **CHAT_NOTIFICATIONS_ON)
+@override_config(PUSH_NOTIFICATIONS_ENABLED=True, **CHAT_NOTIFICATIONS_ON)
 class QueuedChatPushTest(TestCase):
     """A chat push already queued, or waiting on a retry, when staff switch chat
     notifications off must not go out."""

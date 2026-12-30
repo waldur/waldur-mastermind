@@ -62,5 +62,5 @@ class WebPushSubscriptionTest(TestCase):
 
 class SwitchTest(TestCase):
     def test_switch_defaults_off_and_is_public(self):
-        self.assertIs(config.OS_NOTIFICATIONS_ENABLED, False)
-        self.assertIn("OS_NOTIFICATIONS_ENABLED", settings.PUBLIC_CONSTANCE_SETTINGS)
+        self.assertIs(config.PUSH_NOTIFICATIONS_ENABLED, False)
+        self.assertIn("PUSH_NOTIFICATIONS_ENABLED", settings.PUBLIC_CONSTANCE_SETTINGS)

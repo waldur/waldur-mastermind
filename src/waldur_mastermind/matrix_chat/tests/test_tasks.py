@@ -586,7 +586,7 @@ class NewChatMarkTest(TestCase):
         )
         self.assertIsNone(self._member().new_chat_pending_at)
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=True)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=True)
     def test_marked_for_the_os_push_while_chat_mail_is_off(self, mock_client):
         # The "you were added" push reads the mark too, so OS push alone keeps
         # it; the staff switch still stops both.

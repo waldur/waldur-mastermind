@@ -25,7 +25,7 @@ def subscription(endpoint=ENDPOINT, **extra):
     }
 
 
-@override_config(OS_NOTIFICATIONS_ENABLED=True)
+@override_config(PUSH_NOTIFICATIONS_ENABLED=True)
 class OsNotificationsApiTest(test.APITestCase):
     def setUp(self):
         self.alice = structure_factories.UserFactory()
@@ -35,7 +35,7 @@ class OsNotificationsApiTest(test.APITestCase):
     def subscribe(self, data=None):
         return self.client.post(SUBSCRIBE_URL, data or subscription(), format="json")
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=False)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=False)
     def test_config_disabled_hides_key(self):
         response = self.client.get(CONFIG_URL)
 
@@ -107,7 +107,7 @@ class OsNotificationsApiTest(test.APITestCase):
         self.assertIn("endpoint", response.data)
         self.assertFalse(WebPushSubscription.objects.exists())
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=False)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=False)
     def test_subscribe_refused_when_disabled(self):
         response = self.subscribe()
 
@@ -115,7 +115,7 @@ class OsNotificationsApiTest(test.APITestCase):
         self.assertFalse(WebPushSubscription.objects.exists())
         self.assertEqual(self.client.get(CONFIG_URL).status_code, status.HTTP_200_OK)
 
-    @override_config(OS_NOTIFICATIONS_ENABLED=False)
+    @override_config(PUSH_NOTIFICATIONS_ENABLED=False)
     def test_unsubscribe_works_when_disabled(self):
         # Turning push off in the browser must still be able to drop the row.
         WebPushSubscriptionFactory(user=self.alice, endpoint=ENDPOINT)

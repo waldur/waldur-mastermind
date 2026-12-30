@@ -25,7 +25,8 @@ class MatrixSettings(
         help_text="Notify members of chat activity: in-app toasts, desktop notifications "
         "and the chat mail. The mail also needs its notification type "
         "(matrix_chat.chat_digest) enabled. Nothing is recorded for the mail "
-        "while this is off.",
+        "while this is off. Notifications while Waldur is closed also need push "
+        "notifications (PUSH_NOTIFICATIONS_ENABLED).",
     )
     auto_create_project_rooms: bool = setting(
         default=False,
