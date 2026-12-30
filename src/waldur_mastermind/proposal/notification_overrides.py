@@ -374,6 +374,24 @@ _EXAMPLES = {
     "total_reviews": 6,
     "items_count": 2,
     "item_count": 1,
+    "recipient_name": "Example recipient",
+    "slots": [
+        {
+            "offering_name": "Example offering",
+            "call_name": "Example call",
+            "proposal_name": "Example proposal",
+            "step_name": "Technical assessment",
+            "holder": "for the offering's managers",
+            "due_at": _now,
+            "overdue": False,
+            "proposal_url": _URL,
+        }
+    ],
+    "new_count": 1,
+    "overdue_count": 0,
+    "subject": "Example subject",
+    "body": "Example message.",
+    "audience": "applicant",
     "proposals": [{"name": "Example proposal", "summary": "Example summary."}],
     "rules": [
         {
@@ -819,6 +837,24 @@ ALWAYS_SENT_MAIL_TYPES = {
     "call_offering_terms_changed": [("call_offering_terms_changed", "")],
     "award_provision_failed": [("award_provision_failed", "")],
     "award_items_declined": [("award_items_declined", "")],
+}
+
+
+# The always-sent mails a call neither words nor switches off, by their event:
+# they can only be previewed.
+PREVIEW_ONLY = {
+    # One digest covers the work of several calls.
+    "offering_team_digest": _of_context(
+        "offering_team_digest",
+        "Daily digest of the offering team's work",
+        "offering_team",
+    ),
+    # Written and sent by a call manager by hand.
+    "call_manager_message": _of_context(
+        "proposal_manager_message",
+        "A call manager's own message to chosen proposals",
+        "applicant",
+    ),
 }
 
 

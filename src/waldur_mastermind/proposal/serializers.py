@@ -21550,6 +21550,16 @@ class NotificationPreviewParametersSerializer(serializers.Serializer):
     days_before = serializers.IntegerField(required=False, min_value=0, max_value=365)
     mail_type = serializers.CharField(required=False, allow_blank=True)
     variant = serializers.CharField(required=False, allow_blank=True)
+    event = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "The event of a mail sent without a rule, as the workflow "
+            "description names it in `always_sent`. Tells apart the mails that "
+            "share a mail type; `mail_type` and `variant` choose among those "
+            "one event sends."
+        ),
+    )
     round = serializers.UUIDField(
         required=False,
         allow_null=True,
@@ -21560,9 +21570,9 @@ class NotificationPreviewParametersSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if not attrs.get("step") and not attrs.get("mail_type"):
+        if not any(attrs.get(name) for name in ("step", "mail_type", "event")):
             raise serializers.ValidationError(
-                "Name a step, a trigger and a recipient, or a mail type."
+                "Name a step, a trigger and a recipient, an event, or a mail type."
             )
         return attrs
 
