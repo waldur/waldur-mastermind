@@ -49,6 +49,7 @@ class LifecyclePluginOptionsPersistenceTest(test.APITestCase):
         ("instance_metrics", ["vm.cpu.utilization", "vm.network.io"]),
         ("bill_inactive_instances", False),
         ("bill_inactive_instances", True),
+        ("bill_flavor_gpus", True),
     )
     @unpack
     def test_option_persists(self, key, value):

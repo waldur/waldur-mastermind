@@ -17,6 +17,16 @@ def register_in(router):
         views.DuplicateTenantOfferingViewSet,
         basename="marketplace-openstack-duplicate-offering",
     )
+    router.register(
+        r"marketplace-openstack-server-usages",
+        views.ServerComponentUsageViewSet,
+        basename="marketplace-openstack-server-usage",
+    )
+    router.register(
+        r"marketplace-openstack-offering-pci-aliases",
+        views.OfferingPciAliasesViewSet,
+        basename="marketplace-openstack-offering-pci-aliases",
+    )
 
 
 urlpatterns = []

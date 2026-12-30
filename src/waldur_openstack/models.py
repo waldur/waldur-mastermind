@@ -262,6 +262,14 @@ class Flavor(structure_models.ServiceProperty):
     cores = models.PositiveSmallIntegerField(help_text=_("Number of cores in a VM"))
     ram = models.PositiveIntegerField(help_text=_("Memory size in MiB"))
     disk = models.PositiveIntegerField(help_text=_("Root disk size in MiB"))
+    pci_aliases = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_(
+            "Number of PCI devices, such as GPUs, that a VM of this flavor gets, "
+            "by the alias in pci_passthrough:alias"
+        ),
+    )
     tenants = models.ManyToManyField(to=Tenant, related_name="flavors")
 
     class Permissions:

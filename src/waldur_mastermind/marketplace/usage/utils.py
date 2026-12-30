@@ -44,7 +44,15 @@ from waldur_mastermind.marketplace.usage import spending_limits
 logger = logging.getLogger(__name__)
 
 
-def import_current_usages(resource, usages=None, hourly_accumulation=False):
+def import_current_usages(
+    resource, usages=None, hourly_accumulation=False
+) -> dict[str, tuple[usage_models.ComponentUsage, decimal.Decimal]]:
+    """Record the usages read from the backend.
+
+    Returns, for every component accumulated hourly, its usage row and what this
+    call added to it.
+    """
+    accumulated = {}
     now = timezone.now()
     date = now.date()
     if usages is None:
@@ -75,7 +83,7 @@ def import_current_usages(resource, usages=None, hourly_accumulation=False):
         )
 
         if use_accumulation:
-            _accumulate_hourly_usage(
+            accumulated[component_type] = _accumulate_hourly_usage(
                 resource,
                 offering_component,
                 component_usage,
@@ -93,6 +101,7 @@ def import_current_usages(resource, usages=None, hourly_accumulation=False):
                 billing_period,
                 date,
             )
+    return accumulated
 
 
 def _mb_component_types(offering_type: str) -> frozenset[str]:
@@ -171,8 +180,11 @@ def _accumulate_hourly_usage(
     billing_period,
     date,
     now,
-):
-    """Hourly accumulation: usage += current_value × hours_since_last_poll."""
+) -> tuple[usage_models.ComponentUsage, decimal.Decimal]:
+    """Hourly accumulation: usage += current_value × hours_since_last_poll.
+
+    Returns the usage row and what was added to it, as stored.
+    """
     # Read last poll time from the persistent poll record
     poll_record = usage_models.ComponentUsagePollRecord.objects.filter(
         resource=resource,
@@ -193,6 +205,7 @@ def _accumulate_hourly_usage(
     existing = _get_current_usage_row(
         resource, offering_component, billing_period, plan_period
     )
+    previous_total = existing.usage if existing else decimal.Decimal(0)
     if existing:
         existing.plan_period = plan_period
         new_total = existing.usage + increment
@@ -200,7 +213,7 @@ def _accumulate_hourly_usage(
         existing.save()
     else:
         new_total = increment
-        usage_models.ComponentUsage.objects.create(
+        existing = usage_models.ComponentUsage.objects.create(
             resource=resource,
             component=offering_component,
             billing_period=billing_period,
@@ -222,6 +235,8 @@ def _accumulate_hourly_usage(
             "billing_period": billing_period,
         },
     )
+    # The column keeps two decimals.
+    return existing, new_total.quantize(decimal.Decimal("0.01")) - previous_total
 
 
 def _billing_period_date(value):

@@ -1,5 +1,6 @@
 import ipaddress
 import logging
+from decimal import Decimal
 from typing import Any, cast
 
 from django.conf import settings
@@ -37,6 +38,7 @@ from waldur_mastermind.marketplace.resources.utils import (
     get_resource_state,
     import_resource_metadata,
 )
+from waldur_mastermind.marketplace.usage.models import ComponentUsagePollRecord
 from waldur_mastermind.marketplace.usage.utils import import_current_usages
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
@@ -199,6 +201,10 @@ def compute_usage_values(
     specialty resource classes (VGPU, PCI_DEVICE, custom) come from Placement
     allocations instead; storage stays on Cinder quota (Placement ``DISK_GB`` is
     ephemeral disk, not Cinder volumes — see ``PLACEMENT_CLASSES_IGNORED``).
+    With ``plugin_options["bill_flavor_gpus"]``, the devices server flavors
+    request through ``pci_passthrough:alias`` are added, by alias name. A stopped
+    server keeps its devices, so they are billed whatever
+    ``bill_inactive_instances`` says (see ``released_server_ids``).
 
     With ``plugin_options["bill_inactive_instances"]`` false, the compute of
     servers that stayed stopped for the whole interval since the previous poll
@@ -213,56 +219,85 @@ def compute_usage_values(
     # Only an explicit false turns billing of stopped servers off; unset or a
     # null written outside the API keeps the default of billing everything.
     bill_inactive = options.bill_inactive_instances
+    bill_flavor_gpus = options.bill_flavor_gpus
 
     servers = None
-    if not bill_inactive:
+    if not bill_inactive or bill_flavor_gpus:
         try:
             servers = tenant.get_backend().get_tenant_server_compute(tenant)
         except OpenStackBackendError as e:
             # Not knowing which servers run must not cut the bill: charge
             # every server for this tick, as if the option were on.
             logger.warning(
-                "Cannot list servers of tenant %s to leave inactive ones out of "
-                "billing; billing all of them: %s",
+                "Cannot list servers of tenant %s; billing all of them, "
+                "without counting their PCI devices: %s",
                 tenant,
                 e,
             )
 
     idle_ids: set[str] = set()
-    filtered_quota_usages = quota_usages
-    if servers is not None:
-        idle_ids = idle_server_ids(servers, load_server_snapshot(tenant))
+    usages = quota_usages
+    snapshot = load_server_snapshot(tenant) if servers is not None else {}
+    if servers is not None and not bill_inactive:
+        idle_ids = idle_server_ids(servers, snapshot)
         # Recomputed from the server list rather than subtracted from Nova's
         # quota usage: a Nova counting usage from Placement already leaves
         # shelved-offloaded servers out of it, and they would be taken off twice.
-        filtered_quota_usages = {
+        usages = {
             **quota_usages,
             **active_server_compute(servers, idle_ids),
         }
-    if billing_source != BillingSource.PLACEMENT:
-        return filtered_quota_usages, servers
 
-    try:
-        placement_totals = collect_placement_allocations(
-            tenant, excluded_backend_ids=idle_ids
-        )
-    except OpenStackBackendError as e:
-        # A transient Placement outage must not zero the bill: fall back to the
-        # quota-derived numbers for this tick. The high-watermark in
-        # import_current_usages keeps the monthly peak intact regardless.
-        logger.warning(
-            "Placement billing source unavailable for tenant %s; "
-            "falling back to quota usage: %s",
-            tenant,
-            e,
-        )
-        return filtered_quota_usages, servers
-    usages = merge_placement_usages(quota_usages, placement_totals)
-    if servers is not None:
-        # A class only idle servers hold (vGPU, say) drops out of the totals.
-        # Its poll would then stop advancing, and the next one after a restart
-        # would bill the whole gap: report it as zero instead.
-        for component_type in billing_mode.resolve_for_resource(resource).usage_types:
+    # Zeros are reported only when every source of this poll was read.
+    fill_zeros = servers is not None and (
+        billing_source == BillingSource.PLACEMENT or bill_flavor_gpus
+    )
+    if billing_source == BillingSource.PLACEMENT:
+        try:
+            placement_totals = collect_placement_allocations(
+                tenant, excluded_backend_ids=idle_ids
+            )
+        except OpenStackBackendError as e:
+            # A transient Placement outage must not zero the bill: fall back to
+            # the quota-derived numbers for this tick. The high-watermark in
+            # import_current_usages keeps the monthly peak intact regardless.
+            logger.warning(
+                "Placement billing source unavailable for tenant %s; "
+                "falling back to quota usage: %s",
+                tenant,
+                e,
+            )
+            fill_zeros = False
+        else:
+            usages = merge_placement_usages(quota_usages, placement_totals)
+
+    if bill_flavor_gpus and servers is not None:
+        alias_usages = pci_alias_usages(servers, released_server_ids(servers, snapshot))
+        if alias_usages is None:
+            # Unknown is not zero: leave the devices out so the next poll bills the gap.
+            logger.warning(
+                "PCI alias requests of servers in tenant %s are unknown; "
+                "their PCI devices are not billed in this poll.",
+                tenant,
+            )
+            fill_zeros = False
+        else:
+            usages = {**usages, **alias_usages}
+
+    if fill_zeros:
+        # A component no server holds now (a vGPU only idle servers hold, an
+        # unused GPU alias) drops out. Its poll would then stop advancing, and
+        # the next one would bill the whole gap: report it as zero.
+        zero_types = billing_mode.resolve_for_resource(resource).usage_types
+        if billing_source != BillingSource.PLACEMENT or bill_inactive:
+            # A component never polled has no gap, and may be one the provider
+            # reports by hand. Placement offerings that leave stopped servers
+            # out zero those too: a class that appears after an empty poll is
+            # then billed from that poll, not for a full first hour.
+            zero_types = ComponentUsagePollRecord.objects.filter(
+                resource=resource, component__type__in=zero_types
+            ).values_list("component__type", flat=True)
+        for component_type in zero_types:
             usages.setdefault(component_type, 0)
     return usages, servers
 
@@ -277,7 +312,16 @@ def import_usage(resource: resources_models.Resource):
     has_usage_billing = billing_mode.resolve_for_resource(resource).is_usage_based
     # Update ComponentUsage for billing (monthly peak for LIMIT components,
     # hourly accumulator for USAGE components, both resolved per plan).
-    import_current_usages(resource, usages, hourly_accumulation=has_usage_billing)
+    with transaction.atomic():
+        accumulated = import_current_usages(
+            resource, usages, hourly_accumulation=has_usage_billing
+        )
+        if (
+            servers is not None
+            and OpenStackPluginOptions.of(resource.offering).bill_flavor_gpus
+        ):
+            released_ids = released_server_ids(servers, load_server_snapshot(tenant))
+            save_server_usages(servers, released_ids, accumulated)
     if servers is not None:
         save_server_snapshot(tenant, servers)
     # current_usages drives the UI's "right-now consumption" widget. Write
@@ -2235,6 +2279,93 @@ def active_server_compute(servers: list[dict], idle_ids: set[str]) -> dict:
         cores += server["vcpus"]
         ram += server["ram"]
     return {CORES_TYPE: cores, RAM_TYPE: ram}
+
+
+def released_server_ids(servers: list[dict], previous: dict) -> set[str]:
+    """Servers that held no PCI device for the whole interval being billed.
+
+    Nova keeps the devices of a stopped, suspended or shelved server assigned
+    to it, and frees them once the server is on no compute host: it was
+    offloaded, or never found a host at all. An offloaded server is left out
+    only if its ``updated`` is what the previous poll read (``previous``, by
+    server ID), so the interval it is offloaded in is still billed.
+    """
+    return {
+        server["id"]
+        for server in servers
+        if not server["has_host"]
+        and (
+            not server["launched"]
+            or (
+                server.get("updated")
+                and previous.get(server["id"]) == server["updated"]
+            )
+        )
+    }
+
+
+def pci_alias_usages(servers: list[dict], released_ids: set[str]) -> dict | None:
+    """PCI devices requested by every server not in ``released_ids``, by alias name.
+
+    None when a server's flavor extra specs are unknown.
+    """
+    totals: dict[str, int] = {}
+    for server in servers:
+        if server["id"] in released_ids:
+            continue
+        if server["pci_aliases"] is None:
+            return None
+        for alias, count in server["pci_aliases"].items():
+            totals[alias] = totals.get(alias, 0) + count
+    return totals
+
+
+def save_server_usages(servers: list[dict], released_ids: set[str], accumulated: dict):
+    """Split what a poll added to each PCI device component between the servers.
+
+    ``accumulated`` is what ``import_current_usages`` returns. The last server
+    takes the rounding remainder, so that the servers add up to the bill.
+    """
+    ServerUsage = openstack_billing_models.ServerComponentUsage
+    holders = [s for s in servers if s["id"] not in released_ids]
+    if any(s["pci_aliases"] is None for s in holders):
+        # This poll billed no devices.
+        return
+    for alias, (component_usage, added) in accumulated.items():
+        counts = [
+            (s, s["pci_aliases"][alias]) for s in holders if s["pci_aliases"].get(alias)
+        ]
+        total = sum(count for _, count in counts)
+        if not total or not added:
+            continue
+        usages = dict(
+            ServerUsage.objects.filter(component_usage=component_usage).values_list(
+                "server_id", "usage"
+            )
+        )
+        remaining = added
+        rows = []
+        for index, (server, count) in enumerate(counts, start=1):
+            share = (
+                remaining
+                if index == len(counts)
+                else (added * count / total).quantize(Decimal("0.000001"))
+            )
+            remaining -= share
+            rows.append(
+                ServerUsage(
+                    component_usage=component_usage,
+                    server_id=server["id"],
+                    server_name=server["name"],
+                    usage=usages.get(server["id"], Decimal(0)) + share,
+                )
+            )
+        ServerUsage.objects.bulk_create(
+            rows,
+            update_conflicts=True,
+            unique_fields=["component_usage", "server_id"],
+            update_fields=["server_name", "usage"],
+        )
 
 
 def collect_placement_allocations(
