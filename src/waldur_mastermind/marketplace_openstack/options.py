@@ -96,6 +96,14 @@ class OpenStackPluginOptions(PluginOptions):
         "not running (SHUTOFF, SUSPENDED, SHELVED, SHELVED_OFFLOADED) under "
         "usage-based billing (default: true). Storage is billed either way.",
     )
+    bill_flavor_gpus: bool = option(
+        default=False,
+        help_text="Bill GPUs by usage. The GPU model and count are read from "
+        "pci_passthrough:alias in the server's flavor, for example B200_180G:1. "
+        "Each model needs a usage component whose type is that name (B200_180G). "
+        "Stopped servers keep their GPUs and stay billed for them, whatever "
+        "bill_inactive_instances says; offloaded servers do not.",
+    )
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any] | None) -> Self:

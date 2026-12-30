@@ -245,6 +245,25 @@ def volume_type_is_public(volume_type) -> bool:
     return is_public if isinstance(is_public, bool) else True
 
 
+def parse_pci_aliases(extra_specs) -> dict[str, int] | None:
+    """Number of PCI devices a flavor requests, by alias name.
+
+    None when the extra specs are unknown or cannot be read.
+    """
+    if not isinstance(extra_specs, dict):
+        return None
+    aliases: dict[str, int] = {}
+    for part in extra_specs.get("pci_passthrough:alias", "").split(","):
+        name, _separator, count = part.partition(":")
+        name = name.strip()
+        if name:
+            try:
+                aliases[name] = aliases.get(name, 0) + int(count)
+            except ValueError:
+                return None
+    return aliases
+
+
 class OpenStackBackend(ServiceBackend):
     DEFAULTS = {
         "tenant_name": "admin",
@@ -640,6 +659,20 @@ class OpenStackBackend(ServiceBackend):
                 },
             )
 
+    def _flavor_defaults(self, remote_flavor) -> dict:
+        defaults = {
+            "name": remote_flavor.name,
+            "cores": remote_flavor.vcpus,
+            "ram": remote_flavor.ram,
+            "disk": self.gb2mb(remote_flavor.disk),
+        }
+        # Nova leaves extra specs out for users its policy does not let read
+        # them. A tenant pull must not then clear what the global pull read.
+        pci_aliases = parse_pci_aliases(getattr(remote_flavor, "extra_specs", None))
+        if pci_aliases is not None:
+            defaults["pci_aliases"] = pci_aliases
+        return defaults
+
     def pull_tenant_flavors(self, tenant: models.Tenant):
         session = get_tenant_session(tenant)
         nova = get_nova_client(session)
@@ -682,12 +715,7 @@ class OpenStackBackend(ServiceBackend):
             local_flavor, _ = models.Flavor.objects.update_or_create(
                 settings=self.settings,
                 backend_id=remote_flavor.id,
-                defaults={
-                    "name": remote_flavor.name,
-                    "cores": remote_flavor.vcpus,
-                    "ram": remote_flavor.ram,
-                    "disk": self.gb2mb(remote_flavor.disk),
-                },
+                defaults=self._flavor_defaults(remote_flavor),
             )
             tenant.flavors.add(local_flavor)
 
@@ -697,12 +725,7 @@ class OpenStackBackend(ServiceBackend):
             local_flavor, _ = models.Flavor.objects.update_or_create(
                 settings=self.settings,
                 backend_id=remote_flavor.id,
-                defaults={
-                    "name": remote_flavor.name,
-                    "cores": remote_flavor.vcpus,
-                    "ram": remote_flavor.ram,
-                    "disk": self.gb2mb(remote_flavor.disk),
-                },
+                defaults=self._flavor_defaults(remote_flavor),
             )
 
     def pull_global_flavors(self):
@@ -718,12 +741,7 @@ class OpenStackBackend(ServiceBackend):
             models.Flavor.objects.update_or_create(
                 settings=self.settings,
                 backend_id=remote_flavor.id,
-                defaults={
-                    "name": remote_flavor.name,
-                    "cores": remote_flavor.vcpus,
-                    "ram": remote_flavor.ram,
-                    "disk": self.gb2mb(remote_flavor.disk),
-                },
+                defaults=self._flavor_defaults(remote_flavor),
             )
 
     # Mapping from Placement resource_class → legacy Hypervisor field names.
@@ -6775,7 +6793,8 @@ class OpenStackBackend(ServiceBackend):
             raise OpenStackBackendError(e)
 
     def get_tenant_server_compute(self, tenant: models.Tenant) -> list[dict]:
-        """Status, flavor size and last-change time of every server, read live.
+        """Status, flavor size, PCI alias requests, placement and last-change
+        time of every server, read live.
 
         Billing uses this to tell running servers from stopped ones in the same
         poll, rather than trusting the last instance pull. The flavor is embedded
@@ -6784,6 +6803,8 @@ class OpenStackBackend(ServiceBackend):
         start, stop, suspend, resume, shelve or unshelve moves it. Billing only
         compares it with the value an earlier poll read, never with a clock,
         so it is kept as the raw string.
+        ``has_host`` and ``launched`` tell whether the server is on a compute
+        host and whether it ever ran; both are true if Nova leaves them out.
         A server whose flavor carries no size raises, so that the caller falls
         back to unfiltered usage instead of billing that server as zero.
         """
@@ -6821,10 +6842,16 @@ class OpenStackBackend(ServiceBackend):
             servers.append(
                 {
                     "id": backend_server.id,
+                    "name": backend_server.name,
                     "status": backend_server.status,
                     "vcpus": vcpus,
                     "ram": ram,
                     "updated": updated if isinstance(updated, str) else None,
+                    "pci_aliases": parse_pci_aliases(flavor.get("extra_specs")),
+                    "has_host": getattr(backend_server, "OS-EXT-SRV-ATTR:host", "")
+                    is not None,
+                    "launched": getattr(backend_server, "OS-SRV-USG:launched_at", "")
+                    is not None,
                 }
             )
         return servers

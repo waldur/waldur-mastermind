@@ -1,13 +1,9 @@
-from typing import TYPE_CHECKING
-
 from django.conf import settings
 from django.db import models
 from model_utils.models import TimeStampedModel
 
+from waldur_core.core import models as core_models
 from waldur_openstack import models as openstack_models
-
-if TYPE_CHECKING:
-    from waldur_core.core import models as core_models  # noqa: F401
 
 
 class InstanceMetricSample(models.Model):
@@ -90,3 +86,42 @@ class TenantServerSnapshot(models.Model):
 
     def __str__(self):
         return f"{self.tenant} @ {self.taken_at}"
+
+
+class ServerComponentUsage(core_models.UuidMixin):
+    """What one server added to a tenant's usage of a PCI device model in a month.
+
+    A tenant is billed for the devices of all its servers in one invoice line.
+    Each poll splits what it added to that line between the servers holding the
+    devices, so the rows add up to the line. There is no link to the instance:
+    a server deleted during the month still has to be shown on the invoice.
+    """
+
+    component_usage = models.ForeignKey(
+        "marketplace.ComponentUsage",
+        on_delete=models.CASCADE,
+        related_name="server_usages",
+    )
+    server_id = models.CharField(max_length=255, help_text="Server ID in Nova.")
+    server_name = models.CharField(
+        max_length=255, help_text="Name of the server when it was last billed."
+    )
+    usage = models.DecimalField(default=0, decimal_places=6, max_digits=20)
+
+    class Permissions:
+        customer_path = [
+            "component_usage__resource__project__customer",
+            "component_usage__resource__offering__customer",
+        ]
+        project_path = "component_usage__resource__project"
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["component_usage", "server_id"],
+                name="unique_server_component_usage",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.server_name}: {self.usage}"

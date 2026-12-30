@@ -391,6 +391,11 @@ class OpenStackFlavorSerializer(
     core_serializers.RestrictedSerializerMixin,
     structure_serializers.BasePropertySerializer,
 ):
+    pci_aliases = serializers.DictField(
+        child=serializers.IntegerField(),
+        read_only=True,
+        help_text="Number of PCI devices, such as GPUs, by alias.",
+    )
     display_name = serializers.SerializerMethodField()
 
     class Meta(structure_serializers.BasePropertySerializer.Meta):
@@ -403,6 +408,7 @@ class OpenStackFlavorSerializer(
             "cores",
             "ram",
             "disk",
+            "pci_aliases",
             "backend_id",
             "display_name",
         )

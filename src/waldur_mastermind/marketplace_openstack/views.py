@@ -23,7 +23,11 @@ from waldur_core.core import views as core_views
 from waldur_core.core.mixins import ExecutorMixin
 from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import has_permission
+from waldur_core.permissions.utils import (
+    has_permission,
+    permission_factory,
+    readable_by_support,
+)
 from waldur_core.structure import filters
 from waldur_core.structure.permissions import (
     is_administrator,
@@ -32,10 +36,12 @@ from waldur_core.structure.permissions import (
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
+    OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_metrics import query as metrics_query
+from waldur_mastermind.marketplace_openstack import filters as billing_filters
 from waldur_mastermind.marketplace_openstack import (
     metrics,
     models,
@@ -545,3 +551,67 @@ class InstanceMetricsViewSet(viewsets.GenericViewSet):
                 _("The metrics were read, or asked for, less than five minutes ago.")
             )
         return self._status(resource)
+
+
+class ServerComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
+    """GPU hours of each virtual machine of a tenant, by month.
+
+    They add up to the tenant's usage of the GPU model in that month. Virtual
+    machines deleted during the month are included.
+    """
+
+    lookup_field = "uuid"
+    queryset = models.ServerComponentUsage.objects.select_related(
+        "component_usage__component",
+        "component_usage__resource",
+        "component_usage__plan_period__plan",
+    ).order_by("-component_usage__billing_period", "-usage", "server_name", "id")
+    filter_backends = (filters.GenericRoleFilter, DjangoFilterBackend)
+    filterset_class = billing_filters.ServerComponentUsageFilter
+    serializer_class = serializers.ServerComponentUsageSerializer
+
+
+class OfferingPciAliasesViewSet(core_views.ReadOnlyActionsViewSet):
+    """GPU models that the flavors of an offering's cloud request.
+
+    A provider usually has no role in the tenants of its customers, so the
+    flavor list does not show it the flavors it has to set prices for.
+    """
+
+    lookup_field = "uuid"
+    queryset = catalog_models.Offering.objects.filter(
+        type=OPENSTACK_TENANT_OFFERING
+    ).order_by("name")
+    filter_backends = ()
+    serializer_class = serializers.OfferingPciAliasesSerializer
+    disabled_actions = ["create", "update", "partial_update", "destroy", "list"]
+
+    def get_queryset(self):
+        visible = catalog_models.Offering.objects.all().filter_for_user(
+            self.request.user
+        )
+        return super().get_queryset().filter(id__in=visible.values("id"))
+
+    @extend_schema(
+        summary="List the GPU models of an offering's cloud",
+        description="PCI device aliases requested by the flavors of the cloud "
+        "behind an OpenStack tenant offering, for the offering's provider.",
+    )
+    def retrieve(self, request, *args, **kwargs):
+        cloud = self.get_object().scope
+        aliases = set()
+        if cloud is not None:
+            flavors = openstack_models.Flavor.objects.filter(settings=cloud)
+            for pci_aliases in flavors.values_list("pci_aliases", flat=True):
+                aliases.update(pci_aliases)
+        serializer = self.get_serializer({"pci_aliases": sorted(aliases)})
+        return response.Response(serializer.data)
+
+    retrieve_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING,
+                ["*", "customer", "customer.serviceprovider"],
+            )
+        )
+    ]

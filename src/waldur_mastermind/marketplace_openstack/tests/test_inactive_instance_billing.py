@@ -454,6 +454,13 @@ class PlacementClassOfIdleServerTest(InactiveInstanceBillingBase):
             utils.import_usage(self.resource)
         return float(self.usage("vgpu"))
 
+    def test_class_appearing_after_an_empty_poll_is_billed_from_that_poll(self):
+        with mock.patch.object(utils, "collect_placement_allocations", return_value={}):
+            self.assertEqual(self.poll(at("10:00"), []), 0)
+        self.assertAlmostEqual(
+            self.poll(at("10:05"), [server("g", "ACTIVE", 1, 512)]), 5 / 60, places=2
+        )
+
     def test_restart_after_long_stop_does_not_bill_the_gap(self):
         self.assertEqual(self.poll(at("10:00"), [server("g", "ACTIVE", 1, 512)]), 1)
         stopped = server("g", "SHUTOFF", 1, 512, updated="2026-11-27T10:01:00Z")

@@ -15,6 +15,7 @@ from waldur_mastermind.marketplace.offering_merge import (
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import queries as resources_queries
 from waldur_mastermind.marketplace_openstack import metrics
+from waldur_mastermind.marketplace_openstack import models as billing_models
 from waldur_mastermind.marketplace_openstack.enums import (
     ImageContainerFormats,
     ImageDiskFormats,
@@ -395,3 +396,45 @@ OpenstackSecretOptionsSerializer = serializer_from_options(
     "OpenstackSecretOptionsSerializer",
     module=__name__,
 )
+
+
+class OfferingPciAliasesSerializer(serializers.Serializer):
+    pci_aliases = serializers.ListField(
+        child=serializers.CharField(),
+        read_only=True,
+        help_text="PCI device aliases, such as GPU models, that flavors of the "
+        "offering's cloud request.",
+    )
+
+
+class ServerComponentUsageSerializer(serializers.ModelSerializer):
+    resource_uuid = serializers.UUIDField(
+        read_only=True, source="component_usage.resource.uuid"
+    )
+    plan_uuid = serializers.UUIDField(
+        read_only=True, allow_null=True, source="component_usage.plan_period.plan.uuid"
+    )
+    component_type = serializers.CharField(
+        read_only=True, source="component_usage.component.type"
+    )
+    measured_unit = serializers.CharField(
+        read_only=True, source="component_usage.component.measured_unit"
+    )
+    billing_period = serializers.DateField(
+        read_only=True, source="component_usage.billing_period"
+    )
+
+    class Meta:
+        model = billing_models.ServerComponentUsage
+        fields = (
+            "uuid",
+            "server_id",
+            "server_name",
+            "usage",
+            "resource_uuid",
+            "plan_uuid",
+            "component_type",
+            "measured_unit",
+            "billing_period",
+        )
+        read_only_fields = fields
