@@ -1939,7 +1939,7 @@ def duplicate_call(
             source
         )
         config_model = proposal_models.CallProposalFieldConfig
-        defaults: dict[str, str | int | list[str] | None] = {
+        defaults: dict[str, str | int | list[str] | dict[str, str] | None] = {
             config_model.column_for(field_name): state
             for field_name, state in source_states.items()
         }
@@ -1952,6 +1952,7 @@ def duplicate_call(
         defaults["supporting_documents_max_pdf_pages"] = (
             config_model.supporting_documents_max_pdf_pages_for_call(source)
         )
+        defaults["labels"] = config_model.labels_for_call(source)
         config_model.objects.update_or_create(call=new_call, defaults=defaults)
 
     onetoone_targets = (

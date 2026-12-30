@@ -1712,6 +1712,11 @@ PROPOSAL_CONFIGURABLE_FIELDS = {
     ),
 }
 
+# What a call may give its own label: each Project details field, and the
+# panel evaluating the proposal.
+PROPOSAL_LABELLED_FIELDS = ("name", *PROPOSAL_CONFIGURABLE_FIELDS, "panel")
+PROPOSAL_LABEL_MAX_LENGTH = 60
+
 # Former names of configurable fields, still read where a name may come from
 # outside the database: an exported call document or a structure dump written
 # before the rename.

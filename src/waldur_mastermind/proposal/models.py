@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import secrets
+import unicodedata
 import uuid
 from collections import Counter
 from collections.abc import Sequence
@@ -219,7 +220,17 @@ def unanswered_compliance_message(count):
     )
 
 
-def supporting_documents_shortfall_message(required, attached):
+# The messages about supporting documents take the call's own ``label`` of that
+# field, if it gave one.
+
+
+def supporting_documents_shortfall_message(required, attached, label=None):
+    if label:
+        return ngettext(
+            '"%(label)s" needs at least %(required)d document; %(attached)d attached.',
+            '"%(label)s" needs at least %(required)d documents; %(attached)d attached.',
+            required,
+        ) % {"label": label, "required": required, "attached": attached}
     return ngettext(
         "This call requires at least %(required)d supporting document; "
         "%(attached)d attached.",
@@ -229,7 +240,15 @@ def supporting_documents_shortfall_message(required, attached):
     ) % {"required": required, "attached": attached}
 
 
-def disallowed_supporting_documents_message(names, formats):
+def disallowed_supporting_documents_message(names, formats, label=None):
+    if label:
+        return _(
+            '"%(label)s" accepts documents only as %(formats)s; remove %(files)s.'
+        ) % {
+            "label": label,
+            "formats": media_validators.document_format_labels(formats),
+            "files": ", ".join(names),
+        }
     return _(
         "This call accepts supporting documents only as %(formats)s; remove %(files)s."
     ) % {
@@ -238,8 +257,13 @@ def disallowed_supporting_documents_message(names, formats):
     }
 
 
-def supporting_document_format_message(formats):
+def supporting_document_format_message(formats, label=None):
     """Why an upload in a format the call does not accept is refused."""
+    if label:
+        return _('"%(label)s" accepts documents only as %(formats)s.') % {
+            "label": label,
+            "formats": media_validators.document_format_labels(formats),
+        }
     return _("This call accepts supporting documents only as %(formats)s.") % {
         "formats": media_validators.document_format_labels(formats)
     }
@@ -251,8 +275,13 @@ def disguised_supporting_document_message(file_format):
     return media_validators.disguised_document_message(file_format)
 
 
-def supporting_document_pages_message(name, pages, limit):
+def supporting_document_pages_message(name, pages, limit, label=None):
     """Why a supporting document in PDF is refused for its pages."""
+    if label:
+        return _(
+            "The document “%(name)s” has %(pages)s pages; "
+            '"%(label)s" accepts at most %(limit)s.'
+        ) % {"name": name, "pages": pages, "limit": limit, "label": label}
     return _(
         "The supporting document “%(name)s” has %(pages)s pages; this call "
         "accepts at most %(limit)s."
@@ -1361,6 +1390,43 @@ class CallApplicantVisibilityConfig(UserAttributeConfigBase):
         return cls.get_exposed_fields_for_scope(call, default_attributes)
 
 
+def clean_proposal_field_labels(labels) -> dict[str, str]:
+    """``labels`` without the blank ones; refuses what a call cannot label."""
+    if not isinstance(labels, dict):
+        raise DjangoValidationError(
+            {"labels": _("Labels by the name of their field are expected.")}
+        )
+    unknown = sorted(
+        str(name) for name in labels if name not in enums.PROPOSAL_LABELLED_FIELDS
+    )
+    if unknown:
+        raise DjangoValidationError(
+            {
+                "labels": _("These fields cannot be given a label: %(fields)s.")
+                % {"fields": ", ".join(unknown)}
+            }
+        )
+    cleaned = {}
+    for name, label in labels.items():
+        if not isinstance(label, str):
+            raise DjangoValidationError({"labels": _("Each label must be a string.")})
+        label = " ".join(label.split())
+        # Only spaces and formatting characters, such as a zero-width space:
+        # it would show as no name at all.
+        if all(unicodedata.category(char)[0] in "CZ" for char in label):
+            label = ""
+        if len(label) > enums.PROPOSAL_LABEL_MAX_LENGTH:
+            raise DjangoValidationError(
+                {
+                    "labels": _("A label may have at most %(length)d characters.")
+                    % {"length": enums.PROPOSAL_LABEL_MAX_LENGTH}
+                }
+            )
+        if label:
+            cleaned[name] = label
+    return cleaned
+
+
 class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
     """Which Project details fields this call asks for, and which it insists on.
 
@@ -1442,11 +1508,21 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         choices=ProposalFieldStates.choices,
         default=ProposalFieldStates.HIDDEN,
     )
+    labels = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "The call's own labels of the Project details fields and of the "
+            "panel, by field name. A field left out keeps the default label."
+        ),
+    )
 
     def __str__(self):
         return f"Proposal field config for {self.call}"
 
     def clean_fields(self, exclude=None):
+        if not exclude or "labels" not in exclude:
+            self.labels = clean_proposal_field_labels(self.labels)
         # A blank JSON value skips the field's validators, and None is blank;
         # the column is not null, so it is refused here rather than on save.
         if (
@@ -1550,6 +1626,13 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         if config is not None:
             return config.supporting_documents_max_pdf_pages
         return None
+
+    @classmethod
+    def labels_for_call(cls, call) -> dict[str, str]:
+        """The call's own labels, by field name; without those it left at
+        the default."""
+        config = getattr(call, "proposal_field_config", None)
+        return dict(config.labels) if config is not None else {}
 
     @classmethod
     def minimum_supporting_documents_for_call(cls, call) -> int:
@@ -5401,6 +5484,9 @@ def can_submit_annotations():
         "_supporting_documentation_types": models.F(
             "round__call__proposal_field_config__supporting_documentation_types"
         ),
+        "_proposal_field_labels": models.F(
+            "round__call__proposal_field_config__labels"
+        ),
     }
 
 
@@ -6280,7 +6366,14 @@ class Proposal(
                 errors.append(str(error))
                 continue
             if pages > limit:
-                errors.append(supporting_document_pages_message(name, pages, limit))
+                errors.append(
+                    supporting_document_pages_message(
+                        name,
+                        pages,
+                        limit,
+                        self.field_label("supporting_documentation"),
+                    )
+                )
         return errors
 
     def compliance_page_limit_errors(self) -> list[str]:
@@ -6308,6 +6401,7 @@ class Proposal(
         return completion.answer_limit_errors()
 
     def supporting_documents_error(self):
+        label = self.field_label("supporting_documentation")
         disallowed = self.disallowed_supporting_documents()
         if disallowed:
             return disallowed_supporting_documents_message(
@@ -6315,11 +6409,12 @@ class Proposal(
                 CallProposalFieldConfig.supporting_documentation_types_for_call(
                     self.round.call
                 ),
+                label,
             )
         shortfall = self.supporting_documents_shortfall()
         if shortfall is None:
             return None
-        return supporting_documents_shortfall_message(*shortfall)
+        return supporting_documents_shortfall_message(*shortfall, label)
 
     def copied_contact_emails(self) -> list[str]:
         """The contact addresses copied on mail to the applicant: none while
@@ -6331,6 +6426,15 @@ class Proposal(
         if state == ProposalFieldStates.HIDDEN:
             return []
         return media_validators.parse_email_list(self.contact_emails)
+
+    def field_label(self, field_name) -> str | None:
+        """The call's own label of a field, if it gave one; read from the
+        ``can_submit_annotations`` when the queryset carries them."""
+        if hasattr(self, "_proposal_field_labels"):
+            labels = cast(dict[str, str], self._proposal_field_labels or {})
+        else:
+            labels = CallProposalFieldConfig.labels_for_call(self.round.call)
+        return labels.get(field_name)
 
     def science_fields_error(self, state=None):
         """Why the science fields cannot be submitted, or None.
@@ -6353,10 +6457,19 @@ class Proposal(
         shares = [row.share for row in self.science_fields.all()]
         if not shares:
             if state == ProposalFieldStates.REQUIRED:
+                label = self.field_label("science_fields")
+                if label:
+                    return _('"%(label)s" is required.') % {"label": label}
                 return _("Science fields are required.")
             return None
         total = sum(shares)
         if total != enums.SCIENCE_FIELDS_FULL_SHARE:
+            label = self.field_label("science_fields")
+            if label:
+                return _(
+                    'The shares given under "%(label)s" total %(total)s%%; '
+                    "they must total 100%%."
+                ) % {"label": label, "total": total}
             return _(
                 "The shares of the science fields total %(total)s%%; "
                 "they must total 100%%."

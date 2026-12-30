@@ -441,6 +441,18 @@ class SetPanelTest(PanelsTestMixin, test.APITestCase):
         super().setUp()
         self.reach_chair_step()
 
+    def test_the_chair_is_told_of_the_move_in_the_calls_words(self):
+        models.CallProposalFieldConfig.objects.filter(call=self.call).update(
+            labels={"panel": "Domain Panel"}
+        )
+        old = self.chair_assignment()
+
+        response = self.set_panel(self.chemistry_panel)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        old.refresh_from_db()
+        self.assertEqual(old.revoked_reason, "Moved to Domain Panel Chemistry.")
+
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
     def test_the_workflows_chair_goes_with_the_move(self):
         for key in (

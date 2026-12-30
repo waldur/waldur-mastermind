@@ -306,28 +306,6 @@ class Viewer:
         )
 
 
-def unique_headers(headers) -> list[str]:
-    """``headers`` told apart: a repeated one -- the same question twice in a
-    form, two offerings of one name -- gets " (2)", " (3)" and so on."""
-    seen: dict[str, int] = {}
-    taken = set(headers)
-    result = []
-    for header in headers:
-        count = seen.get(header, 0) + 1
-        seen[header] = count
-        if count == 1:
-            result.append(header)
-            continue
-        candidate = f"{header} ({count})"
-        while candidate in taken:
-            count += 1
-            candidate = f"{header} ({count})"
-        seen[header] = count
-        taken.add(candidate)
-        result.append(candidate)
-    return result
-
-
 # =============================================================================
 # Columns
 # =============================================================================
@@ -776,9 +754,11 @@ def evaluation_rows(viewer: Viewer, call, proposals, call_step=None) -> Iterator
             for contribution in items
         }
         columns = question_columns(call, call_step, step_ids=read_step_ids)
-    yield unique_headers(
+    yield exports.unique_headers(
         [
-            *(column.header for column in evaluation_columns(call)),
+            *exports.field_headers(
+                call, [column.header for column in evaluation_columns(call)]
+            ),
             *(column.header for column in columns),
         ]
     )
@@ -848,11 +828,13 @@ class PanelSheetSchema:
         self.offering_columns = offering_assessment_columns(self.call, self.steps)
 
     def header(self) -> list[str]:
-        return unique_headers(self._header())
+        return exports.unique_headers(self._header())
 
     def _header(self) -> list[str]:
         return [
-            *(column.header for column in PANEL_SHEET_COLUMNS),
+            *exports.field_headers(
+                self.call, [column.header for column in PANEL_SHEET_COLUMNS]
+            ),
             *(header for _, _, header in self.proposals.component_columns),
             *exports.PROPOSAL_REVIEW_HEADERS,
             *(f"Average {header}" for _, header in self.proposals.criterion_columns),

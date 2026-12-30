@@ -73,6 +73,8 @@ class ProposalReads:
     # Completer UUID -> name, for those who read the timeline, which names
     # who completed each step.
     completer_names: dict = field(default_factory=dict)
+    # The call's own labels of the proposal's fields, by field name.
+    labels: dict = field(default_factory=dict)
 
 
 def uuid_key(value) -> str:
@@ -288,7 +290,7 @@ def _table(heading, columns, rows, empty, note="", widths=None) -> dict:
     return section
 
 
-def _application(proposal: dict) -> list[dict]:
+def _application(proposal: dict, labels: dict) -> list[dict]:
     round_ = proposal.get("round") or {}
     sections = [
         _facts(
@@ -301,8 +303,14 @@ def _application(proposal: dict) -> list[dict]:
                 (_("Applicant"), _text(proposal.get("created_by_name"))),
                 (_("Email"), _text(proposal.get("applicant_email"))),
                 (_("Organization"), _text(proposal.get("applicant_organization"))),
-                (_("Science fields"), _science_fields(proposal)),
-                (_("Panel"), _text(proposal.get("panel_name"))),
+                (
+                    labels.get("science_fields") or _("Science fields"),
+                    _science_fields(proposal),
+                ),
+                (
+                    labels.get("panel") or _("Panel"),
+                    _text(proposal.get("panel_name")),
+                ),
                 (
                     _("Requested duration"),
                     _months(proposal.get("requested_duration_months")),
@@ -318,7 +326,9 @@ def _application(proposal: dict) -> list[dict]:
     ):
         body = _text(proposal.get(key))
         if body:
-            sections.append({"kind": "text", "heading": heading, "body": body})
+            sections.append(
+                {"kind": "text", "heading": labels.get(key) or heading, "body": body}
+            )
     return sections
 
 
@@ -653,7 +663,7 @@ def _award(proposal: dict, award: list) -> dict | None:
 
 def build_document(reads: ProposalReads) -> dict:
     proposal = reads.proposal
-    sections = _application(proposal)
+    sections = _application(proposal, reads.labels)
     if reads.resources is not None:
         sections.append(_resources(proposal, reads.resources))
     if reads.team is not None:

@@ -36,6 +36,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal.enums import (
     ROLE_NAMING_RECIPIENTS,
+    ChangeRequestParts,
     DeadlineRules,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
@@ -174,12 +175,13 @@ def _step_event_mail(run, call_step, trigger, recipient, days_before):
         NotificationRuleTriggers.CONTRIBUTION_REOPENED,
     ):
         context["message"] = EXAMPLE_MESSAGE
+    unlocked = [tasks.part_label(ChangeRequestParts.field("description"), run.call)]
     if trigger == NotificationRuleTriggers.CHANGES_REQUESTED:
-        context["unlocked_parts"] = ["description"]
+        context["unlocked_parts"] = unlocked
         context["due_at"] = timezone.now() + timedelta(days=14)
     if trigger == NotificationRuleTriggers.CHANGES_SUBMITTED and not is_applicant:
         context["submitted_requests"] = [
-            {"step_name": context["step_name"], "unlocked_parts": ["description"]}
+            {"step_name": context["step_name"], "unlocked_parts": unlocked}
         ]
     if trigger == NotificationRuleTriggers.CONTRIBUTION_SUBMITTED and not is_applicant:
         context["counts"] = {"submitted": 1, "expected": 2}
