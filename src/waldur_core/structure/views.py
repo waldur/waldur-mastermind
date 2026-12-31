@@ -255,6 +255,9 @@ class CustomerViewSet(
         permission_factory(PermissionEnum.UPDATE_CUSTOMER)
     ]
     contact_permissions = [permissions.can_update_customer_contact]
+    # Owners decide whether their projects are reviewed, though they may not
+    # edit the rest of the organization.
+    membership_review_permissions = [permissions.is_owner]
     update_organization_groups_permissions = [permissions.is_staff]
     update_default_affiliations_permissions = [permissions.is_staff]
     project_digest_config_permissions = update_project_digest_config_permissions = [
@@ -404,6 +407,26 @@ class CustomerViewSet(
         serializer.is_valid(raise_exception=True)
         serializer.save()
 
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Update membership review settings",
+        description=(
+            "Switch quarterly project membership reviews, their pop-up and "
+            "their emails on or off. Owners and staff may."
+        ),
+        request=serializers.CustomerMembershipReviewSerializer,
+        responses=serializers.CustomerMembershipReviewSerializer,
+    )
+    @action(detail=True, methods=["post"], url_path="membership-review")
+    def membership_review(self, request, uuid=None):
+        customer: models.Customer = self.get_object()
+        utils.check_customer_blocked_or_archived(customer)
+        serializer = serializers.CustomerMembershipReviewSerializer(
+            customer, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -2640,7 +2663,9 @@ class CustomerPermissionReviewViewSet(
 class ProjectPermissionReviewViewSet(
     mixins.RetrieveModelMixin, mixins.ListModelMixin, viewsets.GenericViewSet
 ):
-    queryset = models.ProjectPermissionReview.objects.all()
+    queryset = models.ProjectPermissionReview.objects.select_related(
+        "project__customer", "reviewer"
+    )
     serializer_class = serializers.ProjectPermissionReviewSerializer
     filter_backends = (
         filters.GenericRoleFilter,
@@ -2653,7 +2678,7 @@ class ProjectPermissionReviewViewSet(
         "close": [
             access.custom(
                 "Who sees the review: staff, global support, and holders of "
-                "PROJECT.REVIEW_MEMBERSHIP on its project, the project's "
+                "PROJECT.DELETE_PERMISSION on its project, the project's "
                 "organization or site-wide."
             )
         ],

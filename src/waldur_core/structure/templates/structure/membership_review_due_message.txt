@@ -1,0 +1,6 @@
+Hello!
+
+It is time to review who belongs to project {{ project.name }}. Please confirm who still needs access and remove those who have left:
+{{ review_url }}
+
+Thank you!

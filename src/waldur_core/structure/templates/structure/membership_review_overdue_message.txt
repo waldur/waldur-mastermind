@@ -1,0 +1,6 @@
+Hello!
+
+The membership review of project {{ project.name }} has been waiting for over a month. Please confirm who still needs access and remove those who have left:
+{{ review_url }}
+
+Thank you!

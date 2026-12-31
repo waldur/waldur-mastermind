@@ -167,6 +167,11 @@ class ProjectEndDateChangeRequestContext(BaseModel):
     project_url: str = Field(description="A URL to the project's page.")
 
 
+class MembershipReviewContext(BaseModel):
+    project: Any = Field(description="The Project instance. Provides project.name.")
+    review_url: str = Field(description="A URL to the project, where the review opens.")
+
+
 class StructureSection(NotificationSection):
     class Meta:
         key = "structure"
@@ -202,6 +207,20 @@ class StructureSection(NotificationSection):
         key="structure_role_granted",
         description="A notification sent out when a role is granted. The recipient is the user who received the role.",
         context_model=StructureRoleGrantedContext,
+    )
+
+    membership_review_due = Notification(
+        key="membership_review_due",
+        description="Sent to the reviewers of a project when its quarterly "
+        "membership review is due, if the organization has review emails on.",
+        context_model=MembershipReviewContext,
+    )
+    membership_review_overdue = Notification(
+        key="membership_review_overdue",
+        description="Sent once a membership review is a month overdue, to its "
+        "reviewers and the people in the organization who may remove members, "
+        "if the organization has review emails on.",
+        context_model=MembershipReviewContext,
     )
 
     project_digest = Notification(

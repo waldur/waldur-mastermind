@@ -1172,6 +1172,15 @@ class ProjectPermissionReviewFilter(PermissionReviewFilter):
     project_uuid = core_filters.RelatedUUIDFilter(
         view_name="project-detail", field_name="project__uuid", label="Project UUID"
     )
+    assigned_to_me = django_filters.BooleanFilter(
+        method="filter_assigned_to_me",
+        label="Only the reviews that ask the current user",
+    )
+
+    def filter_assigned_to_me(self, queryset, name, value):
+        if not value or self.request is None:
+            return queryset
+        return models.ProjectPermissionReview.assigned_to(queryset, self.request.user)
 
     class Meta:
         model = models.ProjectPermissionReview

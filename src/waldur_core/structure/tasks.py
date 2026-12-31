@@ -310,9 +310,17 @@ def create_customer_permission_reviews():
 
 @shared_task(name="waldur_core.structure.create_project_permission_reviews")
 def create_project_permission_reviews():
-    """Create project permission reviews for projects that need periodic review of user permissions."""
-    for project in structure_models.Project.available_objects.all():
-        if structure_models.ProjectPermissionReview.objects.filter(
+    """Open a membership review every 90 days where reviews are on, and email
+    the reviewers where the organization asks for it."""
+    reviews = structure_models.ProjectPermissionReview.objects
+    enabled = structure_models.ProjectPermissionReview.enabled_projects_q()
+    # A review waiting where reviews are off starts again, not overdue, once
+    # they are switched on.
+    reviews.filter(is_pending=True).exclude(
+        project__in=structure_models.Project.available_objects.filter(enabled)
+    ).delete()
+    for project in structure_models.Project.available_objects.filter(enabled):
+        if reviews.filter(
             Q(project=project, is_pending=True)
             | Q(
                 project=project,
@@ -323,9 +331,7 @@ def create_project_permission_reviews():
             continue
         if project.get_users().count() < 1:
             continue
-        review = structure_models.ProjectPermissionReview.objects.create(
-            project=project
-        )
+        review = reviews.create(project=project)
         logger.info(
             f"Project permission review has been created for project {project.name} | {project.uuid}."
         )
@@ -336,6 +342,51 @@ def create_project_permission_reviews():
             event_context={"project_permission_review": review},
             scopes=[project],
         )
+    send_membership_review_emails()
+
+
+def send_membership_review_emails():
+    """Each review's due and overdue email goes out once, only where the
+    organization has emails on."""
+    pending = structure_models.ProjectPermissionReview.objects.filter(
+        is_pending=True, project__customer__membership_review_emails=True
+    ).select_related("project__customer")
+    overdue_since = structure_models.ProjectPermissionReview.overdue_since()
+    for review in pending.filter(due_email_sent=False):
+        # Emails switched on for a review already overdue: the overdue email
+        # alone says it.
+        if review.created >= overdue_since:
+            _send_membership_review_email(review, "membership_review_due")
+        review.due_email_sent = True
+        review.save(update_fields=["due_email_sent"])
+    overdue = pending.filter(overdue_email_sent=False, created__lt=overdue_since)
+    for review in overdue:
+        _send_membership_review_email(review, "membership_review_overdue")
+        review.overdue_email_sent = True
+        review.save(update_fields=["overdue_email_sent"])
+
+
+def _send_membership_review_email(review, event_type):
+    recipients = list(
+        review.get_reviewers()
+        .filter(is_active=True)
+        .exclude(email="")
+        .exclude(notifications_enabled=False)
+        .distinct()
+        .order_by("email", "id")
+    )
+    if not recipients:
+        return
+    context = {
+        "project": review.project,
+        "review_url": core_utils.format_homeport_link(
+            "projects/{project_uuid}/",
+            project_uuid=review.project.uuid.hex,
+        ),
+    }
+    core_utils.broadcast_mail(
+        "structure", event_type, context, recipients, scope=review.project
+    )
 
 
 @shared_task
