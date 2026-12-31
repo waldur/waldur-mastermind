@@ -1,3 +1,4 @@
+import itertools
 from datetime import timedelta
 from io import StringIO
 from unittest import mock
@@ -10,6 +11,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APITestCase
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
@@ -2469,3 +2471,57 @@ class RequestedProjectNameTest(BaseGroupInvitationTest):
         self.assertFalse(has_user(self.project, self.user))
         permission_request.refresh_from_db()
         self.assertEqual(permission_request.state, ReviewStates.PENDING)
+
+
+@ddt
+class ReviewOnceTest(APITestCase):
+    """A request is reviewed once, also when two reviews meet."""
+
+    ACTIONS = {
+        "approve": ReviewStates.APPROVED,
+        "reject": ReviewStates.REJECTED,
+        "cancel": ReviewStates.CANCELED,
+    }
+
+    def setUp(self):
+        self.request = factories.PermissionRequestFactory(state=ReviewStates.PENDING)
+        self.staff = structure_factories.UserFactory(is_staff=True)
+
+    def _review(self, request, action):
+        args = [] if action == "cancel" else [self.staff]
+        getattr(request, action)(*args)
+
+    @data(*itertools.product(ACTIONS, repeat=2))
+    def test_second_review_is_refused(self, actions):
+        first, second = actions
+        stale = models.PermissionRequest.objects.get(pk=self.request.pk)
+        self._review(self.request, first)
+        with (
+            mock.patch(
+                "waldur_core.users.tasks.send_mail_notification_about_permission_request_has_been_rejected.delay"
+            ) as send_mail,
+            self.captureOnCommitCallbacks(execute=True),
+            self.assertRaises(ValidationError),
+        ):
+            self._review(stale, second)
+        send_mail.assert_not_called()
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.state, self.ACTIONS[first])
+
+    @data("approve", "reject", "cancel_request")
+    def test_request_approved_meanwhile_answers_400(self, action):
+        self.client.force_authenticate(self.staff)
+        url = factories.PermissionRequestFactory.get_url(self.request, action)
+        rows = models.PermissionRequest.objects.filter(pk=self.request.pk)
+        with inject_before_lock(
+            models.PermissionRequest,
+            lambda: rows.update(state=ReviewStates.APPROVED),
+        ):
+            response = self.client.post(url)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_draft_can_be_canceled(self):
+        request = factories.PermissionRequestFactory(state=ReviewStates.DRAFT)
+        request.cancel()
+        request.refresh_from_db()
+        self.assertEqual(request.state, ReviewStates.CANCELED)

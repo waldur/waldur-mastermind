@@ -338,19 +338,40 @@ class PermissionRequest(core_mixins.ReviewMixin, core_models.UuidMixin):
         help_text="Custom project description provided by user during invitation acceptance.",
     )
 
-    @transaction.atomic
-    def approve(self, user: core_models.User, comment: str | None = None):
-        # One of two approvals at the same time has to wait, and then finds the
-        # request reviewed already.
+    def _check_state(self, allowed, message):
+        """Refuse a request that is in another state by now.
+
+        One of two reviews at the same time has to wait for the lock, and then
+        finds the request reviewed already.
+        """
         state = (
             PermissionRequest.objects.select_for_update(no_key=True, of=("self",))
             .values_list("state", flat=True)
             .get(pk=self.pk)
         )
-        if state != ReviewStates.PENDING:
-            raise serializers.ValidationError(
-                _("Only a pending request can be approved.")
-            )
+        if state not in allowed:
+            raise serializers.ValidationError(message)
+
+    @transaction.atomic
+    def reject(self, user: core_models.User, comment: str | None = None):
+        self._check_state(
+            {ReviewStates.PENDING}, _("Only a pending request can be rejected.")
+        )
+        super().reject(user, comment)
+
+    @transaction.atomic
+    def cancel(self):
+        self._check_state(
+            {ReviewStates.PENDING, ReviewStates.DRAFT},
+            _("Only pending or draft requests can be canceled."),
+        )
+        super().cancel()
+
+    @transaction.atomic
+    def approve(self, user: core_models.User, comment: str | None = None):
+        self._check_state(
+            {ReviewStates.PENDING}, _("Only a pending request can be approved.")
+        )
         self.invitation.check_organization()
         super().approve(user, comment)
 
