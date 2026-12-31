@@ -888,6 +888,13 @@ class ComponentUserUsageLimitSerializer(
                 {"user": "The specified user is not part of the resource's project."}
             )
 
+        # Limits stored for such an account before it was refused stay editable.
+        is_new = self.instance is None or offering_user != self.instance.user
+        if is_new and offering_user.offering_id != resource.offering_id:
+            raise serializers.ValidationError(
+                {"user": "The account belongs to another offering."}
+            )
+
         if not self.instance:
             if not has_permission(
                 self.context["request"],
