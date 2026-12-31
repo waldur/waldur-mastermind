@@ -85,6 +85,15 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
         # below in validate() so create/update still get a clean 400.
         validators: list = []
 
+    def validate_resource(self, resource):
+        # The permission checks of an update look at the resource the project
+        # belongs to, not at another one the request may name.
+        if self.instance is not None and resource != self.instance.resource:
+            raise serializers.ValidationError(
+                _("A resource project cannot be moved to another resource.")
+            )
+        return resource
+
     @staticmethod
     def _get_limit_policy(offering) -> str:
         # Read the stored value rather than ResourceProjectsPluginOptions, which
