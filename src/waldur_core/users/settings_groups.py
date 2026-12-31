@@ -39,7 +39,10 @@ class UserAccountSettings(
             UserAttributes.JOB_TITLE.value,
         ),
         choices=UserAttributes.choices,
-        help_text="Fields that can be provided in invitations for email personalization. These are NOT copied to user profile.",
+        public=True,
+        help_text="Fields that can be provided in invitations for email personalization. These are NOT copied to user profile. "
+        "A civil number also limits the invitation to the user who has it; "
+        "it is ignored, and not asked for, unless it is listed here.",
     )
     oidc_matchmaking_by_email: bool = setting(
         default=False,
