@@ -720,6 +720,11 @@ class ProjectSerializer(
         source="customer.grace_period_days",
         help_text="Grace period days set at the customer (organization) level. Used as default when project-level is not set.",
     )
+    customer_membership_review_enabled = serializers.BooleanField(
+        read_only=True,
+        source="customer.membership_review_enabled",
+        help_text="The organization's setting, followed while the project's own is empty.",
+    )
     affiliation = AffiliatedOrganizationSerializer(read_only=True, allow_null=True)
     affiliation_uuid = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -805,6 +810,8 @@ class ProjectSerializer(
             "oecd_fos_2007_code",
             "oecd_fos_2007_label",
             "is_industry",
+            "membership_review_enabled",
+            "customer_membership_review_enabled",
             "image",
             "max_service_accounts",
             "kind",
@@ -1230,6 +1237,16 @@ class OrganizationGroupsSerializer(serializers.Serializer):
             customer.organization_groups.add(*organization_groups)
 
 
+class CustomerMembershipReviewSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = models.Customer
+        fields = (
+            "membership_review_enabled",
+            "membership_review_popup",
+            "membership_review_emails",
+        )
+
+
 class CustomerContactUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = models.Customer
@@ -1492,6 +1509,9 @@ class CustomerSerializer(
             "project_metadata_checklist",
             "grace_period_days",
             "allow_project_invitations_before_start",
+            "membership_review_enabled",
+            "membership_review_popup",
+            "membership_review_emails",
             "user_email_patterns",
             "user_affiliations",
             "user_identity_sources",
@@ -1517,6 +1537,10 @@ class CustomerSerializer(
             "max_service_accounts",
             "project_metadata_checklist",
             "allow_project_invitations_before_start",
+            # Owners save these through the membership-review action.
+            "membership_review_enabled",
+            "membership_review_popup",
+            "membership_review_emails",
             "user_email_patterns",
             "user_affiliations",
             "user_identity_sources",
@@ -2055,10 +2079,29 @@ class BasePermissionSerializer(
         }
 
 
+class ReviewedMemberSerializer(serializers.Serializer):
+    """A member as they were when the review was completed."""
+
+    uuid = serializers.UUIDField(read_only=True)
+    full_name = serializers.CharField(read_only=True)
+    email = serializers.CharField(read_only=True)
+
+
 class BasePermissionReviewSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
     """Common base serializer for permission review models."""
+
+    confirmed_members = ReviewedMemberSerializer(
+        many=True,
+        read_only=True,
+        help_text="Who was on the team when the review was completed.",
+    )
+    removed_members = ReviewedMemberSerializer(
+        many=True,
+        read_only=True,
+        help_text="Who lost their role while the review was open.",
+    )
 
     class Meta:
         fields_common = (
@@ -2069,10 +2112,14 @@ class BasePermissionReviewSerializer(
             "is_pending",
             "created",
             "closed",
+            "confirmed_members",
+            "removed_members",
         )
         read_only_fields = (
             "is_pending",
             "closed",
+            "confirmed_members",
+            "removed_members",
         )
         extra_kwargs = {
             "url": {"lookup_field": "uuid"},
@@ -2109,6 +2156,16 @@ class CustomerPermissionReviewSerializer(BasePermissionReviewSerializer):
 class ProjectPermissionReviewSerializer(BasePermissionReviewSerializer):
     project_uuid = serializers.UUIDField(read_only=True, source="project.uuid")
     project_name = serializers.CharField(read_only=True, source="project.name")
+    is_overdue = serializers.BooleanField(
+        read_only=True,
+        help_text="Still pending a month after it opened. From then on it also "
+        "reaches the people in the organization who may remove members.",
+    )
+    show_popup = serializers.BooleanField(
+        read_only=True,
+        source="project.customer.membership_review_popup",
+        help_text="Whether the organization shows the review as a pop-up.",
+    )
 
     class Meta(BasePermissionReviewSerializer.Meta):
         model = models.ProjectPermissionReview
@@ -2116,6 +2173,8 @@ class ProjectPermissionReviewSerializer(BasePermissionReviewSerializer):
         fields = BasePermissionReviewSerializer.Meta.fields_common + (
             "project_uuid",
             "project_name",
+            "is_overdue",
+            "show_popup",
         )
         related_paths = dict(
             BasePermissionReviewSerializer.Meta.related_paths_common,

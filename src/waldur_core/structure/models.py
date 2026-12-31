@@ -794,6 +794,26 @@ class Customer(
             "Number of extra days after project end date before resources are terminated"
         ),
     )
+    membership_review_enabled = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Every quarter, the people who may remove members of a project "
+            "confirm who still belongs to it. A project's own setting wins."
+        ),
+    )
+    membership_review_popup = models.BooleanField(
+        default=True,
+        help_text=_(
+            "Show a due membership review as a pop-up when a reviewer opens "
+            "the project, once per session."
+        ),
+    )
+    membership_review_emails = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Email reviewers when a membership review is due and when it is overdue."
+        ),
+    )
     allow_project_invitations_before_start = models.BooleanField(
         default=False,
         help_text=_(
@@ -1164,6 +1184,13 @@ class Project(
             "Number of extra days after project end date before resources are terminated. Overrides customer-level setting."
         ),
     )
+    membership_review_enabled = models.BooleanField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Review project members every quarter. Empty follows the organization."
+        ),
+    )
     affiliation = models.ForeignKey(
         AffiliatedOrganization,
         related_name="projects",
@@ -1374,12 +1401,46 @@ class PermissionReview(core_models.UuidMixin, LoggableMixin):
     reviewer = models.ForeignKey["User | None"](
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True
     )
+    # Snapshots taken on completion, so later team changes leave them alone.
+    confirmed_members = models.JSONField(default=list, blank=True)
+    removed_members = models.JSONField(default=list, blank=True)
 
     def close(self, user):
         self.is_pending = False
         self.closed = timezone.now()
         self.reviewer = user
+        self.confirmed_members, self.removed_members = self.get_member_snapshot()
         self.save()
+
+    def get_scope(self):
+        raise NotImplementedError
+
+    def get_roles_in_scope(self):
+        """The roles that make someone a member of the reviewed team."""
+        from waldur_core.permissions.models import UserRole
+
+        return UserRole.objects.filter(scope=self.get_scope())
+
+    def get_member_snapshot(self):
+        """Who is on the team now, and who lost their role since the review
+        opened and is not on it any more."""
+
+        def describe(users):
+            return [
+                {"uuid": u.uuid.hex, "full_name": u.full_name, "email": u.email}
+                for u in users.order_by("first_name", "last_name", "username")
+            ]
+
+        current = self.get_scope().get_users()
+        removed_ids = (
+            self.get_roles_in_scope()
+            .filter(is_active=False, expiration_time__gte=self.created)
+            .exclude(user__in=current)
+            .values_list("user_id", flat=True)
+        )
+        # Someone removed may be deactivated since, and still belongs here.
+        removed = User.all_objects.filter(id__in=removed_ids)
+        return describe(current), describe(removed)
 
 
 class CustomerPermissionReview(PermissionReview):
@@ -1407,6 +1468,24 @@ class CustomerPermissionReview(PermissionReview):
     def get_url_name(cls):
         return "customer_permission_review"
 
+    def get_scope(self):
+        return self.customer
+
+    def get_roles_in_scope(self):
+        # The organization's team includes the members of its projects.
+        from waldur_core.permissions.models import UserRole
+
+        return UserRole.objects.filter(
+            models.Q(
+                content_type=ContentType.objects.get_for_model(Customer),
+                object_id=self.customer_id,
+            )
+            | models.Q(
+                content_type=ContentType.objects.get_for_model(Project),
+                object_id__in=self.customer.projects.values("id"),
+            )
+        )
+
 
 class ProjectPermissionReview(PermissionReview):
     """
@@ -1421,7 +1500,10 @@ class ProjectPermissionReview(PermissionReview):
     class Permissions:
         customer_path = "project__customer"
         project_path = "project"
-        list_permission = PermissionEnum.REVIEW_PROJECT_MEMBERSHIP
+        # Whoever may remove members reviews them, whatever the role is called.
+        list_permission = PermissionEnum.DELETE_PROJECT_PERMISSION
+
+    OVERDUE_AFTER_DAYS = 30
 
     project = models.ForeignKey(
         Project,
@@ -1429,6 +1511,96 @@ class ProjectPermissionReview(PermissionReview):
         related_name="reviews",
         on_delete=models.CASCADE,
     )
+    due_email_sent = models.BooleanField(default=False, editable=False)
+    overdue_email_sent = models.BooleanField(default=False, editable=False)
+
+    def get_scope(self):
+        return self.project
+
+    @classmethod
+    def overdue_since(cls):
+        return timezone.now() - timedelta(days=cls.OVERDUE_AFTER_DAYS)
+
+    @property
+    def is_overdue(self):
+        return self.is_pending and self.created < self.overdue_since()
+
+    @staticmethod
+    def enabled_projects_q(prefix=""):
+        """Projects where reviews are on: their own setting, or their
+        organization's while theirs is empty."""
+        return models.Q(**{f"{prefix}membership_review_enabled": True}) | models.Q(
+            **{
+                f"{prefix}membership_review_enabled": None,
+                f"{prefix}customer__membership_review_enabled": True,
+            }
+        )
+
+    @staticmethod
+    def team_reviewer_roles():
+        """Roles on a project that let an active user remove its members."""
+        from waldur_core.permissions.models import UserRole
+
+        return UserRole.objects.filter(
+            is_active=True,
+            user__is_active=True,
+            content_type=ContentType.objects.get_for_model(Project),
+            role__permissions__permission=PermissionEnum.DELETE_PROJECT_PERMISSION,
+        )
+
+    def get_reviewers(self):
+        """Whoever may remove members of the project. The people in the
+        organization who may, and site-wide holders of that permission, are
+        asked too once the review is overdue, and at once when nobody on the
+        team may. ``assigned_to`` answers the same question for a list."""
+        from waldur_core.permissions.utils import get_users_with_permission
+
+        team = User.objects.filter(
+            id__in=self.team_reviewer_roles()
+            .filter(object_id=self.project_id)
+            .values("user_id")
+        )
+        if team.exists() and not self.is_overdue:
+            return team
+        organization = get_users_with_permission(
+            self.project.customer, PermissionEnum.DELETE_PROJECT_PERMISSION
+        )
+        return User.objects.filter(
+            models.Q(id__in=team.values("id"))
+            | models.Q(id__in=organization.values("id"))
+        )
+
+    @classmethod
+    def assigned_to(cls, queryset, user):
+        """The reviews of ``queryset`` that ask ``user``, as get_reviewers
+        decides it, where reviews are on."""
+        from waldur_core.permissions.models import UserRole
+        from waldur_core.permissions.utils import holds_global_permission
+
+        permission = PermissionEnum.DELETE_PROJECT_PERMISSION
+        roles = UserRole.objects.filter(
+            user=user, is_active=True, role__permissions__permission=permission
+        )
+        on_team = models.Q(
+            project_id__in=roles.filter(
+                content_type=ContentType.objects.get_for_model(Project)
+            ).values("object_id")
+        )
+        if holds_global_permission(user, permission):
+            in_organization = models.Q()
+        else:
+            in_organization = models.Q(
+                project__customer_id__in=roles.filter(
+                    content_type=ContentType.objects.get_for_model(Customer)
+                ).values("object_id")
+            )
+        organization_asked = models.Q(created__lt=cls.overdue_since()) | ~models.Q(
+            project_id__in=cls.team_reviewer_roles().values("object_id")
+        )
+        return queryset.filter(
+            cls.enabled_projects_q("project__"),
+            on_team | (in_organization & organization_asked),
+        )
 
 
 def build_service_settings_query(user):
