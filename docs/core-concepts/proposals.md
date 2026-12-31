@@ -134,7 +134,10 @@ nothing of it.
   see, resend and cancel the invitations to its proposals' teams. One the
   applicant made on the draft is refused once the team is frozen, until a call
   manager or staff resends it; the role is then granted in their name. An
-  invitation edited by the applicant rests on the applicant again.
+  invitation edited by the applicant rests on the applicant again. While the
+  team is frozen for the applicant, they cannot edit, cancel or delete an
+  invitation that rests on a call manager or staff; their own they can still
+  withdraw.
 - **Joining the team ends evaluating.** Whoever joins the team of a proposal
   they evaluate is treated as for a recorded conflict of interest: their
   evaluator role on it is revoked ("Joined the applicant team."), a review in

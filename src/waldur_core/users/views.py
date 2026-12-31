@@ -190,12 +190,37 @@ class InvitationViewSet(viewsets.ModelViewSet):
         )
 
     def perform_destroy(self, instance):
-        log.log_invitation_deleted(
-            instance,
-            cast("User", self.request.user),
-            **_invitee_context(instance, instance.email),
+        with transaction.atomic():
+            self._check_withdrawal(instance)
+            log.log_invitation_deleted(
+                instance,
+                cast("User", self.request.user),
+                **_invitee_context(instance, instance.email),
+            )
+            super().perform_destroy(instance)
+
+    def _check_withdrawal(self, invitation):
+        """Refuse to withdraw an invitation resting on the authority of
+        someone who oversees its scope to whoever could not make that change
+        themselves, as for editing it. Those who oversee the scope always may,
+        and any other invitation is not checked.
+
+        Call it in the transaction that withdraws the invitation: the guards
+        lock what they decide on.
+        """
+        if (
+            not invitation.inviter_oversees_scope
+            or has_staff_access(self.request)
+            or oversees_invitation_scope(self.request, invitation.scope)
+        ):
+            return
+        validate_role_change(
+            invitation.scope,
+            invitation.role,
+            self.request.user,
+            RoleChange.GRANT,
+            email=invitation.email,
         )
-        super().perform_destroy(instance)
 
     def _log_invitation_changes(self, invitation, original_values, new_values):
         """Log invitation changes for audit purposes"""
@@ -458,7 +483,9 @@ class InvitationViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         summary="Cancel an invitation",
-        description="Cancels a pending or planned (pending_project) invitation.",
+        description="Cancels a pending or planned (pending_project) invitation. "
+        "Once a proposal is submitted, its applicant cannot cancel an invitation "
+        "to its team that a call manager or staff sent.",
         request=None,
         responses={200: {"description": "Invitation has been successfully canceled."}},
     )
@@ -474,8 +501,10 @@ class InvitationViewSet(viewsets.ModelViewSet):
                 _("Only pending or planned invitations can be canceled.")
             )
 
-        invitation.cancel()
-        log.log_invitation_canceled(invitation, request.user)
+        with transaction.atomic():
+            self._check_withdrawal(invitation)
+            invitation.cancel()
+            log.log_invitation_canceled(invitation, request.user)
         return Response(
             {"detail": _("Invitation has been successfully canceled.")},
             status=status.HTTP_200_OK,
