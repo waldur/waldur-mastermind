@@ -3,8 +3,10 @@ from typing import cast
 
 from rest_framework import serializers
 
-from waldur_autoprovisioning.models import Rule
+from waldur_autoprovisioning.models import ProvisionedProject, Rule
 from waldur_autoprovisioning.reconciliation import (
+    find_project,
+    get_resolved_name,
     has_provisioned_project,
     reconcile_autoprovisioned_roles,
     resolve_customer,
@@ -32,7 +34,7 @@ def rename_component_type(offering, old_type: str, new_type: str) -> None:
     )
 
 
-def get_or_create_project(rule: Rule, user: User, customer: Customer) -> Project | None:
+def get_or_create_project(rule: Rule, user: User, customer: Customer) -> Project:
     """Find or create the project this rule provisions for the user.
 
     Role grants are deliberately *not* made here — they are issued by
@@ -40,16 +42,22 @@ def get_or_create_project(rule: Rule, user: User, customer: Customer) -> Project
     once the project exists, so that every rule-issued grant is tagged with the
     rule's provenance through a single code path.
     """
-    project = None
-    project_name = rule.resolve_project_name(user)
+    project, name = find_project(rule, user, customer)
+    created = project is None
+    if project is None:
+        project = Project.available_objects.create(customer=customer, name=name)
 
-    try:
-        project = Project.available_objects.get(name=project_name, customer=customer)
-    except Project.MultipleObjectsReturned:
-        logger.warning("Multiple projects with the same name %s exist.", project_name)
-    except Project.DoesNotExist:
-        project = Project.available_objects.create(customer=customer, name=project_name)
-
+    if rule.names_projects_by_user:
+        records = ProvisionedProject.objects.filter(user=user, project=project)
+        # A project found by a role in it was not created for the user.
+        if created or (records.exists() and not records.filter(rule=rule).exists()):
+            ProvisionedProject.objects.create(
+                rule=rule,
+                user=user,
+                project=project,
+                resolved_name=get_resolved_name(rule, user),
+                project_name=project.name,
+            )
     return project
 
 
@@ -185,9 +193,6 @@ def provision_for_user(user: User, skip_provisioned: bool = False):
             continue
 
         project = get_or_create_project(rule, user, resolution.customer)
-
-        if not project:
-            continue
 
         if rule.plan:
             plan = rule.plan

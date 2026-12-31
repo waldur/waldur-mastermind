@@ -7,6 +7,8 @@ from waldur_core.permissions.models import Role
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 
+GRANT_SOURCE_PREFIX = "rule:"
+
 
 class Rule(
     TimeStampedModel,
@@ -67,8 +69,34 @@ class Rule(
     @property
     def grant_source(self) -> str:
         """Provenance token written to ``UserRole.source`` for this rule's grants."""
-        return f"rule:{self.uuid.hex}"
+        return f"{GRANT_SOURCE_PREFIX}{self.uuid.hex}"
 
     @classmethod
     def get_url_name(cls):
         return "autoprovisioning-rule"
+
+
+class ProvisionedProject(TimeStampedModel):
+    """A project that rules created for one user.
+
+    Neither its name nor a role in it tells whose project it is: users can edit
+    the profile the name comes from, and roles are granted to others too.
+    Projects with a name that is the same for every user are not recorded.
+    """
+
+    rule = models.ForeignKey(Rule, on_delete=models.SET_NULL, null=True)
+    user = models.ForeignKey(
+        core_models.User, on_delete=models.CASCADE, related_name="+"
+    )
+    project = models.ForeignKey(
+        structure_models.Project, on_delete=models.CASCADE, related_name="+"
+    )
+    resolved_name = models.CharField(
+        max_length=500, help_text="Name the rule resolved for the user."
+    )
+    project_name = models.CharField(
+        max_length=500, help_text="Name the project was created with."
+    )
+
+    class Meta:
+        ordering = ("id",)

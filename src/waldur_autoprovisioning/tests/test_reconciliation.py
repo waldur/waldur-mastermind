@@ -16,6 +16,7 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import User
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import CustomerRoleConcealment, UserRole
+from waldur_core.structure.models import Project
 from waldur_core.structure.tests import factories as structure_factories
 
 
@@ -354,10 +355,7 @@ class ReconciliationTest(TestCase):
         self.assertEqual(_active_roles(user), {CustomerRole.SUPPORT.name})
 
     def test_project_role_is_reconciled_for_an_existing_project(self, _):
-        project = structure_factories.ProjectFactory(
-            customer=self.customer, name="alice"
-        )
-        self._rule(
+        rule = self._rule(
             create_project=True,
             customer_role=None,
             project_role=ProjectRole.ADMIN,
@@ -365,10 +363,14 @@ class ReconciliationTest(TestCase):
             user_claims={"roles": ["x"]},
         )
         user = _user(username="alice", details={"roles": ["x"]})
+        project = Project.available_objects.get(customer=self.customer, name="alice")
+        self.assertTrue(project.has_user(user, ProjectRole.ADMIN))
+        rule.project_role = ProjectRole.MANAGER
+        rule.save()
 
         reconcile_autoprovisioned_roles(user)
 
-        self.assertTrue(project.has_user(user, ProjectRole.ADMIN))
+        self.assertTrue(project.has_user(user, ProjectRole.MANAGER))
 
     def test_dry_run_writes_nothing(self, _):
         user = _user(details={"roles": ["acme-owner"]})

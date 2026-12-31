@@ -18,11 +18,14 @@ name for reconciliation against ``RoleAvailability``, which is a different thing
 
 import logging
 from dataclasses import dataclass
+from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
+from django.db.models import Field, Q
 from rest_framework.exceptions import ValidationError
 
-from waldur_autoprovisioning.models import Rule
+from waldur_autoprovisioning.models import GRANT_SOURCE_PREFIX, ProvisionedProject, Rule
+from waldur_core.core.mixins import distinct_project_names
 from waldur_core.core.models import User
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.models import UserRole
@@ -32,7 +35,8 @@ from waldur_core.structure.models import Customer, Project
 logger = logging.getLogger(__name__)
 
 GRANT_REASON = "Auto-provisioning rule '{name}' matched the user"
-REVOKE_REASON = "Auto-provisioning rule '{name}' no longer matches the user"
+REVOKE_REASON_PREFIX = "Auto-provisioning rule "
+REVOKE_REASON = REVOKE_REASON_PREFIX + "'{name}' no longer matches the user"
 
 
 @dataclass(frozen=True)
@@ -107,28 +111,112 @@ def resolve_customer(rule: Rule, user: User) -> CustomerResolution:
     )
 
 
+PROJECT_NAME_LIMIT = cast(int, cast(Field, Project._meta.get_field("name")).max_length)
+
+
+def get_resolved_name(rule: Rule, user: User) -> str:
+    """The name ``rule`` resolves for ``user``, as ``ProvisionedProject`` stores it."""
+    return rule.resolve_project_name(user)[:PROJECT_NAME_LIMIT]
+
+
+def _find_own_project(rule: Rule, user: User, customer: Customer) -> Project | None:
+    """The project created for ``user`` by ``rule``, or by another rule under the
+    name ``rule`` resolves."""
+    removals = UserRole.objects.filter(
+        user=user,
+        content_type=ContentType.objects.get_for_model(Project),
+        source__startswith=GRANT_SOURCE_PREFIX,
+        is_active=False,
+    ).exclude(revoke_reason__startswith=REVOKE_REASON_PREFIX)
+    records = (
+        ProvisionedProject.objects.filter(
+            user=user, project__customer=customer, project__is_removed=False
+        )
+        .filter(Q(rule=rule) | Q(resolved_name=get_resolved_name(rule, user)))
+        .select_related("project")
+    )
+    # The rule's own project first.
+    for record in sorted(records, key=lambda record: record.rule_id != rule.id):
+        if record.project.name == record.project_name:
+            return record.project
+        # It was renamed, maybe because it was handed to others. It stays the
+        # user's unless a person has taken a role from them that a rule gave.
+        if not removals.filter(object_id=record.project_id).exists():
+            return record.project
+    return None
+
+
+def find_project(
+    rule: Rule, user: User, customer: Customer
+) -> tuple[Project | None, str]:
+    """The project ``rule`` leads ``user`` to, or None and the name to give it.
+
+    A name that is the same for every user leads all of them to one project. Any
+    other depends on the user, who may have chosen it to match a project of
+    others, so it only leads to one created for them, or to one of that name
+    where they already hold the role the rule grants.
+    """
+    name = rule.resolve_project_name(user)
+    available = Project.available_objects.filter(customer=customer).order_by("pk")
+    if not rule.names_projects_by_user:
+        return available.filter(name=name).first(), name
+
+    project = _find_own_project(rule, user, customer)
+    if project is None:
+        project = available.filter(
+            name=name,
+            id__in=UserRole.objects.filter(
+                user=user,
+                content_type=ContentType.objects.get_for_model(Project),
+                role=rule.project_role or ProjectRole.ADMIN,
+                is_active=True,
+            ).values("object_id"),
+        ).first()
+    if project is not None:
+        return project, project.name
+
+    return None, next(
+        candidate
+        for candidate in distinct_project_names(name, user.username, PROJECT_NAME_LIMIT)
+        if not available.filter(name=candidate).exists()
+    )
+
+
 def has_provisioned_project(rule: Rule, user: User, customer: Customer) -> bool:
     """Has ``rule`` already provisioned its project for ``user``?
 
-    A rule creates its project once per user. Either of these counts as proof,
-    whether the role is still active or has been revoked:
+    A rule creates its project once per user. Any of these counts as proof,
+    deleted projects included, and whether a role is still active or has been
+    revoked:
 
     - a project role granted under the rule's own ``grant_source``. This still
       holds after the project is renamed or deleted, because deleting a project
       revokes its role rows rather than removing them;
-    - any role the user has held on a project with the name the rule resolves
-      in ``customer``, deleted projects included. Grants made before ``source``
-      existed are empty, so without this check those users would get a
-      deleted project back on their next login.
+    - a project recorded as created by the rule for the user;
+    - any role the user has held on a project created for them under the name
+      the rule resolves, or having that name in ``customer``. Grants made before
+      ``source`` existed are empty, so without this check those users would get
+      a deleted project back on their next login.
     """
     held = UserRole.objects.filter(
         user=user, content_type=ContentType.objects.get_for_model(Project)
     )
     if held.filter(source=rule.grant_source).exists():
         return True
+    name = rule.resolve_project_name(user)
+    records = ProvisionedProject.objects.filter(user=user)
+    # Wherever the project is by now: it may have moved to another organization.
+    if records.filter(rule=rule).exists():
+        return True
     # objects, not available_objects: a soft-deleted project still counts.
     project_ids = Project.objects.filter(
-        customer=customer, name=rule.resolve_project_name(user)
+        Q(name=name)
+        | Q(
+            id__in=records.filter(resolved_name=get_resolved_name(rule, user)).values(
+                "project_id"
+            )
+        ),
+        customer=customer,
     ).values("id")
     return held.filter(object_id__in=project_ids).exists()
 
@@ -176,9 +264,7 @@ def get_asserted_grants(user: User, rules=None) -> dict:
             # The API requires a project role, but rules created by fixtures or
             # by hand may omit it; ADMIN has always been the implicit default.
             project_role = rule.project_role or ProjectRole.ADMIN
-            project = Project.available_objects.filter(
-                name=rule.resolve_project_name(user), customer=customer
-            ).first()
+            project, _ = find_project(rule, user, customer)
             if project is not None:
                 asserted[_scope_key(project, project_role.id)] = (
                     project,

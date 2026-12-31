@@ -1,4 +1,3 @@
-import itertools
 from datetime import datetime, time
 from typing import cast
 
@@ -17,7 +16,10 @@ from rest_framework import serializers
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
 from waldur_core.core.enums import ReviewStates
-from waldur_core.core.mixins import ProjectNameTemplateMixin
+from waldur_core.core.mixins import (
+    ProjectNameTemplateMixin,
+    distinct_project_names,
+)
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import (
     RoleChange,
@@ -147,12 +149,6 @@ class GroupInvitation(
                     "has been moved. It has to be saved again first."
                 )
             )
-
-    @property
-    def names_projects_by_requester(self) -> bool:
-        """Whether the names of the projects it creates differ by requester."""
-        template = self.project_name_template
-        return not template or "{" in template or "}" in template
 
     def cancel(self):
         self.is_active = False
@@ -428,23 +424,12 @@ class PermissionRequest(core_mixins.ReviewMixin, core_models.UuidMixin):
                 {"project_name": _("A project with this name already exists.")}
             )
 
-    def _project_names(self, name):
-        """``name``, then others that tell the requester apart from whoever has
-        a project of that name."""
+    def _own_project(self, name):
+        """The requester's project of that name, or None and a free name."""
         limit = cast(
             int, cast(models.Field, Project._meta.get_field("name")).max_length
         )
-        yield name[:limit]
-        username = self.created_by.username
-        if username not in name:
-            yield f"{name[: limit - len(username) - 3]} ({username})"
-        for number in itertools.count(2):
-            suffix = f" ({number})"
-            yield name[: limit - len(suffix)] + suffix
-
-    def _own_project(self, name):
-        """The requester's project of that name, or None and a free name."""
-        for candidate in self._project_names(name):
+        for candidate in distinct_project_names(name, self.created_by.username, limit):
             joinable = self._joinable_projects(candidate)
             if joinable:
                 return joinable[0], candidate
@@ -467,7 +452,7 @@ class PermissionRequest(core_mixins.ReviewMixin, core_models.UuidMixin):
         # Checked again here, as the project may have appeared since.
         self.validate_project_name()
         name = self._get_project_name()
-        if self.project_name or self.invitation.names_projects_by_requester:
+        if self.project_name or self.invitation.names_projects_by_user:
             project, name = self._own_project(name)
         else:
             project = (
