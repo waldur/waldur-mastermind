@@ -560,12 +560,18 @@ class WorkspaceAnnouncementsTest(HpcWorkspaceTestBase):
         }
         self.offering.save()
         start = timezone.now() + datetime.timedelta(days=1)
-        for state in (MaintenanceState.SCHEDULED, MaintenanceState.DRAFT):
+        own = factories.ServiceProviderFactory(customer=self.offering.customer)
+        for state, provider in (
+            (MaintenanceState.SCHEDULED, own),
+            (MaintenanceState.DRAFT, own),
+            (MaintenanceState.SCHEDULED, factories.ServiceProviderFactory()),
+        ):
             factories.MaintenanceAnnouncementOfferingFactory(
                 offering=self.offering,
                 impact_level=ImpactLevel.PARTIAL_OUTAGE,
                 affected_partitions=["gpu"],
                 maintenance=factories.MaintenanceAnnouncementFactory(
+                    service_provider=provider,
                     state=state,
                     scheduled_start=start,
                     scheduled_end=start + datetime.timedelta(hours=4),

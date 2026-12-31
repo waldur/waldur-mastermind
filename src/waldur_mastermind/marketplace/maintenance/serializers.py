@@ -1,5 +1,6 @@
 from typing import Literal, cast
 
+from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -41,6 +42,9 @@ class MaintenanceAnnouncementOfferingSerializer(serializers.HyperlinkedModelSeri
         "partial outage.",
     )
     offering_name = serializers.CharField(read_only=True, source="offering.name")
+
+    # The field naming the announcement, or the template, the offering is linked to.
+    announcement_field = "maintenance"
 
     def get_impact_level_display(
         self, obj: models.MaintenanceAnnouncementOffering
@@ -95,6 +99,21 @@ class MaintenanceAnnouncementOfferingSerializer(serializers.HyperlinkedModelSeri
             )
         return value
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        def value(name):
+            return attrs[name] if name in attrs else getattr(self.instance, name)
+
+        # Rights are checked on the announcement alone, and a published one can
+        # reserve the cluster of the offerings it names.
+        service_provider = value(self.announcement_field).service_provider
+        if value("offering").customer_id != service_provider.customer_id:
+            raise serializers.ValidationError(
+                {"offering": _("The offering belongs to another service provider.")}
+            )
+        return attrs
+
     def validate_affected_partitions(self, value):
         if not isinstance(value, list) or not all(
             isinstance(name, str) and name.strip() for name in value
@@ -105,7 +124,7 @@ class MaintenanceAnnouncementOfferingSerializer(serializers.HyperlinkedModelSeri
 
 class MaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerializer):
     affected_offerings = MaintenanceAnnouncementOfferingSerializer(
-        source="affected_offerings.all",
+        source="own_affected_offerings",
         many=True,
         read_only=True,
     )
@@ -184,14 +203,29 @@ class MaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerializer):
 
     def validate_service_provider(self, value):
         user = self.context["request"].user
-        if user.is_staff:
-            return value
-        if not maintenance_permissions.has_maintenance_announcement_permission(
-            self.context["request"], value
+        if (
+            not user.is_staff
+            and not maintenance_permissions.has_maintenance_announcement_permission(
+                self.context["request"], value
+            )
         ):
             raise PermissionDenied(
                 "You do not have permission to manage maintenance announcements "
                 "for this service provider."
+            )
+        if (
+            self.instance is not None
+            and value != self.instance.service_provider
+            and any(
+                link.offering.customer_id != value.customer_id
+                for link in self.instance.own_affected_offerings
+            )
+        ):
+            raise serializers.ValidationError(
+                _(
+                    "Offerings of the current service provider are linked. "
+                    "Unlink them first."
+                )
             )
         return value
 
@@ -200,10 +234,18 @@ class MaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerializer):
         validated_data["created_by"] = request.user
         return super().create(validated_data)
 
+    def update(self, instance, validated_data):
+        provider = validated_data.get("service_provider", instance.service_provider)
+        if provider != instance.service_provider:
+            # Links left from before an offering moved are not shown, and must
+            # not take effect because the offering is the new provider's.
+            instance.remove_foreign_links()
+        return super().update(instance, validated_data)
+
 
 class PublicMaintenanceAnnouncementSerializer(serializers.HyperlinkedModelSerializer):
     affected_offerings = MaintenanceAnnouncementOfferingSerializer(
-        source="affected_offerings.all",
+        source="own_affected_offerings",
         many=True,
         read_only=True,
     )
@@ -253,6 +295,8 @@ class MaintenanceAnnouncementOfferingTemplateSerializer(
     offering_name = serializers.CharField(read_only=True, source="offering.name")
     offering_uuid = serializers.UUIDField(read_only=True, source="offering.uuid")
 
+    announcement_field = "maintenance_template"
+
     class Meta(MaintenanceAnnouncementOfferingSerializer.Meta):
         model = models.MaintenanceAnnouncementOfferingTemplate
         fields = [
@@ -297,7 +341,7 @@ class MaintenanceAnnouncementOfferingTemplateSerializer(
 
 class MaintenanceAnnouncementTemplateSerializer(MaintenanceAnnouncementSerializer):
     affected_offerings = MaintenanceAnnouncementOfferingTemplateSerializer(
-        source="affected_offerings.all",
+        source="own_affected_offerings",
         many=True,
         read_only=True,
     )

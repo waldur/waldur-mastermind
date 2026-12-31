@@ -284,8 +284,12 @@ class MaintenanceAnnouncementSignalsTest(TransactionTestCase):
         )
 
         # Add affected offerings
-        offering1 = factories.OfferingFactory(name="Service A")
-        offering2 = factories.OfferingFactory(name="Service B")
+        offering1 = factories.OfferingFactory(
+            name="Service A", customer=self.service_provider.customer
+        )
+        offering2 = factories.OfferingFactory(
+            name="Service B", customer=self.service_provider.customer
+        )
 
         factories.MaintenanceAnnouncementOfferingFactory(
             maintenance=maintenance,

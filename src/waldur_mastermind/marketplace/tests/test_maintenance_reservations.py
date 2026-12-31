@@ -6,7 +6,6 @@ from rest_framework import status, test
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import OfferingRole
-from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -32,6 +31,9 @@ class DesiredReservationsTest(test.APITestCase):
     def setUp(self):
         self.offering = factories.OfferingFactory(type=SITE_AGENT_OFFERING, shared=True)
         enable(self.offering)
+        self.service_provider = factories.ServiceProviderFactory(
+            customer=self.offering.customer
+        )
         self.start = timezone.now() + datetime.timedelta(days=3)
 
     def announce(self, impact, state=MaintenanceState.SCHEDULED, partitions=()):
@@ -39,9 +41,7 @@ class DesiredReservationsTest(test.APITestCase):
             state=state,
             scheduled_start=self.start,
             scheduled_end=self.start + datetime.timedelta(hours=12),
-            service_provider=factories.ServiceProviderFactory(
-                customer=structure_factories.CustomerFactory()
-            ),
+            service_provider=self.service_provider,
         )
         factories.MaintenanceAnnouncementOfferingFactory(
             maintenance=maintenance,

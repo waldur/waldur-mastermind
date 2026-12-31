@@ -6,6 +6,7 @@ from operator import attrgetter
 from typing import TYPE_CHECKING, Any, cast
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import Prefetch
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -20,7 +21,10 @@ from waldur_mastermind.notifications.settings_groups import (
 )
 
 if TYPE_CHECKING:
-    from waldur_mastermind.marketplace.maintenance.models import MaintenanceAnnouncement
+    from waldur_mastermind.marketplace.maintenance.models import (
+        MaintenanceAnnouncement,
+        MaintenanceAnnouncementOffering,
+    )
 
 
 logger = logging.getLogger(__name__)
@@ -286,18 +290,26 @@ def cleanup_admin_announcement_on_maintenance_deletion(sender, instance, **kwarg
 def load_announcement_maintenances(announcements, ctx):
     """The maintenance announcement behind each admin announcement, with its
     provider and affected offerings, in two queries."""
-    # marketplace's model, reached through the relation rather than imported.
+    # marketplace's models, reached through the relations rather than imported.
     maintenance_model = cast(
         "type[MaintenanceAnnouncement]",
         AdminAnnouncement._meta.get_field("maintenance_announcement").related_model,
     )
+    links = maintenance_model._meta.get_field("affected_offerings").related_model
     return {
         maintenance.admin_announcement_id: maintenance
         for maintenance in maintenance_model.objects.filter(
             admin_announcement_id__in=[a.pk for a in announcements]
         )
         .select_related("service_provider__customer")
-        .prefetch_related("affected_offerings__offering")
+        .prefetch_related(
+            Prefetch(
+                "affected_offerings",
+                cast("type[MaintenanceAnnouncementOffering]", links)
+                .objects.of_own_provider()
+                .select_related("offering"),
+            )
+        )
     }
 
 

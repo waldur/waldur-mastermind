@@ -181,6 +181,9 @@ class MaintenanceAnnouncementSyncTest(testcases.TransactionTestCase):
             "Service will be temporarily unavailable",
         )
 
+        task.sync_affected_maintenance_offerings(local_maintenance, [])
+        self.assertFalse(local_maintenance.affected_offerings.exists())
+
     def test_sync_skips_non_remote_service_provider(self):
         """Test that sync skips service providers without remote offerings."""
         non_remote_sp = models.ServiceProvider.objects.create(

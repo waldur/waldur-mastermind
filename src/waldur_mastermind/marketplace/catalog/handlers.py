@@ -8,6 +8,7 @@ from waldur_core.permissions import models as permission_models
 from waldur_core.structure import events as structure_events
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
+from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import tasks as catalog_tasks
@@ -113,6 +114,16 @@ def delete_service_setting_when_offering_is_deleted(
         return
 
     service_settings.delete()
+
+
+def refuse_to_move_project_with_offering_that_must_stay(
+    event: structure_events.ProjectMoving,
+):
+    project = event.project
+    for offering in catalog_models.Offering.objects.filter(
+        project=project, customer=project.customer
+    ):
+        dependents.guard(dependents.Changes.OFFERING_MOVED, offering, None)
 
 
 def update_customer_of_offering_if_project_has_been_moved(

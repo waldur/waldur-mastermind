@@ -5,6 +5,7 @@ decides which reservations should exist; the site agent only reconciles the
 cluster with that list, so the rules live here:
 
 - only published announcements (scheduled or in progress) are reserved;
+- only the offering's own provider may have its cluster reserved;
 - a full outage reserves all of the offering's nodes, a partial outage only
   the partitions it names (none named: it stays a notice, as do degraded
   performance and no impact);
@@ -68,7 +69,8 @@ def desired_reservations(offering, now=None) -> list[dict]:
         return []
     now = now or timezone.now()
     rows = (
-        models.MaintenanceAnnouncementOffering.objects.filter(
+        models.MaintenanceAnnouncementOffering.objects.of_own_provider()
+        .filter(
             offering=offering,
             maintenance__state__in=RESERVED_STATES,
             impact_level__in=RESERVED_IMPACTS,

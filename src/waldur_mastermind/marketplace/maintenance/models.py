@@ -1,5 +1,5 @@
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db import models
 from django.utils import timezone
@@ -22,7 +22,31 @@ if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import RelatedManager
 
 
+class OwnOfferingsMixin:
+    """For an announcement or a template of one."""
+
+    if TYPE_CHECKING:
+        affected_offerings: RelatedManager[Any]
+        service_provider: Any
+
+    @property
+    def own_affected_offerings(self) -> list:
+        """The links to offerings of its provider, which it speaks for. One to
+        another provider's is left from before that offering moved."""
+        return [
+            link
+            for link in self.affected_offerings.all()
+            if link.offering.customer_id == self.service_provider.customer_id
+        ]
+
+    def remove_foreign_links(self) -> None:
+        self.affected_offerings.exclude(
+            offering__customer=self.service_provider.customer
+        ).delete()
+
+
 class MaintenanceAnnouncement(
+    OwnOfferingsMixin,
     core_models.UuidMixin,
     core_models.NameMixin,
     TimeStampedModel,
@@ -192,7 +216,21 @@ class MaintenanceAnnouncement(
         return f"{self.name} - {self.state}"
 
 
+class MaintenanceAnnouncementOfferingQuerySet(models.QuerySet):
+    def of_own_provider(self):
+        """Leave out links to offerings of another provider: an announcement
+        speaks only for its own. The offering may have moved since."""
+        return self.filter(
+            offering__customer=models.F("maintenance__service_provider__customer")
+        )
+
+
 class MaintenanceAnnouncementOffering(core_models.UuidMixin, TimeStampedModel):
+    objects = cast(
+        "MaintenanceAnnouncementOfferingQuerySet",
+        MaintenanceAnnouncementOfferingQuerySet.as_manager(),
+    )
+
     maintenance = models.ForeignKey(
         MaintenanceAnnouncement,
         on_delete=models.CASCADE,
@@ -236,7 +274,7 @@ class MaintenanceAnnouncementOffering(core_models.UuidMixin, TimeStampedModel):
 
 
 class MaintenanceAnnouncementTemplate(
-    core_models.UuidMixin, core_models.NameMixin, TimeStampedModel
+    OwnOfferingsMixin, core_models.UuidMixin, core_models.NameMixin, TimeStampedModel
 ):
     message = models.CharField(_("message"), max_length=2000, blank=True)
     maintenance_type = models.PositiveSmallIntegerField(

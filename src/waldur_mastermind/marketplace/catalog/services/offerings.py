@@ -276,6 +276,7 @@ def move_offering(
             raise rf_exceptions.ValidationError(
                 _("Offering is already assigned to the target provider.")
             )
+        dependents.guard(dependents.Changes.OFFERING_MOVED, offering, actor)
         if not preserve_permissions:
             dependents.guard(dependents.Changes.OFFERING_TEAM_DROPPED, offering, actor)
         old_customer = offering.customer

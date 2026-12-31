@@ -2318,13 +2318,15 @@ class MaintenanceAnnouncementPullTask(BackgroundPullTask):
         )
         return local_maintenance
 
+    @transaction.atomic
     def sync_affected_maintenance_offerings(
         self, local_maintenance, remote_affected_offerings
     ):
         """Sync affected offerings for a maintenance announcement."""
+        # Also when the remote one has none left.
+        local_maintenance.affected_offerings.all().delete()
         if not remote_affected_offerings:
             return
-        local_maintenance.affected_offerings.all().delete()
 
         # Collect all offering names from remote affected offerings
         offering_names = [

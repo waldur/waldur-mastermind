@@ -38,6 +38,16 @@ class StructureEventSubscriptionsTest(SimpleTestCase):
             with self.subTest(handler.__qualname__):
                 self.assertEqual(tiers.get(handler), tier)
 
+    def test_a_project_move_can_be_refused(self):
+        self.assertEqual(
+            self.tiers(structure_events.ProjectMoving),
+            {
+                catalog_handlers.refuse_to_move_project_with_offering_that_must_stay: (
+                    T.IN_TRANSACTION
+                )
+            },
+        )
+
     def test_an_import_only_has_reactions(self):
         # The importers, the OpenStack restore actions and the Rancher node
         # task create the marketplace resource with a call: no subscriber may
