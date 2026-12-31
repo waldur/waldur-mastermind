@@ -1,0 +1,124 @@
+# Relations that an update accepts, as "<module>.<view> <field> -- <why it is safe>".
+# See test_update_relations.py. Name the check that covers the object the request
+# names, not the one that covers the object as it was.
+waldur_core.checklist.views.ChecklistAdminView customer -- only staff may change it (perform_update)
+waldur_core.checklist.views.QuestionDependencyViewSet depends_on_question -- one of another form is limited by outside_source_error()
+waldur_core.checklist.views.QuestionDependencyViewSet question -- only staff may move it to another form (ChecklistEditGuardMixin)
+waldur_core.checklist.views.QuestionsAdminView checklist -- only staff may move it to another form (ChecklistEditGuardMixin)
+waldur_core.checklist.views.QuestionsAdminView parent -- must be a question of the same form
+waldur_core.checklist.views.QuestionsAdminView prefill_from -- one of another form is limited by outside_source_error()
+waldur_core.checklist.views.QuestionsAdminView required_when_question -- must be a question of the same form
+waldur_core.checklist.views.QuestionsAdminView section -- must be a question of the same form
+waldur_core.checklist.views.QuestionsAdminView sum_of -- must be a question of the same form
+waldur_core.structure.views.AccessSubnetViewSet offerings -- must be consumed by the organization (resolve_access_subnet_offerings)
+waldur_core.structure.views.CustomerViewSet project_metadata_checklist -- only staff may change it (staff_only_fields)
+waldur_core.structure.views.ProjectViewSet affiliation_uuid -- reference data, the same for everyone
+waldur_core.structure.views.ProjectViewSet science_sub_domain -- reference data, the same for everyone
+waldur_core.structure.views.ProjectViewSet type -- reference data, the same for everyone
+waldur_core.users.views.GroupInvitationViewSet project_role -- must be a project role; _check_may_offer() checks the caller may have projects created
+waldur_core.users.views.GroupInvitationViewSet role -- _check_may_offer() checks again that the caller may offer the new role in the new scope
+waldur_core.users.views.GroupInvitationViewSet scope -- _check_may_offer() checks again that the caller may offer the new role in the new scope
+waldur_core.users.views.InvitationViewSet role -- validate_role_change() checks the caller may grant it
+waldur_mastermind.infosystem.drim.views.DRGateViewSet environment -- a change is refused in validate()
+waldur_mastermind.infosystem.drim.views.DRProfileViewSet customer -- a change is refused in validate()
+waldur_mastermind.infosystem.drim.views.DRProfileViewSet target_offering -- must be visible to the caller
+waldur_mastermind.infosystem.drim.views.DRProfileViewSet target_project -- must belong to the profile's organization
+waldur_mastermind.infosystem.drim.views.DRStoreViewSet customer -- a change is refused in validate()
+waldur_mastermind.infosystem.views.ComponentViewSet category -- reference data, the same for everyone
+waldur_mastermind.infosystem.views.ComponentViewSet intended_plan -- must be available to the organization
+waldur_mastermind.infosystem.views.InfosystemEnvironmentViewSet project -- must belong to the same organization; may_reach_project() checks the caller
+waldur_mastermind.infosystem.views.InfosystemEnvironmentViewSet.update_dr_policy profiles -- must belong to the infosystem's organization
+waldur_mastermind.infosystem.views.InfosystemEnvironmentViewSet.update_dr_policy store -- must belong to the infosystem's organization
+waldur_mastermind.infosystem.views.OfferingPromiseViewSet offering -- a change is refused in validate()
+waldur_mastermind.invoices.views.ProjectCreditViewSet project -- validate_project() checks ownership of the new project's organization
+waldur_mastermind.marketplace.accounts.views.OfferingUsersViewSet offering -- a change is refused in validate()
+waldur_mastermind.marketplace.accounts.views.OfferingUsersViewSet offering_uuid -- a change is refused in validate()
+waldur_mastermind.marketplace.accounts.views.OfferingUsersViewSet user -- a change is refused in validate()
+waldur_mastermind.marketplace.accounts.views.OfferingUsersViewSet user_uuid -- a change is refused in validate()
+waldur_mastermind.marketplace.accounts.views.RobotAccountViewSet responsible_user -- must be users of the account's resource
+waldur_mastermind.marketplace.accounts.views.RobotAccountViewSet users -- must be users of the account's resource
+waldur_mastermind.marketplace.catalog.views.OfferingRoleViewSet offering -- dropped on update in validate()
+waldur_mastermind.marketplace.maintenance.views.MaintenanceAnnouncementOfferingTemplateViewSet maintenance_template -- validate_maintenance_template() checks rights on the new template
+waldur_mastermind.marketplace.maintenance.views.MaintenanceAnnouncementOfferingTemplateViewSet offering -- must belong to the template's provider
+waldur_mastermind.marketplace.maintenance.views.MaintenanceAnnouncementOfferingViewSet maintenance -- validate_maintenance() checks rights on the new announcement
+waldur_mastermind.marketplace.maintenance.views.MaintenanceAnnouncementOfferingViewSet offering -- must belong to the announcement's provider
+waldur_mastermind.marketplace.maintenance.views.MaintenanceAnnouncementTemplateViewSet service_provider -- validate_service_provider() checks rights on the new provider
+waldur_mastermind.marketplace.maintenance.views.MaintenanceAnnouncementViewSet service_provider -- validate_service_provider() checks rights on the new provider
+waldur_mastermind.marketplace.orders.views.CustomerOrderAutoApprovalViewSet customer -- dropped in update()
+waldur_mastermind.marketplace.orders.views.ProjectOrderAutoApprovalViewSet project -- dropped in update()
+waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet.update_partition partition_uuid -- names what is updated, looked up in the offering
+waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet.update_qos qos_uuid -- names what is updated, looked up in the offering
+waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet.update_software_catalog catalog -- _ensure_catalog_may_be_linked() checks that a catalog pushed by a provider is the offering's own; others are for everyone
+waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet.update_software_catalog offering_catalog_uuid -- names what is updated, looked up in the offering
+waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet.update_software_catalog partition -- must be a partition of the offering
+waldur_mastermind.marketplace.resource_projects.views.ConsumerResourceProjectViewSet resource -- a change is refused in validate_resource()
+waldur_mastermind.marketplace.resource_projects.views.ProviderResourceProjectViewSet resource -- a change is refused in validate_resource()
+waldur_mastermind.marketplace.usage.views.ComponentUserUsageLimitViewSet component -- must be a component of the resource's offering
+waldur_mastermind.marketplace.usage.views.ComponentUserUsageLimitViewSet user -- the person must be in the project of the resource
+waldur_mastermind.marketplace_metrics.views.MetricDefinitionViewSet owner_customer -- a change is refused in validate()
+waldur_mastermind.marketplace_metrics.views.MetricDefinitionViewSet retention_policy -- reference data, the same for everyone
+waldur_mastermind.marketplace_metrics.views.MetricGoalViewSet offering_metric -- a change is refused in validate()
+waldur_mastermind.marketplace_metrics.views.MetricGoalViewSet project -- a change is refused in validate()
+waldur_mastermind.marketplace_metrics.views.OfferingMetricViewSet definition -- a change is refused in validate()
+waldur_mastermind.marketplace_metrics.views.OfferingMetricViewSet offering -- a change is refused in validate()
+waldur_mastermind.marketplace_site_agent.views.AgentIdentityViewSet offering -- validate_offering() refuses a change
+waldur_mastermind.policy.views.OfferingEstimatedCostPolicyViewSet organization_groups -- reference data, the same for everyone
+waldur_mastermind.policy.views.OfferingEstimatedCostPolicyViewSet scope -- validate_scope() checks ownership of the new offering's organization
+waldur_mastermind.policy.views.OfferingUsagePolicyViewSet organization_groups -- reference data, the same for everyone
+waldur_mastermind.policy.views.OfferingUsagePolicyViewSet scope -- validate_scope() checks ownership of the new offering's organization
+waldur_mastermind.policy.views.ProjectEstimatedCostPolicyViewSet resource -- must belong to the policy's project
+waldur_mastermind.policy.views.ProjectEstimatedCostPolicyViewSet scope -- validate_scope() checks ownership of the new project's organization
+waldur_mastermind.policy.views.SlurmPeriodicUsagePolicyViewSet organization_groups -- reference data, the same for everyone
+waldur_mastermind.policy.views.SlurmPeriodicUsagePolicyViewSet scope -- validate_scope() checks ownership of the new offering's organization
+waldur_mastermind.promotions.views.CampaignViewSet offerings -- must belong to the campaign's provider
+waldur_mastermind.promotions.views.CampaignViewSet required_offerings -- must belong to the campaign's provider
+waldur_mastermind.proposal.views.CallWorkflowStepNotificationRuleViewSet notified_proposal_roles -- reference data, the same for everyone
+waldur_mastermind.proposal.views.CallWorkflowStepNotificationRuleViewSet proposal_role -- must belong to the rule's call
+waldur_mastermind.proposal.views.CallWorkflowStepNotificationRuleViewSet workflow_step -- a change is refused in validate_workflow_step()
+waldur_mastermind.proposal.views.ExpertContractViewSet call -- a change is refused in validate()
+waldur_mastermind.proposal.views.ExpertContractViewSet round -- a change is refused in validate()
+waldur_mastermind.proposal.views.ExpertContractViewSet user -- a change is refused in validate()
+waldur_mastermind.proposal.views.ProposalProjectRoleMappingViewSet project_role -- only names the role given in projects the call creates
+waldur_mastermind.proposal.views.ProposalViewSet.awarded_resource_detail plan -- must be a plan of the awarded offering
+waldur_mastermind.proposal.views.ProposalViewSet.awarded_resource_detail requested_offering_uuid -- looked up in the proposal's call
+waldur_mastermind.proposal.views.ProposalViewSet.resource_detail call_resource_template_uuid -- a change is refused in _validate_move()
+waldur_mastermind.proposal.views.ProposalViewSet.resource_detail requested_offering_uuid -- _validate_move() looks it up in the proposal's call
+waldur_mastermind.proposal.views.ProtectedCallViewSet compliance_checklist -- must be a form the caller may see (CallFormField)
+waldur_mastermind.proposal.views.ProtectedCallViewSet order_author_user -- must hold a role on the call or its organization
+waldur_mastermind.proposal.views.ProtectedCallViewSet panel_chair -- must be a panel member of the call
+waldur_mastermind.proposal.views.ProtectedCallViewSet panel_vice_chair -- must be a panel member of the call
+waldur_mastermind.proposal.views.ProtectedCallViewSet predecessor_calls -- the caller must be allowed to update each new one
+waldur_mastermind.proposal.views.ProtectedCallViewSet team_rounds -- must be rounds of the call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.notification_override_detail step -- a change is refused in validate()
+waldur_mastermind.proposal.views.ProtectedCallViewSet.offering_detail plan -- must be a plan of the offering
+waldur_mastermind.proposal.views.ProtectedCallViewSet.offering_detail request_checklist -- must fit the call and its organization (validate_request_checklist)
+waldur_mastermind.proposal.views.ProtectedCallViewSet.offering_detail rounds -- must be rounds of the call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.panel_detail chair -- must be a member of the panel
+waldur_mastermind.proposal.views.ProtectedCallViewSet.panel_detail members -- must be panel members of the call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.panel_detail science_domains -- reference data, the same for everyone
+waldur_mastermind.proposal.views.ProtectedCallViewSet.panel_detail science_sub_domains -- reference data, the same for everyone
+waldur_mastermind.proposal.views.ProtectedCallViewSet.resource_pool_detail requested_offering -- not saved: a pool keeps its component
+waldur_mastermind.proposal.views.ProtectedCallViewSet.resource_template_detail requested_offering -- must be an offering of the call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.schedule_round step_uuid -- looked up in the round's call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.workflow_step_detail approved_by_step -- must be one of the step's inputs, of the same call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.workflow_step_detail assigns_roles -- must be of the step's call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.workflow_step_detail checklist -- must fit the call and its organization
+waldur_mastermind.proposal.views.ProtectedCallViewSet.workflow_step_detail completer_proposal_role -- must be of the step's call
+waldur_mastermind.proposal.views.ProtectedCallViewSet.workflow_step_detail input_steps -- must be of the step's call
+waldur_mastermind.proposal.views.ReviewerProfileAffiliationViewSet organization -- names an employer, which grants nothing; it is read to find conflicts of interest
+waldur_mastermind.proposal.views.ReviewerProfileExpertiseViewSet expertise_category -- reference data, the same for everyone
+waldur_mastermind.proposal.views.RoundMeetingNoteViewSet removed_documents -- only the note's own documents are looked up
+waldur_mastermind.support.views.ProviderCannedResponseViewSet provider_helpdesk -- only staff may change it (StaffWritableFieldsMixin)
+waldur_mastermind.support.views.ProviderHelpdeskViewSet service_provider -- only staff may change it (StaffWritableFieldsMixin)
+waldur_mastermind.support.views.ProviderSupportUserViewSet provider_helpdesk -- only staff may change it (StaffWritableFieldsMixin)
+waldur_mastermind.support.views.ProviderSupportUserViewSet user -- only staff may change it (StaffWritableFieldsMixin)
+waldur_openportal.views.ProjectTemplateViewSet customer -- must be reachable by the caller's roles
+waldur_openportal.views.ProjectTemplateViewSet offerings -- must be reachable by the caller's roles
+waldur_openportal.views.ProjectTemplateViewSet provider -- update() and partial_update() check ownership of the new provider
+waldur_openportal.views.UnmanagedProjectViewSet affiliation_uuid -- reference data, the same for everyone
+waldur_openportal.views.UnmanagedProjectViewSet science_sub_domain -- reference data, the same for everyone
+waldur_openportal.views.UnmanagedProjectViewSet type -- reference data, the same for everyone
+waldur_openstack.views.ListenerViewSet default_pool -- must belong to the listener's load balancer
+waldur_openstack.views.PortViewSet target_tenant -- read on create alone; not a field of the model
+waldur_openstack.views.TenantViewSet security_groups[].rules[].remote_group -- read on create alone
+waldur_rancher.views.ClusterViewSet ssh_public_key -- read on create alone; not a field of the model
