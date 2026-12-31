@@ -144,6 +144,62 @@ class UpdatePolicyTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
 
+class MovePolicyTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.OfferingUsagePolicyFixture()
+        self.policy = self.fixture.policy
+        self.component = self.fixture.offering_usage_component
+        self.offering = marketplace_factories.OfferingFactory(
+            customer=self.fixture.offering.customer
+        )
+        self.client.force_authenticate(self.fixture.offering_owner)
+
+    def _add_component(self):
+        return marketplace_factories.OfferingComponentFactory(
+            offering=self.offering, type=self.component.type
+        )
+
+    def _move(self, **payload):
+        response = self.client.patch(
+            factories.OfferingUsagePolicyFactory.get_url(self.policy),
+            {
+                "scope": marketplace_factories.OfferingFactory.get_url(self.offering),
+                **payload,
+            },
+        )
+        self.policy.refresh_from_db()
+        limits = self.policy.component_limits_set.values_list("component", "limit")
+        return response, list(limits)
+
+    def test_given_limits_are_for_the_new_offering(self):
+        component = self._add_component()
+        response, limits = self._move(
+            component_limits_set=[{"type": component.type, "limit": 77}]
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.policy.scope, self.offering)
+        self.assertEqual(limits, [(component.pk, 77)])
+
+    def test_existing_limits_move_along(self):
+        component = self._add_component()
+        limit = self.fixture.component_limit.limit
+        response, limits = self._move()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(limits, [(component.pk, limit)])
+
+    def test_component_the_new_offering_lacks_is_refused(self):
+        limit = self.fixture.component_limit.limit
+        for payload in (
+            {},
+            {"component_limits_set": [{"type": self.component.type, "limit": 77}]},
+        ):
+            response, limits = self._move(**payload)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("component_limits_set", response.data)
+            self.assertEqual(self.policy.scope, self.fixture.offering)
+            self.assertEqual(limits, [(self.component.pk, limit)])
+
+
 @override_settings(task_always_eager=True)
 class OfferingUsagePolicyTriggerTest(test.APITestCase):
     def setUp(self):

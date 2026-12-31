@@ -786,8 +786,13 @@ class OfferingUsagePolicySerializer(OfferingPolicySerializerMixin, PolicySeriali
             component = offering.components.filter(type=component_type).first()
 
             if not component:
-                raise ValidationError(
-                    f"Offering has not component with type {component_type}."
+                raise serializers.ValidationError(
+                    {
+                        "component_limits_set": _(
+                            "The offering has no component of type %s."
+                        )
+                        % component_type
+                    }
                 )
 
             models.OfferingComponentLimit.objects.create(
@@ -804,6 +809,15 @@ class OfferingUsagePolicySerializer(OfferingPolicySerializerMixin, PolicySeriali
     @transaction.atomic
     def update(self, policy, validated_data):
         component_limits = validated_data.pop("component_limits_set", None)
+        scope = validated_data.get("scope", policy.scope)
+        if scope != policy.scope:
+            if component_limits is None:
+                # The limits move along, to the same components of the offering.
+                component_limits = [
+                    {"component": {"type": item.component.type}, "limit": item.limit}
+                    for item in policy.component_limits_set.select_related("component")
+                ]
+            policy.scope = scope
         self._create_or_update(policy, component_limits)
         return super().update(policy, validated_data)
 
