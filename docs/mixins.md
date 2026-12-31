@@ -155,6 +155,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`SyncedOfferingFieldsMixin`](#syncedofferingfieldsmixin) | `waldur_mastermind.marketplace.catalog.serializers` | Marks fields the offering's plugin syncs from an external source as read-only |
 | [`ValidateOnlySerializerMixin`](#validateonlyserializermixin) | `waldur_mastermind.marketplace.catalog.serializers` | No description available |
 | [`OfferingFilterMixin`](#offeringfiltermixin) | `waldur_mastermind.marketplace.filter_mixins` | Mixin to provide common offering-related filters |
+| [`OwnOfferingsMixin`](#ownofferingsmixin) | `waldur_mastermind.marketplace.maintenance.models` | For an announcement or a template of one |
 | [`ProviderOfferingMaintenanceMixin`](#providerofferingmaintenancemixin) | `waldur_mastermind.marketplace.maintenance.views` | Maintenance reservations of a provider offering |
 | [`ProviderOfferingTemplatesMixin`](#providerofferingtemplatesmixin) | `waldur_mastermind.marketplace.offering_templates.views` | Offering templates saved from, and compared with, a provider offering |
 | [`ProviderOfferingOrdersMixin`](#providerofferingordersmixin) | `waldur_mastermind.marketplace.orders.views` | Orders placed for a provider offering |
@@ -2144,6 +2145,14 @@ Marks fields the offering's plugin syncs from an external source as read-only.
 Mixin to provide common offering-related filters.
 
 **Base classes:** `FilterSet`
+
+### OwnOfferingsMixin
+
+**Module:** `waldur_mastermind.marketplace.maintenance.models`
+
+**Description:**
+
+For an announcement or a template of one.
 
 ### ProviderOfferingMaintenanceMixin
 

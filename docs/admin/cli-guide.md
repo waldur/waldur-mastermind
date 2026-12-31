@@ -1147,6 +1147,10 @@ options:
 
 ```
 
+## list_group_invitations_to_review
+
+List active group invitations that their author, or someone who edited them, could not create today. Changes nothing.
+
 ## list_missing_resources
 
 List OpenStack resources which are marked as missing at the backend. Deletion is left to the operator: each resource is linked to a marketplace resource, invoice items and order history.

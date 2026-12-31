@@ -64,6 +64,9 @@ classDiagram
         +string project_billing_visibility
         +Checklist project_metadata_checklist [FK]
         +int grace_period_days
+        +bool membership_review_enabled
+        +bool membership_review_popup
+        +bool membership_review_emails
         +bool allow_project_invitations_before_start
         +string project_slug_template
         +OrganizationGroup organization_groups
@@ -105,6 +108,7 @@ classDiagram
         +JSONField termination_metadata
         +string staff_notes
         +int grace_period_days
+        +bool membership_review_enabled
         +AffiliatedOrganization affiliation [FK]
         +ScienceSubDomain science_sub_domain [FK]
     }

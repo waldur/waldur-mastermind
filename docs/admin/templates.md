@@ -396,6 +396,19 @@ Project end date change request for {{ project_end_date_change_request.project.n
 
 ```
 
+### membership_review_overdue_message.txt (waldur_core.structure)
+
+```txt
+
+Hello!
+
+The membership review of project {{ project.name }} has been waiting for over a month. Please confirm who still needs access and remove those who have left:
+{{ review_url }}
+
+Thank you!
+
+```
+
 ### notification_project_end_date_change_request_rejected_message.txt (waldur_core.structure)
 
 ```txt
@@ -437,6 +450,14 @@ Please review and approve or reject the request:
 {{ project_url }}
 
 Thank you!
+
+```
+
+### membership_review_overdue_subject.txt (waldur_core.structure)
+
+```txt
+
+Membership review overdue for {{ project.name }}
 
 ```
 
@@ -517,6 +538,49 @@ Owner of
 <p>Hello!</p>
 <p>Your request to change the end date of project <strong>{{ project_end_date_change_request.project.name }}</strong> to <strong>{{ project_end_date_change_request.requested_end_date }}</strong> has been approved.</p>
 <p>You can <a href="{{ project_url }}">view the project here</a>.</p>
+<p>Thank you!</p>
+
+```
+
+### membership_review_overdue_message.html (waldur_core.structure)
+
+```html
+
+<p>Hello!</p>
+<p>The membership review of project <strong>{{ project.name }}</strong> has been waiting for over a month.</p>
+<p>Please <a href="{{ review_url }}">confirm who still needs access and remove those who have left</a>.</p>
+<p>Thank you!</p>
+
+```
+
+### membership_review_due_subject.txt (waldur_core.structure)
+
+```txt
+
+Membership review due for {{ project.name }}
+
+```
+
+### membership_review_due_message.txt (waldur_core.structure)
+
+```txt
+
+Hello!
+
+It is time to review who belongs to project {{ project.name }}. Please confirm who still needs access and remove those who have left:
+{{ review_url }}
+
+Thank you!
+
+```
+
+### membership_review_due_message.html (waldur_core.structure)
+
+```html
+
+<p>Hello!</p>
+<p>It is time to review who belongs to project <strong>{{ project.name }}</strong>.</p>
+<p>Please <a href="{{ review_url }}">confirm who still needs access and remove those who have left</a>.</p>
 <p>Thank you!</p>
 
 ```

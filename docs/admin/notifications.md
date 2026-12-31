@@ -45,6 +45,82 @@ A notification sent out when an email change is requested. Recipient is the old 
 
 ```
 
+### structure.membership_review_due
+
+Sent to the reviewers of a project when its quarterly membership review is due, if the organization has review emails on.
+
+#### Templates
+
+=== "structure/membership_review_due_subject.txt"
+
+```txt
+
+    Membership review due for {{ project.name }}
+
+```
+
+=== "structure/membership_review_due_message.txt"
+
+```txt
+
+    Hello!
+
+    It is time to review who belongs to project {{ project.name }}. Please confirm who still needs access and remove those who have left:
+    {{ review_url }}
+
+    Thank you!
+
+```
+
+=== "structure/membership_review_due_message.html"
+
+```txt
+
+    <p>Hello!</p>
+    <p>It is time to review who belongs to project <strong>{{ project.name }}</strong>.</p>
+    <p>Please <a href="{{ review_url }}">confirm who still needs access and remove those who have left</a>.</p>
+    <p>Thank you!</p>
+
+```
+
+### structure.membership_review_overdue
+
+Sent once a membership review is a month overdue, to its reviewers and the people in the organization who may remove members, if the organization has review emails on.
+
+#### Templates
+
+=== "structure/membership_review_overdue_subject.txt"
+
+```txt
+
+    Membership review overdue for {{ project.name }}
+
+```
+
+=== "structure/membership_review_overdue_message.txt"
+
+```txt
+
+    Hello!
+
+    The membership review of project {{ project.name }} has been waiting for over a month. Please confirm who still needs access and remove those who have left:
+    {{ review_url }}
+
+    Thank you!
+
+```
+
+=== "structure/membership_review_overdue_message.html"
+
+```txt
+
+    <p>Hello!</p>
+    <p>The membership review of project <strong>{{ project.name }}</strong> has been waiting for over a month.</p>
+    <p>Please <a href="{{ review_url }}">confirm who still needs access and remove those who have left</a>.</p>
+    <p>Thank you!</p>
+
+```
+
 ### structure.notification_project_end_date_change_request_approved
 
 Notifies the requester when their project end date change request is approved.

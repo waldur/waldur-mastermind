@@ -2601,7 +2601,7 @@ How many hours before a pending invitation expires its reminder email is sent. E
 
 **Default value:** ['full_name', 'organization', 'job_title']
 
-Fields that can be provided in invitations for email personalization. These are NOT copied to user profile.
+Fields that can be provided in invitations for email personalization. These are NOT copied to user profile. A civil number also limits the invitation to the user who has it; it is ignored, and not asked for, unless it is listed here.
 
 ### User profile settings
 
