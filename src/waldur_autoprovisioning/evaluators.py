@@ -4,11 +4,12 @@ from typing import Any
 from waldur_autoprovisioning.enums import ProjectActions
 from waldur_autoprovisioning.models import Rule
 from waldur_autoprovisioning.reconciliation import (
+    find_project,
     has_provisioned_project,
     resolve_customer,
 )
 from waldur_core.core.models import _CLAIM_FALLBACK_USER_FIELDS, User
-from waldur_core.structure.models import Customer, Project
+from waldur_core.structure.models import Customer
 
 
 def compute_test_match(rule: Rule, user: User) -> dict[str, Any]:
@@ -36,20 +37,22 @@ def compute_test_match(rule: Rule, user: User) -> dict[str, Any]:
             block_reason = resolution.block_reason
 
     project_action = None
+    project_name = None
     if (
         would_provision
         and resolution is not None
         and resolution.customer is not None
         and rule.create_project
     ):
-        project_action = _get_project_action(rule, user, resolution.customer)
+        project_action, project_name = _get_project(rule, user, resolution.customer)
         if project_action == ProjectActions.NOT_RECREATED and not rule.customer_role_id:
             # The project role is the only thing this rule grants, and there is
-            # no project left to grant it on.
+            # no project to grant it on.
             would_provision = False
             block_reason = (
-                "This rule already provisioned a project for the user, and that "
-                "project has since been deleted. It is not recreated."
+                "This rule already provisioned a project for the user, or the "
+                "user has had another role in a project of that name. The project "
+                "is not recreated."
             )
 
     return {
@@ -71,29 +74,25 @@ def compute_test_match(rule: Rule, user: User) -> dict[str, Any]:
         "customer_lookup_performed": bool(resolution and resolution.lookup_performed),
         "customer_candidates": list(resolution.candidates) if resolution else [],
         "customer_lookup_ambiguous": bool(resolution and resolution.ambiguous),
-        "resolved_project_name": (
-            rule.resolve_project_name(user)
-            if would_provision and rule.create_project
-            else None
-        ),
+        "resolved_project_name": (project_name if would_provision else None),
         "project_action": project_action,
     }
 
 
-def _get_project_action(rule: Rule, user: User, customer: Customer) -> str:
-    """What provisioning will do with the rule's project for this user.
+def _get_project(rule: Rule, user: User, customer: Customer) -> tuple[str, str]:
+    """What provisioning will do with the rule's project for this user, and the
+    name of that project.
 
-    Mirrors ``handlers.provision_for_user``: an existing project is reused, and
-    a missing one is created, unless this rule has provisioned it before. In
-    that case the project was deleted, and it stays deleted.
+    Mirrors ``handlers.provision_for_user``: a project the rule leads to is
+    reused, and a missing one is created, unless this rule has provisioned one
+    before or the user has had a role in a project of that name.
     """
-    if Project.available_objects.filter(
-        customer=customer, name=rule.resolve_project_name(user)
-    ).exists():
-        return ProjectActions.EXISTING
+    project, name = find_project(rule, user, customer)
+    if project is not None:
+        return ProjectActions.EXISTING, name
     if has_provisioned_project(rule, user, customer):
-        return ProjectActions.NOT_RECREATED
-    return ProjectActions.CREATE
+        return ProjectActions.NOT_RECREATED, rule.resolve_project_name(user)
+    return ProjectActions.CREATE, name
 
 
 def _get_unconfigured_claims(rule: Rule) -> list[str]:

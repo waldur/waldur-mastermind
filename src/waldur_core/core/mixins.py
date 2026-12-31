@@ -1,3 +1,4 @@
+import itertools
 import logging
 from functools import lru_cache, wraps
 from typing import TYPE_CHECKING, cast
@@ -237,6 +238,17 @@ class GetValueMixin(_SerializerHost):
         return attrs.get(field_name, getattr(self.instance, field_name, default))
 
 
+def distinct_project_names(name, username, limit):
+    """``name``, then others that tell the user apart from whoever has a project
+    of that name."""
+    yield name[:limit]
+    if username not in name:
+        yield f"{name[: limit - len(username) - 3]} ({username})"
+    for number in itertools.count(2):
+        suffix = f" ({number})"
+        yield name[: limit - len(suffix)] + suffix
+
+
 class ProjectNameTemplateMixin(django_models.Model):
     """Mixin for models that need to generate project names from templates."""
 
@@ -249,6 +261,12 @@ class ProjectNameTemplateMixin(django_models.Model):
         null=True,
         help_text="Template for project name. Supports {username}, {email}, {full_name} variables",
     )
+
+    @property
+    def names_projects_by_user(self) -> bool:
+        """Whether the names of the projects it creates differ by user."""
+        template = self.project_name_template
+        return not template or "{" in template or "}" in template
 
     def resolve_project_name(self, user):
         """

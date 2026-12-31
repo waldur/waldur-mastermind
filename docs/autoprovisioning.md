@@ -195,10 +195,12 @@ For a rule that creates projects, `resolved_project_name` is the name the
 project gets, and `project_action` says what provisioning does with it:
 
 - `create`: no such project exists, and one is created at the user's next login
-- `existing`: the project exists, and the user is added to it
-- `not_recreated`: this rule provisioned the project before and it has since
-  been deleted, so it is not created again. If a project role is all the rule
-  grants, `would_provision` is `false` and `block_reason` says why.
+- `existing`: the project exists, and is the user's already or, with a template
+  without placeholders, one that everybody joins
+- `not_recreated`: this rule provisioned a project for the user before, and it
+  has since been deleted or handed to others, or the user has had another role in
+  a project of that name. No project is created. If a project role is all the
+  rule grants, `would_provision` is `false` and `block_reason` says why.
 
 ### Validation Rules
 
@@ -253,13 +255,35 @@ Without the project step, a rule created after an account existed could never
 give that account a project. Reconciliation only grants roles on projects that
 already exist.
 
-"Already provisioned" (`has_provisioned_project`) means the user holds, or
-once held, a project role carrying the rule's source, or any role on a project
-with the resolved name in the rule's organization. Revoked roles count, and
+"Already provisioned" (`has_provisioned_project`) means the rule created a
+project for the user, or the user holds, or once held, a project role carrying the
+rule's source, or any role on a project with the resolved name in the rule's
+organization. Revoked roles count, and
 so do soft-deleted projects: deleting a project revokes its roles but keeps
 the rows. So a repeat login orders no second resource, and a deleted project
 stays deleted. That includes projects granted before `UserRole.source`
 existed.
+
+### Whose Project It Is
+
+| `project_name_template` | A project of the resolved name exists in the organization |
+|---|---|
+| Without placeholders | Every matching user joins it |
+| With placeholders, or empty | Used only if it is the user's own; otherwise a new project is created, with the username or a number added to its name |
+
+A project is the user's own if a rule created it for them (`ProvisionedProject`),
+or if it has the resolved name and they hold the project role of the rule in it.
+The name alone says nothing, as users can edit their profile. To put a user into a
+project prepared for them, grant them that role in it. A user with another role in
+a project of that name keeps it and gets no project from the rule.
+
+A project created for a user stays theirs when the user, the project or the
+template is renamed. While the project has its original name, a role that a person
+takes from the user comes back at the next login. Once the project is renamed, for
+example to hand it to others, it does not.
+
+Create a shared project before enabling a rule that leads everyone to it.
+Otherwise a user of that name may get it as their own project first.
 
 ### Auto-Provisioning Workflow
 

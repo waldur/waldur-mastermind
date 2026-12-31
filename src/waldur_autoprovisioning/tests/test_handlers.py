@@ -1,9 +1,14 @@
+import importlib
+from datetime import timedelta
 from unittest import mock
 from unittest.mock import call, patch
 
+from django.apps import apps
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 
-from waldur_autoprovisioning import handlers, models
+from waldur_autoprovisioning import evaluators, handlers, models
+from waldur_autoprovisioning.reconciliation import REVOKE_REASON
 from waldur_autoprovisioning.tests import factories as autoprovisioning_factories
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
@@ -242,14 +247,29 @@ class GetOrCreateProjectWithTemplateTest(TestCase):
     ):
         self.rule.project_name_template = ""
         self.rule.save()
+        user = User.objects.create(username="another", email="another@example.com")
 
         project = handlers.get_or_create_project(
-            self.rule, self.user, present(self.rule.customer)
+            self.rule, user, present(self.rule.customer)
         )
 
         assert project is not None
-        self.assertEqual(project.name, "test_user")
+        self.assertEqual(project.name, "another")
         self.assertEqual(project.customer, self.rule.customer)
+
+    @patch("waldur_autoprovisioning.handlers.process_order_on_commit")
+    def test_project_is_kept_when_the_template_changes(self, mock_process_order):
+        project = handlers.get_or_create_project(
+            self.rule, self.user, present(self.rule.customer)
+        )
+        self.rule.project_name_template = "{username}_other"
+        self.rule.save()
+        self.assertEqual(
+            handlers.get_or_create_project(
+                self.rule, self.user, present(self.rule.customer)
+            ),
+            project,
+        )
 
     @patch("waldur_autoprovisioning.handlers.process_order_on_commit")
     def test_get_or_create_project_returns_existing_project(self, mock_process_order):
@@ -366,16 +386,16 @@ class GetOrCreateProjectPolicyTest(TestCase):
         assert project is not None
         self.assertFalse(project.has_user(user, ProjectRole.ADMIN))
 
-    def test_concealed_role_skipped_for_existing_project(self):
+    def test_no_more_projects_are_created_for_concealed_role(self):
+        """The role never tells that a project is the user's, so each login
+        would create another one."""
         rule = self._concealed_rule()
-        user = self._make_user()
-        project = structure_models.Project.available_objects.create(
-            name=rule.resolve_project_name(user), customer=rule.customer
+        user = User.objects.create(username="matching", email="matching@example.com")
+        for _ in range(2):
+            handlers.provision_for_user(user, skip_provisioned=True)
+        self.assertEqual(
+            structure_models.Project.objects.filter(customer=rule.customer).count(), 1
         )
-        result = handlers.get_or_create_project(rule, user, rule.customer)
-        assert result is not None
-        self.assertEqual(result.pk, project.pk)
-        self.assertFalse(project.has_user(user, ProjectRole.ADMIN))
 
     def test_concealed_role_skipped_by_reconciliation(self):
         """The grant path that actually runs on login must also respect the
@@ -525,3 +545,339 @@ class IdentitySyncSubscriptionTest(SimpleTestCase):
                 for s in domain_events.subscriptions(identity_events.UserIdentitySynced)
             ],
         )
+
+
+@patch("waldur_autoprovisioning.handlers.process_order_on_commit")
+class ProjectOfOthersTest(TestCase):
+    """A name that depends on the user leads to no project of others."""
+
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        self.project = structure_factories.ProjectFactory(
+            customer=self.customer, name="Genomics Lab"
+        )
+        self.user = User.objects.create(
+            username="mallory",
+            email="mallory@example.com",
+            first_name="Mallory",
+            last_name="M",
+        )
+
+    def _rule(self, **kwargs):
+        kwargs.setdefault("project_name_template", "{full_name}")
+        kwargs.setdefault("project_role", ProjectRole.MANAGER)
+        return autoprovisioning_factories.RuleFactory(
+            customer=self.customer,
+            plan=None,
+            user_email_patterns=[".+@example.com"],
+            **kwargs,
+        )
+
+    def _login(self):
+        handlers.provision_for_user(self.user, skip_provisioned=True)
+
+    def _rename(self):
+        self.user.first_name, self.user.last_name = "Genomics", "Lab"
+        self.user.save()
+
+    def _projects_of_user(self):
+        return set(
+            structure_models.Project.available_objects.filter(
+                id__in=UserRole.objects.filter(
+                    user=self.user, is_active=True, content_type__model="project"
+                ).values("object_id")
+            ).values_list("name", flat=True)
+        )
+
+    def test_user_gets_own_project_after_taking_the_name_of_one(self, _):
+        self._rename()
+        self._rule()
+        for _attempt in range(2):
+            self._login()
+            self.assertFalse(self.project.has_user(self.user))
+            self.assertEqual(self._projects_of_user(), {"Genomics Lab (mallory)"})
+
+    def test_renamed_user_keeps_their_project(self, _):
+        self._rule(revoke_when_unmatched=True)
+        self._login()
+        self._rename()
+        self._login()
+        self.assertFalse(self.project.has_user(self.user))
+        self.assertEqual(self._projects_of_user(), {"Mallory M"})
+
+    def test_new_user_does_not_join_project_with_their_name(self, _):
+        self._rule()
+        user = User.objects.create(
+            username="glab",
+            email="glab@example.com",
+            first_name="Genomics",
+            last_name="Lab",
+        )
+        self.assertFalse(self.project.has_user(user))
+        self.assertTrue(
+            structure_models.Project.available_objects.get(
+                name="Genomics Lab (glab)"
+            ).has_user(user, ProjectRole.MANAGER)
+        )
+
+    def test_project_named_like_the_username_is_not_joined(self, _):
+        project = structure_factories.ProjectFactory(
+            customer=self.customer, name="mallory"
+        )
+        self._rule(project_name_template="{username}")
+        self._login()
+        self.assertFalse(project.has_user(self.user))
+        self.assertEqual(self._projects_of_user(), {"mallory (2)"})
+
+    def test_member_does_not_get_a_higher_role(self, _):
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+        self._rename()
+        self._rule()
+        self._login()
+        self.assertFalse(self.project.has_user(self.user, ProjectRole.MANAGER))
+
+    def test_holder_of_the_role_stays_in_the_project(self, _):
+        self.project.add_user(self.user, ProjectRole.MANAGER)
+        self._rename()
+        self._rule()
+        self._login()
+        self.assertEqual(self._projects_of_user(), {"Genomics Lab"})
+
+    def test_everyone_joins_the_project_of_a_fixed_name(self, _):
+        self._rule(project_name_template="Genomics Lab")
+        self._login()
+        self.assertTrue(self.project.has_user(self.user, ProjectRole.MANAGER))
+
+    def test_membership_by_fixed_name_does_not_open_it_for_other_rules(self, _):
+        self._rule(
+            project_name_template="Genomics Lab", project_role=ProjectRole.MEMBER
+        )
+        self._login()
+        self._rename()
+        self._rule()
+        self._login()
+        self.assertFalse(self.project.has_user(self.user, ProjectRole.MANAGER))
+
+    def test_rules_lead_a_user_to_the_same_project(self, _):
+        self._rename()
+        self._rule()
+        self._rule(project_role=ProjectRole.ADMIN)
+        self._login()
+        self._rule(project_role=ProjectRole.MEMBER)
+        self._login()
+        project = structure_models.Project.available_objects.get(
+            name="Genomics Lab (mallory)"
+        )
+        for role in (ProjectRole.MANAGER, ProjectRole.ADMIN, ProjectRole.MEMBER):
+            self.assertTrue(project.has_user(self.user, role))
+        self.assertEqual(self._projects_of_user(), {project.name})
+
+    def test_dry_run_names_the_project_to_be_created(self, _):
+        self._rename()
+        rule = self._rule()
+        result = evaluators.compute_test_match(rule, self.user)
+        self.assertEqual(result["project_action"], "create")
+        self.assertEqual(result["resolved_project_name"], "Genomics Lab (mallory)")
+        self._login()
+        result = evaluators.compute_test_match(rule, self.user)
+        self.assertEqual(result["project_action"], "existing")
+        self.assertEqual(result["resolved_project_name"], "Genomics Lab (mallory)")
+
+    def test_removed_user_does_not_return_to_project_of_others(self, _):
+        """A role gained through the name does not make the project theirs."""
+        rule = self._rule()
+        grant = self.project.add_user(
+            self.user, ProjectRole.MANAGER, source=rule.grant_source
+        )
+        grant.revoke(reason="Removed by the owner")
+        self._rename()
+        self._login()
+        self.assertFalse(self.project.has_user(self.user))
+
+    def test_removed_user_does_not_return_to_renamed_project(self, _):
+        self._rule()
+        self._login()
+        project = structure_models.Project.available_objects.get(name="Mallory M")
+        project.name = "Handed over"
+        project.save()
+        self._login()
+        self.assertTrue(project.has_user(self.user))
+
+        project.remove_user(self.user)
+        self._login()
+        self.assertFalse(project.has_user(self.user))
+        self.assertEqual(self._projects_of_user(), set())
+
+    def test_role_taken_in_renamed_project_does_not_return(self, _):
+        self._rule()
+        self._login()
+        project = structure_models.Project.available_objects.get(name="Mallory M")
+        project.name = "Handed over"
+        project.save()
+        project.add_user(self.user, ProjectRole.MEMBER)
+        project.remove_user(self.user, ProjectRole.MANAGER)
+        self._login()
+        self.assertFalse(project.has_user(self.user, ProjectRole.MANAGER))
+        self.assertTrue(project.has_user(self.user, ProjectRole.MEMBER))
+
+    def test_moved_project_is_not_replaced(self, _):
+        rule = self._rule()
+        self._login()
+        project = structure_models.Project.available_objects.get(name="Mallory M")
+        UserRole.objects.filter(user=self.user).update(source="")
+        project.customer = structure_factories.CustomerFactory()
+        project.save()
+        self._login()
+        self.assertFalse(
+            structure_models.Project.objects.filter(
+                customer=rule.customer, name="Mallory M"
+            ).exists()
+        )
+
+    def test_long_name(self, _):
+        self.user.first_name = "M" * 100
+        self.user.save()
+        self._rule(project_name_template="{full_name}" * 6)
+        self._login()
+        self._login()
+        project = models.ProvisionedProject.objects.get().project
+        self.assertEqual(len(project.name), 500)
+        self.assertTrue(project.has_user(self.user, ProjectRole.MANAGER))
+
+    def test_shared_project_is_nobodys_own_when_the_template_changes(self, _):
+        rule = self._rule(
+            project_name_template="Genomics Lab", project_role=ProjectRole.MEMBER
+        )
+        self._login()
+        rule.project_name_template = "{username}"
+        rule.project_role = ProjectRole.ADMIN
+        rule.save()
+        self._login()
+        self.assertFalse(self.project.has_user(self.user, ProjectRole.ADMIN))
+        # Neither does the name help with another rule.
+        self._rename()
+        self._rule()
+        self._login()
+        self.assertFalse(self.project.has_user(self.user, ProjectRole.MANAGER))
+
+    def test_shared_project_created_first_is_not_the_users(self, _):
+        self.project.delete()
+        self._rename()
+        self._rule(
+            project_name_template="Genomics Lab", project_role=ProjectRole.MEMBER
+        )
+        self._rule()
+        self._login()
+        shared = structure_models.Project.available_objects.get(name="Genomics Lab")
+        self.assertFalse(shared.has_user(self.user, ProjectRole.MANAGER))
+        self.assertEqual(
+            self._projects_of_user(), {"Genomics Lab", "Genomics Lab (mallory)"}
+        )
+
+    def test_rules_with_the_same_role_do_not_recreate_a_deleted_project(self, _):
+        self._rename()
+        self._rule()
+        self._rule()
+        self._login()
+        structure_models.Project.available_objects.get(
+            name="Genomics Lab (mallory)"
+        ).delete()
+        self._login()
+        self.assertEqual(self._projects_of_user(), set())
+
+    def test_recreated_rule_finds_the_project(self, _):
+        self._rename()
+        self._rule().delete()
+        rule = self._rule()
+        self._login()
+        rule.delete()
+        self._rule(project_role=ProjectRole.ADMIN)
+        self._login()
+        self.assertEqual(self._projects_of_user(), {"Genomics Lab (mallory)"})
+
+    def test_dry_run_reports_that_a_member_gets_nothing(self, _):
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+        self._rename()
+        result = evaluators.compute_test_match(self._rule(), self.user)
+        self.assertFalse(result["would_provision"])
+        self.assertEqual(result["project_action"], "not_recreated")
+
+
+class RecordProvisionedProjectsTest(TestCase):
+    """The migration records only what a rule created for one user."""
+
+    def setUp(self):
+        migration = importlib.import_module(
+            "waldur_autoprovisioning.migrations.0012_record_provisioned_projects"
+        )
+        self.record = lambda: migration.record_provisioned_projects(apps, None)
+        self.rule = autoprovisioning_factories.RuleFactory(
+            plan=None, user_email_patterns=["nobody"]
+        )
+        self.user = structure_factories.UserFactory()
+        self.project = structure_factories.ProjectFactory(
+            customer=self.rule.customer, name=self.user.username
+        )
+
+    def _grant(self, user=None):
+        return self.project.add_user(
+            user or self.user, ProjectRole.ADMIN, source=self.rule.grant_source
+        )
+
+    def _recorded(self):
+        self.record()
+        return list(
+            models.ProvisionedProject.objects.values_list("rule", "user", "project")
+        )
+
+    def test_project_created_with_the_grant(self):
+        self._grant()
+        self.assertEqual(
+            self._recorded(), [(self.rule.pk, self.user.pk, self.project.pk)]
+        )
+
+    def test_older_project(self):
+        structure_models.Project.objects.filter(pk=self.project.pk).update(
+            created=timezone.now() - timedelta(hours=1)
+        )
+        self._grant()
+        self.assertEqual(self._recorded(), [])
+
+    def test_first_user_owns_the_project_others_joined(self):
+        self._grant()
+        self._grant(structure_factories.UserFactory()).revoke(reason="Removed")
+        self.assertEqual(
+            self._recorded(), [(self.rule.pk, self.user.pk, self.project.pk)]
+        )
+
+    def test_project_of_another_name(self):
+        """It was renamed, or was shared before the template changed."""
+        self.project.name = "Handed over"
+        self.project.save()
+        self._grant()
+        self.assertEqual(self._recorded(), [])
+
+    def test_names_are_resolved_like_by_the_rule(self):
+        migration = importlib.import_module(
+            "waldur_autoprovisioning.migrations.0012_record_provisioned_projects"
+        )
+        for template in ("", "{username}", "{email}-x", "{full_name} lab", "{wrong}"):
+            self.rule.project_name_template = template
+            self.assertEqual(
+                migration.resolve_name(template, self.user),
+                self.rule.resolve_project_name(self.user),
+            )
+
+    def test_fixed_name(self):
+        self.rule.project_name_template = "Shared"
+        self.rule.save()
+        self._grant()
+        self.assertEqual(self._recorded(), [])
+
+    def test_user_removed_by_a_person(self):
+        self._grant().revoke(reason="Removed by the owner")
+        self.assertEqual(self._recorded(), [])
+
+    def test_role_revoked_by_the_rule(self):
+        self._grant().revoke(reason=REVOKE_REASON.format(name=self.rule.name))
+        self.assertEqual(len(self._recorded()), 1)
