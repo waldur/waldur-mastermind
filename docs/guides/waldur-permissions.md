@@ -534,6 +534,34 @@ Once every route of an app says who may call it, give the app a
 saying so, while the report job is still allowed to fail. The test lives with
 the app because CI selects tests by the app a change touches.
 
+## Updates that name another object
+
+The checks of `update_permissions` look at the object as it is now. When the
+request may also name a new parent, such as another project or offering, the
+caller's rights on that one are a separate question. In this order of
+preference:
+
+1. Keep the field read-only on update: list it in `Meta.protected_fields`. The
+   serializer needs `AugmentedSerializerMixin`, or `ProtectedFieldsMixin`, before
+   `ModelSerializer` in its bases. The field is then ignored, so a client may
+   still send back what it read. Not for a field that create requires: the API
+   schema has one request component per serializer, and the one of update, which
+   lacks the field, may take the place of the one of create. Check the schema.
+2. Refuse a changed value in `validate_<field>()`.
+3. Check the caller's rights on the new object in `validate_<field>()`, as when
+   creating.
+
+Test it with a target the caller has no rights on, for PUT as well as PATCH, and
+on every endpoint that uses the serializer.
+
+`waldur_core/core/tests/test_update_relations.py` lists every relation an update
+accepts and fails for one that is not in `update_relations.txt`, where each line
+says what makes it safe. It does not know whether that is true: review a new line
+as you would a permission check. An action other than update that takes PUT or
+PATCH is read by its `<action>_serializer_class`, which it must therefore declare.
+Not covered: staff-only endpoints, actions taking POST, plain `APIView`s, and
+fields that name an object as plain text.
+
 ## Permission System Behavior
 
 ### Expiration Handling

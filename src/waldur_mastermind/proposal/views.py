@@ -15910,6 +15910,8 @@ class ReviewerProfileViewSet(ActionsViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+    me_serializer_class = serializers.ReviewerProfileSerializer
+
     # Note: Nested affiliations, expertise, and publications management
     # are handled by dedicated ViewSets (ReviewerProfileAffiliationViewSet,
     # ReviewerProfileExpertiseViewSet, ReviewerProfilePublicationViewSet)

@@ -3470,6 +3470,16 @@ class RequestedOfferingSerializer(
         # A rule names a component the plan prices: a plan that does not
         # would leave the rule bounding nothing.
         plan = attrs.get("plan")
+        offering = self.instance.offering if self.instance else attrs["offering"]
+        current_plan = self.instance.plan if self.instance else None
+        if (
+            plan is not None
+            and plan != current_plan
+            and plan.offering_id != offering.id
+        ):
+            raise serializers.ValidationError(
+                {"plan": _("The plan does not belong to the offering.")}
+            )
         if self.instance is not None and "plan" in attrs and plan != self.instance.plan:
             probe = models.RequestedOffering(offering=self.instance.offering, plan=plan)
             requestable = probe.requestable_components()
@@ -5487,7 +5497,8 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "template_latest_version",
         )
         view_name = "proposal-protected-call-detail"
-        protected_fields = ("manager",)
+        # create() sets the creator, who may see the call's team.
+        protected_fields = ("manager", "created_by")
 
     def get_fields(self):
         fields = super().get_fields()

@@ -1112,6 +1112,16 @@ Check API access coverage:
   script:
     - uv run pytest -m access_coverage src/waldur_core/core/tests/test_access_coverage.py
 
+Check relations accepted by updates:
+  extends: .Unit test runner
+  <<: *source_analysis_rules
+  # A change to any app can make an update accept a new relation, while merge
+  # requests run only the tests of the apps they touch.
+  variables:
+    DJANGO_SETTINGS_MODULE: waldur_core.server.test_settings
+  script:
+    - uv run pytest src/waldur_core/core/tests/test_update_relations.py
+
 Try building docker image:
   image: "quay.io/buildah/stable"
   stage: test
