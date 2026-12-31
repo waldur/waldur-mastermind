@@ -638,6 +638,23 @@ class TenantUpdateTest(BaseTenantActionsTest):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(models.Tenant.objects.filter(name=payload["name"]).count(), 1)
 
+    @data("patch", "put")
+    def test_security_groups_are_ignored(self, method):
+        self.client.force_authenticate(self.fixture.staff)
+        groups = set(self.fixture.tenant.security_groups.values_list("name", flat=True))
+        response = getattr(self.client, method)(
+            self.get_url(),
+            {"name": "new name", "security_groups": [{"name": "web", "rules": []}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.fixture.tenant.refresh_from_db()
+        self.assertEqual(self.fixture.tenant.name, "new name")
+        self.assertEqual(
+            set(self.fixture.tenant.security_groups.values_list("name", flat=True)),
+            groups,
+        )
+
     @data("staff", "admin", "manager", "owner")
     def test_if_authorized_user_can_update_tenant(self, user):
         self.client.force_authenticate(getattr(self.fixture, user))

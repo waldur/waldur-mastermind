@@ -120,5 +120,4 @@ waldur_openportal.views.UnmanagedProjectViewSet science_sub_domain -- reference 
 waldur_openportal.views.UnmanagedProjectViewSet type -- reference data, the same for everyone
 waldur_openstack.views.ListenerViewSet default_pool -- must belong to the listener's load balancer
 waldur_openstack.views.PortViewSet target_tenant -- read on create alone; not a field of the model
-waldur_openstack.views.TenantViewSet security_groups[].rules[].remote_group -- read on create alone
 waldur_rancher.views.ClusterViewSet ssh_public_key -- read on create alone; not a field of the model

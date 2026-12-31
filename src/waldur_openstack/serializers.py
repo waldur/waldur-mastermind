@@ -1621,6 +1621,7 @@ class OpenStackTenantSerializer(structure_serializers.BaseResourceSerializer):
                 "user_username",
                 "subnet_cidr",
                 "user_password",
+                "security_groups",
             )
         )
         extra_kwargs = dict(
