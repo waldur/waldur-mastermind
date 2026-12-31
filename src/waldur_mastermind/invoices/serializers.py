@@ -1425,6 +1425,19 @@ class ProjectCreditSerializer(serializers.HyperlinkedModelSerializer):
         }
         if changed:
             raise serializers.ValidationError(changed)
+        # Moving the allocation would set it on another project.
+        if (
+            self.instance
+            and self.instance.pay_earlier_invoices
+            and attrs.get("project", self.instance.project) != self.instance.project
+        ):
+            raise serializers.ValidationError(
+                {
+                    "project": _(
+                        "Only staff can move an allocation that pays earlier invoices."
+                    )
+                }
+            )
         return attrs
 
     class Meta:

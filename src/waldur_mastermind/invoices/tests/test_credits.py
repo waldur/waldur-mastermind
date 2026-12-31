@@ -502,6 +502,57 @@ class ProjectCreditEarlierInvoicesSettingTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def _move(self, user, method, **payload):
+        credit = self.fixture.project_credit
+        project = structure_factories.ProjectFactory(customer=self.fixture.customer)
+        self.client.force_authenticate(getattr(self.fixture, user))
+        response = getattr(self.client, method)(
+            self.url,
+            {
+                "project": structure_factories.ProjectFactory.get_url(project),
+                "value": 10,
+                **payload,
+            },
+        )
+        credit.refresh_from_db()
+        return response, credit.project == project
+
+    @data("patch", "put")
+    def test_owner_cannot_move_it_to_another_project(self, method):
+        credit = self.fixture.project_credit
+        credit.pay_earlier_invoices = True
+        credit.save()
+        response, moved = self._move("owner", method)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("project", response.data)
+        self.assertFalse(moved)
+
+    def test_staff_can_move_it_to_another_project(self):
+        credit = self.fixture.project_credit
+        credit.pay_earlier_invoices = True
+        credit.save()
+        response, moved = self._move("staff", "patch")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(moved)
+
+    def test_owner_can_move_an_allocation_without_it(self):
+        response, moved = self._move("owner", "patch")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(moved)
+
+    def test_owner_can_edit_an_allocation_with_it(self):
+        credit = self.fixture.project_credit
+        credit.pay_earlier_invoices = True
+        credit.save()
+        response = self.patch(
+            "owner",
+            {
+                "value": 40,
+                "project": structure_factories.ProjectFactory.get_url(credit.project),
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
     def test_staff_can_set_it_while_allocations_exceed_organization_credit(self):
         # Usage drew the organization credit below the allocation.
         self.fixture.customer_credit.value = 10
