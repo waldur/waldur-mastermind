@@ -7,10 +7,13 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
 from waldur_core.core.typed_options import serializer_from_options
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.pat_filtering import PATScopeListFilter
+from waldur_core.permissions.utils import has_permission
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 
-from . import models
+from . import models, services
 from .options import ResourceProjectsPluginOptions
 
 logger = logging.getLogger(__name__)
@@ -89,10 +92,38 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
         # The permission checks of an update look at the resource the project
         # belongs to, not at another one the request may name.
         if self.instance is not None and resource != self.instance.resource:
+            self._check_resource_is_visible(resource)
             raise serializers.ValidationError(
                 _("A resource project cannot be moved to another resource.")
             )
+        # Before the limits are compared with those of the resource: a refusal
+        # tells what they are. Declared in the viewset's access_declarations;
+        # change the two together.
+        if self.instance is None:
+            request = self.context["request"]
+            if not any(
+                has_permission(request, PermissionEnum.UPDATE_RESOURCE, scope)
+                for scope in (resource.project, resource.project.customer)
+            ):
+                self._check_resource_is_visible(resource)
+                raise rf_exceptions.PermissionDenied()
         return resource
+
+    def _check_resource_is_visible(self, resource):
+        request = self.context["request"]
+        visible = type(resource).objects.all().filter_for_user(request.user)
+        # A personal access token reaches only the resources its bindings do.
+        visible = PATScopeListFilter().filter_queryset(
+            request, visible, self.context.get("view")
+        )
+        if not visible.filter(pk=resource.pk).exists():
+            # As for a resource that is not there, down to the way the request
+            # spells the UUID.
+            self.fields["resource"].fail(
+                "does_not_exist",
+                slug_name="uuid",
+                value=self.initial_data["resource"],
+            )
 
     @staticmethod
     def _get_limit_policy(offering) -> str:
@@ -248,6 +279,11 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
                     instance.get_state_display(),
                 )
         return instance
+
+    def update(self, instance, validated_data):
+        return services.update_resource_project(
+            resource_project=instance, changes=validated_data
+        )
 
 
 class ResourceProjectBackendIdSerializer(serializers.Serializer):
