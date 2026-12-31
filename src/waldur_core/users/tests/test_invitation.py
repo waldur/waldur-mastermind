@@ -775,6 +775,24 @@ class InvitationCreateTest(BaseInvitationTest):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
+    def create_with_civil_number(self):
+        CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_PROJECT_PERMISSION)
+        self.client.force_authenticate(user=self.customer_owner)
+        payload = self._get_valid_project_invitation_payload(self.project_invitation)
+        payload["civil_number"] = "123456789"
+        response = self.client.post(
+            factories.InvitationBaseFactory.get_list_url(), data=payload
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        return models.Invitation.objects.get(uuid=response.data["uuid"])
+
+    @override_config(INVITATION_ALLOWED_FIELDS=["full_name", "civil_number"])
+    def test_civil_number_is_saved_when_it_is_allowed(self):
+        self.assertEqual(self.create_with_civil_number().civil_number, "123456789")
+
+    def test_civil_number_is_ignored_by_default(self):
+        self.assertEqual(self.create_with_civil_number().civil_number, "")
+
     def test_owner_can_create_project_manager_invitation(self):
         CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_PROJECT_PERMISSION)
         self.client.force_authenticate(user=self.customer_owner)

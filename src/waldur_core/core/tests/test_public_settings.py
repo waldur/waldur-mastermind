@@ -178,6 +178,16 @@ class PublicConstanceSettingsTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn("INVITATION_DISABLE_MULTIPLE_ROLES", response.data["WALDUR_CORE"])
 
+    @override_config(INVITATION_ALLOWED_FIELDS=["full_name", "civil_number"])
+    def test_invitation_allowed_fields_are_exposed(self):
+        response = self.client.get("/api/configuration/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            list(response.data["WALDUR_CORE"]["INVITATION_ALLOWED_FIELDS"]),
+            ["full_name", "civil_number"],
+        )
+
     @override_config(MCP_RESOURCE_URLS="https://api.example.com/mcp")
     def test_mcp_resource_urls_are_exposed(self):
         response = self.client.get("/api/configuration/")
