@@ -1104,13 +1104,18 @@ class ProjectCredit(BaseCredit):
 
         self._validate_earlier_invoices_period(kwargs.get("update_fields"))
 
-        # Only a new or growing allocation is checked. Usage draws the
-        # organization credit down while the allocations stay as they are, so
-        # allocations above it are a normal state (`spendable_value` caps what
-        # each can draw), and the compensation, expiry and roll-back saves that
-        # lower an allocation must keep working in it.
+        # Only an allocation that is new to the organization or growing is
+        # checked. Usage draws the organization credit down while the allocations
+        # stay as they are, so allocations above it are a normal state
+        # (`spendable_value` caps what each can draw), and the compensation,
+        # expiry and roll-back saves that lower an allocation must keep working
+        # in it.
         previous_value = self.tracker.previous("value") if self.pk else None
-        if previous_value is None or self.value > previous_value:
+        if (
+            previous_value is None
+            or self.value > previous_value
+            or self._comes_from_another_organization()
+        ):
             other_allocations = (
                 ProjectCredit.objects.filter(project__customer=self.project.customer)
                 .exclude(pk=self.pk)
@@ -1125,6 +1130,14 @@ class ProjectCredit(BaseCredit):
                 )
 
         return super().save(*args, **kwargs)
+
+    def _comes_from_another_organization(self):
+        previous_project = self.tracker.previous("project_id")
+        if previous_project == self.project_id:
+            return False
+        return not structure_models.Project.objects.filter(
+            pk=previous_project, customer=self.project.customer_id
+        ).exists()
 
     def _validate_earlier_invoices_period(self, update_fields):
         """Both bounds name a month by its first day, as `end_date` does, and
