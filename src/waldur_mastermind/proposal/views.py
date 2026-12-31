@@ -8196,7 +8196,8 @@ class ProposalViewSet(
     disabled_actions = ["update", "partial_update", "checklist_template"]
     model = models.Proposal
     # The proposal's team fills in its application form and its resource
-    # requests' questions together.
+    # requests' questions together, and whoever may fill a contribution to a
+    # step its form. Each contribution has answers of its own.
     answers_are_shared = True
     # The PDF reads in a transaction of its own and renders after it ends.
     non_atomic_actions = ("pdf",)
@@ -13204,27 +13205,14 @@ class ProposalViewSet(
                     "request": request,
                     # Rating answers are scored on the call's scale.
                     "effective_question": self._step_question_scale(obj),
+                    "answers_are_shared": self.answers_are_shared,
                 },
             )
             submit_serializer.is_valid(raise_exception=True)
 
-            for answer_data in submit_serializer.validated_data:
-                question = answer_data["question"]
-                answer_value = answer_data["answer_data"]
-                completion.note_saved(question, answer_value)
-                if answer_value is None:
-                    checklist_models.Answer.objects.filter(
-                        completion=completion, question=question, user=request.user
-                    ).delete()
-                else:
-                    checklist_models.Answer.objects.update_or_create(
-                        completion=completion,
-                        question=question,
-                        user=request.user,
-                        defaults={"answer_data": answer_value},
-                    )
-
-            completion.update_completion_status()
+            self.save_answers(
+                completion, submit_serializer.validated_data, request.user
+            )
             # Answers to the applicant's own step, given for them.
             if instance.call_step.kind == StepKinds.APPLICANT_ACTION:
                 self._note_change_for_applicant(

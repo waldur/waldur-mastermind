@@ -1,8 +1,9 @@
-"""Clearing an answer of a form the proposal's team shares.
+"""Clearing an answer of a form several people fill in together.
 
 Answers are stored per user and the latest one stands for the question. On a
-form the whole team fills in, whoever clears an answer clears the question,
-not only their own row: a colleague's answer would otherwise show again.
+form the whole team fills in, or a contribution to a workflow step, whoever
+clears an answer clears the question, not only their own row: a colleague's
+answer would otherwise show again.
 """
 
 from typing import TYPE_CHECKING
@@ -15,10 +16,17 @@ from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.mixins import UserChecklistMixin
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import ProposalRole
+from waldur_core.permissions.fixtures import OfferingRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.test_contribution_delegation import (
+    OfferingTeamDelegationBase,
+)
+from waldur_mastermind.proposal.tests.test_step_contributions import (
+    PerOfferingAssessmentBase,
+)
+from waldur_mastermind.proposal.tests.test_step_inputs import StepInputsTestMixin
 
 if TYPE_CHECKING:
     _TestCaseBase = test.APITestCase
@@ -166,6 +174,167 @@ class ClearResourceRequestAnswerTest(SharedAnswersMixin, test.APITestCase):
     def form_url(self, action):
         url = factories.RequestedResourceFactory.get_url(self.proposal, self.request)
         return f"{url}{action}/"
+
+
+class ClearOfferingContributionAnswerTest(PerOfferingAssessmentBase):
+    """An offering's team answering its contribution to a step."""
+
+    def setUp(self):
+        super().setUp()
+        self.colleague = structure_factories.UserFactory()
+        self.offering_a.add_user(self.colleague, OfferingRole.MANAGER)
+        self.slot = self._slot(self.requested_a)
+
+    def _saved(self, user, contribution, answer_data):
+        response = self._answer(user, contribution, answer_data)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data["completion"]
+
+    def _read(self, user, contribution):
+        self.client.force_authenticate(user)
+        response = self.client.get(
+            self._url("step-checklist"),
+            {
+                "step_uuid": self.call_step.uuid.hex,
+                "contribution_uuid": contribution.uuid.hex,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [question] = response.data["questions"]
+        return question["existing_answer"]
+
+    def test_a_colleagues_answer_can_be_cleared(self):
+        completion = self._saved(self.manager_a, self.slot, "Fits")
+        self.assertTrue(completion["is_completed"])
+
+        completion = self._saved(self.colleague, self.slot, None)
+
+        # The question is required.
+        self.assertFalse(completion["is_completed"])
+        for user in (self.manager_a, self.colleague, self.call_manager):
+            self.assertIsNone(self._read(user, self.slot))
+
+    def test_clearing_ones_own_answer_does_not_bring_back_an_older_one(self):
+        self._saved(self.manager_a, self.slot, "Fits")
+        self._saved(self.colleague, self.slot, "Does not fit")
+        self._saved(self.colleague, self.slot, None)
+
+        self.assertIsNone(self._read(self.manager_a, self.slot))
+
+    def test_another_contributors_answer_is_kept(self):
+        other_slot = self._slot(self.requested_b)
+        self._saved(self.manager_a, self.slot, "Fits")
+        self._saved(self.manager_b, other_slot, "Fits too")
+        self._saved(self.colleague, self.slot, None)
+
+        self.assertEqual(
+            self._read(self.manager_b, other_slot)["answer_data"], "Fits too"
+        )
+
+    def test_a_cleared_answer_no_longer_shows_the_column_it_showed(self):
+        # The answers sent together are checked against the form as it stands
+        # after the save, the colleague's answer cleared.
+        parallel = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=QuestionTypes.BOOLEAN,
+            required=False,
+        )
+        group = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=QuestionTypes.REPEATING_GROUP,
+            required=False,
+        )
+        cores = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=QuestionTypes.NUMBER,
+            parent=group,
+            min_value=1,
+            required=False,
+        )
+        checklist_models.QuestionDependency.objects.create(
+            question=cores,
+            depends_on_question=parallel,
+            required_answer_value=True,
+            operator="equals",
+        )
+
+        def save(user, *answers):
+            self.client.force_authenticate(user)
+            response = self.client.post(
+                self._url("submit-step-checklist-answers")
+                + f"?step_uuid={self.call_step.uuid.hex}"
+                + f"&contribution_uuid={self.slot.uuid.hex}",
+                [
+                    {"question_uuid": question.uuid.hex, "answer_data": value}
+                    for question, value in answers
+                ],
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        save(self.manager_a, (parallel, True))
+        save(self.colleague, (parallel, None), (group, [{cores.uuid.hex: 0}]))
+
+
+class ClearHandedOverAnswerTest(OfferingTeamDelegationBase, test.APITestCase):
+    def test_whoever_takes_the_contribution_over_clears_an_earlier_answer(self):
+        response = self._answer(self.manager_a, self.slot, "Fits")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.handed_over()
+        response = self.accept(self.reviewer, self.slot)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        response = self._answer(self.reviewer, self.slot, None)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(response.data["completion"]["is_completed"])
+        self.assertFalse(
+            checklist_models.Answer.objects.filter(question=self.question).exists()
+        )
+
+
+class ClearApplicantStepAnswerTest(StepInputsTestMixin, test.APITestCase):
+    """Each manager of a proposal has a contribution of their own to an
+    applicant step; the call's managers may fill it in for them."""
+
+    def setUp(self):
+        super().setUp()
+        self.colleague = structure_factories.UserFactory()
+        self.proposal.add_user(self.colleague, ProposalRole.MANAGER)
+        self.reach_response_step()
+
+    def _saved(self, user, value, contribution=None):
+        response = self.answer(
+            user, self.response_step, self.response_question, value, contribution
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def _read(self, user):
+        self.client.force_authenticate(user)
+        response = self.client.get(
+            self.url("step-checklist"), {"step_uuid": self.response_step.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [question] = response.data["questions"]
+        return question["existing_answer"]
+
+    def test_the_applicant_clears_an_answer_given_for_them(self):
+        self._saved(self.applicant, "It scales linearly.")
+        contribution = self.instance(self.response_step).contributions.get(
+            contributor=self.applicant
+        )
+        self._saved(self.manager, "It scales well.", contribution)
+        self._saved(self.applicant, None)
+
+        self.assertIsNone(self._read(self.applicant))
+
+    def test_a_colleagues_own_contribution_is_kept(self):
+        self._saved(self.colleague, "It scales well.")
+        self._saved(self.applicant, "It scales linearly.")
+        self._saved(self.applicant, None)
+
+        self.assertIsNone(self._read(self.applicant))
+        self.assertEqual(self._read(self.colleague)["answer_data"], "It scales well.")
 
 
 class ClearPersonalAnswerTest(test.APITestCase):
