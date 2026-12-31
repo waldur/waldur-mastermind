@@ -1120,10 +1120,6 @@ class PermissionRequestViewSet(ReadOnlyActionsViewSet):
         """Cancel permission request. Users can cancel their own requests, staff can cancel any request."""
         permission_request: models.PermissionRequest = self.get_object()
 
-        # Check that the request is in a state that can be canceled
-        if permission_request.state not in [ReviewStates.PENDING, ReviewStates.DRAFT]:
-            raise ValidationError(_("Only pending or draft requests can be canceled."))
-
         permission_request.cancel()
 
         # Get scope details safely
