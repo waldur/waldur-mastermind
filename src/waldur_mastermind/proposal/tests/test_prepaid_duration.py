@@ -13,6 +13,7 @@ from unittest import mock
 
 from dateutil.relativedelta import relativedelta
 from django.utils import timezone
+from freezegun import freeze_time
 from rest_framework import test
 
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
@@ -78,6 +79,9 @@ class PrepaidFixture:
         return requested_resource
 
 
+# Mid-month, so that adding months never lands on a shorter month's end, which
+# is priced by the calendar fraction; see MonthEndPrepaidDurationTest.
+@freeze_time("2027-01-15")
 class PrepaidDurationTest(PrepaidFixture, test.APITestCase):
     def test_the_requested_period_reaches_the_resource(self):
         today = datetime.date.today()
@@ -195,6 +199,20 @@ class PrepaidDurationTest(PrepaidFixture, test.APITestCase):
             resource.end_date, datetime.date.today() + relativedelta(months=MONTHS)
         )
         self.assertTrue(mock_logger.warning.called)
+
+
+@freeze_time("2026-12-31")
+class MonthEndPrepaidDurationTest(PrepaidFixture, test.APITestCase):
+    def test_a_period_clamped_to_a_shorter_month_is_priced_by_the_calendar(self):
+        requested_resource = self._request("2027-06-29")
+
+        resource = self._allocate(requested_resource)
+
+        # Six months from 31 Dec is clamped to 30 Jun. Counted back from there
+        # it is 5 whole months and 30 of the 31 days of 30 Dec - 30 Jan:
+        # 1000 x 2.50 x 5 30/31 = 14919.35..., rounded up.
+        self.assertEqual(resource.end_date, datetime.date(2027, 6, 30))
+        self.assertEqual(resource.cost, Decimal("14919.36"))
 
 
 class ProjectDurationTest(PrepaidFixture, test.APITestCase):
