@@ -826,7 +826,7 @@ Content-Type: application/json
 
 Users can remove their answers by submitting `null` as the `answer_data` value. This performs a hard deletion of the answer record and automatically recalculates what depends on it (below).
 
-Answers are stored per user, and the latest one stands for the question. By default `null` deletes only the sender's own answer, so one another user gave earlier stands again. The forms a proposal's team fills in together, its application form and the questions of its resource requests, are shared: there `null` deletes the answer whoever gave it. A view opts in with `answers_are_shared` on `UserChecklistMixin`.
+Answers are stored per user, and the latest one stands for the question. By default `null` deletes only the sender's own answer, so one another user gave earlier stands again. The forms people fill in together are shared: a proposal's application form, the questions of its resource requests, and the form of a contribution to a workflow step. There `null` deletes the answer whoever gave it. Another contribution to the same step has answers of its own, which stay. A view opts in with `answers_are_shared` on `UserChecklistMixin`.
 
 Removing an answer:
 
