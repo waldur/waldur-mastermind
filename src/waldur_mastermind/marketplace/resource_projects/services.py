@@ -62,6 +62,19 @@ def _lock_active_resource_project(
     return locked
 
 
+def update_resource_project(
+    *, resource_project: models.ResourceProject, changes: dict[str, Any]
+) -> models.ResourceProject:
+    """Save only the given fields: the site agent may have reported a state or
+    a backend identifier since ``resource_project`` was read."""
+    with transaction.atomic():
+        locked = _lock_active_resource_project(resource_project)
+        for field, value in changes.items():
+            setattr(locked, field, value)
+        locked.save(update_fields=[*changes, "modified"])
+    return locked
+
+
 def delete_resource_project(
     *,
     resource_project: models.ResourceProject,

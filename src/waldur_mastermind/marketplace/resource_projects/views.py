@@ -11,10 +11,7 @@ from waldur_core.core import views as core_views
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import StatusSerializer
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import (
-    has_permission,
-    permission_factory,
-)
+from waldur_core.permissions.utils import permission_factory
 from waldur_core.permissions.views import UserRoleMixin
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
@@ -50,8 +47,8 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
             "yes",
         )
 
-    # Checked in perform_create, on the resource the request names. Change the
-    # two together.
+    # Checked by ResourceProjectSerializer.validate_resource, on the resource the
+    # request names. Change the two together.
     access_declarations = {
         "create": [
             access.permission(
@@ -71,9 +68,12 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
     )
     def get_queryset(self):
         # The recover action operates on soft-deleted rows by definition, and
-        # `?include_removed=true` lets a "show removed" UI list them. In both
-        # cases we switch from available_objects to the all-rows manager.
-        if self.action == "recover" or self._include_removed():
+        # `?include_removed=true` lets a "show removed" UI read them, and staff
+        # delete them for good. In these cases we switch from available_objects
+        # to the all-rows manager. No other action reaches a removed project.
+        if self.action == "recover" or (
+            self.action in ("list", "retrieve", "destroy") and self._include_removed()
+        ):
             qs = models.ResourceProject.objects.all().select_related("resource")
         else:
             qs = super().get_queryset()
@@ -104,17 +104,6 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         return [scope.resource.project]
 
     def perform_create(self, serializer):
-        resource = serializer.validated_data["resource"]
-        if not has_permission(
-            self.request,
-            PermissionEnum.UPDATE_RESOURCE,
-            resource.project,
-        ) and not has_permission(
-            self.request,
-            PermissionEnum.UPDATE_RESOURCE,
-            resource.project.customer,
-        ):
-            raise PermissionDenied()
         resource_project = serializer.save(created_by=self.request.user)
         log.log_resource_project_created(resource_project)
 
@@ -158,9 +147,7 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         description=(
             "Flips is_removed back to False on a previously soft-deleted "
             "resource project. Optionally restores the team members captured "
-            "at soft-delete time, or sends them new invitations. "
-            "Pass ?include_removed=true on the lookup so the soft-deleted "
-            "row can be resolved."
+            "at soft-delete time, or sends them new invitations."
         ),
     )
     @action(detail=True, methods=["post"])
