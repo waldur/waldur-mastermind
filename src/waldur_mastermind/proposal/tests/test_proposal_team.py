@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.enums import ReviewStates
 from waldur_core.core.tests.helpers import ApiTestCaseHost
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
@@ -608,7 +609,9 @@ class ManagerInvitationTest(ProposalTeamMixin, test.APITestCase):
         )
         requester = structure_factories.UserFactory()
         permission_request = users_models.PermissionRequest.objects.create(
-            invitation=group_invitation, created_by=requester
+            invitation=group_invitation,
+            created_by=requester,
+            state=ReviewStates.PENDING,
         )
         with self.assertRaises(ValidationError):
             permission_request.approve(self.member, "")
@@ -765,7 +768,9 @@ class TeamChangeEventTest(ProposalTeamMixin, test.APITestCase):
             created_by=self.call_manager,
         )
         permission_request = users_models.PermissionRequest.objects.create(
-            invitation=group_invitation, created_by=requester
+            invitation=group_invitation,
+            created_by=requester,
+            state=ReviewStates.PENDING,
         )
         permission_request.approve(self.call_manager, "")
 
