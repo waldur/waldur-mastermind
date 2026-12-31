@@ -1,14 +1,20 @@
+import datetime
 import logging
 import re
+from typing import cast
 
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import Field
 from rest_framework import serializers
 
 from waldur_core.core.middleware import get_skip_side_effects
+from waldur_core.core.mixins import distinct_project_names
 from waldur_core.core.models import User
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.permissions.fixtures import ProjectRole
+from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.utils import move_project
 from waldur_mastermind.marketplace.catalog.models import Offering, Plan
@@ -21,6 +27,9 @@ from waldur_mastermind.marketplace.orders.tasks import (
 )
 
 logger = logging.getLogger(__name__)
+
+# A project and the role in it are created together.
+SAME_TIME = datetime.timedelta(minutes=1)
 
 
 def sanitize_allocation_name(name):
@@ -93,24 +102,78 @@ def get_plan():
         return
 
 
-def get_or_create_project(customer: Customer, user: User, wrong_customer: Customer):
-    try:
-        return Project.objects.get(name=user.username, customer=customer)
-    except Project.MultipleObjectsReturned:
-        logger.warning("Multiple projects with the same name %s exist.", user.username)
-        return
-    except Project.DoesNotExist:
-        try:
-            # user has changed and has led to a change in INTERNAL/EXTERNAL decision
-            project = Project.objects.get(name=user.username, customer=wrong_customer)
-            move_project(project, customer)
-            return project
-        except Project.DoesNotExist:
-            pass
+def find_own_project(user: User, customer: Customer, other_customer: Customer):
+    """The project this module created for the user, wherever it is now.
 
-        project = Project.objects.create(customer=customer, name=user.username)
-        project.add_user_or_skip(user, ProjectRole.ADMIN)
+    Neither the name nor a role in it makes a project theirs: others can give
+    their project any name, and a role in it to anyone. Here the role comes
+    with the project and without a person who grants it.
+    """
+    roles = UserRole.objects.filter(
+        user=user,
+        role=ProjectRole.ADMIN,
+        content_type=ContentType.objects.get_for_model(Project),
+        created_by=None,
+        source="",
+    )
+    # Revoked roles too: moving a project revokes them.
+    granted: dict[int, list[datetime.datetime]] = {}
+    for project_id, created in roles.values_list("object_id", "created"):
+        granted.setdefault(project_id, []).append(created)
+    # An awarded project gets its roles the same way.
+    projects = Project.objects.filter(
+        id__in=granted,
+        customer__in=(customer, other_customer),
+        name__startswith=user.username,
+        proposal=None,
+    )
+    name = re.compile(re.escape(user.username) + r"( \(\d+\))?")
+    own = [
+        project
+        for project in projects
+        if name.fullmatch(project.name)
+        and any(
+            abs(created - project.created) < SAME_TIME
+            for created in granted[project.pk]
+        )
+    ]
+    own.sort(
+        key=lambda project: (
+            project.is_removed,
+            project.customer_id != customer.pk,
+            project.pk,
+        )
+    )
+    return own[0] if own else None
+
+
+def get_or_create_project(customer: Customer, user: User, wrong_customer: Customer):
+    project = find_own_project(user, customer, wrong_customer)
+    if project is not None:
+        if project.customer_id != customer.pk:
+            # user has changed and has led to a change in INTERNAL/EXTERNAL decision
+            move_project(project, customer)
         return project
+
+    limit = cast(int, cast(Field, Project._meta.get_field("name")).max_length)
+    taken = Project.available_objects.filter(customer=customer)
+    name = next(
+        candidate
+        for candidate in distinct_project_names(user.username, user.username, limit)
+        if not taken.filter(name=candidate).exists()
+    )
+    with transaction.atomic():
+        project = Project.objects.create(customer=customer, name=name)
+        if project.add_user_or_skip(user, ProjectRole.ADMIN) is None:
+            # Without the role the project would not be found the next time, and
+            # every login would create one more.
+            transaction.set_rollback(True)
+            logger.warning(
+                "No HPC project is created for user %s, who cannot be its admin.",
+                user.uuid.hex,
+            )
+            return None
+    return project
 
 
 def get_or_create_order(project: Project, user, offering, plan, limits=None):
@@ -246,7 +309,6 @@ def handle_new_user(sender, instance: User, created=False, **kwargs):
 
     if is_internal_user(user):
         project = get_or_create_project(internal_customer, user, external_customer)
-
         if not project:
             return
         # assure that user has permissions connected with the project
@@ -268,7 +330,6 @@ def handle_new_user(sender, instance: User, created=False, **kwargs):
 
     if is_external_user(user):
         project = get_or_create_project(external_customer, user, internal_customer)
-
         if not project:
             return
 
