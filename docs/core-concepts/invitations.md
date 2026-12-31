@@ -328,10 +328,53 @@ completes silently without creating a duplicate.
 
 ### Soft-Deleted Project Handling
 
-When `auto_create_project=True`, the system uses `Project.available_objects.get_or_create()`
-instead of `Project.objects.get_or_create()`. This ensures soft-deleted projects (with
+When `auto_create_project=True`, the system looks projects up through
+`Project.available_objects`. This ensures soft-deleted projects (with
 `is_removed=True`) are excluded, and a fresh project is created if the matching project was
 previously deleted.
+
+### Who May Offer What
+
+Creating a group invitation and editing one are held to the same rules, checked against what
+the invitation is about to offer:
+
+- The caller must be allowed to manage invitations for its scope, also when an edit changes the
+  scope. Otherwise the API answers 404.
+- With `auto_create_project=True`, the caller must also be staff or hold
+  `PROJECT.CREATE_PERMISSION` on the organization. A project manager may invite to their own
+  project, but not have projects created. Otherwise the API answers 403.
+- The role is held to the same limits as granting it directly: someone who manages a project's team
+  through a role on that project cannot offer a role that allows more than their own. Otherwise the
+  API answers 400. Editing an invitation someone else made is checked the same way.
+
+### Which Project a Request Leads To
+
+The project of an `auto_create_project` invitation is found by its name, so what happens when a
+project of that name exists depends on where the name comes from:
+
+| Name | Project exists |
+|---|---|
+| Template without placeholders | Everyone who accepts joins that project |
+| Template with placeholders, or none (the username is used) | Used only if the requester holds the role in it. Otherwise a new project is created, with the username or a number added to its name |
+| Typed by the requester (`project_name`) | Used only if the requester holds the role in it. Otherwise the request is refused with 400 |
+
+An invitation of a project creates no projects after that project has moved to another
+organization, until somebody with rights there saves it again.
+
+### Reviewing Invitations
+
+An invitation stays valid when its author loses their rights later. To list active group
+invitations that their author, or someone who edited them, could not create today:
+
+```bash
+waldur list_group_invitations_to_review
+```
+
+Editors are known from the audit log, for as long as it is kept. An older entry names only
+the scope the invitation had before the edit. The command ties such an entry to invitations of
+that scope and to one changed at that time, so some of what is listed may be fine, and also lists
+these entries on their own, except those of staff. It changes nothing. Cancel an invitation that should not be there, and check the roles
+granted through it.
 
 ## User Restrictions
 

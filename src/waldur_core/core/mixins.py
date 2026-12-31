@@ -267,7 +267,7 @@ class ProjectNameTemplateMixin(django_models.Model):
                     email=user.email,
                     full_name=user.get_full_name() or user.username,
                 )
-            except (KeyError, AttributeError) as e:
+            except (KeyError, IndexError, ValueError, AttributeError) as e:
                 logger = logging.getLogger(__name__)
                 logger.error(
                     f"Failed to format project name template '{self.project_name_template}' "

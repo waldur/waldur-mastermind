@@ -47,8 +47,10 @@ from waldur_core.users import permissions as users_permissions
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.settings_groups import UserAccountSettings
 from waldur_core.users.utils import (
+    CREATES_PROJECTS_BY_INVITATION,
     MANAGES_INVITATION_SCOPE,
     SIGNED_APPROVAL_LINK,
+    can_create_projects_by_invitation,
     can_manage_invitation_with,
     get_invitation_duplicates,
     get_invitation_existing_roles,
@@ -770,7 +772,9 @@ class GroupInvitationViewSet(ActionsViewSet):
 
     # Checked in the action, against what the request names.
     access_declarations = {
-        "create": [MANAGES_INVITATION_SCOPE],
+        "create": [MANAGES_INVITATION_SCOPE, CREATES_PROJECTS_BY_INVITATION],
+        "update": [CREATES_PROJECTS_BY_INVITATION],
+        "partial_update": [CREATES_PROJECTS_BY_INVITATION],
         "projects": [
             access.custom(
                 "Any signed-in user who has the invitation's UUID, which its "
@@ -797,11 +801,55 @@ class GroupInvitationViewSet(ActionsViewSet):
             return serializers.GroupInvitationUpdateSerializer
         return super().get_serializer_class()
 
-    def perform_update(self, serializer):
-        invitation = self.get_object()
-        if not invitation.is_active:
-            raise ValidationError(_("Only active invitations can be edited."))
+    def _check_may_offer(self, scope, role, auto_create_project):
+        """Refuse an invitation offering what the caller may not hand out.
 
+        Called with what the invitation is about to offer: the permission check
+        on the route sees only what it offers now.
+        """
+        if not can_manage_invitation_with(self.request, scope):
+            # Raise NotFound instead of PermissionDenied to hide invitation existence
+            raise NotFound()
+        if auto_create_project and not can_create_projects_by_invitation(
+            self.request, structure_permissions._get_customer(scope)
+        ):
+            raise PermissionDenied(
+                _("You do not have permission to create projects in this organization.")
+            )
+        if not auto_create_project:
+            # The same guards as for granting the role directly. An invitation
+            # approved automatically is granted by the requester, who holds no
+            # role yet to compare with, so check whoever offers it. Projects it
+            # creates are covered above, by a right on the organization.
+            validate_role_change(
+                scope, role, cast("User", self.request.user), RoleChange.GRANT
+            )
+
+    def _lock_invitation(self):
+        """Have changes to an invitation take turns, within a transaction.
+
+        What an edit offers is checked together with what the invitation offers
+        already, which another change must not replace before it is saved.
+        """
+        return models.GroupInvitation.objects.select_for_update(
+            no_key=True, of=("self",)
+        ).get(pk=self.get_object().pk)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        self._lock_invitation()
+        return super().update(request, *args, **kwargs)
+
+    def perform_update(self, serializer):
+        # The very object that is saved, not one read again.
+        invitation = serializer.instance
+        self._check_may_offer(
+            serializer.validated_data.get("scope", invitation.scope),
+            serializer.validated_data.get("role", invitation.role),
+            serializer.validated_data.get(
+                "auto_create_project", invitation.auto_create_project
+            ),
+        )
         serializer.save()
 
         event_logger.emit(
@@ -811,6 +859,7 @@ class GroupInvitationViewSet(ActionsViewSet):
                 "scope_name": invitation.scope.name,
                 "user_username": cast("User", self.request.user).username,
                 "invitation": invitation,
+                "invitation_uuid": invitation.uuid.hex,
                 "user": self.request.user,
                 "scope": invitation.scope,
             },
@@ -850,12 +899,11 @@ class GroupInvitationViewSet(ActionsViewSet):
     )
     @action(detail=True, methods=["post"], filter_backends=[])
     def cancel(self, request, uuid=None):
-        invitation: models.GroupInvitation = self.get_object()
-
-        if not invitation.is_active:
-            raise ValidationError(_("Only pending invitation can be canceled."))
-
-        invitation.cancel()
+        with transaction.atomic():
+            invitation = self._lock_invitation()
+            if not invitation.is_active:
+                raise ValidationError(_("Only pending invitation can be canceled."))
+            invitation.cancel()
         return Response(
             {"detail": _("Invitation has been successfully canceled.")},
             status=status.HTTP_200_OK,
@@ -877,6 +925,9 @@ class GroupInvitationViewSet(ActionsViewSet):
         responses={200: serializers.SubmitRequestResponseSerializer},
     )
     @action(detail=True, methods=["post"], filter_backends=[])
+    # A request whose automatic approval fails is not kept: it would block
+    # another attempt.
+    @transaction.atomic
     def submit_request(self, request, uuid=None):
         invitation: models.GroupInvitation = self.get_object()
         user = request.user
@@ -886,6 +937,7 @@ class GroupInvitationViewSet(ActionsViewSet):
 
         if not invitation.is_active:
             raise ValidationError(_("Only pending invitation can be requested."))
+        invitation.check_organization()
 
         # Check if user already has the requested role in the scope
         if has_user(invitation.scope, user, invitation.role, match_clones=False):
@@ -934,12 +986,14 @@ class GroupInvitationViewSet(ActionsViewSet):
                 "project_description", ""
             )
 
-        permission_request = models.PermissionRequest.objects.create(
+        permission_request = models.PermissionRequest(
             invitation=invitation,
             created_by=request.user,
             project_name=project_name,
             project_description=project_description,
         )
+        permission_request.validate_project_name()
+        permission_request.save()
 
         permission_request.submit()
 
@@ -986,11 +1040,11 @@ class GroupInvitationViewSet(ActionsViewSet):
         )
 
     def perform_create(self, serializer):
-        scope = serializer.validated_data["scope"]
-        if not can_manage_invitation_with(self.request, scope):
-            # Raise NotFound instead of PermissionDenied to hide invitation existence
-            raise NotFound()
-
+        self._check_may_offer(
+            serializer.validated_data["scope"],
+            serializer.validated_data["role"],
+            serializer.validated_data.get("auto_create_project", False),
+        )
         serializer.save()
 
 

@@ -1,19 +1,31 @@
+from datetime import timedelta
+from io import StringIO
 from unittest import mock
 
 from ddt import data, ddt
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
+from django.core.management import call_command
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.tests.concurrency import (
+    assert_lock_order,
+    capture_row_locks,
+    inject_before_lock,
+)
 from waldur_core.core.tests.helpers import (
     enable_notifications,
     mailed_addresses,
     override_waldur_core_settings,
     recorded_recipients,
 )
+from waldur_core.logging.enums import EventType
+from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role, UserRole
@@ -21,6 +33,7 @@ from waldur_core.permissions.serializers import clone_role_for_customer
 from waldur_core.permissions.utils import add_user, has_user
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_core.structure.utils import move_project
 from waldur_core.users import models, tasks, utils
 from waldur_core.users.tests import factories
 
@@ -1434,7 +1447,7 @@ class PermissionRequestProjectCreationTest(BaseInvitationTest):
         self.assertEqual(result["project"].customer, self.customer)
 
     def test_approve_returns_reused_project(self):
-        """approve() reports project_created=False when get_or_create matched."""
+        """approve() reports project_created=False when the requester has the project."""
         invitation = factories.CustomerGroupInvitationFactory(
             scope=self.customer,
             auto_create_project=True,
@@ -1444,6 +1457,7 @@ class PermissionRequestProjectCreationTest(BaseInvitationTest):
         existing = structure_factories.ProjectFactory(
             customer=self.customer, name="template_user_project"
         )
+        existing.add_user(self.user_with_template, ProjectRole.ADMIN)
         permission_request = factories.PermissionRequestFactory(
             invitation=invitation, created_by=self.user_with_template
         )
@@ -1777,7 +1791,7 @@ class GroupInvitationAutoApprovalTest(BaseGroupInvitationTest):
         self.assertIsNone(response.data["project_created"])
 
     def test_auto_approval_reuses_existing_project(self):
-        """When a project with the resolved name already exists, it is reused (project_created=False)."""
+        """The requester's own project of the resolved name is reused (project_created=False)."""
         project_invitation = factories.CustomerGroupInvitationFactory(
             scope=self.customer,
             auto_approve=True,
@@ -1795,6 +1809,7 @@ class GroupInvitationAutoApprovalTest(BaseGroupInvitationTest):
         existing_project = structure_factories.ProjectFactory(
             customer=self.customer, name=user.username
         )
+        existing_project.add_user(user, ProjectRole.ADMIN)
         self.client.force_authenticate(user=user)
 
         response = self.client.post(url)
@@ -1928,3 +1943,529 @@ class GroupInvitationDuplicateRolePreventionTest(BaseGroupInvitationTest):
             customer=self.customer,
         )
         self.assertNotEqual(new_project.pk, old_project.pk)
+
+
+class GroupInvitationEscalationTest(BaseGroupInvitationTest):
+    """An invitation hands out no more than whoever creates or edits it may."""
+
+    def setUp(self):
+        super().setUp()
+        self.list_url = factories.GroupInvitationBaseFactory.get_list_url()
+        self.url = factories.GroupInvitationBaseFactory.get_url(
+            self.project_group_invitation
+        )
+        self.project_url = structure_factories.ProjectFactory.get_url(self.project)
+        self.customer_url = structure_factories.CustomerFactory.get_url(self.customer)
+
+    def test_project_manager_cannot_move_invitation_to_organization(self):
+        self.client.force_authenticate(user=self.project_manager)
+        response = self.client.patch(
+            self.url,
+            {
+                "scope": self.customer_url,
+                "role": CustomerRole.OWNER.uuid.hex,
+                "auto_approve": True,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.project_group_invitation.refresh_from_db()
+        self.assertEqual(self.project_group_invitation.scope, self.project)
+        self.assertEqual(self.project_group_invitation.role, ProjectRole.MANAGER)
+        self.assertFalse(self.project_group_invitation.auto_approve)
+
+    def test_project_manager_cannot_move_invitation_to_project_they_do_not_manage(
+        self,
+    ):
+        other_project = structure_factories.ProjectFactory(customer=self.customer)
+        other_project.add_user(self.project_manager, ProjectRole.ADMIN)
+        self.client.force_authenticate(user=self.project_manager)
+        response = self.client.patch(
+            self.url,
+            {"scope": structure_factories.ProjectFactory.get_url(other_project)},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.project_group_invitation.refresh_from_db()
+        self.assertEqual(self.project_group_invitation.scope, self.project)
+
+    def test_owner_can_move_invitation_within_organization(self):
+        self.client.force_authenticate(user=self.customer_owner)
+        response = self.client.patch(
+            self.url,
+            {"scope": self.customer_url, "role": CustomerRole.OWNER.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.project_group_invitation.refresh_from_db()
+        self.assertEqual(self.project_group_invitation.scope, self.customer)
+
+    def _create_payload(self):
+        return {
+            "scope": self.project_url,
+            "role": ProjectRole.ADMIN.uuid.hex,
+            "project_role": ProjectRole.MANAGER.uuid.hex,
+            "auto_create_project": True,
+            "auto_approve": True,
+        }
+
+    def test_project_manager_cannot_create_invitation_creating_projects(self):
+        self.client.force_authenticate(user=self.project_manager)
+        response = self.client.post(self.list_url, self._create_payload())
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_owner_can_create_invitation_creating_projects(self):
+        self.client.force_authenticate(user=self.customer_owner)
+        response = self.client.post(self.list_url, self._create_payload())
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_project_manager_cannot_make_invitation_create_projects(self):
+        self.client.force_authenticate(user=self.project_manager)
+        response = self.client.patch(
+            self.url, {"auto_create_project": True}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.project_group_invitation.refresh_from_db()
+        self.assertFalse(self.project_group_invitation.auto_create_project)
+
+    def test_project_manager_cannot_edit_invitation_that_creates_projects(self):
+        self.project_group_invitation.auto_create_project = True
+        self.project_group_invitation.save()
+        self.client.force_authenticate(user=self.project_manager)
+        response = self.client.patch(
+            self.url, {"project_name_template": "Other"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def _force_authenticate_deputy(self):
+        """Someone who runs the project's team, but may do less than a manager."""
+        ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_PROJECT)
+        ProjectRole.MEMBER.add_permission(PermissionEnum.CREATE_PROJECT_PERMISSION)
+        ProjectRole.MEMBER.add_permission(PermissionEnum.LIST_INVITATIONS)
+        deputy = structure_factories.UserFactory()
+        self.project.add_user(deputy, ProjectRole.MEMBER)
+        self.client.force_authenticate(user=deputy)
+
+    def _offer(self, role):
+        return self.client.post(
+            self.list_url,
+            {"scope": self.project_url, "role": role.uuid.hex, "auto_approve": True},
+        )
+
+    def test_role_above_own_cannot_be_offered(self):
+        self._force_authenticate_deputy()
+        response = self._offer(ProjectRole.MANAGER)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_own_role_can_be_offered(self):
+        self._force_authenticate_deputy()
+        response = self._offer(ProjectRole.MEMBER)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_invitation_cannot_be_raised_above_own_role(self):
+        self._force_authenticate_deputy()
+        created = self._offer(ProjectRole.MEMBER).data
+        response = self.client.patch(
+            created["url"], {"role": ProjectRole.MANAGER.uuid.hex}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        invitation = models.GroupInvitation.objects.get(uuid=created["uuid"])
+        self.assertEqual(invitation.role, ProjectRole.MEMBER)
+
+    def test_invitation_to_higher_role_cannot_be_opened_up(self):
+        self._force_authenticate_deputy()
+        response = self.client.patch(self.url, {"auto_approve": True}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.project_group_invitation.refresh_from_db()
+        self.assertFalse(self.project_group_invitation.auto_approve)
+
+    def _put(self, payload):
+        """The same change by PUT, which needs no field either."""
+        return self.client.put(self.url, payload, format="json")
+
+    def test_rules_apply_to_put(self):
+        self.client.force_authenticate(user=self.project_manager)
+        response = self._put(
+            {
+                "scope": self.customer_url,
+                "role": CustomerRole.SUPPORT.uuid.hex,
+            }
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        response = self._put({"auto_create_project": True})
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.project_group_invitation.refresh_from_db()
+        self.assertEqual(self.project_group_invitation.scope, self.project)
+        self.assertFalse(self.project_group_invitation.auto_create_project)
+
+    def test_edit_is_checked_against_a_change_made_meanwhile(self):
+        invitation = self.project_group_invitation
+
+        def make_it_create_projects():
+            models.GroupInvitation.objects.filter(pk=invitation.pk).update(
+                auto_create_project=True
+            )
+
+        self.client.force_authenticate(user=self.project_manager)
+        with inject_before_lock(
+            models.GroupInvitation, make_it_create_projects
+        ) as handle:
+            response = self.client.patch(self.url, {"auto_approve": True})
+        self.assertTrue(handle.triggered)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        invitation.refresh_from_db()
+        self.assertFalse(invitation.auto_approve)
+
+    def test_changes_start_by_locking_the_invitation(self):
+        self.client.force_authenticate(user=self.project_manager)
+        cancel_url = factories.GroupInvitationBaseFactory.get_url(
+            self.project_group_invitation, "cancel"
+        )
+        for change in (
+            lambda: self.client.patch(self.url, {"custom_text": "Welcome"}),
+            lambda: self.client.post(cancel_url),
+        ):
+            with capture_row_locks() as locks:
+                response = change()
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            assert_lock_order(locks, [models.GroupInvitation], prefix=True)
+
+    def _move_project_to_another_organization(self):
+        """The project of the invitation moves, and its manager stays."""
+        new_customer = structure_factories.CustomerFactory()
+        move_project(self.project, new_customer, preserve_permissions=True)
+        new_customer.add_user(self.project_manager, CustomerRole.OWNER)
+        self.client.force_authenticate(user=self.project_manager)
+        return new_customer
+
+    def test_edit_after_a_move_does_not_reach_the_former_organization(self):
+        invitation = self.project_group_invitation
+        old_customer = invitation.customer
+        secret = structure_factories.ProjectFactory(
+            customer=old_customer, name="Secret"
+        )
+        new_customer = self._move_project_to_another_organization()
+        response = self.client.patch(
+            self.url,
+            {
+                "auto_create_project": True,
+                "auto_approve": True,
+                "project_name_template": "Secret",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.customer, new_customer)
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(self.url + "submit_request/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(response.data["project_created"])
+        self.assertFalse(has_user(secret, self.user))
+        self.assertEqual(old_customer.projects.count(), 1)
+
+    def test_invitation_creates_no_projects_after_a_move(self):
+        invitation = self.project_group_invitation
+        invitation.auto_create_project = True
+        invitation.auto_approve = True
+        invitation.save()
+        request = factories.PermissionRequestFactory(
+            invitation=invitation, created_by=self.user
+        )
+        request.submit()
+        self._move_project_to_another_organization()
+        with self.assertRaises(ValidationError):
+            request.approve(self.staff)
+        self.client.force_authenticate(user=structure_factories.UserFactory())
+        response = self.client.post(self.url + "submit_request/")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_edit_does_not_revive_invitation_canceled_meanwhile(self):
+        invitation = self.project_group_invitation
+
+        def cancel():
+            models.GroupInvitation.objects.filter(pk=invitation.pk).update(
+                is_active=False
+            )
+
+        self.client.force_authenticate(user=self.project_manager)
+        with inject_before_lock(models.GroupInvitation, cancel):
+            response = self.client.patch(self.url, {"custom_text": "Welcome"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        # The refusal rolls the simulated cancellation back too, so there is only
+        # the edit left to look at.
+        invitation.refresh_from_db()
+        self.assertNotEqual(invitation.custom_text, "Welcome")
+
+    def test_edit_cannot_leave_created_projects_without_a_fitting_role(self):
+        invitation = factories.CustomerGroupInvitationFactory(
+            scope=self.customer,
+            role=CustomerRole.OWNER,
+            project_role=ProjectRole.MANAGER,
+            auto_create_project=True,
+        )
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            factories.GroupInvitationBaseFactory.get_url(invitation),
+            {"project_role": None},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("project_role", response.data)
+
+    def test_command_lists_invitations_their_authors_may_not_create(self):
+        def listed():
+            out = StringIO()
+            call_command("list_group_invitations_to_review", stdout=out)
+            return out.getvalue()
+
+        models.GroupInvitation.objects.exclude(
+            pk=self.project_group_invitation.pk
+        ).delete()
+        invitation = self.project_group_invitation
+        invitation.created_by = self.project_manager
+        invitation.save()
+        self.assertIn("0 invitation(s)", listed())
+        invitation.auto_create_project = True
+        invitation.save()
+        self.assertIn(invitation.uuid.hex, listed())
+        invitation.created_by = self.customer_owner
+        invitation.save()
+        self.assertIn("0 invitation(s)", listed())
+
+        # Moved to another organization, which its author has no rights in.
+        invitation.customer = structure_factories.CustomerFactory()
+        invitation.save()
+        self.assertIn("moved", listed())
+
+    def test_command_judges_whoever_edited_an_invitation(self):
+        invitation = self.project_group_invitation
+        invitation.created_by = self.customer_owner
+        invitation.save()
+        self.client.force_authenticate(user=self.project_manager)
+        response = self.client.patch(self.url, {"custom_text": "Welcome"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        models.GroupInvitation.objects.filter(pk=invitation.pk).update(
+            auto_create_project=True
+        )
+        out = StringIO()
+        call_command("list_group_invitations_to_review", stdout=out)
+        self.assertIn(self.project_manager.username, self._listed_line(out, invitation))
+        # Older events name only the scope, and the one before the edit.
+        event = Event.objects.get(event_type=EventType.USER_GROUP_INVITATION_UPDATED)
+        del event.context["invitation_uuid"]
+        event.save()
+        for scope in (self.project, structure_factories.ProjectFactory()):
+            event.context["scope_uuid"] = scope.uuid.hex
+            event.save()
+            out = StringIO()
+            call_command("list_group_invitations_to_review", stdout=out)
+            self.assertIn(
+                self.project_manager.username, self._listed_line(out, invitation)
+            )
+        # Edited again since: nothing ties the event to the invitation any more.
+        models.GroupInvitation.objects.filter(pk=invitation.pk).update(
+            modified=timezone.now() + timedelta(days=1)
+        )
+        out = StringIO()
+        call_command("list_group_invitations_to_review", stdout=out)
+        older = out.getvalue().split("1 older edit(s)")[1]
+        self.assertIn(self.project_manager.username, older)
+
+    def _listed_line(self, out, invitation):
+        [line] = [
+            line
+            for line in out.getvalue().splitlines()
+            if line.startswith(invitation.uuid.hex)
+        ]
+        return line
+
+
+class RequestedProjectNameTest(BaseGroupInvitationTest):
+    """Whoever submits a request gets no role in a project by naming it."""
+
+    def setUp(self):
+        super().setUp()
+        self.invitation = factories.CustomerGroupInvitationFactory(
+            scope=self.customer,
+            role=ProjectRole.MANAGER,
+            auto_create_project=True,
+            auto_approve=True,
+            allow_custom_project_details=True,
+            allow_multiple_requests=True,
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def _submit(self, **payload):
+        return self.client.post(
+            factories.GroupInvitationBaseFactory.get_url(
+                self.invitation, "submit_request"
+            ),
+            payload,
+        )
+
+    def _assert_refused(self, response):
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("project_name", response.data)
+        self.assertFalse(has_user(self.project, self.user))
+        self.assertFalse(
+            models.PermissionRequest.objects.filter(created_by=self.user).exists()
+        )
+
+    def test_name_of_existing_project_is_refused(self):
+        self._assert_refused(self._submit(project_name=self.project.name))
+
+    def test_name_of_existing_project_is_refused_without_auto_approval(self):
+        self.invitation.auto_approve = False
+        self.invitation.save()
+        self._assert_refused(self._submit(project_name=self.project.name))
+
+    def test_member_cannot_raise_their_role_by_naming_the_project(self):
+        self.project.add_user(self.user, ProjectRole.ADMIN)
+        response = self._submit(project_name=self.project.name)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("project_name", response.data)
+        self.assertFalse(has_user(self.project, self.user, ProjectRole.MANAGER))
+
+    def _use_template(self, template, name):
+        self.invitation.project_name_template = template
+        self.invitation.save()
+        self.project.name = name
+        self.project.save()
+
+    def test_requester_does_not_join_project_that_has_their_name(self):
+        for template, name in (
+            ("{full_name}", self.user.get_full_name()),
+            ("{email}", self.user.email),
+            ("{username}", self.user.username),
+            ("", self.user.username),
+        ):
+            with self.subTest(template=template):
+                self._use_template(template, name)
+                response = self._submit()
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+                self.assertFalse(has_user(self.project, self.user))
+                self.assertTrue(response.data["project_created"])
+                created = structure_models.Project.objects.get(
+                    uuid=response.data["project_uuid"]
+                )
+                self.assertNotEqual(created.name, name)
+                self.assertTrue(created.name.startswith(name))
+                self.assertTrue(has_user(created, self.user, ProjectRole.MANAGER))
+                # Another request would lead to it.
+                created.delete()
+
+    def test_people_with_the_same_full_name_get_their_own_projects(self):
+        self._use_template("{full_name}", "Unrelated")
+        projects = set()
+        for username in ("jsmith", "john.smith"):
+            user = structure_factories.UserFactory(
+                username=username, first_name="John", last_name="Smith"
+            )
+            self.client.force_authenticate(user=user)
+            response = self._submit()
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            projects.add(
+                structure_models.Project.objects.get(
+                    uuid=response.data["project_uuid"]
+                ).name
+            )
+        self.assertEqual(projects, {"John Smith", "John Smith (john.smith)"})
+
+    def test_everyone_joins_the_project_of_a_fixed_name(self):
+        self._use_template("Course", "Course")
+        response = self._submit()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(response.data["project_created"])
+        self.assertTrue(has_user(self.project, self.user, ProjectRole.MANAGER))
+
+    def test_repeated_requests_lead_to_the_same_project(self):
+        self._use_template("", self.user.username)
+        first = self._submit()
+        second = self._submit()
+        self.assertTrue(first.data["project_created"])
+        self.assertFalse(second.data["project_created"])
+        self.assertEqual(first.data["project_uuid"], second.data["project_uuid"])
+
+    def test_request_is_approved_once(self):
+        permission_request = factories.PermissionRequestFactory(
+            invitation=self.invitation, created_by=self.user
+        )
+        permission_request.submit()
+        stale = models.PermissionRequest.objects.get(pk=permission_request.pk)
+        with capture_row_locks() as captured:
+            permission_request.approve(self.staff)
+        assert_lock_order(captured, [models.PermissionRequest], prefix=True)
+        with self.assertRaises(ValidationError):
+            stale.approve(self.staff)
+
+    def test_unusable_template_falls_back_to_the_username(self):
+        for template in ("{}", "}", "{0}"):
+            self.invitation.project_name_template = template
+            self.assertEqual(
+                self.invitation.resolve_project_name(self.user), self.user.username
+            )
+
+    def test_unusable_template_does_not_open_a_project_named_like_the_user(self):
+        self._use_template("Course}", self.user.username)
+        self._submit()
+        self.assertFalse(has_user(self.project, self.user, ProjectRole.MANAGER))
+
+    def test_unusable_template_is_refused(self):
+        self.client.force_authenticate(user=self.staff)
+        for template in ("Course}", "{", "{}"):
+            with self.subTest(template):
+                response = self.client.patch(
+                    factories.GroupInvitationBaseFactory.get_url(self.invitation),
+                    {"project_name_template": template},
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("project_name_template", response.data)
+
+    def test_long_name_is_shortened_to_fit(self):
+        name = "x" * 500
+        structure_factories.ProjectFactory(customer=self.customer, name=name)
+        permission_request = factories.PermissionRequestFactory(
+            invitation=self.invitation, created_by=self.user
+        )
+        _, free = permission_request._own_project(name)
+        self.assertEqual(len(free), 500)
+        self.assertIn(self.user.username, free)
+
+    def test_project_created_meanwhile_is_not_joined(self):
+        def create_project():
+            structure_factories.ProjectFactory(customer=self.customer, name="Unused")
+
+        with inject_before_lock(structure_models.Customer, create_project) as handle:
+            response = self._submit(project_name="Unused")
+        self.assertTrue(handle.triggered)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("project_name", response.data)
+        self.assertFalse(
+            models.PermissionRequest.objects.filter(created_by=self.user).exists()
+        )
+
+    def test_unused_name_creates_project(self):
+        response = self._submit(project_name="Unused")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(response.data["project_created"])
+        # Naming it again gives the same user nothing new.
+        response = self._submit(project_name="Unused")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(response.data["project_created"])
+
+    def test_pending_request_naming_existing_project_is_not_approved(self):
+        permission_request = factories.PermissionRequestFactory(
+            invitation=self.invitation,
+            created_by=self.user,
+            project_name=self.project.name,
+        )
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(
+            factories.PermissionRequestFactory.get_url(permission_request, "approve")
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(has_user(self.project, self.user))
+        permission_request.refresh_from_db()
+        self.assertEqual(permission_request.state, ReviewStates.PENDING)

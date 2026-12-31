@@ -38,6 +38,26 @@ from waldur_core.users.utils import (
     oversees_invitation_scope,
 )
 
+PROJECT_NAME_PLACEHOLDERS = {"username", "email", "full_name"}
+
+
+def check_project_name_template(value):
+    """A template may only use the placeholders there are, and has to be one that
+    names can be made from."""
+    if not value:
+        return value
+    invalid = set(re.findall(r"\{([^}]+)\}", value)) - PROJECT_NAME_PLACEHOLDERS
+    if invalid:
+        raise serializers.ValidationError(
+            f"Invalid placeholders in template: {', '.join(sorted(invalid))}. "
+            f"Allowed placeholders are: {', '.join(sorted(PROJECT_NAME_PLACEHOLDERS))}"
+        )
+    try:
+        value.format(**dict.fromkeys(PROJECT_NAME_PLACEHOLDERS, ""))
+    except (LookupError, ValueError):
+        raise serializers.ValidationError(_("Braces in the template do not match."))
+    return value
+
 
 class BaseInvitationDetailsSerializer(serializers.HyperlinkedModelSerializer):
     created_by_full_name = serializers.CharField(
@@ -200,6 +220,26 @@ class BaseInvitationSerializer(BaseInvitationDetailsSerializer):
         return super().create(validated_data)
 
 
+def _enforce_role_for_created_project(auto_create_project, role, project_role):
+    """Without a dedicated ``project_role``, ``role`` is granted in the created
+    project, so it must itself be project-scoped: the role would not fit the
+    project otherwise."""
+    if (
+        auto_create_project
+        and not project_role
+        and role
+        and not role.name.startswith("PROJECT.")
+    ):
+        raise serializers.ValidationError(
+            {
+                "project_role": (
+                    "project_role is required when auto_create_project is "
+                    "enabled and the invitation role is not project-scoped."
+                )
+            }
+        )
+
+
 class GroupInvitationSerializer(
     core_serializers.UserEmailPatternsValidatorMixin, BaseInvitationSerializer
 ):
@@ -224,26 +264,7 @@ class GroupInvitationSerializer(
     )
 
     def validate_project_name_template(self, value):
-        """Validate that the template only uses allowed placeholders."""
-        if not value:
-            return value
-
-        # Extract all placeholders from the template
-        placeholders = re.findall(r"\{([^}]+)\}", value)
-
-        # Define allowed placeholders
-        allowed_placeholders = {"username", "email", "full_name"}
-
-        # Check for invalid placeholders
-        invalid_placeholders = set(placeholders) - allowed_placeholders
-
-        if invalid_placeholders:
-            raise serializers.ValidationError(
-                f"Invalid placeholders in template: {', '.join(invalid_placeholders)}. "
-                f"Allowed placeholders are: {', '.join(sorted(allowed_placeholders))}"
-            )
-
-        return value
+        return check_project_name_template(value)
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_scope_image(self, obj):
@@ -341,21 +362,11 @@ class GroupInvitationSerializer(
                     "project_role must be a project-level role"
                 )
 
-        # When auto_create_project is enabled without a dedicated project_role,
-        # the fallback `role` must itself be project-scoped — otherwise the
-        # generated UserRole on the new project would have a mismatched
-        # content_type and confer no permission.
-        if attrs.get("auto_create_project") and not attrs.get("project_role"):
-            fallback = attrs.get("role")
-            if fallback and not fallback.name.startswith("PROJECT."):
-                raise serializers.ValidationError(
-                    {
-                        "project_role": (
-                            "project_role is required when auto_create_project is "
-                            "enabled and the invitation role is not project-scoped."
-                        )
-                    }
-                )
+        _enforce_role_for_created_project(
+            attrs.get("auto_create_project"),
+            attrs.get("role"),
+            attrs.get("project_role"),
+        )
 
         if isinstance(scope, Project):
             validate_only_one_project_manager(scope, role)
@@ -429,17 +440,7 @@ class GroupInvitationUpdateSerializer(
         )
 
     def validate_project_name_template(self, value):
-        if not value:
-            return value
-        placeholders = re.findall(r"\{([^}]+)\}", value)
-        allowed_placeholders = {"username", "email", "full_name"}
-        invalid_placeholders = set(placeholders) - allowed_placeholders
-        if invalid_placeholders:
-            raise serializers.ValidationError(
-                f"Invalid placeholders in template: {', '.join(invalid_placeholders)}. "
-                f"Allowed placeholders are: {', '.join(sorted(allowed_placeholders))}"
-            )
-        return value
+        return check_project_name_template(value)
 
     def validate(self, attrs):
         invitation = cast("models.GroupInvitation", self.instance)
@@ -501,6 +502,7 @@ class GroupInvitationUpdateSerializer(
                 raise serializers.ValidationError(
                     "project_role must be a project-level role"
                 )
+        _enforce_role_for_created_project(auto_create_project, role, project_role)
 
         if (attrs.get("role") or attrs.get("scope")) and isinstance(scope, Project):
             validate_only_one_project_manager(scope, role)
@@ -509,8 +511,12 @@ class GroupInvitationUpdateSerializer(
         return attrs
 
     def update(self, instance, validated_data):
-        if "scope" in validated_data:
-            validated_data["customer"] = _get_customer(validated_data["scope"])
+        # Also when the scope stays: a project may have moved to another
+        # organization since, and that is the one the caller's rights are
+        # checked in.
+        validated_data["customer"] = _get_customer(
+            validated_data.get("scope", instance.scope)
+        )
         return super().update(instance, validated_data)
 
 

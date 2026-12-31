@@ -1,4 +1,6 @@
+import itertools
 from datetime import datetime, time
+from typing import cast
 
 from django.conf import settings
 from django.core import validators
@@ -10,9 +12,11 @@ from django.utils.translation import gettext_lazy as _
 from django_fsm import FSMField, transition
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
+from rest_framework import serializers
 
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
+from waldur_core.core.enums import ReviewStates
 from waldur_core.core.mixins import ProjectNameTemplateMixin
 from waldur_core.permissions.models import Role
 from waldur_core.permissions.utils import (
@@ -23,6 +27,7 @@ from waldur_core.permissions.utils import (
     validate_role_grant,
 )
 from waldur_core.structure.models import Customer, OrganizationGroup, Project
+from waldur_core.structure.permissions import _get_customer
 from waldur_core.structure.signals import permissions_request_approved
 from waldur_core.users.enums import InvitationState, MicroAppModes
 
@@ -125,6 +130,29 @@ class GroupInvitation(
                     "role": "Public invitations can only use project-level roles, not customer-level roles."
                 }
             )
+
+    def check_organization(self):
+        """Refuse to create projects in an organization the scope has left.
+
+        Whoever has rights in the scope by now need not have any there.
+        """
+        if (
+            self.auto_create_project
+            and self.scope is not None
+            and _get_customer(self.scope) != self.customer
+        ):
+            raise serializers.ValidationError(
+                _(
+                    "The invitation is for another organization since its project "
+                    "has been moved. It has to be saved again first."
+                )
+            )
+
+    @property
+    def names_projects_by_requester(self) -> bool:
+        """Whether the names of the projects it creates differ by requester."""
+        template = self.project_name_template
+        return not template or "{" in template or "}" in template
 
     def cancel(self):
         self.is_active = False
@@ -316,6 +344,18 @@ class PermissionRequest(core_mixins.ReviewMixin, core_models.UuidMixin):
 
     @transaction.atomic
     def approve(self, user: core_models.User, comment: str | None = None):
+        # One of two approvals at the same time has to wait, and then finds the
+        # request reviewed already.
+        state = (
+            PermissionRequest.objects.select_for_update(no_key=True, of=("self",))
+            .values_list("state", flat=True)
+            .get(pk=self.pk)
+        )
+        if state != ReviewStates.PENDING:
+            raise serializers.ValidationError(
+                _("Only a pending request can be approved.")
+            )
+        self.invitation.check_organization()
         super().approve(user, comment)
 
         created_project = None
@@ -351,19 +391,101 @@ class PermissionRequest(core_mixins.ReviewMixin, core_models.UuidMixin):
 
         return {"project": created_project, "project_created": project_created}
 
-    def _create_project_for_user(self, approving_user):
-        from waldur_core.structure.models import Project
+    def _get_project_name(self):
+        return self.project_name or self._resolve_project_name()
 
-        project_name = self.project_name or self._resolve_project_name()
+    def _joinable_projects(self, name):
+        """Projects of that name in which the requester gains nothing."""
+        role = self.invitation.project_role or self.invitation.role
+        projects = Project.available_objects.filter(
+            name=name, customer=self.invitation.customer
+        ).order_by("pk")
+        return [
+            project
+            for project in projects
+            if has_user(project, self.created_by, role, match_clones=False)
+        ]
 
-        # Use get_or_create with available_objects to exclude soft-deleted projects
-        project, created = Project.available_objects.get_or_create(
-            name=project_name,
-            customer=self.invitation.customer,
-            defaults={"description": self.project_description},
+    def _is_name_taken(self, name):
+        return Project.available_objects.filter(
+            name=name, customer=self.invitation.customer
+        ).exists()
+
+    def validate_project_name(self):
+        """Refuse a name the requester typed that is taken by another project.
+
+        Otherwise anyone who can submit a request could name a project of the
+        organization to get a role in it. One who already holds the role in a
+        project of that name is let through.
+        """
+        if (
+            self.invitation.auto_create_project
+            and self.project_name
+            and self._is_name_taken(self.project_name)
+            and not self._joinable_projects(self.project_name)
+        ):
+            raise serializers.ValidationError(
+                {"project_name": _("A project with this name already exists.")}
+            )
+
+    def _project_names(self, name):
+        """``name``, then others that tell the requester apart from whoever has
+        a project of that name."""
+        limit = cast(
+            int, cast(models.Field, Project._meta.get_field("name")).max_length
         )
+        yield name[:limit]
+        username = self.created_by.username
+        if username not in name:
+            yield f"{name[: limit - len(username) - 3]} ({username})"
+        for number in itertools.count(2):
+            suffix = f" ({number})"
+            yield name[: limit - len(suffix)] + suffix
 
-        return project, created
+    def _own_project(self, name):
+        """The requester's project of that name, or None and a free name."""
+        for candidate in self._project_names(name):
+            joinable = self._joinable_projects(candidate)
+            if joinable:
+                return joinable[0], candidate
+            if not self._is_name_taken(candidate):
+                return None, candidate
+
+    def _create_project_for_user(self, approving_user):
+        """The project the requester gets the role in, and whether it is new.
+
+        Only a name that is the same for every requester leads to a project
+        that others are in. Any other name depends on the requester, or could
+        have been given to a project in advance to have them join it, so it
+        only leads to a project where they hold the role already.
+        """
+        # Requests of an organization take turns, so that each finds the project
+        # the one before it created.
+        Customer.objects.select_for_update(no_key=True, of=("self",)).get(
+            pk=self.invitation.customer_id
+        )
+        # Checked again here, as the project may have appeared since.
+        self.validate_project_name()
+        name = self._get_project_name()
+        if self.project_name or self.invitation.names_projects_by_requester:
+            project, name = self._own_project(name)
+        else:
+            project = (
+                Project.available_objects.filter(
+                    name=name, customer=self.invitation.customer
+                )
+                .order_by("pk")
+                .first()
+            )
+        if project is not None:
+            return project, False
+
+        project = Project.available_objects.create(
+            name=name,
+            customer=self.invitation.customer,
+            description=self.project_description,
+        )
+        return project, True
 
     def _resolve_project_name(self):
         return self.invitation.resolve_project_name(self.created_by)

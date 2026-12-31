@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.enums import ReviewStates
 from waldur_core.permissions.models import Role
 from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.tests import factories as structure_factories
@@ -45,7 +46,9 @@ class AutoProjectCreationTest(TestCase):
 
         # Create permission request
         request = PermissionRequest.objects.create(
-            invitation=invitation, created_by=self.user
+            invitation=invitation,
+            created_by=self.user,
+            state=ReviewStates.PENDING,
         )
 
         # Approve the request
@@ -75,7 +78,9 @@ class AutoProjectCreationTest(TestCase):
 
         # Create permission request
         request = PermissionRequest.objects.create(
-            invitation=invitation, created_by=self.user
+            invitation=invitation,
+            created_by=self.user,
+            state=ReviewStates.PENDING,
         )
 
         # Approve the request
@@ -121,13 +126,17 @@ class AutoProjectCreationTest(TestCase):
 
         # Create and approve first request
         request1 = PermissionRequest.objects.create(
-            invitation=invitation1, created_by=self.user
+            invitation=invitation1,
+            created_by=self.user,
+            state=ReviewStates.PENDING,
         )
         request1.approve(self.staff)
 
         # Create and approve second request
         request2 = PermissionRequest.objects.create(
-            invitation=invitation2, created_by=self.user
+            invitation=invitation2,
+            created_by=self.user,
+            state=ReviewStates.PENDING,
         )
         request2.approve(self.staff)
 
@@ -159,7 +168,9 @@ class AutoProjectCreationTest(TestCase):
         )
 
         request = PermissionRequest.objects.create(
-            invitation=invitation, created_by=self.user
+            invitation=invitation,
+            created_by=self.user,
+            state=ReviewStates.PENDING,
         )
         request.approve(self.staff)
 

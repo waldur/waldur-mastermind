@@ -426,6 +426,28 @@ def can_manage_invitation_with(request, scope, role_index=None):
     return False
 
 
+# What can_create_projects_by_invitation lets through, for the API schema.
+# Change the two together.
+CREATES_PROJECTS_BY_INVITATION = access.custom(
+    "For an invitation that creates a project, also staff or "
+    "PROJECT.CREATE_PERMISSION on its organization."
+)
+
+
+def can_create_projects_by_invitation(request, customer, role_index=None):
+    """Whether the user may have an invitation create projects in ``customer``.
+
+    Being allowed to invite to the invitation's scope is not enough: a project
+    manager may invite to their own project, but not add projects to the
+    organization or people to its other projects.
+    """
+    if has_staff_access(request):
+        return True
+    return has_permission(
+        request, PermissionEnum.CREATE_PROJECT_PERMISSION, customer, role_index
+    )
+
+
 # What can_manage_permission_request lets through, for the API schema. Change
 # the two together.
 MANAGES_PERMISSION_REQUEST = access.custom(
@@ -443,13 +465,8 @@ def can_manage_permission_request(request, invitation, role_index=None):
     # but not CREATE_CUSTOMER_PERMISSION is offered the approve action in the UI
     # yet receives a 404 from the API.
     if invitation.auto_create_project:
-        if has_staff_access(request):
-            return True
-        return has_permission(
-            request,
-            PermissionEnum.CREATE_PROJECT_PERMISSION,
-            invitation.customer,
-            role_index,
+        return can_create_projects_by_invitation(
+            request, invitation.customer, role_index
         )
     return can_manage_invitation_with(request, invitation.scope, role_index)
 
