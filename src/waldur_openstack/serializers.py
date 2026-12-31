@@ -1538,9 +1538,8 @@ class OpenStackTenantSerializer(structure_serializers.BaseResourceSerializer):
         default=False,
         write_only=True,
     )
-    skip_creation_of_default_router = serializers.BooleanField(
-        default=False,
-    )
+    # No default here: a PUT that leaves the field out would store it.
+    skip_creation_of_default_router = serializers.BooleanField(required=False)
 
     external_network_ref_uuid = serializers.ReadOnlyField(
         source="external_network_ref.uuid",
