@@ -675,6 +675,8 @@ Maintenance announcements use Waldur's permission system:
 
 ### Affected Offerings Management
 
+- **Own Offerings Only**: An announcement or a template can only be linked to shared offerings of its own service provider; anything else is refused with 400, for staff too. One with linked offerings cannot be moved to a provider that does not own them.
+- **Links Left Behind by a Move**: Announcements stay with their provider when an offering moves to another one, and links to an offering of another provider are ignored: they reserve nothing and are not shown with the announcement or template. `/api/maintenance-announcement-offerings/` still lists those of announcements, so that they can be deleted, and they are removed when the announcement or template is given to another provider. An offering, or its project, cannot be moved while maintenance of the offering is scheduled or in progress (409).
 - **Separate Endpoint**: Affected offerings are managed via `/api/maintenance-announcement-offerings/`
 - **Read-Only Field**: The `affected_offerings` field in MaintenanceAnnouncement is read-only
 - **Two-Step Process**: Create maintenance announcement first, then add affected offerings

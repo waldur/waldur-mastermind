@@ -978,7 +978,10 @@ class MaintenanceAnnouncementOfferingFactory(
         model = models.MaintenanceAnnouncementOffering
 
     maintenance = factory.SubFactory(MaintenanceAnnouncementFactory)
-    offering = factory.SubFactory(OfferingFactory)
+    offering = factory.SubFactory(
+        OfferingFactory,
+        customer=factory.SelfAttribute("..maintenance.service_provider.customer"),
+    )
     impact_level = ImpactLevel.DEGRADED_PERFORMANCE
     impact_description = factory.Sequence(lambda n: f"Impact description {n}")
 

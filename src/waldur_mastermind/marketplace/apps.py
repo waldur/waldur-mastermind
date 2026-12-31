@@ -59,6 +59,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.maintenance import (
             handlers as maintenance_handlers,
         )
+        from waldur_mastermind.marketplace.maintenance import (
+            offering_dependents as maintenance_offering_dependents,
+        )
         from waldur_mastermind.marketplace.orders import events as orders_events
         from waldur_mastermind.marketplace.orders import handlers as orders_handlers
         from waldur_mastermind.marketplace.posix import handlers as posix_handlers
@@ -499,6 +502,9 @@ class MarketplaceConfig(AppConfig):
         # The resources of an offering refuse some changes of it; see
         # dependents.
         marketplace_dependents.register_provider(resources_offering_dependents.provider)
+        marketplace_dependents.register_provider(
+            maintenance_offering_dependents.provider
+        )
         # What names a component's type follows a rename or a removal of it,
         # in the same transaction; see dependents.
         marketplace_dependents.register_component_renamer(
@@ -622,6 +628,12 @@ class MarketplaceConfig(AppConfig):
                 # The provider carries a release change out and reports it done.
                 supports_releases=True,
             )
+        )
+
+        domain_events.subscribe_in_transaction(
+            structure_events.ProjectMoving,
+            catalog_handlers.refuse_to_move_project_with_offering_that_must_stay,
+            dispatch_uid="waldur_mastermind.marketplace.refuse_to_move_project_with_offering_that_must_stay",
         )
 
         domain_events.subscribe_in_transaction(

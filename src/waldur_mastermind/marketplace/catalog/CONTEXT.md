@@ -49,6 +49,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 
 ## Subscribed events
 
+- `waldur_core.structure.events.ProjectMoving` (before anything changes) -> `catalog.handlers.refuse_to_move_project_with_offering_that_must_stay`: asks `dependents.guard` about each offering that would move along.
 - `waldur_core.structure.events.ProjectMoved` (in the move's transaction) -> `catalog.handlers.update_customer_of_offering_if_project_has_been_moved`: keeps project-scoped offerings aligned with their project's customer.
 - `waldur_core.quotas.signals.recalculate_quotas` -> `catalog.handlers.update_category_offerings_count`: recomputes active public offering counts per category.
 - Own model lifecycle signals in `catalog.handlers`: encrypts `Offering.secret_options` on raw save (`catalog.handlers.encrypt_secret_options_on_raw_save`), reconciles `OfferingProfile` role bindings (`catalog.handlers.reconcile_offering_profile_on_roles_changed`, `catalog.handlers.reconcile_offering_profile_on_offering_changed`), revokes scoped roles and deletes owned `ServiceSettings` on offering deletion, and logs ToS consent and subnet changes.
@@ -56,7 +57,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 ## Core invariants
 
 - **Catalog never imports downstream contexts**: cross-context queries and refusals go exclusively through the four ports above, `dependents.guard` and the option-type runners.
-- **Dependent protection on destructive edits**: withdrawing or deleting an offering, archiving or deleting a plan, changing plan units, switching billing modes, or removing/changing components must pass `dependents.guard`: inside `catalog.services`, so programmatic callers are refused as the API refuses them.
+- **Dependent protection on destructive edits**: withdrawing or deleting an offering, archiving or deleting a plan, changing plan units, switching billing modes, removing/changing components, or moving an offering to another provider must pass `dependents.guard`: inside `catalog.services`, so programmatic callers are refused as the API refuses them.
 - **Component renames and removals propagate atomically**: renaming `OfferingComponent.type` calls `dependents.component_renamed`; deleting components calls `dependents.components_removed` in the same transaction (`catalog.services.components.update_offering_component`, `catalog.services.components.remove_offering_component`).
 - **Secret options are encrypted at rest and hidden without permission**: `catalog.handlers.encrypt_secret_options_on_raw_save` encrypts raw saves, and `catalog.permissions.can_see_secret_options` gates secret read access.
 - **Staff-only plugin options cannot be altered by providers**: `catalog.offering_checks.check_staff_only_plugin_options` rejects non-staff edits to privileged lifecycle, auto-approval, and grace-period keys.

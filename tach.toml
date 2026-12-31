@@ -1184,6 +1184,7 @@ depends_on = [
     "waldur_core.permissions",
     "waldur_core.structure",
     "waldur_mastermind.marketplace.catalog",
+    "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.slurm_qos",

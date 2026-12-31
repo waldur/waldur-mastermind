@@ -7,6 +7,7 @@ from django.db.models import (
     DurationField,
     ExpressionWrapper,
     F,
+    Prefetch,
     Q,
     QuerySet,
 )
@@ -44,7 +45,12 @@ from . import filters, models, reservations, serializers
 def with_announcement_serialization_hints(queryset):
     """Preload the provider and the affected offerings of every announcement."""
     return queryset.select_related("service_provider__customer").prefetch_related(
-        "affected_offerings__offering"
+        Prefetch(
+            "affected_offerings",
+            models.MaintenanceAnnouncementOffering.objects.of_own_provider().select_related(
+                "offering"
+            ),
+        )
     )
 
 
@@ -395,7 +401,7 @@ class MaintenanceAnnouncementViewSet(core_views.ActionsViewSet):
         # Impact level counts (max impact per announcement)
         # We need to get the max impact level from affected offerings
         impact_counts = {label: 0 for _, label in ImpactLevel.choices}
-        for announcement in queryset.prefetch_related("affected_offerings"):
+        for announcement in with_announcement_serialization_hints(queryset):
             max_impact = ImpactLevel.NO_IMPACT
             for offering in announcement.affected_offerings.all():
                 if offering.impact_level and offering.impact_level > max_impact:
@@ -637,6 +643,17 @@ class MaintenanceAnnouncementOfferingTemplateViewSet(core_views.ActionsViewSet):
     filter_backends = (structure_filters.GenericRoleFilter, DjangoFilterBackend)
     filterset_class = filters.MaintenanceAnnouncementOfferingTemplateFilter
     serializer_class = serializers.MaintenanceAnnouncementOfferingTemplateSerializer
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == "list":
+            # A new announcement is filled in from these, and could not be
+            # linked to an offering that has moved to another provider. By UUID
+            # such a link is still found, so that it can be removed.
+            queryset = queryset.filter(
+                offering__customer=F("maintenance_template__service_provider__customer")
+            )
+        return queryset
 
     create_permissions = [
         maintenance_permissions.check_maintenance_announcement_offering_template_create_permissions

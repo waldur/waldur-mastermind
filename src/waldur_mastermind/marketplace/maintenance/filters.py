@@ -68,6 +68,12 @@ class MaintenanceOrderingFilter(django_filters.OrderingFilter):
 
 
 class MaintenanceAnnouncementFilter(django_filters.FilterSet):
+    def filter_offering_uuid(self, queryset, name, value):
+        links = models.MaintenanceAnnouncementOffering.objects.of_own_provider()
+        return queryset.filter(
+            pk__in=links.filter(offering__uuid=value).values("maintenance")
+        )
+
     service_provider_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-service-provider-detail",
         field_name="service_provider__uuid",
@@ -75,8 +81,7 @@ class MaintenanceAnnouncementFilter(django_filters.FilterSet):
     )
     offering_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-provider-offering-detail",
-        field_name="affected_offerings__offering__uuid",
-        distinct=True,
+        method="filter_offering_uuid",
         label="Affected offering UUID",
     )
     maintenance_type = django_filters.NumberFilter(

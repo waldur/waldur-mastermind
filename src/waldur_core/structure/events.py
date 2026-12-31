@@ -2,6 +2,10 @@
 
 Published with ``waldur_core.core.events``:
 
+- ``ProjectMoving`` by ``structure.utils.move_project``, before it changes
+  anything. A subscriber that cannot let the project go raises, in the
+  transaction; a refusal later on would come after messages about revoked roles
+  were sent.
 - ``ProjectMoved`` by ``structure.utils.move_project``, inside its transaction.
   Subscribers that keep other rows in step with the move (quotas, invoice
   items, offerings, infosystem environments) subscribe in the transaction, so
@@ -28,6 +32,14 @@ if TYPE_CHECKING:
     from django.db.models import Model
 
     from waldur_core.structure.models import BaseResource, Customer, Project
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ProjectMoving:
+    """The project is about to be moved to ``new_customer``."""
+
+    project: "Project"
+    new_customer: "Customer"
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

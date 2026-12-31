@@ -342,6 +342,10 @@ def move_project(project, customer, current_user=None, preserve_permissions=Fals
     if customer == old_customer:
         raise ValidationError(_("New customer must be different than current one"))
 
+    domain_events.publish(
+        structure_events.ProjectMoving(project=project, new_customer=customer)
+    )
+
     project.customer = customer
     project.save(update_fields=["customer"])
 

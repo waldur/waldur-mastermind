@@ -35,6 +35,8 @@ class Changes:
     OFFERING_DELETED = "offering_deleted"
     # Moved to another organisation without its team.
     OFFERING_TEAM_DROPPED = "offering_team_dropped"
+    # Moved to another organisation, itself or with its project.
+    OFFERING_MOVED = "offering_moved"
     PLAN_ARCHIVED = "plan_archived"
     PLAN_DELETED = "plan_deleted"
     COMPONENT_REMOVED = "component_removed"

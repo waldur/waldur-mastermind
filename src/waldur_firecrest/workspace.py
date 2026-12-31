@@ -651,7 +651,8 @@ class HpcWorkspace:
         """The provider's published maintenance for this offering."""
         sync = maintenance_reservations.is_enabled(self.offering)
         rows = (
-            maintenance_models.MaintenanceAnnouncementOffering.objects.filter(
+            maintenance_models.MaintenanceAnnouncementOffering.objects.of_own_provider()
+            .filter(
                 offering=self.offering,
                 maintenance__state__in=maintenance_reservations.RESERVED_STATES,
                 maintenance__scheduled_end__gt=timezone.now(),
