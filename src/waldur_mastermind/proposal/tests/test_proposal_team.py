@@ -24,7 +24,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users import models as users_models
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.tests import factories as users_factories
-from waldur_mastermind.proposal import models
+from waldur_mastermind.proposal import handlers, models
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import ProposalStates
 from waldur_mastermind.proposal.tests import factories, fixtures
@@ -502,6 +502,75 @@ class ManagerInvitationTest(ProposalTeamMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         invitation.refresh_from_db()
         self.assertEqual(invitation.state, InvitationState.CANCELED)
+
+    def _delete(self, invitation, as_user):
+        self.client.force_authenticate(as_user)
+        return self.client.delete(
+            users_factories.InvitationBaseFactory.get_url(invitation)
+        )
+
+    def _withdraw(self, invitation, how, as_user):
+        if how == "cancel":
+            return self._act(invitation, "cancel", as_user)
+        return self._delete(invitation, as_user)
+
+    def _invited_by(self, user):
+        response = self._invite(ProposalRole.MEMBER, user)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        return users_models.Invitation.objects.get(uuid=response.data["uuid"])
+
+    def test_the_applicant_does_not_withdraw_an_overseers_after_submission(self):
+        self._submit_proposal()
+        for inviter in (self.staff, self.fixture.call_manager):
+            for how in ("cancel", "delete"):
+                with self.subTest(inviter=inviter, how=how):
+                    invitation = self._invited_by(inviter)
+                    response = self._withdraw(invitation, how, self.applicant)
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                    self.assertIn(handlers.TEAM_FROZEN_MESSAGE, str(response.data))
+                    invitation.refresh_from_db()
+                    self.assertEqual(invitation.state, InvitationState.PENDING)
+                    self.assertTrue(invitation.inviter_oversees_scope)
+                    invitation.delete()
+
+    def test_overseers_withdraw_an_overseers_after_submission(self):
+        # Also once the award is accepted, when nobody changes the team.
+        for state in (ProposalStates.SUBMITTED, ProposalStates.ACCEPTED):
+            for user in (
+                self.staff,
+                self.fixture.call_manager,
+                self.fixture.call_organizer_user,
+            ):
+                for how in ("cancel", "delete"):
+                    with self.subTest(state=state, user=user, how=how):
+                        self._submit_proposal()
+                        invitation = self._invited_by(self.fixture.call_manager)
+                        self.proposal.state = state
+                        self.proposal.save()
+                        response = self._withdraw(invitation, how, user)
+                        self.assertTrue(status.is_success(response.status_code))
+                        users_models.Invitation.objects.all().delete()
+
+    def test_the_applicant_withdraws_an_overseers_on_a_draft(self):
+        for how in ("cancel", "delete"):
+            with self.subTest(how=how):
+                invitation = self._invited_by(self.fixture.call_manager)
+                response = self._withdraw(invitation, how, self.applicant)
+                self.assertTrue(status.is_success(response.status_code))
+                users_models.Invitation.objects.all().delete()
+
+    def test_the_applicant_withdraws_their_own_at_any_time(self):
+        for submitted in (False, True):
+            for how in ("cancel", "delete"):
+                with self.subTest(submitted=submitted, how=how):
+                    self.proposal.state = ProposalStates.DRAFT
+                    self.proposal.save()
+                    invitation = self._invited_by(self.applicant)
+                    if submitted:
+                        self._submit_proposal()
+                    response = self._withdraw(invitation, how, self.applicant)
+                    self.assertTrue(status.is_success(response.status_code))
+                    users_models.Invitation.objects.all().delete()
 
     def test_a_call_manager_on_the_team_does_not_oversee_its_invitations(self):
         self._invitation(ProposalRole.MEMBER, self.applicant)
