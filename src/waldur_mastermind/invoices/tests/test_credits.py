@@ -16,6 +16,7 @@ from waldur_core.core.tests.helpers import present
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.models import Role
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
@@ -2065,3 +2066,71 @@ class CompensationProjectAttributionTest(test.APITestCase):
             Decimal(row["price"]),
             Decimal(row["incurred"]) + Decimal(row["compensation"]),
         )
+
+
+@ddt
+class ProjectCreditMoveTest(test.APITestCase):
+    """A credit has to fit into the credit of the organization it moves to."""
+
+    ERROR = "The sum of project credits cannot exceed the credit for organization."
+
+    def setUp(self):
+        self.fixture = fixtures.CreditFixture()
+        # 50 of the 100 its organization has.
+        self.credit = self.fixture.project_credit
+        self.target = structure_factories.CustomerFactory()
+        self.target.add_user(self.fixture.owner, CustomerRole.OWNER)
+
+    def move(self, customer, user="owner", **payload):
+        project = structure_factories.ProjectFactory(customer=customer)
+        self.client.force_authenticate(getattr(self.fixture, user))
+        response = self.client.patch(
+            factories.ProjectCreditFactory.get_url(self.credit),
+            {
+                "project": structure_factories.ProjectFactory.get_url(project),
+                **payload,
+            },
+        )
+        self.credit.refresh_from_db()
+        return response, self.credit.project == project
+
+    def assertRefused(self, result):
+        response, moved = result
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(self.ERROR, str(response.data))
+        self.assertFalse(moved)
+
+    def assertMoved(self, result):
+        response, moved = result
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(moved)
+
+    @data("staff", "owner")
+    def test_credit_larger_than_that_of_the_organization_is_refused(self, user):
+        factories.CustomerCreditFactory(customer=self.target, value=49)
+        self.assertRefused(self.move(self.target, user))
+
+    def test_other_allocations_of_the_organization_count(self):
+        factories.CustomerCreditFactory(customer=self.target, value=100)
+        factories.ProjectCreditFactory(
+            project=structure_factories.ProjectFactory(customer=self.target), value=51
+        )
+        self.assertRefused(self.move(self.target))
+
+    def test_lowering_it_does_not_skip_the_check(self):
+        factories.CustomerCreditFactory(customer=self.target, value=10)
+        self.assertRefused(self.move(self.target, value=11))
+
+    def test_credit_that_fits_is_moved(self):
+        factories.CustomerCreditFactory(customer=self.target, value=50)
+        self.assertMoved(self.move(self.target))
+
+    def test_credit_lowered_to_fit_is_moved(self):
+        factories.CustomerCreditFactory(customer=self.target, value=10)
+        self.assertMoved(self.move(self.target, value=10))
+
+    def test_move_within_the_organization_is_not_checked(self):
+        # Usage drew the organization credit below the allocation.
+        self.fixture.customer_credit.value = 10
+        self.fixture.customer_credit.save()
+        self.assertMoved(self.move(self.fixture.customer))
