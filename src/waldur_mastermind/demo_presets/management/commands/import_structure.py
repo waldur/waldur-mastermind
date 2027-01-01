@@ -5087,6 +5087,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
     # Scopes whose roles must be granted on that very scope.
     CALL_TEAM_SCOPES = frozenset({("proposal", "call"), ("proposal", "round")})
 
+    # ``UserRole.source`` of a role that a person granted who is not in Waldur.
+    UNKNOWN_GRANTER_SOURCE = "import:unknown-granter"
+
     def import_user_roles(self, user_roles_data):
         """Import user role assignments."""
         self.stdout.write("Importing user roles...")
@@ -5254,6 +5257,34 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     "grant_reason": user_role_data.get("grant_reason") or "",
                     "revoke_reason": user_role_data.get("revoke_reason") or "",
                 }
+                # Left out by a file, they stay as they are on an update.
+                if "source" in user_role_data:
+                    defaults["source"] = user_role_data["source"] or ""
+                if "created_by_uuid" in user_role_data:
+                    created_by_uuid = user_role_data["created_by_uuid"]
+                    created_by = (
+                        user_map.get(self._normalize_uuid(created_by_uuid))
+                        if created_by_uuid
+                        else None
+                    )
+                    if created_by or not created_by_uuid:
+                        defaults["created_by"] = created_by
+                    else:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"User role {uuid}: user {created_by_uuid}, "
+                                "who granted it, not found"
+                            )
+                        )
+                        # What an update finds is more than the file can tell.
+                        existing = existing_user_roles.get(self._normalize_uuid(uuid))
+                        source = defaults.get("source") or (
+                            existing.source if existing else ""
+                        )
+                        # A role with neither is one that nobody granted.
+                        if not source and not (existing and existing.created_by_id):
+                            source = self.UNKNOWN_GRANTER_SOURCE
+                        defaults["source"] = source
 
                 if not self.dry_run:
                     # Check if already exists
