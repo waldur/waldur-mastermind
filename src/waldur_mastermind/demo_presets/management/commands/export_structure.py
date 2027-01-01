@@ -1138,6 +1138,7 @@ class Command(BaseCommand):
                     else None,
                     "is_active": user_role.is_active,
                     "grant_reason": user_role.grant_reason,
+                    "source": user_role.source,
                     "created": user_role.created.isoformat()
                     if user_role.created
                     else None,

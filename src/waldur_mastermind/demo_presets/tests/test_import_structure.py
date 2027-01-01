@@ -29,7 +29,12 @@ from waldur_core.core.tests.helpers import present
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
+from waldur_core.permissions.fixtures import (
+    CallRole,
+    CustomerRole,
+    ProposalRole,
+    RoundRole,
+)
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.models import (
@@ -1046,6 +1051,103 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(
             user_role.grant_reason, "Contract EHPC-2026-123 signed on 2026-12-01"
         )
+
+    def _export_and_import_role(self, before_import=None, **options):
+        """A role that a rule and a person granted, after an export and import."""
+        granter = structure_factories.UserFactory()
+        customer = structure_factories.CustomerFactory()
+        user_role = customer.add_user(
+            structure_factories.UserFactory(),
+            CustomerRole.OWNER,
+            created_by=granter,
+            source="rule:1",
+        )
+        call_command("export_structure", output=self.test_file_path, stdout=StringIO())
+        with open(self.test_file_path, encoding="utf-8") as f:
+            [row] = [
+                row
+                for row in json.load(f)["user_roles"]
+                if row["uuid"] == user_role.uuid.hex
+            ]
+        if before_import:
+            before_import(user_role, row)
+        self._create_test_json({"user_roles": [row]})
+        self._call_import_command("-i", self.test_file_path, **options)
+        return UserRole.objects.get(uuid=user_role.uuid), granter
+
+    def test_role_keeps_who_and_what_granted_it(self):
+        user_role, granter = self._export_and_import_role(
+            lambda user_role, row: user_role.delete()
+        )
+        self.assertEqual(user_role.created_by, granter)
+        self.assertEqual(user_role.source, "rule:1")
+
+    def test_update_restores_who_and_what_granted_a_role(self):
+        def forget(user_role, row):
+            UserRole.objects.filter(pk=user_role.pk).update(created_by=None, source="")
+
+        user_role, granter = self._export_and_import_role(forget, update=True)
+        self.assertEqual(user_role.created_by, granter)
+        self.assertEqual(user_role.source, "rule:1")
+
+    def test_update_from_a_file_that_does_not_tell_who_granted_a_role(self):
+        def leave_out(user_role, row):
+            del row["created_by_uuid"], row["source"]
+
+        user_role, granter = self._export_and_import_role(leave_out, update=True)
+        self.assertEqual(user_role.created_by, granter)
+        self.assertEqual(user_role.source, "rule:1")
+
+    def test_role_of_an_unknown_granter_is_told_from_one_nobody_granted(self):
+        for source, expected in (
+            ("rule:1", "rule:1"),
+            ("", "import:unknown-granter"),
+            (None, "import:unknown-granter"),
+        ):
+
+            def replace_granter(user_role, row):
+                user_role.delete()
+                row["created_by_uuid"] = uuid.uuid4().hex
+                row["source"] = source
+
+            with self.subTest(source=source):
+                user_role, _ = self._export_and_import_role(replace_granter)
+                self.assertIsNone(user_role.created_by)
+                self.assertEqual(user_role.source, expected)
+
+    def test_update_with_an_unknown_granter_keeps_what_the_role_has(self):
+        def replace_granter(user_role, row):
+            UserRole.objects.filter(pk=user_role.pk).update(**has)
+            row["created_by_uuid"] = uuid.uuid4().hex
+            if source is None:
+                del row["source"]
+            else:
+                row["source"] = source
+
+        for source in (None, ""):
+            for has, expected in (
+                ({}, "rule:1"),
+                ({"created_by": None}, "rule:1"),
+                ({"source": ""}, ""),
+                ({"created_by": None, "source": ""}, "import:unknown-granter"),
+            ):
+                with self.subTest(source=source, has=has):
+                    user_role, granter = self._export_and_import_role(
+                        replace_granter, update=True
+                    )
+                    self.assertEqual(user_role.source, expected)
+                    self.assertEqual(
+                        user_role.created_by, None if "created_by" in has else granter
+                    )
+
+    def test_role_nobody_granted_stays_so(self):
+        def nobody(user_role, row):
+            user_role.delete()
+            row.update(created_by_uuid=None, source="")
+
+        user_role, _ = self._export_and_import_role(nobody)
+        self.assertIsNone(user_role.created_by)
+        self.assertEqual(user_role.source, "")
 
     def test_import_user_role_without_grant_reason_leaves_it_empty(self):
         user = structure_factories.UserFactory()

@@ -329,6 +329,7 @@ class ExportStructureCommandTest(TestCase):
             object_id=customer.id,
             is_active=True,
             grant_reason="Contract EHPC-2026-123 signed on 2026-12-01",
+            source="rule:1",
         )
 
         self._call_export_command()
@@ -357,6 +358,7 @@ class ExportStructureCommandTest(TestCase):
             exported_user_role["grant_reason"],
             "Contract EHPC-2026-123 signed on 2026-12-01",
         )
+        self.assertEqual(exported_user_role["source"], "rule:1")
 
     def test_export_role_permissions(self):
         """Test that export captures role permission mappings."""
