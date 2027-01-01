@@ -82,6 +82,11 @@ INVALID_STATE_MESSAGE = (
 
 MAX_FAILURE_REASON_LENGTH = 200
 
+# The longest access token handed to the frontend, which sends it back in the
+# Authorization header: gunicorn refuses a header field over 8190 bytes, and
+# nginx reads one into an 8 KB buffer.
+MAX_ACCESS_TOKEN_LENGTH = 8000
+
 OIDC_CODE_VERIFIER_KEY = "oidc_code_verifier"
 
 OIDC_REFERRER_KEY = "oidc_referrer"
@@ -425,6 +430,18 @@ class OAuthViewComplete(BaseOAuthView):
         except KeyError:
             raise OAuthException(
                 self.config.provider, "Authentication response does not contain token."
+            )
+        if (
+            len(access_token) > MAX_ACCESS_TOKEN_LENGTH
+            and ProviderTokenSettings.load().oidc_access_token_enabled
+        ):
+            # Before the user is created: every request of the session would
+            # be refused by the web server.
+            raise OAuthException(
+                self.config.provider,
+                f"Access token of {len(access_token)} characters does not fit in "
+                f"a request header (at most {MAX_ACCESS_TOKEN_LENGTH}).",
+                code=LoginFailureCode.OIDC_TOKEN_TOO_LONG,
             )
 
         id_token_claims = validate_id_token(self.config, token_data.get("id_token"))

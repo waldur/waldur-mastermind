@@ -145,6 +145,8 @@ class LoginFailureCode(models.TextChoices):
       identity provider sent none.
     - ``oidc_email_not_trusted``: the email the identity provider sent belongs
       to accounts whose users set it themselves, so it cannot sign them in.
+    - ``oidc_token_too_long``: the identity provider's access token, which the
+      deployment passes on to the frontend, does not fit in a request header.
     """
 
     SAML2_DENIED = "saml2_denied"
@@ -158,6 +160,7 @@ class LoginFailureCode(models.TextChoices):
     OIDC_UNINVITED = "oidc_uninvited"
     OIDC_EMAIL_MISSING = "oidc_email_missing"
     OIDC_EMAIL_NOT_TRUSTED = "oidc_email_not_trusted"
+    OIDC_TOKEN_TOO_LONG = "oidc_token_too_long"
 
 
 class LogoutFailureCode(models.TextChoices):
