@@ -17,6 +17,12 @@ def _validate_resource_cost(resource, cost) -> None:
     )
 
 
+def _check_new_resource(resource) -> None:
+    from waldur_mastermind.policy import handlers
+
+    handlers.check_new_resource_against_usage_policies(resource)
+
+
 def _check_template_policy(section, components):
     from waldur_mastermind.policy import template_policy
 
@@ -216,6 +222,7 @@ class PolicyConfig(AppConfig):
             marketplace_hooks.PolicyProvider(
                 sets_backend_limits=_sets_backend_limits,
                 validate_resource_cost=_validate_resource_cost,
+                check_new_resource=_check_new_resource,
                 check_template_policy=_check_template_policy,
                 template_policy=_template_policy,
                 may_see_template_policy=_may_see_template_policy,

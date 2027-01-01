@@ -21,6 +21,7 @@ from rest_framework.request import Request
 from waldur_core.core.models import User
 from waldur_core.core.permissions import has_support_access
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.enums import (
@@ -85,8 +86,8 @@ class OrderStage(enum.Enum):
     # order_checks.clean_new_order: the offering, plan and order form values of a new
     # resource; then, when placing it, its unique values under their lock.
     ORDER_FORM = "order_form"
-    # build_new_resource: pricing the new resource, which asks the cost
-    # policies whether it may be created.
+    # build_new_resource: pricing the new resource, and asking the cost and
+    # usage policies whether it may be created.
     RESOURCE = "resource"
     # run_order_checks: organization and project state, offering availability and
     # access, terms of service and the offering type's own validation.
@@ -530,6 +531,7 @@ def build_new_resource(
     if end_date:
         resource.end_date = end_date
     resource.init_cost()
+    marketplace_hooks.check_new_resource(resource)
     return resource
 
 

@@ -17,7 +17,7 @@ The `SlurmPeriodicUsagePolicy` enables automatic management of SLURM resource al
 
 1. **`notify_organization_owners`** - Send email notifications to organization owners
 2. **`notify_external_user`** - Send notifications to external email addresses (comma-separated in `options`)
-3. **`block_creation_of_new_resources`** - Block creation of new SLURM resources
+3. **`block_creation_of_new_resources`** - Refuse new resources of the offering in a project that already has one, covered by the policy, at 100% of its allocation or more. Other projects can order. This is checked at each order and does not mark the policy as fired
 
 The mail is sent only while the notification `policy_notifications.slurm_resource_usage_threshold_exceeded` is enabled. Like every notification, it is disabled until an administrator enables it. Resources already over the threshold are then notified of at their next evaluation. External addresses see the name of the resource, its project and its organization, and the usage percentage.
 

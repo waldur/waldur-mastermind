@@ -269,6 +269,20 @@ class PrepareOrderTest(OrderPreviewBase):
         self.assertEqual([c["check"] for c in failed], ["cost_policies"])
         self.assertIn("prohibited", failed[0]["message"])
 
+    def test_blocking_usage_policy_is_reported(self):
+        policy = policy_factories.OfferingUsagePolicyFactory(
+            scope=self.offering,
+            apply_to_all=True,
+            actions="block_creation_of_new_resources",
+            has_fired=True,
+        )
+        with mock.patch.object(type(policy), "is_triggered", return_value=True):
+            data = self.assert_success(self.tool, self.execute(self.fixture.owner))
+        self.assertFalse(data["can_submit"])
+        self.assertIn(
+            "prohibited", [c["message"] for c in data["checks"] if not c["passed"]][0]
+        )
+
     def test_single_plan_is_picked(self):
         data = self.execute(
             self.fixture.owner,

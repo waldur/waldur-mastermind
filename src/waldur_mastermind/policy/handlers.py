@@ -9,6 +9,7 @@ from waldur_mastermind.invoices import events as invoices_events
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices import simulation as billing_simulation
 from waldur_mastermind.invoices.models import CustomerCredit, ProjectCredit
+from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.exceptions import PolicyException
 from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.usage import models as usage_models
@@ -767,6 +768,70 @@ def _check_offering_policies(resource, cost):
                 f"With the resource's cost ({cost or 0:.2f}) added, the "
                 "policy's cost would be over its limit."
             )
+
+
+def _check_usage_policies(resource):
+    """Refuse a new resource while a usage policy blocks the creation of one.
+
+    What the resource will use is not known yet, so nothing is projected, as is
+    done for a cost: what counts is that the policy has fired, and still would:
+    its flag may be left from the last period. The refusal names no figures: the
+    usage is that of all the policy's customers.
+    """
+    customer = resource.project.customer
+    offering_policies = utils.policies_of(models.OfferingUsagePolicy).filter(
+        Q(apply_to_all=True)
+        | Q(organization_groups__in=customer.organization_groups.all()),
+        scope=resource.offering,
+    )
+    customer_policies = models.CustomerComponentUsagePolicy.objects.filter(
+        scope=customer
+    )
+    for policies in (offering_policies, customer_policies):
+        for policy in policies.filter(
+            has_fired=True, actions__contains=_BLOCKING_ACTION
+        ).distinct():
+            if policy.is_triggered():
+                raise PolicyException(
+                    f"Creation of new resources is prohibited by {policy} "
+                    "The policy's usage limit has been exceeded."
+                )
+
+
+def _check_slurm_policies(resource):
+    """Refuse a new resource in a project that has used up the allocation of
+    one it already has of the offering.
+
+    A SLURM policy measures each resource against its own allocation, and is
+    fired while any resource of the offering is over a threshold. So not
+    ``has_fired`` but the project's own resources are looked at.
+    """
+    for policy in models.SlurmPeriodicUsagePolicy.objects.filter(
+        scope=resource.offering, actions__contains=_BLOCKING_ACTION
+    ):
+        for existing in (
+            policy.covered_resources()
+            .filter(project=resource.project)
+            .exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING))
+        ):
+            if policy.get_resource_usage_percentage(existing) >= 100:
+                raise PolicyException(
+                    f"Creation of new resources in this project is prohibited by "
+                    f"{policy} The project has a resource of this offering that "
+                    "has used its allocation."
+                )
+
+
+def check_new_resource_against_usage_policies(resource) -> None:
+    """Refuse the new resource of an order while a usage policy with the
+    ``block_creation_of_new_resources`` action blocks it.
+
+    Called by the marketplace module via ``marketplace.hooks.check_new_resource``
+    when an order is placed or previewed. Importing a resource the backend
+    already has is not an order.
+    """
+    _check_usage_policies(resource)
+    _check_slurm_policies(resource)
 
 
 def validate_resource_creation_against_cost_policies(
