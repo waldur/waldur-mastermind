@@ -19,6 +19,7 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CallRole, RoundRole
 from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
     call_people,
@@ -176,6 +177,15 @@ class AppointTest(RoundChairsBase):
         self.first.add_user(outsider, RoundRole.PANEL_MEMBER)
         response = self.set_chair(self.first, self.earth, outsider)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_chair_must_hold_the_rounds_panel_role(self):
+        rename_role(RoundRole.PANEL_MEMBER, "Cut-off expert")
+        response = self.set_chair(self.first, self.earth, self.alice)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["chair"],
+            "The chair must hold the Cut-off expert role on this round.",
+        )
 
     def test_a_panel_of_another_call_is_refused(self):
         other = models.CallPanel.objects.create(

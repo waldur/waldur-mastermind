@@ -19,11 +19,13 @@ from waldur_core.core import yaml_utils
 from waldur_core.core.tests.helpers import present
 from waldur_core.media import models as media_models
 from waldur_core.permissions.fixtures import CallRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_mastermind.proposal import call_transfer, models, serializers
 from waldur_mastermind.proposal.enums import (
     CallStates,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
+    OrderAuthors,
     RequestedOfferingStates,
 )
 from waldur_mastermind.proposal.tests import fixtures
@@ -271,6 +273,22 @@ class CallTransferTest(test.APITestCase):
         step = new_call.workflow_steps.get(key="administrative_check")
         self.assertNotEqual(step.duration_in_days, 5)
         self.assertFalse(step.criteria.exists())
+
+    def test_order_author_warning_names_the_renamed_call_manager(self):
+        models.Call.objects.filter(pk=self.call.pk).update(
+            order_author=OrderAuthors.SPECIFIC_USER
+        )
+        exported = self.export().data["export_data"]
+        rename_role(CallRole.MANAGER, "Programme officer")
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(
+            any(
+                "attributed to the Programme officer instead" in warning
+                for warning in response.data["warnings"]
+            ),
+            response.data["warnings"],
+        )
 
     def test_unresolved_offering_is_skipped_with_warning(self):
         exported = self.export().data["export_data"]

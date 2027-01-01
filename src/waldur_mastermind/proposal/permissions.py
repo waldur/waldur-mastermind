@@ -47,6 +47,7 @@ from waldur_mastermind.proposal import (
     managers,
     panels,
     proposal_roles,
+    role_names,
 )
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal.enums import (
@@ -2076,6 +2077,10 @@ def can_complete_step_for_selection(request, view, obj=None):
         )
 
 
+def only_managers_advance_message() -> str:
+    return f"Only the {role_names.call_manager()} can advance this workflow step."
+
+
 @access.looks_up_object
 def can_advance_workflow_step(request, view, obj=None):
     """Only call managers and organisers (or staff) may manually advance a
@@ -2086,9 +2091,7 @@ def can_advance_workflow_step(request, view, obj=None):
     if has_staff_access(request):
         return
     if not manages_proposal_workflow(user, obj):
-        raise exceptions.PermissionDenied(
-            "Only the call manager can advance this workflow step."
-        )
+        raise exceptions.PermissionDenied(only_managers_advance_message())
 
 
 @access.describes(

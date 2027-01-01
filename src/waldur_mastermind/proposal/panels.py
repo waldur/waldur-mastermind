@@ -31,6 +31,7 @@ from waldur_mastermind.proposal import (
     call_team,
     expert_contracts,
     models,
+    role_names,
     science_fields,
 )
 from waldur_mastermind.proposal.enums import (
@@ -457,7 +458,12 @@ def set_round_chair(panel, call_round, user):
         )
     if not call_panel_members(call, call_round).filter(pk=user.pk).exists():
         raise serializers.ValidationError(
-            {"chair": ("The chair must hold the panel member role on this round.")}
+            {
+                "chair": (
+                    f"The chair must hold the {role_names.panel_member(per_round=True)} "
+                    "role on this round."
+                )
+            }
         )
     # A chair is an expert of the round as any other: on a call requiring
     # one, only under an expert contract signed for it.

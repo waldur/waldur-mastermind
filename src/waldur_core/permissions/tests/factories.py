@@ -19,3 +19,10 @@ class RoleFactory(django.DjangoModelFactory, metaclass=BaseMetaFactory[models.Ro
         if action:
             url = f"{url}{action}/"
         return url
+
+
+def rename_role(role, description):
+    """Name ``role`` as staff do, leaving the cached system role as it was."""
+    fresh = models.Role.objects.get(pk=role.pk)
+    fresh.description = description
+    fresh.save(update_fields=["description"])

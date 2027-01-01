@@ -14,6 +14,7 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_core.permissions.utils import get_users, has_user
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
@@ -710,6 +711,22 @@ class PeerAssignmentTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.assertEqual(
             set(proposal_roles.proposal_role_holders(self.proposal, self.role)),
             {self.panel_1},
+        )
+
+    def test_refusals_name_the_renamed_call_manager(self):
+        rename_role(CallRole.MANAGER, "Programme officer")
+        first = self.assign(self.panel_1, is_lead=True)
+        second = self.assign(self.panel_2, by=self.panel_2)
+        response = self.revoke(first.data["uuid"], by=self.panel_2)
+        self.assertEqual(
+            response.data["detail"],
+            "Only the Programme officer takes a role away from someone else.",
+        )
+        response = self.set_lead(second.data["uuid"], by=self.panel_2)
+        self.assertEqual(
+            response.data["detail"],
+            "The role has a lead: only its lead hands it over, or the Programme "
+            "officer moves it.",
         )
 
     def test_call_manager_moves_the_lead_and_revokes_anyone(self):
