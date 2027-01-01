@@ -285,6 +285,18 @@ def system_actor_event_context(trigger=None, trigger_object_uuid=None):
         _evaluation_state.depth -= 1
 
 
+def policies_of(klass):
+    """The policies of ``klass`` itself. A subclass with a table of its own has a
+    row in the table of ``klass`` too, but is evaluated by its own rules."""
+    return klass.objects.filter(
+        **{
+            f"{subclass._meta.model_name}__isnull": True
+            for subclass in klass.__subclasses__()
+            if not subclass._meta.abstract and not subclass._meta.proxy
+        }
+    )
+
+
 def evaluate_policies(
     policies,
     reconcile_already_fired=False,
