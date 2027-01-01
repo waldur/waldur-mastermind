@@ -281,6 +281,33 @@ def is_external_user(user):
     return is_external
 
 
+def provision(
+    user: User,
+    customer: Customer,
+    other_customer: Customer,
+    offering: Offering,
+    plan: Plan,
+    limits: dict,
+) -> Order | None:
+    """The allocation order placed for the user now, if there was none yet."""
+    with transaction.atomic():
+        # Two saves of a user at the same time, such as two logins, would both
+        # find no project or order, and each would create one.
+        User.all_objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+
+        project = get_or_create_project(customer, user, other_customer)
+        if not project:
+            return None
+        # assure that user has permissions connected with the project
+        if not project.has_user(user, ProjectRole.ADMIN):
+            project.add_user_or_skip(user, ProjectRole.ADMIN)
+
+        order, order_created = get_or_create_order(
+            project, user, offering, plan, limits=limits
+        )
+        return order if order_created else None
+
+
 def handle_new_user(sender, instance: User, created=False, **kwargs):
     if not settings.WALDUR_HPC["ENABLED"] or get_skip_side_effects():
         return
@@ -308,46 +335,28 @@ def handle_new_user(sender, instance: User, created=False, **kwargs):
         return
 
     if is_internal_user(user):
-        project = get_or_create_project(internal_customer, user, external_customer)
-        if not project:
-            return
-        # assure that user has permissions connected with the project
-        if not project.has_user(user, ProjectRole.ADMIN):
-            project.add_user_or_skip(user, ProjectRole.ADMIN)
-
-        order, order_created = get_or_create_order(
-            project,
+        order = provision(
             user,
+            internal_customer,
+            external_customer,
             offering,
             plan,
-            limits=settings.WALDUR_HPC["INTERNAL_LIMITS"],
+            settings.WALDUR_HPC["INTERNAL_LIMITS"],
         )
-
-        if not order or not order_created:
-            return
-        process_order_on_commit(order, user)
+        if order:
+            process_order_on_commit(order, user)
         return
 
     if is_external_user(user):
-        project = get_or_create_project(external_customer, user, internal_customer)
-        if not project:
-            return
-
-        # assure that user has permissions connected with the project
-        if not project.has_user(user, ProjectRole.ADMIN):
-            project.add_user_or_skip(user, ProjectRole.ADMIN)
-
-        order, order_created = get_or_create_order(
-            project,
+        order = provision(
             user,
+            external_customer,
+            internal_customer,
             offering,
             plan,
-            limits=settings.WALDUR_HPC["EXTERNAL_LIMITS"],
+            settings.WALDUR_HPC["EXTERNAL_LIMITS"],
         )
-
-        if not order or not order_created:
-            return
-
-        transaction.on_commit(
-            lambda: notify_consumer_about_pending_order.delay(order.uuid)
-        )
+        if order:
+            transaction.on_commit(
+                lambda: notify_consumer_about_pending_order.delay(order.uuid)
+            )

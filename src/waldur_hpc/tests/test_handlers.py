@@ -1,15 +1,21 @@
+import contextlib
 import datetime
+import threading
+from unittest import mock
 
 from ddt import data, ddt
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from waldur_core.core.middleware import skip_side_effects
+from waldur_core.core.models import User
+from waldur_core.core.tests.concurrency import run_concurrently
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.models import CustomerRoleConcealment, UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_hpc import handlers
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -342,3 +348,68 @@ class TestHandlers(TestCase):
         self.assertFalse(
             marketplace_models.Order.objects.filter(created_by=user).exists()
         )
+
+
+class ConcurrentSavesTest(TransactionTestCase):
+    """Two saves of a user at the same time, such as two logins."""
+
+    def setUp(self):
+        customer = structure_factories.CustomerFactory()
+        other_customer = structure_factories.CustomerFactory()
+        offering = marketplace_factories.OfferingFactory(shared=True)
+        plan = marketplace_factories.PlanFactory(offering=offering)
+        patcher = mock.patch.dict(
+            settings.WALDUR_HPC,
+            ENABLED=True,
+            INTERNAL_EMAIL_PATTERNS=["user@internal"],
+            EXTERNAL_EMAIL_PATTERNS=["user@external"],
+            INTERNAL_CUSTOMER_UUID=customer.uuid.hex,
+            EXTERNAL_CUSTOMER_UUID=other_customer.uuid.hex,
+            OFFERING_UUID=offering.uuid.hex,
+            PLAN_UUID=plan.uuid.hex,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # The first use of a system role creates it.
+        self.assertTrue(ProjectRole.ADMIN.is_system_role)
+
+    def _save_twice(self, user, function):
+        """Both saves go through ``function`` before either goes on, unless a
+        lock keeps the second one out."""
+        original = getattr(handlers, function)
+        both = threading.Barrier(2)
+
+        def wait_for_the_other(*args, **kwargs):
+            result = original(*args, **kwargs)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both.wait(timeout=2)
+            return result
+
+        def save():
+            User.objects.get(pk=user.pk).save()
+
+        with mock.patch.object(handlers, function, wait_for_the_other):
+            run_concurrently(save, save)
+
+    def assertOneOrder(self, user):
+        project = structure_models.Project.objects.get(name__startswith=user.username)
+        order = marketplace_models.Order.objects.get(created_by=user)
+        self.assertEqual(order.project, project)
+
+    def test_one_project_and_order_for_an_internal_user(self):
+        with skip_side_effects():
+            user = structure_factories.UserFactory(email="user@internal")
+        self._save_twice(user, "find_own_project")
+        self.assertOneOrder(user)
+
+    def test_one_project_and_order_for_an_external_user(self):
+        with skip_side_effects():
+            user = structure_factories.UserFactory(email="user@external")
+        self._save_twice(user, "find_own_project")
+        self.assertOneOrder(user)
+
+    def test_one_order_in_the_project_the_user_has(self):
+        user = structure_factories.UserFactory(email="user@internal")
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        self._save_twice(user, "get_or_create_project")
+        self.assertOneOrder(user)
