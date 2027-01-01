@@ -10,6 +10,7 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
+    BillingTypes,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -27,6 +28,9 @@ from waldur_mastermind.marketplace_openstack.tests.mocks import (
     MOCK_TENANT,
     MOCK_VOLUME,
     MockVolume,
+)
+from waldur_mastermind.policy.tests.factories import (
+    CustomerEstimatedCostPolicyFactory,
 )
 from waldur_openstack import models
 from waldur_openstack.exceptions import OpenStackBackendError
@@ -537,6 +541,70 @@ class TenantImportTest(test.APITestCase):
         )
         self.assertIn("Tenant lookup failed", str(response.data))
 
+    @patch("waldur_openstack.executors.TenantImportExecutor.execute")
+    def test_refused_import_leaves_nothing_behind_and_can_be_repeated(
+        self, mock_execute
+    ):
+        plan = self.create_priced_plan()
+        policy = CustomerEstimatedCostPolicyFactory(
+            scope=self.fixture.customer, limit_cost=1, has_fired=True
+        )
+
+        response = self.import_tenant(plan=plan)
+
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("prohibited", str(response.data))
+        self.assert_nothing_is_imported()
+        mock_execute.assert_not_called()
+
+        policy.delete()
+        response = self.import_tenant(plan=plan)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        tenant = models.Tenant.objects.get(backend_id=self.backend_tenant.backend_id)
+        self.assertTrue(
+            marketplace_models.Resource.objects.filter(scope=tenant, plan=plan).exists()
+        )
+        mock_execute.assert_called_once_with(tenant)
+
+    def test_import_that_fails_on_reading_limits_leaves_nothing_behind(self):
+        with patch(
+            "waldur_openstack.backend.OpenStackBackend.get_tenant_limits",
+            side_effect=OpenStackBackendError("Quota lookup failed"),
+        ):
+            response = self.import_tenant()
+
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("Quota lookup failed", str(response.data))
+        self.assert_nothing_is_imported()
+
+        response = self.import_tenant()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def create_priced_plan(self):
+        plan = marketplace_factories.PlanFactory(offering=self.offering)
+        component = marketplace_factories.OfferingComponentFactory(
+            offering=self.offering, type="support", billing_type=BillingTypes.FIXED
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=plan, component=component, amount=1, price=100
+        )
+        return plan
+
+    def assert_nothing_is_imported(self):
+        self.assertFalse(
+            models.Tenant.objects.filter(
+                backend_id=self.backend_tenant.backend_id
+            ).exists()
+        )
+        self.assertFalse(
+            marketplace_models.Resource.objects.filter(offering=self.offering).exists()
+        )
+
     def import_limits(self, plugin_options):
         self.offering.plugin_options = plugin_options
         self.offering.save(update_fields=["plugin_options"])
@@ -546,7 +614,7 @@ class TenantImportTest(test.APITestCase):
             uuid=response.data["uuid"]
         ).limits
 
-    def import_tenant(self, user="staff", additional_details=None):
+    def import_tenant(self, user="staff", additional_details=None, plan=None):
         self.client.force_authenticate(getattr(self.fixture, user))
         payload = {
             "backend_id": self.backend_tenant.backend_id,
@@ -554,6 +622,8 @@ class TenantImportTest(test.APITestCase):
         }
         if additional_details is not None:
             payload["additional_details"] = additional_details
+        if plan is not None:
+            payload["plan"] = plan.uuid.hex
         url = OfferingFactory.get_url(self.offering, "import_resource")
         self.mocked_keystone.projects.get.return_value = MOCK_TENANT
         self.mocked_nova.quotas.get.return_value = MOCK_LIMITS

@@ -12,6 +12,7 @@ from waldur_mastermind.marketplace_rancher import (
 from waldur_openstack.tests import factories as os_factories
 from waldur_rancher import models
 from waldur_rancher.backend import RancherBackend
+from waldur_rancher.exceptions import RancherException
 from waldur_rancher.tests import factories, fixtures
 
 MOCK_CLUSTER = {
@@ -211,6 +212,27 @@ class ClusterImportResourceTest(BaseClusterImportTest):
             response.status_code, status.HTTP_400_BAD_REQUEST, response.data
         )
         self.assertIn("non-active state", str(response.data))
+
+    def test_import_that_fails_while_pulling_the_cluster_leaves_nothing_behind(self):
+        payload = {
+            "backend_id": "backend_id",
+            "project": self.fixture.project.uuid.hex,
+        }
+
+        with mock.patch.object(
+            RancherBackend, "pull_cluster", side_effect=RancherException("Pull failed")
+        ):
+            response = self.client.post(self.url, payload)
+
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertFalse(
+            models.Cluster.objects.filter(backend_id="backend_id").exists()
+        )
+
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
 
 class ManagedClusterImportResourceTest(BaseClusterImportTest):
