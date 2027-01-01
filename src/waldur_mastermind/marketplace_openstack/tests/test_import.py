@@ -1,4 +1,7 @@
+import contextlib
+import threading
 from dataclasses import replace
+from functools import partial
 from unittest import mock
 from unittest.mock import patch
 
@@ -7,6 +10,7 @@ from novaclient import exceptions as nova_exceptions
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.tests.concurrency import run_concurrently
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -669,6 +673,67 @@ class TenantImportTest(test.APITestCase):
         self.mocked_cinder.quotas.get.return_value = MOCK_LIMITS
 
         return self.client.post(url, payload, format="json")
+
+
+class SimultaneousTenantImportTest(test.APITransactionTestCase):
+    # APITransactionTestCase required: the requests run in separate threads.
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(mock.patch.stopall)
+        keystone = mock.patch("keystoneclient.v3.client.Client").start()()
+        nova = mock.patch("novaclient.v2.client.Client").start()()
+        mock.patch("neutronclient.v2_0.client.Client").start()
+        cinder = mock.patch("cinderclient.v3.client.Client").start()()
+        mock.patch("glanceclient.v2.client.Client").start()
+        mock_session()
+        nova.quotas.get.return_value = MOCK_LIMITS
+        cinder.quotas.get.return_value = MOCK_LIMITS
+        keystone.projects.get.side_effect = self.get_tenant
+        # Both requests read the tenant before either goes on, unless a lock
+        # keeps the second one out.
+        self.both = threading.Barrier(2)
+        self.fixture = OpenStackFixture()
+
+    def get_tenant(self, *args, **kwargs):
+        with contextlib.suppress(threading.BrokenBarrierError):
+            self.both.wait(timeout=2)
+        return MOCK_TENANT
+
+    def create_offering(self):
+        return marketplace_factories.OfferingFactory(
+            scope=self.fixture.settings,
+            type=OPENSTACK_TENANT_OFFERING,
+            customer=self.fixture.customer,
+        )
+
+    def test_second_import_is_refused_even_through_another_offering(self):
+        urls = [
+            OfferingFactory.get_url(self.create_offering(), "import_resource")
+            for _ in range(2)
+        ]
+        staff = self.fixture.staff
+        payload = {
+            "backend_id": "backend_id",
+            "project": self.fixture.project.uuid.hex,
+        }
+        responses = []
+
+        def import_tenant(url):
+            client = test.APIClient()
+            client.force_authenticate(staff)
+            responses.append(client.post(url, payload))
+
+        run_concurrently(*[partial(import_tenant, url) for url in urls])
+
+        self.assertEqual(
+            sorted(response.status_code for response in responses),
+            [status.HTTP_201_CREATED, status.HTTP_400_BAD_REQUEST],
+        )
+        refused = next(r for r in responses if r.status_code == 400)
+        self.assertIn("imported already", str(refused.data))
+        self.assertEqual(
+            models.Tenant.objects.filter(backend_id="backend_id").count(), 1
+        )
 
 
 class ImportedInstanceVolumesTest(BaseOpenStackTest):

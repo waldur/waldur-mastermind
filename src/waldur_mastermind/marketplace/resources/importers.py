@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
@@ -8,6 +8,7 @@ from waldur_core.core import events as domain_events
 from waldur_core.structure import events as structure_events
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.exceptions import ServiceBackendError
+from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -21,6 +22,43 @@ def get_offering_scope[T](
             _("Offering does not have a valid scope for resource import.")
         )
     return scope
+
+
+def import_resource(
+    offering: catalog_models.Offering,
+    plan: catalog_models.Plan | None,
+    project: structure_models.Project,
+    backend_id: str,
+    additional_details: dict | None = None,
+) -> resources_models.Resource:
+    """Import a backend resource once, also when two requests arrive together."""
+    with transaction.atomic():
+        lock_import_of_backend_resource(offering, backend_id)
+        return plugins.manager.import_resource(
+            offering, plan, project, backend_id, additional_details
+        )
+
+
+def lock_import_of_backend_resource(
+    offering: catalog_models.Offering, backend_id: str
+) -> None:
+    """Make other imports of the same backend resource wait until the current
+    transaction ends. Call it inside ``transaction.atomic()``, before the
+    importer checks whether the resource has been imported already.
+
+    There is no row to lock before the first import creates one. The key names
+    the offering's scope and not the offering, as two offerings can share it.
+    """
+    if connection.vendor != "postgresql":
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))",
+            [
+                "marketplace.import:"
+                f"{offering.content_type_id}:{offering.object_id}:{backend_id}"
+            ],
+        )
 
 
 def ensure_backend_resource_not_imported(queryset) -> None:

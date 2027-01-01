@@ -99,14 +99,15 @@ from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
 from waldur_mastermind.marketplace.resources import filters as resources_filters
-from waldur_mastermind.marketplace.resources import limits as resources_limits
-from waldur_mastermind.marketplace.resources import log as resources_log
-from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
+    importers,
     option_secret_serializers,
     option_secrets,
     resource_checks,
 )
+from waldur_mastermind.marketplace.resources import limits as resources_limits
+from waldur_mastermind.marketplace.resources import log as resources_log
+from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
@@ -3433,7 +3434,7 @@ class ProviderOfferingResourcesMixin(_ProviderOfferingViewSetHost):
             )
         resource_checks.check_backend_id(backend_id, offering)
 
-        marketplace_resource = plugins.manager.import_resource(
+        marketplace_resource = importers.import_resource(
             offering, plan, project, backend_id, additional_details
         )
         resource_serializer = resources_serializers.ResourceSerializer(
