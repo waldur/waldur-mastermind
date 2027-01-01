@@ -128,6 +128,9 @@ class PolicyProvider:
     # cost: raises PolicyException (DRF ValidationError) when a cost policy
     # would be exceeded.
     validate_resource_cost: ValidateResourceCost
+    # Guard called with the new, unsaved resource of an order, with a plan or
+    # without: raises PolicyException while a usage policy blocks new resources.
+    check_new_resource: Callable[[Resource], None]
     # An offering template's SLURM periodic usage policy section: (section,
     # the template's components) -> the section normalised, or raises a
     # ValidationError.
@@ -284,6 +287,13 @@ def validate_resource_cost(resource: Resource, cost: Decimal) -> None:
     policy; passes without the policy app."""
     if (provider := policy.get()) is not None:
         provider.validate_resource_cost(resource=resource, cost=cost)
+
+
+def check_new_resource(resource: Resource) -> None:
+    """Refuse the new resource of an order while a usage policy blocks it;
+    passes without the policy app."""
+    if (provider := policy.get()) is not None:
+        provider.check_new_resource(resource)
 
 
 TEMPLATE_POLICY_UNAVAILABLE = "Offering template policies need the policy app."
