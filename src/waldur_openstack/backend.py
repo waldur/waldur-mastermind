@@ -6470,6 +6470,11 @@ class OpenStackBackend(ServiceBackend):
 
         try:
             backend_instance = nova.servers.get(backend_id)
+            # The admin session sees the instances of every project.
+            if save and backend_instance.tenant_id != tenant.backend_id:
+                raise OpenStackBackendError(
+                    f"Instance {backend_id} could not be found in the tenant."
+                )
             attached_volume_ids = [
                 v.volumeId for v in nova.volumes.get_server_volumes(backend_id)
             ]

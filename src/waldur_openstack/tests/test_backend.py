@@ -76,6 +76,7 @@ class BaseBackendTest(TestCase):
             manager=None,
             info={
                 "id": backend_id,
+                "tenant_id": self.tenant.backend_id,
                 "name": "server-%s" % backend_id,
                 "status": "ACTIVE",
                 "key_name": "",
@@ -2032,6 +2033,7 @@ class EnhancedImageDetectionTest(BaseBackendTest):
             manager=None,
             info={
                 "id": self.backend_id,
+                "tenant_id": self.tenant.backend_id,
                 "name": "instance-no-image",
                 "status": "ACTIVE",
                 "key_name": "",
