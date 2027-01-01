@@ -402,3 +402,86 @@ class SlurmPolicyTest(test.APITestCase):
         notify.assert_not_called()
         self.policy.refresh_from_db()
         self.assertFalse(self.policy.has_fired)
+
+
+@ddt
+class SlurmPolicyInGeneralEndpointTest(test.APITestCase):
+    """The endpoint of offering usage policies lists SLURM policies as well."""
+
+    def setUp(self):
+        self.fixture = fixtures.OfferingUsagePolicyFixture()
+        self.policy = factories.SlurmPeriodicUsagePolicyFactory(
+            scope=self.fixture.offering,
+            actions="notify_external_user",
+            options={"notify_external_user": "before@example.com"},
+        )
+        factories.OfferingUsageComponentLimitFactory(
+            policy=self.policy,
+            component=self.fixture.offering_usage_component,
+            limit=10,
+        )
+        self.url = factories.OfferingUsagePolicyFactory.get_url(self.policy)
+        self.client.force_authenticate(self.fixture.staff)
+
+    def _report_usage(self, usage):
+        marketplace_factories.ComponentUsageFactory(
+            resource=self.fixture.resource,
+            component=self.fixture.offering_usage_component,
+            usage=usage,
+        )
+
+    # Usage of the whole offering over the limit, and under it.
+    @data(
+        ("patch", 11, False), ("patch", 1, True), ("put", 11, False), ("put", 1, True)
+    )
+    def test_edit_is_refused(self, args):
+        method, usage, has_fired = args
+        self._report_usage(usage)
+        SlurmPeriodicUsagePolicy.objects.update(has_fired=has_fired)
+        payload = {"options": {"notify_external_user": "after@example.com"}}
+        if method == "put":
+            payload = {**self.client.get(self.url).json(), **payload}
+        with mock.patch.object(tasks.notify_external_user, "delay") as notify:
+            response = getattr(self.client, method)(self.url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("marketplace-slurm-periodic-usage-policies", str(response.data))
+        notify.assert_not_called()
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.has_fired, has_fired)
+        self.assertEqual(
+            self.policy.options, {"notify_external_user": "before@example.com"}
+        )
+
+    def test_edit_by_another_user_does_not_tell_the_policy_exists(self):
+        self.client.force_authenticate(self.fixture.user)
+        response = self.client.patch(self.url, {"options": {}}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_edit_through_its_own_endpoint(self):
+        response = self.client.patch(
+            factories.SlurmPeriodicUsagePolicyFactory.get_url(self.policy),
+            {"options": {"notify_external_user": "after@example.com"}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_policy_is_shown(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.fixture.policy.delete()
+        response = self.client.get(factories.OfferingUsagePolicyFactory.get_list_url())
+        self.assertEqual(
+            [item["uuid"] for item in response.data], [self.policy.uuid.hex]
+        )
+
+    def test_deletion_lifts_what_the_policy_set(self):
+        self.policy.actions = "request_slurm_resource_downscaling"
+        self.policy.save()
+        with mock.patch(
+            "waldur_mastermind.policy.policy_actions.lift_slurm_actions"
+        ) as lift:
+            response = self.client.delete(self.url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(SlurmPeriodicUsagePolicy.objects.exists())
+        lift.assert_called_once()
+        self.assertIn("request_slurm_resource_downscaling", lift.call_args.args[1])

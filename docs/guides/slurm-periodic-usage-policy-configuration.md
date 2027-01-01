@@ -418,6 +418,8 @@ curl -X POST https://waldur.example.com/api/marketplace-slurm-periodic-usage-pol
   }'
 ```
 
+A SLURM policy is also listed in `/api/marketplace-offering-usage-policies/`, where it can be viewed and deleted. An edit there is refused, because that endpoint evaluates policies by the usage of the whole offering: use `/api/marketplace-slurm-periodic-usage-policies/`.
+
 ### Check Policy Status
 
 ```bash
