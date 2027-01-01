@@ -206,12 +206,14 @@ class OrderApproveByProviderSerializer(serializers.Serializer):
 class OrderProviderInfoSerializer(serializers.Serializer):
     provider_message = core_serializers.HTMLCleanField(required=False, allow_blank=True)
     provider_message_url = serializers.URLField(required=False, allow_blank=True)
-    provider_message_attachment = serializers.FileField(required=False)
+    # An empty value removes the stored file; leaving it out keeps it.
+    provider_message_attachment = serializers.FileField(required=False, allow_null=True)
 
 
 class OrderConsumerInfoSerializer(serializers.Serializer):
     consumer_message = core_serializers.HTMLCleanField(required=False, allow_blank=True)
-    consumer_message_attachment = serializers.FileField(required=False)
+    # An empty value removes the stored file; leaving it out keeps it.
+    consumer_message_attachment = serializers.FileField(required=False, allow_null=True)
 
 
 class OrderInfoResponseSerializer(serializers.Serializer):

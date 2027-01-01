@@ -260,6 +260,47 @@ class SetProviderInfoTest(BaseProviderConsumerInfoTest):
         second_path = self.order.provider_message_attachment.name
         self.assertNotEqual(first_path, second_path)
 
+    def test_empty_attachment_removes_the_stored_file(self):
+        self._post(
+            self.fixture.offering_owner,
+            {"provider_message": "First", "provider_message_attachment": _make_pdf()},
+            format="multipart",
+        )
+        self.order.refresh_from_db()
+        stored = self.order.provider_message_attachment
+        self.assertTrue(stored.storage.exists(stored.name))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self._post(
+                self.fixture.offering_owner,
+                {"provider_message": "Second", "provider_message_attachment": ""},
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.order.refresh_from_db()
+        self.assertFalse(self.order.provider_message_attachment)
+        self.assertEqual(self.order.provider_message, "Second")
+        self.assertFalse(stored.storage.exists(stored.name))
+
+    def test_attachment_left_out_is_kept(self):
+        self._post(
+            self.fixture.offering_owner,
+            {"provider_message": "First", "provider_message_attachment": _make_pdf()},
+            format="multipart",
+        )
+        self.order.refresh_from_db()
+        stored_name = self.order.provider_message_attachment.name
+
+        self._post(
+            self.fixture.offering_owner,
+            {"provider_message": "Second"},
+            format="multipart",
+        )
+
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.provider_message_attachment.name, stored_name)
+
 
 # ── set_consumer_info tests ──
 
@@ -382,6 +423,45 @@ class SetConsumerInfoTest(BaseProviderConsumerInfoTest):
         self.order.refresh_from_db()
         second_path = self.order.consumer_message_attachment.name
         self.assertNotEqual(first_path, second_path)
+
+    def test_empty_attachment_removes_the_stored_file(self):
+        self._post(
+            self.fixture.owner,
+            {"consumer_message": "First", "consumer_message_attachment": _make_pdf()},
+            format="multipart",
+        )
+        self.order.refresh_from_db()
+        stored = self.order.consumer_message_attachment
+        self.assertTrue(stored.storage.exists(stored.name))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self._post(
+                self.fixture.owner,
+                {"consumer_message": "Second", "consumer_message_attachment": ""},
+                format="multipart",
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.order.refresh_from_db()
+        self.assertFalse(self.order.consumer_message_attachment)
+        self.assertEqual(self.order.consumer_message, "Second")
+        self.assertFalse(stored.storage.exists(stored.name))
+
+    def test_attachment_left_out_is_kept(self):
+        self._post(
+            self.fixture.owner,
+            {"consumer_message": "First", "consumer_message_attachment": _make_pdf()},
+            format="multipart",
+        )
+        self.order.refresh_from_db()
+        stored_name = self.order.consumer_message_attachment.name
+
+        self._post(
+            self.fixture.owner, {"consumer_message": "Second"}, format="multipart"
+        )
+
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.consumer_message_attachment.name, stored_name)
 
 
 # ── Notification tests ──
