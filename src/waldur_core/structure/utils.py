@@ -333,6 +333,11 @@ def is_service_settings_available_for_project(service_settings, project) -> bool
     return structure_hooks.has_shared_offering_for_service_settings(service_settings)
 
 
+# Stored with a role that ended because its project moved, and not because
+# somebody removed the user.
+PROJECT_MOVED_REASON = "Project moved to different customer"
+
+
 @transaction.atomic
 def move_project(project, customer, current_user=None, preserve_permissions=False):
     if customer.blocked:
@@ -351,9 +356,7 @@ def move_project(project, customer, current_user=None, preserve_permissions=Fals
 
     if not preserve_permissions:
         for permission in get_permissions(project):
-            permission.revoke(
-                current_user, reason="Project moved to different customer"
-            )
+            permission.revoke(current_user, reason=PROJECT_MOVED_REASON)
             logger.info(f"Permission {permission} has been revoked")
 
     domain_events.publish(

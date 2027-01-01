@@ -12,9 +12,10 @@ from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.models import User
 from waldur_core.core.tests.concurrency import run_concurrently
 from waldur_core.permissions.fixtures import ProjectRole
-from waldur_core.permissions.models import CustomerRoleConcealment, UserRole
+from waldur_core.permissions.models import CustomerRoleConcealment, Role, UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_core.structure.utils import move_project
 from waldur_hpc import handlers
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import OrderStates
@@ -348,6 +349,158 @@ class TestHandlers(TestCase):
         self.assertFalse(
             marketplace_models.Order.objects.filter(created_by=user).exists()
         )
+
+    def _sign_up_and_leave(self):
+        user = self._sign_up()
+        project = self._projects_of(user).get()
+        # Without an order, a save would place one.
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        project.remove_user(user, removed_by=structure_factories.UserFactory())
+        return user, project
+
+    def assertLeftOut(self, user, project):
+        """The user has no role, no other project and no order."""
+        self.assertFalse(self._projects_of(user).exists())
+        self.assertEqual(
+            structure_models.Project.objects.filter(
+                name__startswith=user.username
+            ).get(),
+            project,
+        )
+        self.assertFalse(
+            marketplace_models.Order.objects.filter(created_by=user).exists()
+        )
+
+    def test_removed_user_is_not_added_again(self):
+        user, project = self._sign_up_and_leave()
+        user.save()
+        user.save()
+        self.assertLeftOut(user, project)
+
+    def test_project_of_removed_user_is_not_moved(self):
+        user, project = self._sign_up_and_leave()
+        member = structure_factories.UserFactory()
+        project.add_user(member, ProjectRole.MANAGER)
+        user.email = "user@external"
+        user.save()
+        self.assertLeftOut(user, project)
+        project.refresh_from_db()
+        self.assertEqual(project.customer, self.internal_customer)
+        self.assertTrue(project.has_user(member, ProjectRole.MANAGER))
+
+    def test_removed_user_is_not_added_again_after_a_move(self):
+        user, project = self._sign_up_and_leave()
+        move_project(project, self.external_customer)
+        user.save()
+        self.assertLeftOut(user, project)
+
+    def test_user_removed_after_a_change_is_not_added_again(self):
+        user = self._sign_up()
+        user.email = "user@external"
+        user.save()
+        project = self._projects_of(user).get()
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        project.remove_user(user)
+        user.save()
+        self.assertLeftOut(user, project)
+
+    def test_removed_user_who_is_added_again_gets_an_order(self):
+        user, project = self._sign_up_and_leave()
+        project.add_user(
+            user, ProjectRole.ADMIN, created_by=structure_factories.UserFactory()
+        )
+        user.save()
+        order = marketplace_models.Order.objects.get(created_by=user)
+        self.assertEqual(order.project, project)
+
+    def test_user_whose_project_was_moved_by_others_gets_it_back(self):
+        user = self._sign_up()
+        project = self._projects_of(user).get()
+        move_project(project, self.external_customer, structure_factories.UserFactory())
+        self.assertFalse(self._projects_of(user).exists())
+        user.save()
+        self.assertEqual(self._projects_of(user).get(), project)
+        project.refresh_from_db()
+        self.assertEqual(project.customer, self.internal_customer)
+
+    def test_nothing_happens_in_a_deleted_project(self):
+        user = self._sign_up()
+        project = self._projects_of(user).get()
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        project.delete()
+        user.save()
+        self.assertLeftOut(user, project)
+
+    def test_nothing_happens_in_a_project_deleted_while_the_user_was_inactive(self):
+        user = self._sign_up()
+        project = self._projects_of(user).get()
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        User.all_objects.filter(pk=user.pk).update(is_active=False)
+        project.delete()
+        self.assertTrue(project.has_user(user, ProjectRole.ADMIN))
+        User.all_objects.filter(pk=user.pk).update(is_active=True)
+        User.objects.get(pk=user.pk).save()
+        self.assertFalse(
+            marketplace_models.Order.objects.filter(created_by=user).exists()
+        )
+        self.assertEqual(
+            structure_models.Project.objects.filter(name__startswith="alice").count(),
+            1,
+        )
+
+    def _copy_of_admin_role(self):
+        admin = ProjectRole.ADMIN
+        return Role.objects.create(
+            name="PROJECT.ADMIN.COPY", content_type=admin.content_type, template=admin
+        )
+
+    def test_user_removed_from_a_copy_of_the_role_is_not_added_again(self):
+        user = self._sign_up()
+        project = self._projects_of(user).get()
+        move_project(project, self.external_customer)
+        role = self._copy_of_admin_role()
+        project.add_user(user, role, created_by=structure_factories.UserFactory())
+        project.remove_user(user, role)
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        user.save()
+        self.assertLeftOut(user, project)
+
+    def test_user_with_a_copy_of_the_role_gets_a_moved_project_back(self):
+        user, project = self._sign_up_and_leave()
+        project.add_user(
+            user,
+            self._copy_of_admin_role(),
+            created_by=structure_factories.UserFactory(),
+        )
+        move_project(project, self.external_customer)
+        user.save()
+        self.assertEqual(self._projects_of(user).get(), project)
+
+    def test_user_removed_during_a_save_is_not_added_again(self):
+        user = self._sign_up()
+        project = self._projects_of(user).get()
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        original = handlers.get_or_create_project
+
+        def removed_meanwhile(*args):
+            result = original(*args)
+            project.remove_user(user)
+            return result
+
+        with mock.patch.object(handlers, "get_or_create_project", removed_meanwhile):
+            user.save()
+        self.assertLeftOut(user, project)
+
+    def test_nothing_is_ordered_when_the_role_is_not_allowed_after_a_change(self):
+        user = self._sign_up()
+        project = self._projects_of(user).get()
+        marketplace_models.Order.objects.filter(created_by=user).delete()
+        CustomerRoleConcealment.objects.create(
+            role=ProjectRole.ADMIN, scope=self.external_customer
+        )
+        user.email = "user@external"
+        user.save()
+        self.assertLeftOut(user, project)
 
 
 class ConcurrentSavesTest(TransactionTestCase):
