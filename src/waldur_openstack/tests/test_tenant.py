@@ -638,6 +638,26 @@ class TenantUpdateTest(BaseTenantActionsTest):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(models.Tenant.objects.filter(name=payload["name"]).count(), 1)
 
+    @data(
+        ("patch", True),
+        ("patch", False),
+        ("put", True),
+        ("put", False),
+    )
+    def test_rename_keeps_the_default_router_setting(self, args):
+        method, value = args
+        self.tenant.skip_creation_of_default_router = value
+        self.tenant.save()
+        self.client.force_authenticate(self.fixture.staff)
+        response = getattr(self.client, method)(
+            self.get_url(), {"name": "new name", "description": ""}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIs(response.data["skip_creation_of_default_router"], value)
+        self.tenant.refresh_from_db()
+        self.assertEqual(self.tenant.name, "new name")
+        self.assertIs(self.tenant.skip_creation_of_default_router, value)
+
     @data("patch", "put")
     def test_security_groups_are_ignored(self, method):
         self.client.force_authenticate(self.fixture.staff)
