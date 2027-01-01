@@ -1,8 +1,11 @@
-from unittest import mock
+import contextlib
+import threading
+from unittest import TestCase, mock
 
 from django.test import override_settings
 from rest_framework import status, test
 
+from waldur_core.core.tests.concurrency import run_concurrently
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING
 from waldur_mastermind.marketplace.models import Resource
 from waldur_mastermind.marketplace.tests.factories import OfferingFactory, PlanFactory
@@ -42,7 +45,7 @@ MOCK_NODES = [
 ]
 
 
-class BaseClusterImportTest(test.APITestCase):
+class ClusterImportMixin(TestCase):
     def setUp(self):
         super().setUp()
         self.fixture = fixtures.RancherFixture()
@@ -61,6 +64,10 @@ class BaseClusterImportTest(test.APITestCase):
         )
         self.client_patcher.start()
         self.addCleanup(self.client_patcher.stop)
+
+
+class BaseClusterImportTest(ClusterImportMixin, test.APITestCase):
+    pass
 
 
 class ClusterImportableResourcesTest(BaseClusterImportTest):
@@ -233,6 +240,44 @@ class ClusterImportResourceTest(BaseClusterImportTest):
 
         response = self.client.post(self.url, payload)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+
+class SimultaneousClusterImportTest(ClusterImportMixin, test.APITransactionTestCase):
+    # APITransactionTestCase required: the requests run in separate threads.
+    def test_cluster_is_imported_once(self):
+        # Both requests read the cluster before either goes on, unless a lock
+        # keeps the second one out.
+        both = threading.Barrier(2)
+
+        def get_cluster(backend_id):
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both.wait(timeout=2)
+            return {**MOCK_CLUSTER, "id": backend_id}
+
+        self.mocked_client.get_cluster.side_effect = get_cluster
+        url = OfferingFactory.get_url(self.offering, "import_resource")
+        staff = self.fixture.staff
+        payload = {
+            "backend_id": "backend_id",
+            "project": self.fixture.project.uuid.hex,
+        }
+        responses = []
+
+        def import_cluster():
+            client = test.APIClient()
+            client.force_authenticate(staff)
+            responses.append(client.post(url, payload))
+
+        run_concurrently(import_cluster, import_cluster)
+
+        self.assertEqual(
+            sorted(response.status_code for response in responses),
+            [status.HTTP_201_CREATED, status.HTTP_400_BAD_REQUEST],
+        )
+        refused = next(r for r in responses if r.status_code == 400)
+        self.assertIn("imported already", str(refused.data))
+        cluster = models.Cluster.objects.get(backend_id="backend_id")
+        self.assertEqual(Resource.objects.get(offering=self.offering).scope, cluster)
 
 
 class ManagedClusterImportResourceTest(BaseClusterImportTest):
