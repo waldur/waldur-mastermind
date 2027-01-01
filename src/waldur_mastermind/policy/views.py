@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Q, Sum
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -220,6 +221,19 @@ class OfferingEstimatedCostPolicyViewSet(
         return Response(data, status=status.HTTP_200_OK)
 
 
+def _is_not_slurm_policy(policy: models.OfferingUsagePolicy) -> None:
+    """A SLURM policy is an offering usage policy too, so it is listed here. An
+    edit would evaluate it by the usage of the whole offering, and would not
+    lift the flags of the actions and resources it drops."""
+    if models.SlurmPeriodicUsagePolicy.objects.filter(pk=policy.pk).exists():
+        raise ValidationError(
+            _(
+                "This is a SLURM periodic usage policy. Change it through "
+                "/api/marketplace-slurm-periodic-usage-policies/."
+            )
+        )
+
+
 class OfferingUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
     queryset = models.OfferingUsagePolicy.objects.all().order_by("-created")
     serializer_class = serializers.OfferingUsagePolicySerializer
@@ -238,6 +252,7 @@ class OfferingUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
     destroy_permissions = update_permissions = partial_update_permissions = [
         structure_permissions.is_owner
     ]
+    update_validators = partial_update_validators = [_is_not_slurm_policy]
 
     @extend_schema(responses={status.HTTP_200_OK: list[str]}, parameters=[])
     @action(detail=False, methods=["get"])
