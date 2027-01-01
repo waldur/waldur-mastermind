@@ -3029,7 +3029,7 @@ Notification sent when a resource's end date is automatically updated from the r
 
 ### marketplace_policy.notification_about_project_cost_exceeded_limit
 
-Notification about project cost exceeded limit. The recipients are all customer owners of the project.
+Notification about a cost or usage policy whose limit is exceeded. The recipients are the project team, the organization owners or the external addresses, as the policy says.
 
 #### Templates
 
@@ -3037,7 +3037,7 @@ Notification about project cost exceeded limit. The recipients are all customer 
 
 ```txt
 
-    {{ scope_class }} {{ scope_name }} cost has exceeded the limit.
+    {{ scope_class }} {{ scope_name }} {{ metric|default:"cost" }} has exceeded the limit.
 
 ```
 
@@ -3046,7 +3046,7 @@ Notification about project cost exceeded limit. The recipients are all customer 
 ```txt
 
     Hello!
-    {{ scope_class }} {{ scope_name }} ({{ scope_url }}) cost has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.
+    {{ scope_class }} {{ scope_name }} ({{ scope_url }}) {{ metric|default:"cost" }} has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.{% if is_total %} This is the total of all organizations the policy applies to.{% endif %}
 
 ```
 
@@ -3057,14 +3057,59 @@ Notification about project cost exceeded limit. The recipients are all customer 
     <html>
     <head lang="en">
         <meta charset="UTF-8">
-        <title>{{ scope_class }} {{ scope_name }} cost has exceeded the limit.</title>
+        <title>{{ scope_class }} {{ scope_name }} {{ metric|default:"cost" }} has exceeded the limit.</title>
     </head>
     <body>
     <p>
         Hello!
     </p>
     <p>
-        {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> cost has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.
+        {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> {{ metric|default:"cost" }} has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.{% if is_total %} This is the total of all organizations the policy applies to.{% endif %}
+    </p>
+    </body>
+    </html>
+
+```
+
+### policy_notifications.slurm_resource_usage_threshold_exceeded
+
+Notification about a resource whose usage reaches the notification threshold of a SLURM periodic usage policy. The recipients are the organization owners or the external addresses, as the policy says.
+
+#### Templates
+
+=== "policy_notifications/slurm_resource_usage_threshold_exceeded_subject.txt"
+
+```txt
+
+    {{ resource_name }} has used {{ usage_percentage|floatformat }}% of its allocation
+
+```
+
+=== "policy_notifications/slurm_resource_usage_threshold_exceeded_message.txt"
+
+```txt
+
+    Hello!
+
+    The resource {{ resource_name }} in the project {{ project_name }} of {{ customer_name }} has used {{ usage_percentage|floatformat }}% of its allocation for the current period.
+
+```
+
+=== "policy_notifications/slurm_resource_usage_threshold_exceeded_message.html"
+
+```txt
+
+    <html>
+    <head lang="en">
+        <meta charset="UTF-8">
+        <title>{{ resource_name }} has used {{ usage_percentage|floatformat }}% of its allocation</title>
+    </head>
+    <body>
+    <p>
+        Hello!
+    </p>
+    <p>
+        The resource <strong>{{ resource_name }}</strong> in the project {{ project_name }} of {{ customer_name }} has used {{ usage_percentage|floatformat }}% of its allocation for the current period.
     </p>
     </body>
     </html>

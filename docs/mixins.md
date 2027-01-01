@@ -247,6 +247,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`OpenApprovalMixin`](#openapprovalmixin) | `waldur_mastermind.proposal.tests.test_contribution_approvals` | Two experts evaluate, and the first of them writes the report |
 | [`DelegationActionsMixin`](#delegationactionsmixin) | `waldur_mastermind.proposal.tests.test_contribution_delegation` | No description available |
 | [`CalendarMixin`](#calendarmixin) | `waldur_mastermind.proposal.tests.test_dry_run_working_calendar` | No description available |
+| [`AnswerConflictMixin`](#answerconflictmixin) | `waldur_mastermind.proposal.tests.test_edit_conflicts` | On top of a form two managers of the proposal fill in |
 | [`TracksMixin`](#tracksmixin) | `waldur_mastermind.proposal.tests.test_evaluation_tracks` | The office picks the track; a technical check runs on every proposal beside... |
 | [`FormIsolationMixin`](#formisolationmixin) | `waldur_mastermind.proposal.tests.test_form_isolation` | No description available |
 | [`ExtendedStepMixin`](#extendedstepmixin) | `waldur_mastermind.proposal.tests.test_held_steps` | The individual report step due in two days; the call's manager gives one... |
@@ -274,7 +275,10 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |
+| [`ApplicationFormMixin`](#applicationformmixin) | `waldur_mastermind.proposal.tests.test_shared_answer_clearing` | Two managers of one proposal answering the same form |
+| [`ResourceRequestFormMixin`](#resourcerequestformmixin) | `waldur_mastermind.proposal.tests.test_shared_answer_clearing` | Two managers of one proposal answering the same form |
 | [`SharedAnswersMixin`](#sharedanswersmixin) | `waldur_mastermind.proposal.tests.test_shared_answer_clearing` | Two managers of one proposal answering the same form |
+| [`SharedFormMixin`](#sharedformmixin) | `waldur_mastermind.proposal.tests.test_shared_answer_clearing` | Two managers of one proposal answering the same form |
 | [`SingleManagerMixin`](#singlemanagermixin) | `waldur_mastermind.proposal.tests.test_single_proposal_manager` | No description available |
 | [`SingleRequestMixin`](#singlerequestmixin) | `waldur_mastermind.proposal.tests.test_single_request_per_offering` | No description available |
 | [`ExtendedContributionMixin`](#extendedcontributionmixin) | `waldur_mastermind.proposal.tests.test_step_contributions` | Two holders of an evaluator role each assess the proposal in a step with a... |
@@ -3131,6 +3135,16 @@ Two experts evaluate, and the first of them writes the report.
 
 **Base classes:** `DryRunMixin`
 
+### AnswerConflictMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_edit_conflicts`
+
+**Description:**
+
+On top of a form two managers of the proposal fill in.
+
+**Base classes:** `SharedFormMixin`
+
 ### TracksMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_evaluation_tracks`
@@ -3353,7 +3367,37 @@ earlier proposal was rejected with a report in.
 
 **Description:** No description available.
 
+### ApplicationFormMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_shared_answer_clearing`
+
+**Description:**
+
+Two managers of one proposal answering the same form.
+
+**Base classes:** `SharedFormMixin`
+
+### ResourceRequestFormMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_shared_answer_clearing`
+
+**Description:**
+
+Two managers of one proposal answering the same form.
+
+**Base classes:** `SharedFormMixin`
+
 ### SharedAnswersMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_shared_answer_clearing`
+
+**Description:**
+
+Two managers of one proposal answering the same form.
+
+**Base classes:** `SharedFormMixin`
+
+### SharedFormMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_shared_answer_clearing`
 
