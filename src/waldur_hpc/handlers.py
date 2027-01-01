@@ -6,7 +6,7 @@ from typing import cast
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Field
+from django.db.models import Field, Q
 from rest_framework import serializers
 
 from waldur_core.core.middleware import get_skip_side_effects
@@ -16,7 +16,7 @@ from waldur_core.core.utils import is_uuid_like
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.models import Customer, Project
-from waldur_core.structure.utils import move_project
+from waldur_core.structure.utils import PROJECT_MOVED_REASON, move_project
 from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
 from waldur_mastermind.marketplace.orders import services as orders_services
@@ -147,9 +147,48 @@ def find_own_project(user: User, customer: Customer, other_customer: Customer):
     return own[0] if own else None
 
 
-def get_or_create_project(customer: Customer, user: User, wrong_customer: Customer):
+def lost_role_by_move(user: User, project: Project) -> bool:
+    """Whether the user's role in their project ended because the project moved,
+    and not because somebody removed them or it expired."""
+    role = ProjectRole.ADMIN
+    if project.has_user(user, role):
+        return False
+    last = (
+        UserRole.objects.filter(
+            # An organization's copy of the role counts as the role.
+            Q(role=role) | Q(role__template=role),
+            user=user,
+            content_type=ContentType.objects.get_for_model(Project),
+            object_id=project.pk,
+        )
+        # Revoking a role sets its expiration time to now.
+        .order_by("-expiration_time", "-pk")
+        .first()
+    )
+    return last is not None and last.revoke_reason == PROJECT_MOVED_REASON
+
+
+def has_left(user: User, project: Project) -> bool:
+    """Whether the user is out of their project, until somebody adds them again."""
+    # A deleted project keeps the role of a user who was inactive at the time.
+    return project.is_removed or not (
+        project.has_user(user, ProjectRole.ADMIN) or lost_role_by_move(user, project)
+    )
+
+
+def get_or_create_project(
+    customer: Customer, user: User, wrong_customer: Customer
+) -> Project | None:
     project = find_own_project(user, customer, wrong_customer)
     if project is not None:
+        if has_left(user, project):
+            logger.info(
+                "User %s is no longer an admin of their HPC project %s and is not "
+                "added again.",
+                user.uuid.hex,
+                project.uuid.hex,
+            )
+            return None
         if project.customer_id != customer.pk:
             # user has changed and has led to a change in INTERNAL/EXTERNAL decision
             move_project(project, customer)
@@ -298,9 +337,12 @@ def provision(
         project = get_or_create_project(customer, user, other_customer)
         if not project:
             return None
-        # assure that user has permissions connected with the project
-        if not project.has_user(user, ProjectRole.ADMIN):
+        if lost_role_by_move(user, project):
             project.add_user_or_skip(user, ProjectRole.ADMIN)
+        # Somebody may have removed the user just now, or their organization
+        # may not allow the role.
+        if not project.has_user(user, ProjectRole.ADMIN):
+            return None
 
         order, order_created = get_or_create_order(
             project, user, offering, plan, limits=limits
