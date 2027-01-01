@@ -37,7 +37,12 @@ from waldur_core.logging.middleware import (
     reset_event_context,
     set_event_context,
 )
-from waldur_mastermind.proposal import models, permissions, proposal_roles
+from waldur_mastermind.proposal import (
+    models,
+    permissions,
+    proposal_roles,
+    science_fields,
+)
 from waldur_mastermind.proposal.enums import (
     NotificationRuleTriggers,
     StepKinds,
@@ -484,6 +489,33 @@ def log_panel_changed(proposal, previous, user):
         panel_label=label or "Panel",
         actor=user.full_name or user.username,
     )
+
+
+def log_no_panel(proposal):
+    """Log that a proposal's evaluation started without a panel on a call
+    that has panels: none covers its primary science field, or it names no
+    field. Not for the applicant team, as ``log_panel_changed``."""
+    sub_domain = science_fields.primary_sub_domain(proposal)
+    if sub_domain is None:
+        message = (
+            "Proposal {proposal_name} was not routed to any {panel_label}: "
+            "it has no science field."
+        )
+    else:
+        message = (
+            "Proposal {proposal_name} was not routed to any {panel_label}: "
+            "none covers {sub_domain_name}."
+        )
+    with without_actor():
+        _emit(
+            message,
+            EventType.PROPOSAL_PANEL_CHANGED,
+            proposal,
+            previous_panel_name="none",
+            panel_name="none",
+            panel_label=proposal.field_label("panel") or "panel",
+            sub_domain_name=sub_domain.name if sub_domain else "",
+        )
 
 
 def log_contribution_submitted(contribution):

@@ -234,6 +234,15 @@ def route(proposal):
     return panel
 
 
+def lacks_panel(proposal) -> bool:
+    """Whether ``proposal`` is in no panel of a call that has panels: once
+    its evaluation started, someone has to choose one by hand."""
+    return (
+        proposal.panel_id is None
+        and models.CallPanel.objects.filter(call=proposal.round.call_id).exists()
+    )
+
+
 def held_panel_roles(proposal):
     """The proposal's assignments, not revoked, of roles held through its
     panel: while there are any, the panel cannot change."""

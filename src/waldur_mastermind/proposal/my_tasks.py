@@ -2,9 +2,10 @@
 
 Lists what the user must do next: fill a contribution, complete a step,
 answer an assignment or an invitation, write a review, respond for the
-applicant, confirm having no conflict of interest, release a report or
-advance a parked workflow, or answer a request to include an offering the
-user's provider side offers in a call.
+applicant, confirm having no conflict of interest, release a report,
+advance a parked workflow or choose the panel of a proposal none covers, or
+answer a request to include an offering the user's provider side offers in a
+call.
 
 Each kind of task follows the rule that gates acting on it, so the list never
 offers what the proposal page would refuse:
@@ -16,7 +17,9 @@ offers what the proposal page would refuse:
   manager completes ``permissions.manages_call_workflow``;
 - releasing a report -- ``step_inputs.can_release``;
 - advancing -- ``workflow_service.is_awaiting_manual_advance`` and
-  ``permissions.can_advance_workflow_step``.
+  ``permissions.can_advance_workflow_step``;
+- choosing a panel -- ``permissions.oversees_proposal_call``, one of those
+  ``permissions.user_can_set_proposal_panel`` lets move a proposal.
 
 Those helpers answer for one proposal at a time. Here the same rules are
 evaluated against the user's roles loaded once, so the list costs a fixed
@@ -101,6 +104,7 @@ class Needs(TextChoices):
     RESPOND = "respond", "Respond for the applicant"
     ACCEPT_AWARD = "accept_award", "Accept or decline the award"
     ADVANCE = "advance", "Advance the workflow"
+    SET_PANEL = "set_panel", "Choose the proposal's panel"
     RELEASE_REPORT = "release_report", "Release the report to the applicant"
     CONFIRM_NO_COI = "confirm_no_coi", "Confirm you have no conflict of interest"
     ANSWER_ASSIGNMENT = "answer_assignment", "Accept or decline the assignment"
@@ -165,6 +169,8 @@ class Progress:
 
 # Section ids of the proposal page.
 ALLOCATION_SECTION = "step-awarded-resources"
+# The project details, with the proposal's panel and the action changing it.
+PROJECT_SECTION = "step-project"
 # The panel with the current step's actions: completing, deciding.
 STEP_ACTIONS_SECTION = "step-current-actions"
 CHECKLIST_SECTION = "step-checklist"
@@ -1439,6 +1445,72 @@ def _advance_tasks(standing):
     ]
 
 
+def _panel_tasks(standing):
+    """Proposals under evaluation in no panel of a call that has panels
+    (``panels.lacks_panel``), for those overseeing the call. A submitted
+    proposal waiting for the cut-off is not one: it is routed only when its
+    evaluation starts. Nor is one whose allocation is decided, held or not:
+    it stays in review while the applicant answers the award.
+
+    Due with the running step due first, so it is listed with that step's own
+    task: a running step, or one after it, waits for the panel's evaluators."""
+    decided = models.ProposalWorkflowStepInstance.objects.filter(
+        proposal=OuterRef("pk"),
+        is_allocation_decision=True,
+        run__isnull=True,
+        status__in=(
+            WorkflowStepInstanceStatuses.COMPLETED,
+            WorkflowStepInstanceStatuses.EXPIRED,
+        ),
+    )
+    proposals = list(
+        models.Proposal.objects.filter(
+            Q(round__call_id__in=standing.updatable_call_ids)
+            | Q(round__call__manager_id__in=standing.updatable_organisation_ids),
+            Exists(models.CallPanel.objects.filter(call=OuterRef("round__call"))),
+            ~Exists(decided),
+            state=ProposalStates.IN_REVIEW,
+            panel__isnull=True,
+        )
+        .exclude(pk__in=standing.team_proposal_ids)
+        .select_related("round__call", "current_step__call_step")
+    )
+    # Steps running side by side: any of them may wait for the panel. One
+    # completed and waiting to be moved on by hand is not late.
+    running = list(
+        models.ProposalWorkflowStepInstance.objects.filter(
+            proposal__in=proposals,
+            run__isnull=True,
+            status=WorkflowStepInstanceStatuses.ACTIVE,
+        )
+        .select_related("call_step")
+        .order_by("order", "id")
+    )
+    slots = _slots_by_instance([step.pk for step in running])
+    due_first = {}
+    for step in running:
+        due_at = contribution_deadlines.effective_deadline(step, slots.get(step.pk, []))
+        first = due_first.get(step.proposal_id)
+        if first is None or (due_at and (first[1] is None or due_at < first[1])):
+            due_first[step.proposal_id] = (step, due_at)
+
+    def task_of(proposal):
+        step, due_at = due_first.get(proposal.pk, (proposal.current_step, None))
+        return Task(
+            key=f"set_panel:{proposal.uuid.hex}",
+            needed=Needs.SET_PANEL,
+            target=Targets.PROPOSAL,
+            proposal=proposal,
+            call=proposal.round.call,
+            call_round=proposal.round,
+            instance=step,
+            due_at=due_at,
+            section=PROJECT_SECTION,
+        )
+
+    return [task_of(proposal) for proposal in proposals]
+
+
 def _round_report_tasks(standing):
     """Draft round reports of the user's, of a round step opened and still
     covering proposals."""
@@ -1899,6 +1971,7 @@ def tasks_of(user, offering_uuid=None, provider_uuid=None, include_upcoming=Fals
         *_approval_tasks(standing),
         *_release_tasks(standing),
         *_advance_tasks(standing),
+        *_panel_tasks(standing),
         *_round_report_tasks(standing),
         *_round_step_tasks(standing),
         *_change_request_tasks(standing),

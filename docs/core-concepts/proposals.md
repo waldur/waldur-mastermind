@@ -527,6 +527,13 @@ reviewers.
   sub-domain's domain, else to none. The fields read are those last saved, so
   an applicant's edits before submission decide the panel. The routing is logged as
   `proposal_panel_changed`.
+- A proposal no panel covers, or one without science fields, is logged as
+  `proposal_panel_changed` too, naming the sub-domain, when the call has
+  panels. While it is evaluated without a panel, those who manage the call
+  have a `set_panel` task for it in `/api/proposal-my-tasks/`, due with the
+  running step that is due first; it goes once a panel is set or the
+  allocation is decided. A submitted proposal waiting for the cut-off has none
+  yet: it is routed when its evaluation starts.
 - `POST /api/proposal-proposals/{uuid}/set_panel/` moves a submitted proposal.
   Allowed to those who manage the call and to the completer of the
   proposal's running assignment step that assigns a panel-based role (the
