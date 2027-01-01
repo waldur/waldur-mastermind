@@ -5894,6 +5894,15 @@ class Proposal(
             "call's allowed_duration_months."
         ),
     )
+    details_saved_by = models.JSONField(
+        default=dict,
+        blank=True,
+        editable=False,
+        help_text=(
+            "UUID of the user who last changed each Project details field, by "
+            "field name: told to someone about to replace that change."
+        ),
+    )
     awarded_duration_months = models.PositiveSmallIntegerField(
         null=True,
         blank=True,

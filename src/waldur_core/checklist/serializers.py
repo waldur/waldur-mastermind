@@ -3172,6 +3172,54 @@ class AnswerSubmitResponseSerializer(serializers.Serializer):
     completion = ChecklistCompletionSerializer()
 
 
+class VersionedAnswerSubmitSerializer(AnswerSubmitSerializer):
+    """An answer that may say which version of it the sender started from."""
+
+    expected_modified = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "The modified time of the answer the sender started from, or null "
+            "for a question that had none. If the answer was changed, cleared "
+            "or first given since, nothing is saved and the request is refused "
+            "with 409. Left out, the answer is replaced whatever it is."
+        ),
+    )
+
+
+class SavedAnswerVersionSerializer(serializers.Serializer):
+    question_uuid = serializers.UUIDField(format="hex")
+    modified = serializers.DateTimeField(
+        allow_null=True,
+        help_text=_(
+            "When the answer was saved, to send as expected_modified with the "
+            "next change of it. Null for a cleared answer."
+        ),
+    )
+
+
+class VersionedAnswerSubmitResponseSerializer(AnswerSubmitResponseSerializer):
+    answers = SavedAnswerVersionSerializer(
+        many=True, help_text=_("The version of each answer sent, now it is saved.")
+    )
+
+
+class AnswerConflictSerializer(serializers.Serializer):
+    question_uuid = serializers.UUIDField(format="hex")
+    existing_answer = AnswerSerializer(
+        allow_null=True,
+        help_text=_(
+            "The answer as it is now, as the checklist shows it, with who "
+            "saved it. Null when it was cleared."
+        ),
+    )
+
+
+class AnswerConflictResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    conflicts = AnswerConflictSerializer(many=True)
+
+
 class QuestionPlacementSerializer(serializers.Serializer):
     uuid = serializers.UUIDField(help_text=_("A top-level question of the form."))
     section = serializers.UUIDField(

@@ -35,9 +35,10 @@ from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.core import contributions as field_contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.clean_html import clean_html_text
 from waldur_core.core.enums import FindingSeverities
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
-from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.exceptions import EditConflict, IncorrectStateException
 from waldur_core.core.models import DESCRIPTION_LENGTH
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.yaml_utils import load_document
@@ -6905,7 +6906,47 @@ class GrandfatheredProjectSummaryField(serializers.CharField):
     pass
 
 
+class ExpectedProjectDetailsSerializer(serializers.Serializer):
+    """The Project details a client started from. Read as the values to save
+    are, but held to no limit: a stored value may be older than the limits."""
+
+    name = serializers.CharField(required=False, allow_blank=True)
+    description = core_serializers.HTMLCleanField(required=False, allow_blank=True)
+    project_summary = serializers.CharField(required=False, allow_blank=True)
+    science_fields = ProposalScienceFieldSerializer(many=True, required=False)
+    requested_duration_months = serializers.IntegerField(
+        required=False, allow_null=True
+    )
+    contact_emails = serializers.CharField(required=False, allow_blank=True)
+
+
+class ProjectDetailsConflictSerializer(serializers.Serializer):
+    field = serializers.CharField()
+    value = serializers.JSONField(
+        allow_null=True, help_text="The field's value as it is now."
+    )
+    saved_by_name = serializers.CharField(
+        allow_null=True,
+        help_text="Who saved it. Null when unknown or not shown to the caller.",
+    )
+
+
+class ProjectDetailsConflictResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    conflicts = ProjectDetailsConflictSerializer(many=True)
+
+
 class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
+    expected = ExpectedProjectDetailsSerializer(
+        required=False,
+        write_only=True,
+        help_text=(
+            "The values the sender started from, for any of the fields sent. "
+            "If one of them was changed since, nothing is saved and the "
+            "request is refused with 409. A field left out is replaced "
+            "whatever it holds."
+        ),
+    )
     science_fields = ProposalScienceFieldSerializer(
         many=True,
         required=False,
@@ -6946,7 +6987,11 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
             "science_fields",
             "requested_duration_months",
             "contact_emails",
+            "expected",
         ]
+        # Left out, the title is kept: a client saving one field need not send
+        # back a title someone may have changed meanwhile.
+        extra_kwargs = {"name": {"required": False}}
 
     def validate_contact_emails(self, value):
         proposal = cast(models.Proposal, self.instance)
@@ -6999,8 +7044,65 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        expected = attrs.pop("expected", {})
         self._refuse_locked_changes(attrs)
+        self._refuse_changed_meanwhile(attrs, expected)
         return attrs
+
+    def _refuse_changed_meanwhile(self, attrs, expected):
+        """Refuse to replace a value the sender has not seen. A field that
+        already holds what is sent is no conflict: nothing is lost."""
+        proposal = cast(models.Proposal, self.instance)
+        names = [
+            name
+            for name, value in attrs.items()
+            if name in expected
+            and self.changes(proposal, name, value)
+            and not self._is_as_expected(proposal, name, expected[name])
+        ]
+        if not names:
+            return
+        request_user = self.context["request"].user
+        # A viewer the call hides the applicants' names from learns none here.
+        concealed = get_concealed_applicant_attributes(request_user, proposal)
+        savers = {}
+        if "full_name" not in (concealed or ()):
+            savers = {
+                user.uuid.hex: user.full_name
+                for user in core_models.User.all_objects.filter(
+                    uuid__in=[
+                        proposal.details_saved_by[name]
+                        for name in names
+                        if name in proposal.details_saved_by
+                    ]
+                )
+            }
+        prefetch_related_objects([proposal], "science_fields__sub_domain__domain")
+        current = self.to_representation(proposal)
+        raise EditConflict(
+            [
+                {
+                    "field": name,
+                    "value": current[name],
+                    "saved_by_name": savers.get(proposal.details_saved_by.get(name)),
+                }
+                for name in names
+            ]
+        )
+
+    def _is_as_expected(self, proposal, name, expected):
+        stored = getattr(proposal, name)
+        if name == "science_fields" or not isinstance(stored, str):
+            return not self.changes(proposal, name, expected)
+        # Surrounding space and CRLF do not survive a form: neither is an edit.
+        seen = _normalize_newlines(expected).strip()
+        if seen == _normalize_newlines(stored).strip():
+            return True
+        if name != "description":
+            return False
+        # The expected text was sanitised on the way in. One stored before
+        # sanitising began was not.
+        return seen == _normalize_newlines(clean_html_text(stored)).strip()
 
     @staticmethod
     def changes(proposal, name, value):
@@ -9240,6 +9342,14 @@ class ProposalChecklistAnswerSubmitResponseSerializer(serializers.Serializer):
 
     detail = serializers.CharField()
     completion = checklist_serializers.ChecklistCompletionReviewerSerializer()
+
+
+class ProposalFormAnswerSubmitResponseSerializer(
+    ProposalChecklistAnswerSubmitResponseSerializer
+):
+    answers = checklist_serializers.SavedAnswerVersionSerializer(
+        many=True, help_text="The version of each answer sent, now it is saved."
+    )
 
 
 def _file_label(item) -> str | None:
