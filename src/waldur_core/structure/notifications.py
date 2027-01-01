@@ -852,8 +852,24 @@ class ProjectCostLimitContext(BaseModel):
     )
     scope_url: str = Field(description="A URL to the scope's page in the portal.")
     limit: float | None = Field(
-        description="The cost limit that was exceeded. None for recipients who are not shown the project's costs."
+        description="The cost limit that was exceeded. None for recipients who are not shown the project's costs, and for a policy that limits usage."
     )
+    metric: str = Field(
+        description="What exceeded the limit: 'cost', or 'usage' for a policy that limits the usage of components."
+    )
+
+
+class SlurmResourceUsageContext(BaseModel):
+    resource_name: str = Field(description="The name of the resource.")
+    resource_uuid: Any = Field(description="The UUID of the resource.")
+    usage_percentage: float = Field(
+        description="Usage in the current period, as a percentage of the allocation."
+    )
+    allocation_limit: Any = Field(
+        description="The limit of the policy's first component, or 'unknown' if it has none."
+    )
+    customer_name: str = Field(description="The name of the resource's organization.")
+    project_name: str = Field(description="The name of the resource's project.")
 
 
 class ResourceEndDatePulledContext(BaseModel):
@@ -898,8 +914,19 @@ class PolicySection(NotificationSection):
 
     notification_about_project_cost_exceeded_limit = Notification(
         key="notification_about_project_cost_exceeded_limit",
-        description="Notification about project cost exceeded limit. The recipients are all customer owners of the project.",
+        description="Notification about a cost or usage policy whose limit is exceeded. The recipients are the project team, the organization owners or the external addresses, as the policy says.",
         context_model=ProjectCostLimitContext,
+    )
+
+
+class PolicyNotificationsSection(NotificationSection):
+    class Meta:
+        key = "policy_notifications"
+
+    slurm_resource_usage_threshold_exceeded = Notification(
+        key="slurm_resource_usage_threshold_exceeded",
+        description="Notification about a resource whose usage reaches the notification threshold of a SLURM periodic usage policy. The recipients are the organization owners or the external addresses, as the policy says.",
+        context_model=SlurmResourceUsageContext,
     )
 
 

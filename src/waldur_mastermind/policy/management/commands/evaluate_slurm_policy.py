@@ -126,13 +126,21 @@ class Command(BaseCommand):
                 and "request_slurm_resource_downscaling" in policy.actions
             ):
                 actions.append("downscale")
-            if usage_pct >= 80 and "notify_organization_owners" in policy.actions:
+            if (
+                usage_pct >= policy.NOTIFICATION_THRESHOLD
+                and "notify_organization_owners" in policy.actions
+            ):
                 actions.append("notify")
+            if (
+                usage_pct >= policy.NOTIFICATION_THRESHOLD
+                and "notify_external_user" in policy.actions
+            ):
+                actions.append("notify_external")
 
             status = self.style.SUCCESS("OK")
             if actions:
                 status = self.style.ERROR(", ".join(actions))
-            elif usage_pct >= 80:
+            elif usage_pct >= policy.NOTIFICATION_THRESHOLD:
                 status = self.style.WARNING("near threshold")
 
             self.stdout.write(

@@ -1,2 +1,2 @@
 Hello!
-{{ scope_class }} {{ scope_name }} ({{ scope_url }}) cost has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.
+{{ scope_class }} {{ scope_name }} ({{ scope_url }}) {{ metric|default:"cost" }} has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.

@@ -9,7 +9,11 @@ from django.test import TestCase
 from django.utils import timezone
 
 from waldur_core.core.tests.concurrency import inject_before_lock
-from waldur_core.core.tests.helpers import present, versions_of
+from waldur_core.core.tests.helpers import (
+    enable_notifications,
+    present,
+    versions_of,
+)
 from waldur_core.core.utils import get_system_robot
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging import models as logging_models
@@ -63,6 +67,9 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
 
     def setUp(self):
         """Set up test data for policy evaluation tests."""
+        enable_notifications(
+            "policy_notifications.slurm_resource_usage_threshold_exceeded"
+        )
         self.offering = factories.OfferingFactory(type="Marketplace.SiteAgent")
         self.customer = factories.CustomerFactory()
         self.project = factories.ProjectFactory(customer=self.customer)

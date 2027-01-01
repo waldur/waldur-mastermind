@@ -1197,6 +1197,9 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
     def covered_resource_ids(self) -> set:
         return set(self.covered_resources().values_list("pk", flat=True))
 
+    # Percentage of its allocation at which the policy notifies of a resource.
+    NOTIFICATION_THRESHOLD = 80
+
     # The resource flag each SLURM action sets -> the action that sets it.
     FLAG_ACTIONS = {
         "paused": "request_slurm_resource_pausing",
@@ -1436,19 +1439,29 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         effective_period = (
             LIMIT_PERIOD_TO_POLICY_PERIOD.get(limit_period) if limit_period else None
         ) or self.period
-        now = core_utils.datetime.date.today()
+        month, quarter, year, total = self.running_periods()
         Periods = invoices_models.PeriodMixin.Periods
 
         if effective_period == Periods.MONTH_1:
-            return f"{now.year}-{now.month:02d}"
+            return month
         elif effective_period == Periods.MONTH_12:
-            return f"{now.year}"
+            return year
         elif effective_period == Periods.TOTAL:
-            return "total"
+            return total
         else:
             # MONTH_3 (quarterly) - existing behavior
-            quarter = (now.month - 1) // 3 + 1
-            return f"{now.year}-Q{quarter}"
+            return quarter
+
+    @staticmethod
+    def running_periods() -> tuple[str, str, str, str]:
+        """The month, quarter, year and endless period of today."""
+        now = core_utils.datetime.date.today()
+        return (
+            f"{now.year}-{now.month:02d}",
+            f"{now.year}-Q{(now.month - 1) // 3 + 1}",
+            f"{now.year}",
+            "total",
+        )
 
     def _get_base_allocation(self, resource):
         """Get base allocation for resource from resource.limits.
@@ -1755,11 +1768,9 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
                 "notify_organization_owners" in self.actions
                 or "notify_external_user" in self.actions
             ):
-                # Notification threshold can be lower (e.g., 80%)
-                notification_threshold = 80  # Could be made configurable
-                if usage_percentage >= notification_threshold:
+                if usage_percentage >= self.NOTIFICATION_THRESHOLD:
                     logger.info(
-                        f"Resource {resource.uuid} exceeds notification threshold: {usage_percentage:.1f}% >= {notification_threshold}%"
+                        f"Resource {resource.uuid} exceeds notification threshold: {usage_percentage:.1f}% >= {self.NOTIFICATION_THRESHOLD}%"
                     )
                     return True
 

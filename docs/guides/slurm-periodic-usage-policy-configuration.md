@@ -16,8 +16,10 @@ The `SlurmPeriodicUsagePolicy` enables automatic management of SLURM resource al
 ### Core Actions (Inherited from OfferingPolicy)
 
 1. **`notify_organization_owners`** - Send email notifications to organization owners
-2. **`notify_external_user`** - Send notifications to external email addresses
+2. **`notify_external_user`** - Send notifications to external email addresses (comma-separated in `options`)
 3. **`block_creation_of_new_resources`** - Block creation of new SLURM resources
+
+The mail is sent only while the notification `policy_notifications.slurm_resource_usage_threshold_exceeded` is enabled. Like every notification, it is disabled until an administrator enables it. Resources already over the threshold are then notified of at their next evaluation. External addresses see the name of the resource, its project and its organization, and the usage percentage.
 
 ### SLURM-Specific Actions
 
@@ -30,7 +32,7 @@ The `SlurmPeriodicUsagePolicy` enables automatic management of SLURM resource al
 
 The policy checks usage percentages and triggers actions at different thresholds:
 
-- **80%**: Notification threshold (hardcoded)
+- **80%**: Notification threshold (hardcoded) - triggers `notify_organization_owners` and `notify_external_user`, once per resource and billing period
 - **100%**: Normal threshold - triggers `request_slurm_resource_downscaling`
 - **120%** (with 20% grace): Grace limit - triggers `request_slurm_resource_pausing`
 
@@ -544,7 +546,7 @@ Every policy evaluation creates a `SlurmPolicyEvaluationLog` record with:
 
 - `usage_percentage` — resource usage at the time of evaluation
 - `grace_limit_percentage` — the grace threshold that was applied
-- `actions_taken` — list of actions triggered (e.g. `["downscale", "notify"]`)
+- `actions_taken` — list of actions triggered (e.g. `["downscale", "notify", "notify_external"]`)
 - `previous_state` / `new_state` — `paused` and `downscaled` flags before and after
 - `stomp_message_sent` — whether a STOMP message was published to the site agent
 - `site_agent_confirmed` — whether the site agent reported success (null = pending)

@@ -1,1 +1,1 @@
-{{ scope_class }} {{ scope_name }} cost has exceeded the limit.
+{{ scope_class }} {{ scope_name }} {{ metric|default:"cost" }} has exceeded the limit.
