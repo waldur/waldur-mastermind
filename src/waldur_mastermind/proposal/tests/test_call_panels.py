@@ -1,8 +1,11 @@
 """Call panels: routing a proposal to the panel covering its domain, and
 staffing its evaluator roles from that panel's chair and members."""
 
+import datetime
+
 from django.core import mail
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification
@@ -10,17 +13,23 @@ from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
+    activity,
     call_transfer,
     contributions,
     models,
     proposal_roles,
     utils,
+    workflow_service,
 )
 from waldur_mastermind.proposal.enums import (
+    CallStates,
+    EvaluationStart,
     ProposalRoleEligibility,
     ProposalStates,
     ResponsibleRoles,
+    ResultsPublication,
     StepKinds,
+    TransitionModes,
 )
 from waldur_mastermind.proposal.tests import factories
 from waldur_mastermind.proposal.tests.test_call_steps import CallStepsTestMixin
@@ -337,6 +346,213 @@ class RoutingTest(PanelsTestMixin, test.APITestCase):
             {"panel_uuid": self.physics_panel.uuid.hex},
         )
         self.assertEqual(len(response.data), 1)
+
+
+class NoPanelTest(PanelsTestMixin, test.APITestCase):
+    """A proposal whose evaluation starts on a call with panels, none of them
+    covering it: the call team is told, and its managers choose the panel."""
+
+    def setUp(self):
+        super().setUp()
+        self.earth = structure_factories.ScienceSubDomainFactory(name="Oceanography")
+
+    def submit_uncovered(self):
+        factories.set_science_fields(self.proposal, (self.earth, 100))
+        self.submit()
+        self.assertEqual(self.proposal.state, ProposalStates.IN_REVIEW)
+        self.assertIsNone(self.proposal.panel)
+
+    def events(self):
+        return Event.objects.filter(event_type="proposal_panel_changed")
+
+    def panel_tasks(self, user):
+        self.client.force_authenticate(user)
+        response = self.client.get("/api/proposal-my-tasks/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return [row for row in response.data if row["needed"] == "set_panel"]
+
+    def test_the_event_names_the_sub_domain(self):
+        self.submit_uncovered()
+        message = self.events().get().message
+        self.assertIn("was not routed to any panel", message)
+        self.assertIn("none covers Oceanography", message)
+
+    def test_the_event_uses_the_calls_label_of_a_panel(self):
+        models.CallProposalFieldConfig.objects.update_or_create(
+            call=self.call, defaults={"labels": {"panel": "Domain Panel"}}
+        )
+        self.submit_uncovered()
+        self.assertIn("to any Domain Panel:", self.events().get().message)
+
+    def test_the_event_is_for_the_call_team_only(self):
+        self.submit_uncovered()
+        applicant = self.fixture.proposal_creator
+        rows = activity.proposal_event_rows(applicant, self.proposal)
+        self.assertFalse(self.events().filter(rows).exists())
+        self.assertIsNone(activity.proposal_event_rows(self.manager, self.proposal))
+
+    def test_a_manager_chooses_the_panel(self):
+        self.submit_uncovered()
+        task = self.panel_tasks(self.manager)[0]
+        self.assertEqual(task["proposal_uuid"], self.proposal.uuid.hex)
+        self.assertEqual(task["target"], "proposal")
+        self.assertEqual(task["target_section"], "step-project")
+        self.assertEqual(task["view"], "call_team")
+
+        response = self.set_panel(self.chemistry_panel)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.panel_tasks(self.manager), [])
+
+    def test_the_task_is_due_with_the_current_step(self):
+        self.submit_uncovered()
+        step = self.proposal.current_step
+        step.deadline = timezone.now() - datetime.timedelta(days=1)
+        step.save(update_fields=["deadline"])
+        self.client.force_authenticate(self.manager)
+        rows = self.client.get("/api/proposal-my-tasks/").data
+        self.assertEqual([row["needed"] for row in rows], ["set_panel", "decide"])
+        panel_task, step_task = rows
+        self.assertTrue(panel_task["is_overdue"])
+        for field in ("due_at", "step_uuid", "step_name"):
+            self.assertEqual(panel_task[field], step_task[field])
+
+    def test_the_task_is_due_with_the_first_due_of_parallel_steps(self):
+        models.CallWorkflowStep.make_room(self.call.pk, 1)
+        self.add_step(
+            "side-assessment",
+            StepKinds.ASSESSMENT,
+            "Side assessment",
+            1,
+            contributor_source="call_role:panel_member",
+        )
+        models.CallWorkflowStep.objects.filter(pk=self.chair_step.pk).update(
+            parallel_with_previous=True
+        )
+        self.submit_uncovered()
+        self.complete("eligible")
+        self.assertEqual(self.proposal.workflow_step, "side-assessment")
+        side, chair = self.proposal.workflow_step_instances.filter(
+            status="active"
+        ).order_by("order", "id")
+        self.assertEqual(chair.step, "chair-assignment")
+        late = timezone.now() - datetime.timedelta(days=1)
+        later = timezone.now() + datetime.timedelta(days=5)
+        for side_due, chair_due, first in (
+            (None, late, chair),
+            (later, late, chair),
+            (late, later, side),
+            (late, None, side),
+            (None, None, side),
+        ):
+            for step, due in ((side, side_due), (chair, chair_due)):
+                step.deadline = due
+                step.save(update_fields=["deadline"])
+            with self.subTest(side=side_due, chair=chair_due):
+                task = self.panel_tasks(self.manager)[0]
+                self.assertEqual(task["step_uuid"], first.uuid.hex)
+                self.assertEqual(task["is_overdue"], late in (side_due, chair_due))
+                self.assertEqual(task["due_at"] is None, first.deadline is None)
+
+    def test_the_task_is_not_late_while_the_workflow_waits_to_be_moved_on(self):
+        self.submit_uncovered()
+        step = self.proposal.current_step
+        models.CallWorkflowStep.objects.filter(pk=step.call_step_id).update(
+            transition_mode=TransitionModes.MANUAL
+        )
+        self.complete("eligible")
+        self.assertEqual(self.proposal.current_step, step)
+        models.ProposalWorkflowStepInstance.objects.filter(pk=step.pk).update(
+            deadline=timezone.now() - datetime.timedelta(days=1)
+        )
+        self.assertIsNone(self.panel_tasks(self.manager)[0]["due_at"])
+
+    def test_every_manager_of_the_call_has_the_task_and_nobody_else(self):
+        second = structure_factories.UserFactory()
+        self.call.add_user(second, CallRole.MANAGER)
+        self.submit_uncovered()
+        for user in (self.manager, second, self.fixture.call_organizer_user):
+            self.assertEqual(len(self.panel_tasks(user)), 1)
+        for user in (self.p_1, self.p_chair, self.fixture.proposal_creator):
+            self.assertEqual(self.panel_tasks(user), [])
+
+    def test_not_for_a_manager_on_the_applicant_team(self):
+        self.submit_uncovered()
+        self.proposal.add_user(self.manager, ProposalRole.MEMBER)
+        self.assertEqual(self.panel_tasks(self.manager), [])
+
+    def test_a_proposal_without_science_fields(self):
+        self.proposal.science_fields.all().delete()
+        self.submit()
+        self.assertIn("it has no science field", self.events().get().message)
+        self.assertEqual(len(self.panel_tasks(self.manager)), 1)
+
+    def test_a_call_without_panels(self):
+        self.call.panels.all().delete()
+        self.submit_uncovered()
+        self.assertFalse(self.events().exists())
+        self.assertEqual(self.panel_tasks(self.manager), [])
+
+    def test_a_routed_proposal(self):
+        self.submit()
+        self.assertEqual(self.proposal.panel, self.physics_panel)
+        self.assertIn("was routed to", self.events().get().message)
+        self.assertEqual(self.panel_tasks(self.manager), [])
+
+    def test_a_proposal_waiting_for_the_cut_off(self):
+        """Not routed yet, so nothing says a panel is missing."""
+        self.call.evaluation_start = EvaluationStart.AT_CUTOFF
+        self.call.save(update_fields=["evaluation_start"])
+        factories.set_science_fields(self.proposal, (self.earth, 100))
+        self.submit()
+        self.assertEqual(self.proposal.state, ProposalStates.SUBMITTED)
+        self.assertFalse(self.events().exists())
+        self.assertEqual(self.panel_tasks(self.manager), [])
+
+        workflow_service.activate_first_step(self.proposal)
+        self.assertEqual(self.events().count(), 1)
+        self.assertEqual(len(self.panel_tasks(self.manager)), 1)
+
+    def approve_with_an_award_to_answer(self):
+        """Approve the proposal, on a call whose applicants then answer the
+        award, without the steps staffed from a panel."""
+        models.CallWorkflowStep.objects.filter(
+            pk__in=(self.chair_step.pk, self.rapporteur_step.pk)
+        ).update(is_enabled=False)
+        factories.CallWorkflowStepFactory(
+            call=self.call, key="award_response", is_enabled=True
+        )
+        self.submit_uncovered()
+        self.complete("eligible")
+        self.assertEqual(self.proposal.workflow_step, "allocation_decision")
+        self.assertEqual(len(self.panel_tasks(self.manager)), 1)
+        response = self.complete("approved")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def assert_waits_on_the_applicant_without_the_task(self):
+        self.assertEqual(self.proposal.state, ProposalStates.IN_REVIEW)
+        self.assertEqual(self.proposal.workflow_step, "award_response")
+        self.assertEqual(self.panel_tasks(self.manager), [])
+
+    def test_an_approved_proposal_needs_no_panel(self):
+        self.approve_with_an_award_to_answer()
+        self.assert_waits_on_the_applicant_without_the_task()
+
+    def test_a_held_decision_needs_no_panel_once_published_either(self):
+        self.call.publish_results = ResultsPublication.WITH_ROUND
+        self.call.save(update_fields=["publish_results"])
+        self.approve_with_an_award_to_answer()
+        self.assertTrue(self.proposal.decision_held)
+        self.assertEqual(self.panel_tasks(self.manager), [])
+
+        workflow_service.release_held_decision(self.proposal)
+        self.proposal.refresh_from_db()
+        self.assert_waits_on_the_applicant_without_the_task()
+
+    def test_a_proposal_of_an_archived_call_needs_no_panel(self):
+        self.submit_uncovered()
+        self.assertEqual(len(self.panel_tasks(self.manager)), 1)
+        models.Call.objects.filter(pk=self.call.pk).update(state=CallStates.ARCHIVED)
+        self.assertEqual(self.panel_tasks(self.manager), [])
 
 
 class ChairAssignmentTest(PanelsTestMixin, test.APITestCase):

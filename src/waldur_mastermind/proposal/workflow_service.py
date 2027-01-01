@@ -526,6 +526,8 @@ def activate_first_step(proposal):
     members = _next_stage(proposal)
     if not members:
         return None
+    if panels.lacks_panel(proposal):
+        activity.log_no_panel(proposal)
     proposal.state = ProposalStates.IN_REVIEW
     proposal.save(update_fields=["state"])
     return _enter_stage(proposal, members)
