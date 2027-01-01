@@ -262,7 +262,25 @@ organization. Revoked roles count, and
 so do soft-deleted projects: deleting a project revokes its roles but keeps
 the rows. So a repeat login orders no second resource, and a deleted project
 stays deleted. That includes projects granted before `UserRole.source`
-existed.
+existed (8.1.3). If such a project or its user has been renamed since, it is
+recognised by the rule's role that nobody granted and, for a rule with a plan, by
+the user's order of that plan in the project. In a project created for one user,
+the role must also be as old as the project. The user then gets no second project
+or order, and no new access to the first one either.
+
+What is left of such a project does not always tell. After a rename:
+
+- a user is provisioned once more if the role or the plan of the rule has changed
+  since, or if the rule has no plan and the project moved to another organization;
+- a shared project of a rule without a plan is created once more, and its members
+  join it. Nothing is ordered.
+
+A user gets no project from a rule if what provisioned them before looks the same:
+a rule with the same role and plan (or the same role and both without a plan) whose
+project was renamed or which has been deleted since, or, for a rule without a plan,
+the HPC module. The log says so.
+
+The handler locks the user, so that two logins at the same time provision once.
 
 ### Whose Project It Is
 

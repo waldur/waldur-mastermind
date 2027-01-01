@@ -2,6 +2,7 @@ import logging
 from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.logging import enums as logging_enums
@@ -119,7 +120,10 @@ def process_role_changed(permission: permission_models.UserRole, granted: bool):
         all_messages.extend(messages)
 
     if all_messages:
-        logging_tasks.publish_messages.delay(all_messages)
+        # The agent acts on it: a role that is rolled back is not announced.
+        transaction.on_commit(
+            lambda: logging_tasks.publish_messages.delay(all_messages)
+        )
 
 
 def send_role_revoked_message_to_queue(

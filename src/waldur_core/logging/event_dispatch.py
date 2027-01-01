@@ -39,6 +39,7 @@ from celery import shared_task
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -431,7 +432,10 @@ def dispatch_user_event(
         include_global=True,
     )
     if result.messages:
-        logging_tasks.publish_messages.delay(result.messages)
+        # A change that is rolled back is announced to nobody.
+        transaction.on_commit(
+            lambda: logging_tasks.publish_messages.delay(result.messages)
+        )
 
 
 # --- Emitters (signal handlers) -------------------------------------------
