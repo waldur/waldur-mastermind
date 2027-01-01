@@ -8,12 +8,13 @@ from celery import shared_task
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
+from waldur_core.core.models import User
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType, ObservableObjectType
 from waldur_core.permissions.enums import RoleEnum
@@ -617,6 +618,7 @@ def send_emails(
     recipients,
     policy: "models.Policy",
     recipients_without_limit=(),
+    scope_url: str | None = None,
 ):
     """Mail the alert to ``recipients``: users, or the configured external
     addresses. ``recipients_without_limit`` get it without the limit. Only a
@@ -637,9 +639,10 @@ def send_emails(
         context = {
             "scope_class": scope_class,
             "scope_name": policy.scope.name,
-            "scope_url": policy.get_scope_homeport_url(),
+            "scope_url": scope_url or policy.get_scope_homeport_url(),
             "limit": limit,
             "metric": "usage" if limit_cost is None else "cost",
+            "is_total": isinstance(policy, models.OfferingPolicy),
         }
         core_utils.broadcast_mail(
             "marketplace_policy",
@@ -661,13 +664,22 @@ def send_emails(
     )
 
 
+def _project_team_to_mail(policy):
+    """The project's users, less the owners that another action of the same
+    policy mails."""
+    users = policy.scope.get_mailable_users()
+    if "notify_organization_owners" in policy.actions:
+        users = users.exclude(pk__in=organization_owners(policy).values("pk"))
+    return users
+
+
 @shared_task(name="waldur_mastermind.policy.notify_project_team")
 def notify_project_team(serialized_policy):
     policy = core_utils.deserialize_instance(serialized_policy)
     if not isinstance(policy.scope, structure_models.Project):
         return
     shown, concealed = _split_by_cost_visibility(
-        policy.scope, policy.scope.get_mailable_users()
+        policy.scope, _project_team_to_mail(policy)
     )
     send_emails(shown, policy, recipients_without_limit=concealed)
 
@@ -675,9 +687,65 @@ def notify_project_team(serialized_policy):
 @shared_task(name="waldur_mastermind.policy.notify_customer_team")
 def notify_customer_owners(serialized_policy):
     policy = core_utils.deserialize_instance(serialized_policy)
-    if not isinstance(policy.scope, structure_models.Customer):
+    owners = list(organization_owners(policy))
+    if not owners:
         return
-    send_emails(list(policy.scope.get_mailable_users(RoleEnum.CUSTOMER_OWNER)), policy)
+    if isinstance(policy, models.OfferingPolicy):
+        # The limit is the provider's, on what all the organizations use, and
+        # its page of the offering is not open to them.
+        send_emails(
+            [],
+            policy,
+            recipients_without_limit=owners,
+            scope_url=core_utils.format_homeport_link(
+                "/marketplace-public-offering/{uuid}/", uuid=policy.scope.uuid.hex
+            ),
+        )
+    else:
+        send_emails(owners, policy)
+
+
+def organization_owners(policy) -> QuerySet[User]:
+    """Whom ``notify_organization_owners`` of ``policy`` mails.
+
+    For an offering policy: the owners of the organizations it covers that have
+    a resource of the offering. Nobody for a SLURM policy, which mails them
+    about each resource when it evaluates it.
+    """
+    if isinstance(policy, models.SlurmPeriodicUsagePolicy):
+        return User.objects.none()
+    scope = policy.scope
+    if isinstance(scope, structure_models.Project):
+        customers = [scope.customer_id]
+    elif isinstance(scope, structure_models.Customer):
+        customers = [scope.pk]
+    else:
+        customers = structure_models.Customer.objects.filter(
+            pk__in=resources_models.Resource.objects.filter(offering=scope)
+            .exclude(
+                state__in=(
+                    marketplace_enums.ResourceStates.TERMINATED,
+                    marketplace_enums.ResourceStates.TERMINATING,
+                )
+            )
+            .values("project__customer"),
+            blocked=False,
+            archived=False,
+        )
+        if not policy.apply_to_all:
+            customers = customers.filter(
+                organization_groups__in=policy.organization_groups.all()
+            )
+        customers = customers.values_list("pk", flat=True)
+    return (
+        User.objects.filter(
+            pk__in=structure_managers.get_customer_users(
+                customers, RoleEnum.CUSTOMER_OWNER
+            )
+        )
+        .exclude(email="")
+        .exclude(notifications_enabled=False)
+    )
 
 
 @shared_task(name="waldur_mastermind.policy.check_polices")
