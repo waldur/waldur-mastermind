@@ -2,6 +2,7 @@ from unittest import mock
 from unittest.mock import patch
 
 from ddt import data, ddt
+from novaclient import exceptions as nova_exceptions
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
@@ -242,6 +243,19 @@ class InstanceImportTest(test.APITestCase):
         self.assertEqual(
             response.status_code, status.HTTP_400_BAD_REQUEST, response.data
         )
+
+    def test_instance_missing_in_the_backend_is_refused_with_the_reason(self):
+        self.mocked_nova.servers.get.side_effect = nova_exceptions.NotFound(
+            404, "Instance backend_id could not be found."
+        )
+
+        response = self.client.post(self.url, self._get_payload())
+
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("could not be found", str(response.data))
+        self.assertFalse(models.Instance.objects.exists())
 
     def test_instance_import_fails_when_offering_has_no_scope(self):
         self.offering.scope = None
