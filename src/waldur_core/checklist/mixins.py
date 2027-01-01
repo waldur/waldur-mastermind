@@ -34,6 +34,7 @@ from rest_framework import decorators, parsers, response, status
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
+from waldur_core.core.exceptions import EditConflict
 from waldur_core.core.permissions import PATScopeAwareIsAdminUser
 
 if TYPE_CHECKING:
@@ -216,23 +217,38 @@ class UserChecklistMixin(BaseChecklistMixin):
         return response.Response(completion_data)
 
     @extend_schema(
-        description="Submit checklist answers.",
-        request=checklist_serializers.AnswerSubmitSerializer(many=True),
+        description=(
+            "Submit checklist answers. An answer sent with expected_modified "
+            "is saved only if nobody changed it since: otherwise nothing is "
+            "saved, and the 409 names each such answer as it is now."
+        ),
+        request=checklist_serializers.VersionedAnswerSubmitSerializer(many=True),
         responses={
-            200: checklist_serializers.AnswerSubmitResponseSerializer,
+            200: checklist_serializers.VersionedAnswerSubmitResponseSerializer,
             400: {"description": "Validation error or no checklist configured"},
             404: {"description": "Object not found"},
+            409: checklist_serializers.AnswerConflictResponseSerializer,
         },
     )
     @decorators.action(detail=True, methods=["post"])
     def submit_answers(self, request, uuid=None):
         """Submit checklist answers."""
         obj = self.get_object()
-        return self.submit_answers_response(request, self.get_checklist_completion(obj))
+        return self.submit_answers_response(
+            request, obj, self.get_checklist_completion(obj)
+        )
 
-    def submit_answers_response(self, request, completion):
-        """Save the answers ``request`` sends to ``completion``, and answer
-        as ``submit_answers`` does."""
+    def submit_answers_response(
+        self,
+        request,
+        obj,
+        completion,
+        response_serializer_class=(
+            checklist_serializers.VersionedAnswerSubmitResponseSerializer
+        ),
+    ):
+        """Save the answers ``request`` sends to ``completion``, the answers
+        kept for ``obj``, and answer as ``submit_answers`` does."""
         if not completion:
             return response.Response(
                 {"detail": "No checklist configured for this object"},
@@ -241,7 +257,7 @@ class UserChecklistMixin(BaseChecklistMixin):
 
         with transaction.atomic():
             completion.lock()
-            serializer = checklist_serializers.AnswerSubmitSerializer(
+            serializer = checklist_serializers.VersionedAnswerSubmitSerializer(
                 data=request.data,
                 many=True,
                 context={
@@ -252,8 +268,12 @@ class UserChecklistMixin(BaseChecklistMixin):
                 },
             )
             serializer.is_valid(raise_exception=True)
+            self.refuse_changed_answers(
+                request, obj, completion, serializer.validated_data
+            )
 
             self.save_answers(completion, serializer.validated_data, request.user)
+            saved = completion.get_latest_answers()
 
         # Return updated completion status
         completion.refresh_from_db()
@@ -262,13 +282,61 @@ class UserChecklistMixin(BaseChecklistMixin):
         response_data = {
             "detail": "Answers submitted successfully",
             "completion": completion,
+            "answers": [
+                {
+                    "question_uuid": answer["question"].uuid,
+                    "modified": getattr(
+                        saved.get(answer["question"].pk), "modified", None
+                    ),
+                }
+                for answer in serializer.validated_data
+            ],
         }
 
-        response_serializer = checklist_serializers.AnswerSubmitResponseSerializer(
+        response_serializer = response_serializer_class(
             response_data, context={"request": request}
         )
 
         return response.Response(response_serializer.data)
+
+    def refuse_changed_answers(self, request, obj, completion, validated_answers):
+        """Refuse to replace an answer that is not the one its sender started
+        from (``expected_modified``). Call it under the completion's lock.
+
+        An answer that already holds what is sent is no conflict: nothing is
+        lost, and a client that missed the reply to its save may send it
+        again."""
+        versioned = [
+            answer for answer in validated_answers if "expected_modified" in answer
+        ]
+        if not versioned:
+            return
+        latest = completion.get_latest_answers()
+        conflicts = []
+        for answer in versioned:
+            current = latest.get(answer["question"].pk)
+            if getattr(current, "modified", None) == answer["expected_modified"]:
+                continue
+            if getattr(current, "answer_data", None) == answer["answer_data"]:
+                continue
+            existing = None
+            if current is not None:
+                existing = checklist_serializers.AnswerSerializer(
+                    current, context={"request": request}
+                ).data
+                # Hidden here as in the checklist: it would tell people which
+                # answers trigger a review.
+                existing.pop("requires_review", None)
+            conflicts.append(
+                {
+                    "question_uuid": answer["question"].uuid.hex,
+                    "existing_answer": existing,
+                }
+            )
+        if conflicts:
+            # The viewer sees of them what the checklist would show.
+            self.filter_checklist_response({"questions": conflicts}, obj, request)
+            raise EditConflict(conflicts)
 
     @property
     def upload_answer_file_permissions(self):

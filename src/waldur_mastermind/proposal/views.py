@@ -8711,9 +8711,18 @@ class ProposalViewSet(
         activity.log_edited_for_applicant(proposal, what, changes)
 
     @extend_schema(
-        description="Update project details of a proposal.",
+        description=(
+            "Update project details of a proposal. A field named in expected "
+            "is saved only if it still holds that value: otherwise nothing is "
+            "saved, and the 409 names each such field with its current value."
+        ),
         request=serializers.ProposalUpdateProjectDetailsSerializer,
-        responses={status.HTTP_200_OK: None},
+        responses={
+            status.HTTP_200_OK: None,
+            status.HTTP_409_CONFLICT: (
+                serializers.ProjectDetailsConflictResponseSerializer
+            ),
+        },
     )
     @decorators.action(detail=True, methods=["post"])
     def update_project_details(self, request, uuid=None):
@@ -8739,6 +8748,11 @@ class ProposalViewSet(
                 if before[field] != after[field]
             }
             if changed:
+                proposal.details_saved_by = {
+                    **proposal.details_saved_by,
+                    **dict.fromkeys(changed, request.user.uuid.hex),
+                }
+                proposal.save(update_fields=["details_saved_by"])
                 self._note_change_for_applicant(
                     request, proposal, "Project details", changed
                 )
@@ -9421,18 +9435,19 @@ class ProposalViewSet(
             "resources: the applicant team while the proposal is a draft or "
             "a request for changes unlocks its resources, and the call team."
         ),
-        request=checklist_serializers.AnswerSubmitSerializer(many=True),
+        request=checklist_serializers.VersionedAnswerSubmitSerializer(many=True),
         responses={
-            200: checklist_serializers.AnswerSubmitResponseSerializer,
+            200: checklist_serializers.VersionedAnswerSubmitResponseSerializer,
             400: {"description": "Validation error or no checklist configured"},
             404: {"description": "Request not found"},
+            409: checklist_serializers.AnswerConflictResponseSerializer,
         },
     )
     def resource_submit_answers(self, request, uuid=None, obj_uuid=None):
         proposal = self.get_object()
         requested_resource = self._readable_request(proposal, obj_uuid)
         result = self.submit_answers_response(
-            request, requested_resource.ensure_request_completion()
+            request, proposal, requested_resource.ensure_request_completion()
         )
         if result.status_code < 300:
             self._note_change_for_applicant(request, proposal, "Requested resources")
@@ -12873,60 +12888,32 @@ class ProposalViewSet(
     # - completion_status: Get completion status
 
     @extend_schema(
-        description="Submit checklist answers.",
-        request=checklist_serializers.AnswerSubmitSerializer(many=True),
+        description=(
+            "Submit checklist answers. An answer sent with expected_modified "
+            "is saved only if nobody changed it since: otherwise nothing is "
+            "saved, and the 409 names each such answer as it is now."
+        ),
+        request=checklist_serializers.VersionedAnswerSubmitSerializer(many=True),
         responses={
-            200: serializers.ProposalChecklistAnswerSubmitResponseSerializer,
+            200: serializers.ProposalFormAnswerSubmitResponseSerializer,
             400: {"description": "Validation error or no checklist configured"},
             404: {"description": "Object not found"},
+            409: checklist_serializers.AnswerConflictResponseSerializer,
         },
     )
     @decorators.action(detail=True, methods=["post"])
     def submit_answers(self, request, uuid=None):
         """Submit checklist answers with proposal-specific response that includes review status."""
-        obj = self.get_object()
-
-        completion = self.get_checklist_completion(obj)
-        if not completion:
-            return response.Response(
-                {"detail": "No checklist configured for this object"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        with transaction.atomic():
-            completion.lock()
-            submit_serializer = checklist_serializers.AnswerSubmitSerializer(
-                data=request.data,
-                many=True,
-                context={
-                    "completion": completion,
-                    "request": request,
-                    "answers_are_shared": self.answers_are_shared,
-                },
-            )
-            submit_serializer.is_valid(raise_exception=True)
-
-            self.save_answers(
-                completion, submit_serializer.validated_data, request.user
-            )
-        self._note_change_for_applicant(request, obj, "Compliance answers")
-
-        # Return updated completion status
-        completion.refresh_from_db()
-
-        # Create response data with proposal-specific serializer that includes review status
-        response_data = {
-            "detail": "Answers submitted successfully",
-            "completion": completion,
-        }
-
-        response_serializer = (
-            serializers.ProposalChecklistAnswerSubmitResponseSerializer(
-                response_data, context={"request": request}
-            )
+        proposal = self.get_object()
+        result = self.submit_answers_response(
+            request,
+            proposal,
+            self.get_checklist_completion(proposal),
+            serializers.ProposalFormAnswerSubmitResponseSerializer,
         )
-
-        return response.Response(response_serializer.data)
+        if result.status_code < 300:
+            self._note_change_for_applicant(request, proposal, "Compliance answers")
+        return result
 
     # -- Per-step checklists (WAL-9484) -----------------------------------
     # The actions above are hardwired to the single call-level compliance

@@ -80,6 +80,24 @@ class IncorrectStateException(APIException):
     default_detail = _("Cannot modify an object in its current state.")
 
 
+class EditConflict(APIException):
+    """Someone changed what the client is about to replace since it read it.
+
+    ``conflicts`` lists each such field as it is now, so that the client can
+    show both versions."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = _("Changed by someone else since you opened it.")
+    default_code = "edit_conflict"
+
+    def __init__(self, conflicts):
+        super().__init__()
+        # Assigned, not passed: APIException would turn every value into text.
+        self.detail = cast(
+            dict[str, Any], {"detail": self.detail, "conflicts": conflicts}
+        )
+
+
 class RuntimeStateException(Exception):
     pass
 

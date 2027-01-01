@@ -34,7 +34,7 @@ else:
     _TestCaseBase = object
 
 
-class SharedAnswersMixin(_TestCaseBase):
+class SharedFormMixin(_TestCaseBase):
     """Two managers of one proposal answering the same form."""
 
     checklist_type: str
@@ -90,6 +90,8 @@ class SharedAnswersMixin(_TestCaseBase):
             for question in response.data["questions"]
         }
 
+
+class SharedAnswersMixin(SharedFormMixin):
     def test_a_colleagues_answer_can_be_cleared(self):
         self.saved(self.author, (self.question, "Faster batteries"))
         self.saved(self.colleague, (self.question, None))
@@ -145,7 +147,7 @@ class SharedAnswersMixin(_TestCaseBase):
         self.saved(self.colleague, (parallel, None), (group, [{cores.uuid.hex: 0}]))
 
 
-class ClearApplicationFormAnswerTest(SharedAnswersMixin, test.APITestCase):
+class ApplicationFormMixin(SharedFormMixin):
     checklist_type = ChecklistTypes.PROPOSAL_COMPLIANCE
 
     def set_up_form(self):
@@ -162,7 +164,13 @@ class ClearApplicationFormAnswerTest(SharedAnswersMixin, test.APITestCase):
         return f"{factories.ProposalFactory.get_url(self.proposal)}{action}/"
 
 
-class ClearResourceRequestAnswerTest(SharedAnswersMixin, test.APITestCase):
+class ClearApplicationFormAnswerTest(
+    ApplicationFormMixin, SharedAnswersMixin, test.APITestCase
+):
+    pass
+
+
+class ResourceRequestFormMixin(SharedFormMixin):
     checklist_type = ChecklistTypes.RESOURCE_REQUEST
 
     def set_up_form(self):
@@ -174,6 +182,12 @@ class ClearResourceRequestAnswerTest(SharedAnswersMixin, test.APITestCase):
     def form_url(self, action):
         url = factories.RequestedResourceFactory.get_url(self.proposal, self.request)
         return f"{url}{action}/"
+
+
+class ClearResourceRequestAnswerTest(
+    ResourceRequestFormMixin, SharedAnswersMixin, test.APITestCase
+):
+    pass
 
 
 class ClearOfferingContributionAnswerTest(PerOfferingAssessmentBase):
