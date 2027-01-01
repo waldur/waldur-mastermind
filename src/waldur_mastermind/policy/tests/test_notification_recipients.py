@@ -1,8 +1,6 @@
 """Policy alerts are recorded against the accounts they go to, with the
 resource concerned (waldur/waldur-mastermind#1654)."""
 
-from unittest import mock
-
 from django.core import mail
 from rest_framework import test
 
@@ -20,12 +18,7 @@ from waldur_mastermind.policy.tests import factories
 
 
 class SlurmUsageAlertRecipientTest(test.APITestCase):
-    # The alert has no templates on develop, so it is rendered here.
-    @mock.patch(
-        "waldur_core.core.utils.render_mail",
-        return_value=("Usage", "Usage is high", "<p>Usage is high</p>"),
-    )
-    def test_mailable_owners_are_recorded_with_the_resource(self, _):
+    def test_mailable_owners_are_recorded_with_the_resource(self):
         key = "policy_notifications.slurm_resource_usage_threshold_exceeded"
         enable_notifications(key)
         fixture = marketplace_fixtures.MarketplaceFixture()

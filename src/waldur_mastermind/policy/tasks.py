@@ -178,6 +178,66 @@ def _release_uncovered_resource(policy, resource, current_period):
     )
 
 
+# App and event of the mail about a resource over the notification threshold.
+SLURM_USAGE_MAIL = ("policy_notifications", "slurm_resource_usage_threshold_exceeded")
+
+# What the evaluation log records for each notification action of a SLURM policy.
+SLURM_NOTIFICATIONS = {
+    "notify": "notify_organization_owners",
+    "notify_external": "notify_external_user",
+}
+
+
+def _external_addresses(policy) -> list[str]:
+    """The addresses configured for ``notify_external_user``."""
+    addresses = policy.options.get("notify_external_user") or ""
+    return [address.strip() for address in addresses.split(",") if address.strip()]
+
+
+def _due_slurm_notifications(
+    policy, resource, usage_percentage, billing_period
+) -> list[str]:
+    """The notifications about ``resource`` the policy has yet to send. Each is
+    sent once per billing period. While the mail is switched off none is due, so
+    that it is sent once an administrator switches it on."""
+    if usage_percentage < models.SlurmPeriodicUsagePolicy.NOTIFICATION_THRESHOLD:
+        return []
+    if not core_utils.notification_enabled(*SLURM_USAGE_MAIL):
+        return []
+    logs = models.SlurmPolicyEvaluationLog.objects.filter(
+        policy=policy, resource=resource, billing_period=billing_period
+    )
+    return [
+        name
+        for name, action in SLURM_NOTIFICATIONS.items()
+        if action in policy.actions
+        and not logs.filter(actions_taken__contains=name).exists()
+    ]
+
+
+def _queue_slurm_notifications(log) -> None:
+    """Queue the mail for the notifications ``log`` records. One that cannot be
+    queued is taken out of the record, so that the next evaluation tries again."""
+    queued = {
+        "notify": notify_about_resource_usage,
+        "notify_external": notify_external_user_about_resource_usage,
+    }
+    for name, task in queued.items():
+        if name not in log.actions_taken:
+            continue
+        try:
+            task.delay(
+                str(log.resource.uuid), str(log.policy.uuid), log.usage_percentage
+            )
+        except Exception:
+            logger.exception(
+                "Could not queue the usage notification for resource %s",
+                log.resource.uuid,
+            )
+            log.actions_taken = [item for item in log.actions_taken if item != name]
+            log.save(update_fields=["actions_taken"])
+
+
 @shared_task
 def evaluate_resource_against_policy(
     resource_uuid: str, policy_uuid: str, trigger: str | None = None
@@ -268,18 +328,9 @@ def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                 actions_needed.append("downscale")
 
             # Check for notification (independent of other actions, once per billing period)
-            if (
-                usage_percentage >= 80
-                and "notify_organization_owners" in policy.actions
-            ):
-                already_notified = models.SlurmPolicyEvaluationLog.objects.filter(
-                    policy=policy,
-                    resource=resource,
-                    billing_period=current_period,
-                    actions_taken__contains="notify",
-                ).exists()
-                if not already_notified:
-                    actions_needed.append("notify")
+            actions_needed += _due_slurm_notifications(
+                policy, resource, usage_percentage, current_period
+            )
 
             # Apply or remove actions based on current usage, saved together
             # below with the policy's attribution.
@@ -346,11 +397,25 @@ def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                 ),
             )
 
-        # Handle notifications after commit (always send, don't persist state)
-        if "notify" in actions_needed:
-            notify_about_resource_usage.delay(
-                str(resource.uuid), str(policy.uuid), usage_percentage
+            # Recorded under the lock, so that an evaluation running at the same
+            # time finds the notification and does not repeat it.
+            log = models.SlurmPolicyEvaluationLog.objects.create(
+                policy=policy,
+                resource=resource,
+                billing_period=current_period,
+                usage_percentage=usage_percentage,
+                grace_limit_percentage=grace_limit_percentage,
+                actions_taken=actions_needed,
+                previous_state=previous_state,
+                new_state={
+                    "paused": bool(resource.paused),
+                    "downscaled": bool(resource.downscaled),
+                },
+                stomp_message_sent=False,
             )
+
+        # After the commit, so that the mail is about what is stored.
+        _queue_slurm_notifications(log)
 
         # Capture state after evaluation
         resource.refresh_from_db()
@@ -366,17 +431,9 @@ def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
         if state_changed:
             stomp_sent = policy.apply_policy_actions(resource)
 
-        models.SlurmPolicyEvaluationLog.objects.create(
-            policy=policy,
-            resource=resource,
-            billing_period=current_period,
-            usage_percentage=usage_percentage,
-            grace_limit_percentage=grace_limit_percentage,
-            actions_taken=actions_needed,
-            previous_state=previous_state,
-            new_state=new_state,
-            stomp_message_sent=stomp_sent,
-        )
+        log.new_state = new_state
+        log.stomp_message_sent = stomp_sent
+        log.save(update_fields=["new_state", "stomp_message_sent"])
 
         if actions_needed or state_changed:
             event_logger.emit(
@@ -405,8 +462,20 @@ def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                 f"Policy {policy.uuid} marked as fired due to resource {resource.uuid}"
             )
 
-        # Check if policy should be reset (no resources exceed thresholds)
-        elif not actions_needed and policy.has_fired:
+        # Check if policy should be reset (no resources exceed thresholds). One
+        # that has notified of this resource already stays fired while its usage
+        # is over the threshold.
+        elif (
+            not actions_needed
+            and policy.has_fired
+            and not (
+                usage_percentage
+                >= models.SlurmPeriodicUsagePolicy.NOTIFICATION_THRESHOLD
+                and any(
+                    action in policy.actions for action in SLURM_NOTIFICATIONS.values()
+                )
+            )
+        ):
             # Check if any other resources in offering still exceed thresholds.
             # Call the function directly instead of via Celery .apply().get()
             # to avoid RuntimeError('Never call result.get() within a task!').
@@ -459,7 +528,11 @@ def _check_other_resources_triggered(
         # Check if any other resource exceeds thresholds
         for resource in other_resources:
             usage_percentage = policy.get_resource_usage_percentage(resource)
-            if usage_percentage >= 80:  # Minimum threshold for any action
+            # Minimum threshold for any action
+            if (
+                usage_percentage
+                >= models.SlurmPeriodicUsagePolicy.NOTIFICATION_THRESHOLD
+            ):
                 logger.debug(
                     f"Other resource {resource.uuid} still triggers policy: {usage_percentage:.1f}%"
                 )
@@ -485,35 +558,48 @@ def notify_about_resource_usage(
         # Send notification to organization owners
         customer = resource.project.customer
         owners = list(customer.get_mailable_users(RoleEnum.CUSTOMER_OWNER))
-
-        if owners:
-            context = {
-                "resource_name": resource.name,
-                "resource_uuid": resource.uuid,
-                "usage_percentage": usage_percentage,
-                "allocation_limit": cast(
-                    models.OfferingComponentLimit, policy.component_limits_set.first()
-                ).limit
-                if policy.component_limits_set.exists()
-                else "unknown",
-                "customer_name": customer.name,
-                "project_name": resource.project.name,
-            }
-
-            core_utils.broadcast_mail(
-                "policy_notifications",
-                "slurm_resource_usage_threshold_exceeded",
-                context,
-                owners,
-                scope=resource,
-            )
-
-            logger.info(
-                f"Usage notification sent for resource {resource.uuid} ({usage_percentage:.1f}% usage)"
-            )
+        _mail_resource_usage(resource, policy, usage_percentage, owners)
 
     except Exception as e:
         logger.error(f"Error sending usage notification: {e}")
+
+
+def _mail_resource_usage(resource, policy, usage_percentage: float, recipients):
+    if not recipients:
+        return
+    context = {
+        "resource_name": resource.name,
+        "resource_uuid": resource.uuid,
+        "usage_percentage": usage_percentage,
+        "allocation_limit": cast(
+            models.OfferingComponentLimit, policy.component_limits_set.first()
+        ).limit
+        if policy.component_limits_set.exists()
+        else "unknown",
+        "customer_name": resource.project.customer.name,
+        "project_name": resource.project.name,
+    }
+    core_utils.broadcast_mail(
+        *SLURM_USAGE_MAIL,
+        context,
+        recipients,
+        scope=resource,
+    )
+    logger.info(
+        f"Usage notification sent for resource {resource.uuid} ({usage_percentage:.1f}% usage)"
+    )
+
+
+@shared_task(name="waldur_mastermind.policy.notify_external_user_about_resource_usage")
+def notify_external_user_about_resource_usage(
+    resource_uuid: str, policy_uuid: str, usage_percentage: float
+):
+    """Mail the external addresses of a SLURM policy about one resource."""
+    resource = resources_models.Resource.objects.get(uuid=resource_uuid)
+    policy = models.SlurmPeriodicUsagePolicy.objects.get(uuid=policy_uuid)
+    _mail_resource_usage(
+        resource, policy, usage_percentage, _external_addresses(policy)
+    )
 
 
 def _split_by_cost_visibility(project, users):
@@ -529,12 +615,13 @@ def _split_by_cost_visibility(project, users):
 
 def send_emails(
     recipients,
-    policy: "models.ProjectEstimatedCostPolicy",
+    policy: "models.Policy",
     recipients_without_limit=(),
 ):
-    """Mail the cost alert to ``recipients``: users, or the configured
-    external addresses. ``recipients_without_limit`` get it without the
-    limit."""
+    """Mail the alert to ``recipients``: users, or the configured external
+    addresses. ``recipients_without_limit`` get it without the limit. Only a
+    cost policy has one; the others limit the usage of components."""
+    limit_cost = getattr(policy, "limit_cost", None)
     scope_class = policy.scope.__class__.__name__
     emails = [
         getattr(recipient, "email", recipient)
@@ -542,7 +629,7 @@ def send_emails(
     ]
 
     for group, limit in (
-        (recipients, policy.limit_cost),
+        (recipients, limit_cost),
         (recipients_without_limit, None),
     ):
         if not group:
@@ -552,6 +639,7 @@ def send_emails(
             "scope_name": policy.scope.name,
             "scope_url": policy.get_scope_homeport_url(),
             "limit": limit,
+            "metric": "usage" if limit_cost is None else "cost",
         }
         core_utils.broadcast_mail(
             "marketplace_policy",
@@ -621,20 +709,78 @@ def check_polices():
 @shared_task(name="waldur_mastermind.policy.notify_external_user")
 def notify_external_user(serialized_policy):
     policy = core_utils.deserialize_instance(serialized_policy)
+    if isinstance(policy, models.SlurmPeriodicUsagePolicy):
+        _notify_external_user_about_resources(policy)
+        return
     # Configured addresses, not accounts: they stay addresses.
-    emails = policy.options.get("notify_external_user", "").split(",")
-    send_emails(emails, policy)
+    emails = _external_addresses(policy)
+    if emails:
+        send_emails(emails, policy)
+
+
+def _notify_external_user_about_resources(policy):
+    """Mail the external addresses of a SLURM policy about each resource over the
+    threshold, unless its own evaluation has done so."""
+    billing_period = policy._get_current_period()
+    for resource in policy.covered_resources().exclude(
+        state__in=(
+            marketplace_enums.ResourceStates.TERMINATED,
+            marketplace_enums.ResourceStates.TERMINATING,
+        )
+    ):
+        usage_percentage = policy.get_resource_usage_percentage(
+            resource, billing_period
+        )
+        if usage_percentage < policy.NOTIFICATION_THRESHOLD:
+            continue
+        with transaction.atomic():
+            # The evaluation of the resource records its mail under the same lock.
+            resource = resources_models.Resource.objects.select_for_update().get(
+                pk=resource.pk
+            )
+            if "notify_external" not in _due_slurm_notifications(
+                policy, resource, usage_percentage, billing_period
+            ):
+                continue
+            state = {
+                "paused": bool(resource.paused),
+                "downscaled": bool(resource.downscaled),
+            }
+            log = models.SlurmPolicyEvaluationLog.objects.create(
+                policy=policy,
+                resource=resource,
+                billing_period=billing_period,
+                usage_percentage=usage_percentage,
+                grace_limit_percentage=(1 + policy.grace_ratio) * 100,
+                actions_taken=["notify_external"],
+                previous_state=state,
+                new_state=state,
+                stomp_message_sent=False,
+            )
+        _queue_slurm_notifications(log)
 
 
 @shared_task(name="waldur_mastermind.policy.cleanup_slurm_evaluation_logs")
 def cleanup_slurm_evaluation_logs():
-    """Delete SLURM policy evaluation log entries older than the configured retention period."""
+    """Delete SLURM policy evaluation log entries older than the configured retention period.
+
+    Those with a notification sent in a period that still runs are kept, as they
+    tell that it was sent.
+    """
     retention_days = SlurmPolicySettings.load().evaluation_log_retention_days
     cutoff_date = timezone.now() - timedelta(days=retention_days)
 
-    deleted_count, _ = models.SlurmPolicyEvaluationLog.objects.filter(
-        evaluated_at__lt=cutoff_date,
-    ).delete()
+    notified = Q()
+    for name in SLURM_NOTIFICATIONS:
+        notified |= Q(actions_taken__contains=name)
+    deleted_count, _ = (
+        models.SlurmPolicyEvaluationLog.objects.filter(evaluated_at__lt=cutoff_date)
+        .exclude(
+            notified,
+            billing_period__in=models.SlurmPeriodicUsagePolicy.running_periods(),
+        )
+        .delete()
+    )
 
     logger.info(
         "Cleaned up %d SLURM evaluation log entries older than %d days",

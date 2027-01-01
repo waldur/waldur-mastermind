@@ -762,8 +762,16 @@ class SlurmPeriodicUsagePolicyViewSet(PolicyEventsMixin, ActionsViewSet):
                 and "request_slurm_resource_downscaling" in policy.actions
             ):
                 would_trigger.append("downscale")
-            if usage_pct >= 80 and "notify_organization_owners" in policy.actions:
+            if (
+                usage_pct >= policy.NOTIFICATION_THRESHOLD
+                and "notify_organization_owners" in policy.actions
+            ):
                 would_trigger.append("notify")
+            if (
+                usage_pct >= policy.NOTIFICATION_THRESHOLD
+                and "notify_external_user" in policy.actions
+            ):
+                would_trigger.append("notify_external")
 
             results.append(
                 {

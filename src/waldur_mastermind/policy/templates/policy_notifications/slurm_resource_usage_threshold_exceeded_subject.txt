@@ -1,0 +1,1 @@
+{{ resource_name }} has used {{ usage_percentage|floatformat }}% of its allocation

@@ -1,0 +1,3 @@
+Hello!
+
+The resource {{ resource_name }} in the project {{ project_name }} of {{ customer_name }} has used {{ usage_percentage|floatformat }}% of its allocation for the current period.
