@@ -236,6 +236,7 @@ class EncryptedFieldDiscoveryTest(SimpleTestCase):
         self.assertEqual(
             _labels(encrypted_scalar_fields()),
             {
+                "core.TokenExchangeCode.external_token",
                 "infosystem.DRStore.secret_key",
                 "marketplace.OfferingUser.initial_password_ciphertext",
                 "marketplace.ResourceApiKey.key_ciphertext",

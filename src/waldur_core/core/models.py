@@ -37,6 +37,7 @@ from waldur_core.core.enums import (
 from waldur_core.core.fields import (
     EmailChangedAtField,
     EmailChangedForField,
+    EncryptedTextField,
     JSONField,
     UUIDField,
 )
@@ -1995,7 +1996,7 @@ class TokenExchangeCode(UuidMixin, TimeStampedModel):
         blank=True,
         related_name="exchange_codes",
     )
-    external_token = models.CharField(max_length=500, blank=True, default="")
+    external_token = EncryptedTextField(blank=True, default="")
 
     class Meta:
         verbose_name = _("token exchange code")

@@ -1,7 +1,8 @@
 """The cache of access tokens minted for users, encrypted.
 
-Access tokens never reach the database: they stay in the cache, encrypted,
-until shortly before they expire. The key carries a per-user generation, so
+These access tokens never reach the database: they stay in the cache, encrypted,
+until shortly before they expire. (The one a sign-in passes on to HomePort is
+kept in ``TokenExchangeCode`` until its code is exchanged.) The key carries a per-user generation, so
 revoking a user's tokens drops every cached access token (any audience) at
 once.
 """

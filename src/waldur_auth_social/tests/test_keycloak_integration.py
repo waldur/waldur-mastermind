@@ -3,14 +3,18 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import responses
+from django.db import connection
 from django.utils import timezone
 from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 from rest_framework.reverse import reverse
 
-from waldur_auth_social import models
+from waldur_auth_social import models, views
 from waldur_auth_social.const import PROVIDER_DEFAULTS, ProviderChoices
 from waldur_auth_social.tests.oidc_helpers import mock_token_endpoint
+from waldur_auth_social.tests.test_oidc import assert_login_failed_redirect
+from waldur_core.configuration.testing import override_config
+from waldur_core.core.enums import LoginFailureCode
 from waldur_core.core.models import TokenExchangeCode, User
 from waldur_core.core.tests.helpers import redirect_url
 
@@ -43,8 +47,8 @@ class KeycloakTokenExchangeTest(test.APITestCase):
         self.addCleanup(responses.reset)
         self.addCleanup(responses.stop)
 
-    def _mock_oidc_responses(self, user_info):
-        mock_token_endpoint(self.provider, lambda: user_info["sub"])
+    def _mock_oidc_responses(self, user_info, **token_response):
+        mock_token_endpoint(self.provider, lambda: user_info["sub"], **token_response)
         responses.add(
             method="GET",
             url=self.provider.userinfo_url,
@@ -134,6 +138,51 @@ class KeycloakTokenExchangeTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["token"], "external-oidc-access-token")
         self.assertFalse(TokenExchangeCode.objects.filter(pk=exchange_code.pk).exists())
+
+    def _complete_with_access_token(self, access_token):
+        self._mock_oidc_responses(
+            {"sub": "long_token_user", "email": "long@example.com"},
+            access_token=access_token,
+        )
+        return self.client.get(
+            self.complete_url, {"state": self.state, "code": self.code}
+        )
+
+    @override_config(OIDC_ACCESS_TOKEN_ENABLED=True)
+    def test_long_access_token_is_exchanged_unchanged(self):
+        access_token = "a" * views.MAX_ACCESS_TOKEN_LENGTH
+
+        response = self._complete_with_access_token(access_token)
+
+        self.assertEqual(response.status_code, status.HTTP_302_FOUND)
+        code = parse_qs(urlparse(redirect_url(response)).query)["code"][0]
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT external_token FROM core_tokenexchangecode")
+            (stored,) = cursor.fetchone()
+        self.assertNotIn(access_token, stored)
+        response = self.client.post(self.exchange_url, {"code": code})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["token"], access_token)
+
+    @override_config(OIDC_ACCESS_TOKEN_ENABLED=True)
+    def test_access_token_too_long_for_a_header_is_refused(self):
+        response = self._complete_with_access_token(
+            "a" * (views.MAX_ACCESS_TOKEN_LENGTH + 1)
+        )
+
+        assert_login_failed_redirect(
+            self, response, LoginFailureCode.OIDC_TOKEN_TOO_LONG
+        )
+        self.assertFalse(User.objects.filter(username="long_token_user").exists())
+        self.assertFalse(TokenExchangeCode.objects.exists())
+
+    def test_access_token_length_does_not_matter_when_it_is_not_passed_on(self):
+        response = self._complete_with_access_token(
+            "a" * (views.MAX_ACCESS_TOKEN_LENGTH + 1)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_302_FOUND)
+        self.assertIn("/oauth_login_completed/", redirect_url(response))
 
     def test_cleanup_task_removes_stale_codes(self):
         from waldur_core.core.tasks import cleanup_stale_token_exchange_codes
