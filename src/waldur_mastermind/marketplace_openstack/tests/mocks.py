@@ -11,6 +11,7 @@ class MockInstance:
     flavor: dict
     image: dict
     networks: dict
+    tenant_id: str = ""
 
     def to_dict(self):
         return asdict(self)

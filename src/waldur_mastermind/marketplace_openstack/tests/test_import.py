@@ -1,3 +1,4 @@
+from dataclasses import replace
 from unittest import mock
 from unittest.mock import patch
 
@@ -6,6 +7,8 @@ from novaclient import exceptions as nova_exceptions
 from rest_framework import status, test
 
 from waldur_core.core.enums import CoreStates
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -197,12 +200,15 @@ class InstanceImportTest(test.APITestCase):
             customer=self.fixture.customer,
         )
         self.mocked_nova.servers.list.return_value = [MOCK_INSTANCE]
-        self.mocked_nova.servers.get.return_value = MOCK_INSTANCE
+        self.mocked_nova.servers.get.return_value = replace(
+            MOCK_INSTANCE, tenant_id=self.fixture.tenant.backend_id
+        )
         self.mocked_nova.flavors.get.return_value = MOCK_FLAVOR
         self.mocked_nova.volumes.get_server_volumes.return_value = []
         self.mocked_glance.images.get.return_value = MOCK_IMAGE
         self.url = OfferingFactory.get_url(self.offering, "import_resource")
         self.client.force_authenticate(self.fixture.staff)
+        CustomerRole.OWNER.add_permission(PermissionEnum.LIST_IMPORTABLE_RESOURCES)
 
     def tearDown(self):
         super().tearDown()
@@ -243,6 +249,25 @@ class InstanceImportTest(test.APITestCase):
         self.assertEqual(
             response.status_code, status.HTTP_400_BAD_REQUEST, response.data
         )
+
+    def test_owner_can_import_an_instance_of_the_tenant(self):
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(self.url, self._get_payload())
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_instance_of_another_openstack_project_is_refused(self):
+        self.mocked_nova.servers.get.return_value = replace(
+            MOCK_INSTANCE, tenant_id="another-project"
+        )
+        self.client.force_authenticate(self.fixture.owner)
+
+        response = self.client.post(self.url, self._get_payload())
+
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("could not be found", str(response.data))
+        self.assertFalse(models.Instance.objects.exists())
 
     def test_instance_missing_in_the_backend_is_refused_with_the_reason(self):
         self.mocked_nova.servers.get.side_effect = nova_exceptions.NotFound(
