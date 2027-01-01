@@ -1,6 +1,7 @@
 import logging
 from typing import cast
 
+from django.db import transaction
 from rest_framework import serializers
 
 from waldur_autoprovisioning.models import ProvisionedProject, Rule
@@ -43,6 +44,11 @@ def get_or_create_project(rule: Rule, user: User, customer: Customer) -> Project
     rule's provenance through a single code path.
     """
     project, name = find_project(rule, user, customer)
+    if project is None:
+        # Users of an organization take turns, so that each finds the project
+        # the one before them created, and none gets a name already taken.
+        Customer.objects.select_for_update(no_key=True).filter(pk=customer.pk).first()
+        project, name = find_project(rule, user, customer)
     created = project is None
     if project is None:
         project = Project.available_objects.create(customer=customer, name=name)
@@ -166,7 +172,21 @@ def provision_for_user(user: User, skip_provisioned: bool = False):
     then orders no second resource, and a project someone deleted is not
     recreated.
     """
-    rules = cast(list[Rule], Rule.get_objects_by_user_patterns(user))
+    if not Rule.objects.exists():
+        return
+    with transaction.atomic():
+        # Two logins at the same time would both find no project or order, and
+        # each would create one.
+        User.all_objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+        _provision_for_user(user, skip_provisioned)
+
+
+def _provision_for_user(user: User, skip_provisioned: bool):
+    # In one order for everyone, as each may lock its organization.
+    rules = sorted(
+        cast(list[Rule], Rule.get_objects_by_user_patterns(user)),
+        key=lambda rule: rule.pk,
+    )
 
     for rule in rules:
         resolution = resolve_customer(rule, user)

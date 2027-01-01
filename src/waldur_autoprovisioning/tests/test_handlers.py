@@ -1,19 +1,22 @@
+import contextlib
 import importlib
+import threading
 from datetime import timedelta
 from unittest import mock
 from unittest.mock import call, patch
 
 from django.apps import apps
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
-from waldur_autoprovisioning import evaluators, handlers, models
+from waldur_autoprovisioning import evaluators, handlers, models, reconciliation
 from waldur_autoprovisioning.reconciliation import REVOKE_REASON
 from waldur_autoprovisioning.tests import factories as autoprovisioning_factories
 from waldur_core.core import events as domain_events
 from waldur_core.core import identity_events
 from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.models import User
+from waldur_core.core.tests.concurrency import run_concurrently
 from waldur_core.core.tests.helpers import override_waldur_core_settings, present
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import UserRole
@@ -23,6 +26,7 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import BASIC_OFFERING as MARKETPLACE_BASIC
 from waldur_mastermind.marketplace.enums import OPENSTACK_TENANT_OFFERING
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.marketplace.tests.utils import real_on_commit
 
 
 class HandleNewUserTest(TestCase):
@@ -881,3 +885,322 @@ class RecordProvisionedProjectsTest(TestCase):
     def test_role_revoked_by_the_rule(self):
         self._grant().revoke(reason=REVOKE_REASON.format(name=self.rule.name))
         self.assertEqual(len(self._recorded()), 1)
+
+
+@patch("waldur_autoprovisioning.handlers.process_order_on_commit")
+class ProvisionedBeforeSourcesTest(TestCase):
+    """Releases before 8.1.3 left no source on the roles the rules granted."""
+
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        self.user = User.objects.create(
+            username="ada",
+            email="ada@example.com",
+            first_name="Ada",
+            last_name="Example",
+        )
+        self.rule = self._rule()
+
+    def _rule(self, **kwargs):
+        kwargs.setdefault("project_name_template", "{full_name}")
+        kwargs.setdefault(
+            "plan",
+            marketplace_factories.PlanFactory(
+                offering=marketplace_factories.OfferingFactory(type=MARKETPLACE_BASIC)
+            ),
+        )
+        return autoprovisioning_factories.RuleFactory(
+            customer=self.customer,
+            project_role=ProjectRole.MANAGER,
+            user_email_patterns=[".+@example.com"],
+            **kwargs,
+        )
+
+    def _old_project(self, name="Ada Example", rule=None, role=None, **kwargs):
+        project = structure_factories.ProjectFactory(customer=self.customer, name=name)
+        project.add_user(self.user, role or ProjectRole.MANAGER, **kwargs)
+        self._old_order(project, self.user, rule or self.rule)
+        return project
+
+    def _old_order(self, project, user, rule):
+        if rule.plan:
+            marketplace_factories.OrderFactory(
+                project=project,
+                offering=rule.plan.offering,
+                plan=rule.plan,
+                created_by=user,
+            )
+
+    def _login(self):
+        handlers.provision_for_user(self.user, skip_provisioned=True)
+
+    def _rename(self):
+        self.user.last_name = "Sample"
+        self.user.save()
+
+    def assertProvisioned(self, projects, orders):
+        self.assertEqual(
+            structure_models.Project.objects.filter(customer=self.customer).count(),
+            projects,
+        )
+        self.assertEqual(
+            marketplace_models.Order.objects.filter(created_by=self.user).count(),
+            orders,
+        )
+
+    def test_renamed_user_gets_no_second_project(self, _):
+        self._old_project()
+        self._rename()
+        self._login()
+        self.assertProvisioned(projects=1, orders=1)
+
+    def test_user_of_renamed_project_gets_no_second_one(self, _):
+        project = self._old_project()
+        project.name = "Genomics"
+        project.save()
+        self._login()
+        self.assertProvisioned(projects=1, orders=1)
+
+    def test_user_of_deleted_project_gets_no_second_one(self, _):
+        project = self._old_project()
+        self._rename()
+        project.delete()
+        self._login()
+        self.assertProvisioned(projects=1, orders=1)
+
+    def test_user_gets_no_access_to_the_old_project(self, _):
+        project = self._old_project()
+        project.remove_user(self.user, ProjectRole.MANAGER)
+        self._rename()
+        for _attempt in range(2):
+            self._login()
+        self.assertFalse(project.has_user(self.user))
+        self.assertProvisioned(projects=1, orders=1)
+
+    def test_dry_run_says_that_nothing_is_created(self, _):
+        self._old_project()
+        self._rename()
+        self.assertEqual(
+            evaluators.compute_test_match(self.rule, self.user)["project_action"],
+            "not_recreated",
+        )
+
+    def test_newer_rule_creates_its_project(self, _):
+        self._old_project()
+        self._rename()
+        self.rule.delete()
+        self._rule()
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_project_of_another_rule_does_not_count(self, _):
+        other = self._rule(project_name_template="{username}")
+        self._old_project(name="ada", rule=other)
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_role_granted_by_a_person_does_not_count(self, _):
+        self._old_project(name="Genomics", created_by=structure_factories.UserFactory())
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_project_that_existed_before_the_role_does_not_count(self, _):
+        project = self._old_project(name="Genomics")
+        structure_models.Project.objects.filter(pk=project.pk).update(
+            created=timezone.now() - timedelta(days=1)
+        )
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_project_of_its_first_user_does_not_count_for_others(self, _):
+        project = structure_factories.ProjectFactory(
+            customer=self.customer, name="Genomics"
+        )
+        project.add_user(structure_factories.UserFactory(), ProjectRole.MANAGER)
+        project.add_user(self.user, ProjectRole.MANAGER)
+        self._old_order(project, self.user, self.rule)
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_role_without_source_given_since_does_not_count(self, _):
+        structure_factories.ProjectFactory().add_user(
+            structure_factories.UserFactory(),
+            ProjectRole.MANAGER,
+            source=self.rule.grant_source,
+        )
+        self._old_project(name="Genomics")
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_moved_project_is_recognised(self, _):
+        project = self._old_project()
+        self._rename()
+        project.customer = structure_factories.CustomerFactory()
+        project.save()
+        self._login()
+        self.assertProvisioned(projects=0, orders=1)
+
+    def test_renamed_user_gets_the_project_of_another_rule(self, _):
+        # Its name no longer tells which rule created the first project.
+        other = self._rule(project_name_template="{username}'s {full_name}")
+        self._old_project(name="ada's Ada Example", rule=other)
+        self._rename()
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_project_of_a_deleted_rule_does_not_count(self, _):
+        other = self._rule(project_name_template="{username}")
+        self._old_project(name="ada", rule=other)
+        other.delete()
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_project_with_another_role_does_not_count(self, _):
+        self._old_project(name="Genomics", role=ProjectRole.ADMIN)
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_another_plan_of_the_offering_does_not_count(self, _):
+        other = self._rule(
+            project_name_template="{username}'s {full_name}",
+            plan=marketplace_factories.PlanFactory(offering=self.rule.plan.offering),
+        )
+        self._old_project(name="ada's Ada Example", rule=other)
+        self._rename()
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def test_own_project_does_not_count_for_a_shared_rule(self, _):
+        other = self._rule(plan=self.rule.plan)
+        self.rule.project_name_template = "Everyone"
+        self.rule.save()
+        self._old_project(rule=other)
+        self._login()
+        self.assertProvisioned(projects=2, orders=2)
+
+    def _rule_without_plan(self):
+        self.rule.plan = None
+        self.rule.save()
+
+    def test_rule_without_a_plan_creates_no_second_project(self, _):
+        self._rule_without_plan()
+        self._old_project()
+        self._rename()
+        self._login()
+        self.assertProvisioned(projects=1, orders=0)
+
+    def test_members_of_renamed_shared_project_order_nothing_again(self, _):
+        self.rule.project_name_template = "Everyone"
+        self.rule.save()
+        project = structure_factories.ProjectFactory(
+            customer=self.customer, name="Everyone"
+        )
+        with skip_side_effects():
+            first = User.objects.create(username="bob", email="bob@example.com")
+        for user in (first, self.user):
+            project.add_user(user, ProjectRole.MANAGER)
+            self._old_order(project, user, self.rule)
+        project.name = "Renamed"
+        project.save()
+        for user in (first, self.user):
+            handlers.provision_for_user(user, skip_provisioned=True)
+        self.assertProvisioned(projects=1, orders=1)
+        self.assertEqual(marketplace_models.Order.objects.count(), 2)
+
+
+class ConcurrentLoginsTest(TransactionTestCase):
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        # The first use of a system role creates it.
+        self.assertTrue(ProjectRole.MANAGER.is_system_role)
+
+    def _user(self, username):
+        with skip_side_effects():
+            return User.objects.create(
+                username=username, email=f"{username}@example.com"
+            )
+
+    def _rule(self, **kwargs):
+        return autoprovisioning_factories.RuleFactory(
+            customer=self.customer,
+            project_role=ProjectRole.MANAGER,
+            user_email_patterns=[".+@example.com"],
+            **kwargs,
+        )
+
+    def _login_together(self, *users):
+        """Both look for the project before either goes on, unless a lock keeps
+        the second one out."""
+        original = handlers.find_project
+        both = threading.Barrier(2)
+
+        def wait_for_the_other(*args, **kwargs):
+            result = original(*args, **kwargs)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both.wait(timeout=2)
+            return result
+
+        def login(user):
+            return lambda: handlers.provision_for_user(
+                User.objects.get(pk=user.pk), skip_provisioned=True
+            )
+
+        with (
+            mock.patch.object(handlers, "find_project", wait_for_the_other),
+            mock.patch.object(handlers, "process_order_on_commit"),
+        ):
+            run_concurrently(*map(login, users))
+
+    def test_one_project_and_order_for_a_user(self):
+        plan = marketplace_factories.PlanFactory(
+            offering=marketplace_factories.OfferingFactory(type=MARKETPLACE_BASIC)
+        )
+        self._rule(plan=plan)
+        user = self._user("ada")
+        self._login_together(user, user)
+        project = structure_models.Project.objects.get(customer=self.customer)
+        self.assertEqual(
+            marketplace_models.Order.objects.get(created_by=user).project, project
+        )
+        self.assertEqual(
+            UserRole.objects.filter(user=user, object_id=project.pk).count(), 1
+        )
+
+    def test_one_shared_project_for_two_users(self):
+        self._rule(plan=None, project_name_template="Everyone")
+        users = [self._user("ada"), self._user("bob")]
+        self._login_together(*users)
+        project = structure_models.Project.objects.get(customer=self.customer)
+        for user in users:
+            self.assertTrue(project.has_user(user, ProjectRole.MANAGER))
+
+    def test_rolled_back_role_is_not_announced(self):
+        self._rule(plan=None)
+        user = self._user("ada")
+        result = mock.Mock(messages=["message"])
+        with (
+            real_on_commit(),
+            mock.patch(
+                "waldur_core.logging.event_dispatch.build_messages",
+                return_value=result,
+            ),
+            mock.patch("waldur_core.logging.tasks.publish_messages.delay") as publish,
+        ):
+            with (
+                mock.patch.object(
+                    handlers,
+                    "reconcile_autoprovisioned_roles",
+                    side_effect=self._reconcile_and_fail,
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                handlers.provision_for_user(user)
+            self.assertFalse(UserRole.objects.filter(user=user).exists())
+            publish.assert_not_called()
+            handlers.provision_for_user(user)
+            publish.assert_called_with(["message"])
+
+    def _reconcile_and_fail(self, user):
+        reconciliation.reconcile_autoprovisioned_roles(user)
+        self.assertTrue(UserRole.objects.filter(user=user).exists())
+        raise RuntimeError

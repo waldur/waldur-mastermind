@@ -2,17 +2,19 @@ import json
 from unittest import mock
 
 from django.core.cache import cache
+from django.db import transaction
 from rest_framework import status, test
 from rest_framework.reverse import reverse
 
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING, ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_mastermind.marketplace.tests.utils import real_on_commit
 
 
 class UserRoleSyncAPITest(test.APITestCase):
@@ -83,6 +85,21 @@ class UserRoleSyncAPITest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         mocked_publish_messages.assert_not_called()
+
+    @mock.patch("waldur_core.logging.event_dispatch.dispatch_user_event")
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_rolled_back_role_is_not_announced(self, mocked_publish_messages, _):
+        user = structure_factories.UserFactory()
+        with real_on_commit():
+            with self.captureOnCommitCallbacks(execute=True):
+                with self.assertRaises(RuntimeError), transaction.atomic():
+                    self.project.add_user(user, ProjectRole.MEMBER)
+                    raise RuntimeError
+            mocked_publish_messages.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                self.project.add_user(user, ProjectRole.MEMBER)
+                mocked_publish_messages.assert_not_called()
+        mocked_publish_messages.assert_called_once()
 
     def test_sync_user_roles_permission_denied(self):
         """Test that non-staff users cannot access the sync_user_roles action."""

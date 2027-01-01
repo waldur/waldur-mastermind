@@ -16,6 +16,7 @@ Naming note: :func:`reconcile_autoprovisioned_roles` is deliberately not called
 name for reconciliation against ``RoleAvailability``, which is a different thing.
 """
 
+import datetime
 import logging
 from dataclasses import dataclass
 from typing import cast
@@ -31,6 +32,7 @@ from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import check_grant_policy
 from waldur_core.structure.models import Customer, Project
+from waldur_mastermind.marketplace.orders.models import Order
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +184,87 @@ def find_project(
     )
 
 
+# A project and the role in it are created together.
+SAME_TIME = datetime.timedelta(minutes=1)
+
+
+def _provisioned_before_sources(rule: Rule, user: User, customer: Customer) -> bool:
+    """Did ``rule`` seem to provision ``user`` before rules left their ``source``
+    on a role?
+
+    The name no longer tells: the user or the project may have been renamed
+    since. What is left is the role of the rule, granted by nobody, and the
+    user's order of the rule's plan in the same project. A project created
+    for the user also got the role together with it, and before anyone else.
+    That is enough not to provision the user once more, but not to give any
+    access to the project.
+    """
+    if not rule.plan and not rule.names_projects_by_user:
+        # To join the shared project is all there is to do, and nothing is ordered.
+        return False
+    grants = UserRole.objects.filter(
+        content_type=ContentType.objects.get_for_model(Project)
+    )
+    created = dict(
+        grants.filter(
+            user=user,
+            role=rule.project_role or ProjectRole.ADMIN,
+            source="",
+            created_by=None,
+            created__gte=rule.created,
+        )
+        .order_by("-created")
+        .values_list("object_id", "created")
+    )
+    if not created:
+        return False
+    # Since the first role with a source, the rules have left it on every role.
+    first_sourced = (
+        UserRole.objects.filter(source__startswith=GRANT_SOURCE_PREFIX)
+        .order_by("created")
+        .values_list("created", flat=True)
+        .first()
+    )
+    if first_sourced is not None:
+        created = {pk: time for pk, time in created.items() if time < first_sourced}
+
+    # An awarded project gets its roles the same way.
+    projects = Project.objects.filter(id__in=created, proposal=None)
+    if rule.plan:
+        # Wherever the project is by now: it may have moved.
+        projects = projects.filter(
+            id__in=Order.objects.filter(created_by=user, plan=rule.plan).values(
+                "project_id"
+            )
+        )
+    else:
+        projects = projects.filter(customer=customer)
+    names_of_others = {
+        other.resolve_project_name(user)
+        for other in Rule.objects.filter(create_project=True).exclude(pk=rule.pk)
+    }
+    projects = projects.exclude(name__in=names_of_others)
+    if rule.names_projects_by_user:
+        projects = [
+            project
+            for project in projects
+            if abs(created[project.pk] - project.created) < SAME_TIME
+            and not grants.filter(
+                object_id=project.pk, created__lt=created[project.pk]
+            ).exists()
+        ]
+    for project in projects:
+        logger.info(
+            "Auto-provisioning rule '%s' provisions nothing for user %s, who seems "
+            "to have got project %s from it before.",
+            rule.name,
+            user.uuid.hex,
+            project.uuid.hex,
+        )
+        return True
+    return False
+
+
 def has_provisioned_project(rule: Rule, user: User, customer: Customer) -> bool:
     """Has ``rule`` already provisioned its project for ``user``?
 
@@ -196,7 +279,9 @@ def has_provisioned_project(rule: Rule, user: User, customer: Customer) -> bool:
     - any role the user has held on a project created for them under the name
       the rule resolves, or having that name in ``customer``. Grants made before
       ``source`` existed are empty, so without this check those users would get
-      a deleted project back on their next login.
+      a deleted project back on their next login;
+    - what the rule left before ``source`` existed, whatever the name of the
+      project is by now (see ``_provisioned_before_sources``).
     """
     held = UserRole.objects.filter(
         user=user, content_type=ContentType.objects.get_for_model(Project)
@@ -218,7 +303,9 @@ def has_provisioned_project(rule: Rule, user: User, customer: Customer) -> bool:
         ),
         customer=customer,
     ).values("id")
-    return held.filter(object_id__in=project_ids).exists()
+    if held.filter(object_id__in=project_ids).exists():
+        return True
+    return _provisioned_before_sources(rule, user, customer)
 
 
 def _scope_key(scope, role_id: int) -> tuple[int, int, int]:
