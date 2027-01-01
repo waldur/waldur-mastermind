@@ -852,10 +852,13 @@ class ProjectCostLimitContext(BaseModel):
     )
     scope_url: str = Field(description="A URL to the scope's page in the portal.")
     limit: float | None = Field(
-        description="The cost limit that was exceeded. None for recipients who are not shown the project's costs, and for a policy that limits usage."
+        description="The cost limit that was exceeded. None for recipients who are not shown it, such as owners of organizations that use an offering, and for a policy that limits usage."
     )
     metric: str = Field(
         description="What exceeded the limit: 'cost', or 'usage' for a policy that limits the usage of components."
+    )
+    is_total: bool = Field(
+        description="Whether the limit is on what all the organizations covered by a policy of an offering use together."
     )
 
 

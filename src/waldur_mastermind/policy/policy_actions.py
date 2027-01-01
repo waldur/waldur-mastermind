@@ -586,6 +586,10 @@ def notify_project_team(policy: models.Policy):
 
 
 def notify_organization_owners(policy: models.Policy):
+    if not tasks.organization_owners(policy).exists():
+        logger.info("Policy %s has no organization owners to notify.", policy.uuid.hex)
+        return
+
     serialized_policy = core_utils.serialize_instance(policy)
     tasks.notify_customer_owners.delay(serialized_policy)
 

@@ -8,7 +8,7 @@
     Hello!
 </p>
 <p>
-    {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> {{ metric|default:"cost" }} has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.
+    {{ scope_class }} <a href='{{ scope_url }}'>{{ scope_name }}</a> {{ metric|default:"cost" }} has exceeded the limit{% if limit is not None %} of {{ limit }}{% endif %}.{% if is_total %} This is the total of all organizations the policy applies to.{% endif %}
 </p>
 </body>
 </html>
