@@ -45,21 +45,26 @@ def import_backend_resource[T: structure_models.BaseResource](
     returned. Both are the plugin's: the importer depends on the second one's
     result, so it is a call and not a subscriber of ``ResourceImported``,
     which is published afterwards for what reacts to an import.
+
+    An import is all or nothing: when a step fails or a cost policy refuses
+    the resource, what the earlier steps saved is rolled back. The request's
+    own transaction does not do that, as a 400 answer commits it, and a record
+    left behind would make the next attempt fail as imported already.
     """
     try:
-        resource = import_backend()
+        with transaction.atomic():
+            resource = import_backend()
+            marketplace_resource = create_marketplace_resource(resource, offering, plan)
+
+            domain_events.publish(
+                structure_events.ResourceImported(
+                    resource=resource, offering=offering, plan=plan
+                )
+            )
+
+            if executor:
+                transaction.on_commit(lambda: executor.execute(resource))
     except ServiceBackendError as e:
         raise rf_exceptions.ValidationError(str(e))
-
-    marketplace_resource = create_marketplace_resource(resource, offering, plan)
-
-    domain_events.publish(
-        structure_events.ResourceImported(
-            resource=resource, offering=offering, plan=plan
-        )
-    )
-
-    if executor:
-        transaction.on_commit(lambda: executor.execute(resource))
 
     return marketplace_resource
