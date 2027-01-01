@@ -11,9 +11,11 @@ from datetime import timedelta
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status, test
+from rest_framework.exceptions import ValidationError
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
@@ -126,6 +128,19 @@ class OverdueAssignmentTest(AssignmentBase):
         self.item.refresh_from_db()
         self.assertEqual(self.item.status, AssignmentItemStatuses.PENDING)
         self.assertFalse(models.Review.objects.filter(proposal=self.proposal).exists())
+
+    def test_refusal_names_the_renamed_call_manager(self):
+        rename_role(CallRole.MANAGER, "Programme officer")
+        self.client.force_authenticate(self.reviewer_user)
+        response = self.client.post(self.item_url + "accept/")
+        self.assertIn("Ask the Programme officer to send it again", str(response.data))
+
+    def test_unresolved_conflict_refusal_names_the_renamed_call_manager(self):
+        rename_role(CallRole.MANAGER, "Programme officer")
+        self.item.has_coi = True
+        with self.assertRaises(ValidationError) as caught:
+            self.item.accept()
+        self.assertIn("contact the Programme officer.", str(caught.exception))
 
     def test_decline_is_refused(self):
         self.client.force_authenticate(self.reviewer_user)

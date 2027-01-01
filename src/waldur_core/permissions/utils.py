@@ -5,9 +5,15 @@ from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Exists, Q
+from django.db.models import CharField, Exists, Q, Subquery, Value
+from django.db.models.functions import Coalesce, NullIf
 from django.db.models.query import QuerySet
 from django.utils import timezone
+from modeltranslation.utils import (
+    build_localized_fieldname,
+    get_language,
+    resolution_order,
+)
 from rest_framework import exceptions
 from rest_framework.exceptions import ValidationError
 
@@ -1125,6 +1131,46 @@ def register_role_event_describer(model, describer) -> None:
 def describe_role_event(user_role) -> RoleEventDetails | None:
     describer = _role_event_describers.get(type(user_role.scope))
     return describer(user_role) if describer else None
+
+
+def role_label(role_name: str, default: str, description: str | None = None) -> str:
+    """What to call a system role in a sentence: the name staff gave it, or
+    ``default`` while it keeps its shipped one.
+
+    Read from the database each time: ``get_system_role`` may still hold the
+    name from before a rename. A list passes the ``description`` its queryset
+    read (``role_description_expression``).
+    """
+    if description is None:
+        role = models.Role.objects.filter(name=role_name, is_system_role=True).first()
+        description = role.description if role else ""
+    if not description or description == enums.ROLE_DESCRIPTIONS.get(role_name):
+        return default
+    return description
+
+
+def role_description_expression(role_name: str) -> Coalesce:
+    """A system role's description as ``role_label`` reads it, for a queryset
+    to read along with its rows: in the active language, else in those
+    modeltranslation falls back to. Empty for a role that does not exist."""
+    descriptions = [
+        NullIf(
+            build_localized_fieldname("description", language),
+            Value(""),
+            output_field=CharField(),
+        )
+        for language in resolution_order(get_language())
+    ]
+    role = models.Role.objects.filter(name=role_name, is_system_role=True)
+    return Coalesce(
+        Subquery(
+            role.annotate(
+                text=Coalesce(*descriptions, Value(""), output_field=CharField())
+            ).values("text")[:1]
+        ),
+        Value(""),
+        output_field=CharField(),
+    )
 
 
 def build_org_role_name(template, slug):

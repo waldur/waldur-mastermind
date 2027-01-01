@@ -148,6 +148,7 @@ from waldur_mastermind.proposal import (
     reviewer_standing,
     reviewer_stats,
     reviewer_suggestions,
+    role_names,
     round_lifecycle,
     round_reports,
     round_schedule,
@@ -428,7 +429,7 @@ def validate_requested_offerings_open_to_round(proposal):
 def validate_proposal_manager_present(proposal):
     """A proposal is submitted with at least one proposal manager."""
     if not proposal.has_proposal_manager():
-        raise exceptions.ValidationError(models.MISSING_PROPOSAL_MANAGER_MESSAGE)
+        raise exceptions.ValidationError(models.missing_proposal_manager_message())
 
 
 def validate_resources_requested_for_offering_steps(proposal):
@@ -10781,7 +10782,8 @@ class ProposalViewSet(
             self.request.user, proposal, assignment
         ):
             raise exceptions.PermissionDenied(
-                _("Only the call manager takes a role away from someone else.")
+                _("Only the %(manager)s takes a role away from someone else.")
+                % {"manager": role_names.call_manager()}
             )
 
     def _check_can_move_lead(self, proposal, role, to_assignment=None):
@@ -10791,8 +10793,9 @@ class ProposalViewSet(
             raise exceptions.PermissionDenied(
                 _(
                     "The role has a lead: only its lead hands it over, or "
-                    "the call manager moves it."
+                    "the %(manager)s moves it."
                 )
+                % {"manager": role_names.call_manager()}
             )
 
     @staticmethod
@@ -12032,7 +12035,7 @@ class ProposalViewSet(
                 or proposal_permissions.manages_proposal_workflow(request.user, locked)
             ):
                 raise exceptions.PermissionDenied(
-                    "Only the call manager can advance this workflow step."
+                    proposal_permissions.only_managers_advance_message()
                 )
             if archive.is_archived_object(
                 locked
@@ -16741,14 +16744,17 @@ class COIDisclosureViewSet(ActionsViewSet):
 
 def expired_response_error(kind: "StrOrPromise", expires_at) -> str:
     """Why a reviewer can no longer answer an assignment or invitation."""
+    manager = role_names.call_manager()
     if expires_at is None:
-        return _(
-            "This {kind} has expired. Ask the call manager to send it again."
-        ).format(kind=kind)
+        return _("This {kind} has expired. Ask the {manager} to send it again.").format(
+            kind=kind, manager=manager
+        )
     return _(
-        "This {kind} expired on {date}. Ask the call manager to send it again."
+        "This {kind} expired on {date}. Ask the {manager} to send it again."
     ).format(
-        kind=kind, date=timezone.localtime(expires_at).strftime("%Y-%m-%d %H:%M %Z")
+        kind=kind,
+        date=timezone.localtime(expires_at).strftime("%Y-%m-%d %H:%M %Z"),
+        manager=manager,
     )
 
 

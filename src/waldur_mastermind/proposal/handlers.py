@@ -29,6 +29,7 @@ from waldur_mastermind.proposal import (
     proposal_roles,
     reviewer_membership,
     reviewer_standing,
+    role_names,
     step_discussions,
     tasks,
     workflow_service,
@@ -38,27 +39,41 @@ from waldur_mastermind.proposal.enums import RequestedOfferingStates, TeamScopes
 
 logger = logging.getLogger(__name__)
 
-TEAM_FROZEN_MESSAGE = (
-    "The proposal team cannot be changed once the proposal is submitted. "
-    "Ask a call manager to change it."
-)
-ONLY_MANAGERS_MESSAGE = (
-    "Only a proposal manager or a call manager may grant or revoke the "
-    "proposal manager and proposal administrator roles."
-)
 AWARDED_TEAM_FROZEN_MESSAGE = (
     "The proposal team cannot be changed once the award is accepted. "
     "Manage the people on the awarded project instead."
 )
-EVALUATOR_JOINS_MESSAGE = (
-    "This person evaluates the call's proposals. Ask a call manager to add "
-    "them to the team of a submitted proposal."
-)
 OWN_ROLE_MESSAGE = "Nobody can change their own role on a proposal."
-LAST_MANAGER_MESSAGE = (
-    "A proposal must keep at least one proposal manager. Grant the role to "
-    "someone else first."
-)
+
+
+def team_frozen_message() -> str:
+    return (
+        "The proposal team cannot be changed once the proposal is submitted. "
+        f"Ask the {role_names.call_manager()} to change it."
+    )
+
+
+def only_managers_message() -> str:
+    manager = role_names.proposal_manager()
+    return (
+        f"Only the {manager} or the {role_names.call_manager()} may grant or "
+        f"revoke the {manager} and {role_names.proposal_administrator()} roles."
+    )
+
+
+def evaluator_joins_message() -> str:
+    return (
+        "This person evaluates the call's proposals. Ask the "
+        f"{role_names.call_manager()} to add them to the team of a submitted "
+        "proposal."
+    )
+
+
+def last_manager_message() -> str:
+    return (
+        f"A proposal must keep at least one {role_names.proposal_manager()}. "
+        "Grant the role to someone else first."
+    )
 
 
 # Roles that only the proposal's managers, those overseeing its call and staff
@@ -227,7 +242,7 @@ def guard_proposal_team_change(
         and user is not None
         and _would_lose_last_manager(scope, user)
     ):
-        raise ValidationError(LAST_MANAGER_MESSAGE)
+        raise ValidationError(last_manager_message())
 
     if acting_user is not None and acting_user.is_staff:
         return
@@ -246,7 +261,7 @@ def guard_proposal_team_change(
         if oversees:
             return
         if not change_requests.applicant_may_edit(scope, enums.ChangeRequestParts.TEAM):
-            raise ValidationError(TEAM_FROZEN_MESSAGE)
+            raise ValidationError(team_frozen_message())
         # Joining the team ends one's evaluation of the proposal: the
         # applicant does not take an evaluator off it that way.
         if (
@@ -254,7 +269,7 @@ def guard_proposal_team_change(
             and user is not None
             and _evaluates_proposal(user, scope)
         ):
-            raise ValidationError(EVALUATOR_JOINS_MESSAGE)
+            raise ValidationError(evaluator_joins_message())
 
     # Who may hand out the manager roles is the inviter's authority, checked
     # when an invitation is created; accepting it does not check it again.
@@ -264,7 +279,7 @@ def guard_proposal_team_change(
         and not oversees
         and not proposal_permissions.is_active_proposal_manager(acting_user, scope)
     ):
-        raise ValidationError(ONLY_MANAGERS_MESSAGE)
+        raise ValidationError(only_managers_message())
 
 
 def describe_proposal_role_event(user_role):

@@ -46,7 +46,7 @@ from waldur_core.permissions.enums import (
 )
 from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.permissions.models import Role, UserRole
-from waldur_core.permissions.utils import get_users
+from waldur_core.permissions.utils import get_users, role_description_expression
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import enums as marketplace_enums
@@ -62,7 +62,7 @@ from waldur_mastermind.marketplace.option_registry import get_hidden_options
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.models import SafeAttributesMixin
-from waldur_mastermind.proposal import enums
+from waldur_mastermind.proposal import enums, role_names
 from waldur_mastermind.proposal.enums import (
     PROPOSAL_CONFIGURABLE_FIELDS,
     PROPOSAL_STATES_UNDER_EVALUATION,
@@ -195,10 +195,14 @@ DUPLICATE_RESOURCE_TEMPLATE_MESSAGE = _(
     "A resource template is requested more than once on this proposal. Keep "
     "one request per template."
 )
-MISSING_PROPOSAL_MANAGER_MESSAGE = _(
-    "A proposal needs at least one proposal manager to be submitted. Grant the "
-    "proposal manager role to one of the team members."
-)
+
+
+def missing_proposal_manager_message(description: str | None = None) -> str:
+    """``description``: the manager role's, where a queryset has read it."""
+    return _(
+        "A proposal needs at least one %(manager)s to be submitted. Grant the "
+        "%(manager)s role to one of the team members."
+    ) % {"manager": role_names.proposal_manager(description)}
 
 
 # The code a refusal for unanswered compliance questions carries, for a
@@ -314,10 +318,8 @@ REVIEW_SCALE_LOCKED_MESSAGE = _(
     "that takes the call's scale."
 )
 PANEL_SEAT_MESSAGES = {
-    "panel_chair": _("Panel chair must hold the panel member role on this call."),
-    "panel_vice_chair": _(
-        "Panel vice-chair must hold the panel member role on this call."
-    ),
+    "panel_chair": _("Panel chair must hold the %(role)s role on this call."),
+    "panel_vice_chair": _("Panel vice-chair must hold the %(role)s role on this call."),
 }
 PANEL_SEAT_DEACTIVATED_MESSAGES = {
     "panel_chair": _("Panel chair's account is deactivated."),
@@ -1046,7 +1048,7 @@ class Call(
         # User.objects holds active accounts only.
         if not core_models.User.objects.filter(pk=user_id).exists():
             return PANEL_SEAT_DEACTIVATED_MESSAGES[field]
-        return PANEL_SEAT_MESSAGES[field]
+        return PANEL_SEAT_MESSAGES[field] % {"role": role_names.panel_member()}
 
     def proposals_lock_conflict(self, column, value):
         """Why ``column`` cannot become ``value``, or None.
@@ -5473,6 +5475,9 @@ def can_submit_annotations():
     """What ``Proposal.can_submit`` would otherwise query once per proposal."""
     return {
         "_has_proposal_manager": has_proposal_manager_expression(),
+        "_proposal_manager_description": role_description_expression(
+            RoleEnum.PROPOSAL_MANAGER
+        ),
         "_call_has_resource_templates": call_has_resource_templates_expression(),
         "_has_request_questions": has_request_questions_expression(),
         "_minimum_supporting_documents": minimum_supporting_documents_expression(),
@@ -6561,7 +6566,9 @@ class Proposal(
             ) % {"offerings": ", ".join(missing_orders)}
 
         if not self.has_proposal_manager():
-            return False, MISSING_PROPOSAL_MANAGER_MESSAGE
+            return False, missing_proposal_manager_message(
+                getattr(self, "_proposal_manager_description", None)
+            )
 
         duration_error = self.requested_duration_error()
         if duration_error:
@@ -6636,7 +6643,9 @@ class Proposal(
                 return False, science_error
 
         if ChangeRequestParts.TEAM in parts and not self.has_proposal_manager():
-            return False, MISSING_PROPOSAL_MANAGER_MESSAGE
+            return False, missing_proposal_manager_message(
+                getattr(self, "_proposal_manager_description", None)
+            )
 
         if ChangeRequestParts.field(ChangeRequestParts.DURATION_FIELD) in parts:
             duration_error = self.requested_duration_error()
@@ -9951,8 +9960,9 @@ class AssignmentItem(
         if self.has_coi:
             raise ValidationError(
                 _(
-                    "Cannot accept assignment with unresolved COI. Please contact the call manager."
+                    "Cannot accept assignment with unresolved COI. Please contact the %(manager)s."
                 )
+                % {"manager": role_names.call_manager()}
             )
 
         if self.proposal.state not in PROPOSAL_STATES_UNDER_EVALUATION:

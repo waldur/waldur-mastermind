@@ -56,6 +56,7 @@ from waldur_mastermind.proposal import (
     models,
     notification_overrides,
     proposal_roles,
+    role_names,
     submission_checks,
     utils,
 )
@@ -1173,7 +1174,8 @@ class _Importer:
             call.order_author = OrderAuthors.CALL_MANAGER
             self.warn(
                 "Orders were attributed to a named contact; they are attributed "
-                "to the call manager instead. Choose the contact on this portal."
+                f"to the {role_names.call_manager()} instead. Choose the contact "
+                "on this portal."
             )
 
         if self._section("compliance_checklist", "compliance_checklist"):

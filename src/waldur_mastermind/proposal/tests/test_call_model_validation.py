@@ -9,6 +9,7 @@ from rest_framework.test import APITestCase
 from waldur_core.checklist.enums import ChecklistTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import ResourceTemplateSelectionModes
@@ -116,7 +117,22 @@ class CallModelValidationTest(APITestCase):
         with self.assertRaises(ValidationError) as caught:
             self.call.clean()
 
-        self.assertIn("panel_chair", caught.exception.message_dict)
+        self.assertEqual(
+            caught.exception.message_dict["panel_chair"],
+            ["Panel chair must hold the panel member role on this call."],
+        )
+
+    def test_panel_seat_refusal_names_the_renamed_role(self):
+        rename_role(CallRole.PANEL_MEMBER, "Committee member")
+        self.call.panel_vice_chair = structure_factories.UserFactory()
+
+        with self.assertRaises(ValidationError) as caught:
+            self.call.clean()
+
+        self.assertEqual(
+            caught.exception.message_dict["panel_vice_chair"],
+            ["Panel vice-chair must hold the Committee member role on this call."],
+        )
 
 
 class CallAdminFormTest(APITestCase):

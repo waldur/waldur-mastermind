@@ -98,6 +98,7 @@ from waldur_mastermind.proposal import (
     offering_demand,
     provider_calls,
     reviewer_stats,
+    role_names,
     runs,
     working_calendar,
 )
@@ -22574,10 +22575,13 @@ class RoundPanelChairsSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {
                         field: _(
-                            "The panel %(seat)s must hold the panel member role "
+                            "The panel %(seat)s must hold the %(role)s role "
                             "on this round."
                         )
-                        % {"seat": label}
+                        % {
+                            "seat": label,
+                            "role": role_names.panel_member(per_round=True),
+                        }
                     }
                 )
         chair = attrs.get("panel_chair", call_round.panel_chair)

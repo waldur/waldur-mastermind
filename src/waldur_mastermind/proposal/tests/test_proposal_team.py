@@ -9,6 +9,8 @@ an overseer or staff makes is logged on the proposal.
 
 from datetime import timedelta
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
@@ -19,8 +21,9 @@ from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions import tasks as permissions_tasks
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
-from waldur_core.permissions.fixtures import ProposalRole
+from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.permissions.models import Role, UserRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users import models as users_models
 from waldur_core.users.enums import InvitationState
@@ -95,7 +98,7 @@ class SubmissionNeedsManagerTest(ProposalTeamMixin, test.APITestCase):
         self._drop_all_managers()
         can_submit, reason = self.proposal.can_submit()
         self.assertFalse(can_submit)
-        self.assertEqual(reason, str(models.MISSING_PROPOSAL_MANAGER_MESSAGE))
+        self.assertEqual(reason, models.missing_proposal_manager_message())
 
     def test_can_submit_with_a_manager(self):
         self.assertEqual(self.proposal.can_submit(), (True, None))
@@ -115,7 +118,7 @@ class SubmissionNeedsManagerTest(ProposalTeamMixin, test.APITestCase):
             response.data["can_submit"],
             {
                 "can_submit": False,
-                "error": str(models.MISSING_PROPOSAL_MANAGER_MESSAGE),
+                "error": models.missing_proposal_manager_message(),
                 "code": None,
                 "unanswered_questions": None,
             },
@@ -127,7 +130,7 @@ class SubmissionNeedsManagerTest(ProposalTeamMixin, test.APITestCase):
         self.client.force_authenticate(self.staff)
         response = self.client.post(self._url("submit"))
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn(str(models.MISSING_PROPOSAL_MANAGER_MESSAGE), str(response.data))
+        self.assertIn(models.missing_proposal_manager_message(), str(response.data))
 
 
 class LastManagerTest(ProposalTeamMixin, test.APITestCase):
@@ -152,6 +155,92 @@ class LastManagerTest(ProposalTeamMixin, test.APITestCase):
     def test_revoking_other_roles_is_not_affected(self):
         response = self._revoke(self.member, MEMBER, as_user=self.staff)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+
+class RoleNamesInRefusalsTest(ProposalTeamMixin, test.APITestCase):
+    """The refusals name the roles as the deployment does."""
+
+    def _rename_roles(self):
+        rename_role(ProposalRole.MANAGER, "Lead applicant")
+        rename_role(ProposalRole.ADMIN, "Co-applicant")
+        rename_role(CallRole.MANAGER, "Programme officer")
+
+    def test_shipped_names_read_as_usual(self):
+        self.assertEqual(
+            handlers.team_frozen_message(),
+            "The proposal team cannot be changed once the proposal is submitted. "
+            "Ask the call manager to change it.",
+        )
+        self.assertEqual(
+            handlers.only_managers_message(),
+            "Only the proposal manager or the call manager may grant or revoke "
+            "the proposal manager and proposal administrator roles.",
+        )
+        self.assertEqual(
+            handlers.evaluator_joins_message(),
+            "This person evaluates the call's proposals. Ask the call manager to "
+            "add them to the team of a submitted proposal.",
+        )
+        self.assertEqual(
+            handlers.last_manager_message(),
+            "A proposal must keep at least one proposal manager. Grant the role "
+            "to someone else first.",
+        )
+        self.assertEqual(
+            models.missing_proposal_manager_message(),
+            "A proposal needs at least one proposal manager to be submitted. "
+            "Grant the proposal manager role to one of the team members.",
+        )
+
+    def test_renamed_roles_are_named_in_every_message(self):
+        self._rename_roles()
+        self.assertEqual(
+            handlers.only_managers_message(),
+            "Only the Lead applicant or the Programme officer may grant or revoke "
+            "the Lead applicant and Co-applicant roles.",
+        )
+        self.assertIn("Ask the Programme officer", handlers.evaluator_joins_message())
+
+    def test_can_submit_names_the_renamed_manager(self):
+        self._rename_roles()
+        self.proposal.remove_user(self.applicant, ProposalRole.MANAGER)
+        self.client.force_authenticate(self.staff)
+        response = self.client.get(factories.ProposalFactory.get_url(self.proposal))
+        error = response.data["can_submit"]["error"]
+        self.assertIn("at least one Lead applicant", error)
+        self.assertNotIn("proposal manager", error)
+
+    def _list_drafts_without_manager(self, count):
+        for _ in range(count):
+            factories.ProposalFactory(round=self.fixture.round)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(
+                factories.ProposalFactory.get_list_url(),
+                {"field": ["uuid", "can_submit"]},
+            )
+        errors = [str(row["can_submit"]["error"]) for row in response.data]
+        named = sum("at least one Lead applicant" in error for error in errors)
+        return named, len(captured.captured_queries)
+
+    def test_listing_looks_the_managers_name_up_once(self):
+        self._rename_roles()
+        self.client.force_authenticate(self.staff)
+        named, queries = self._list_drafts_without_manager(2)
+        self.assertGreaterEqual(named, 2)
+        self.assertEqual(self._list_drafts_without_manager(5), (named + 5, queries))
+
+    def test_last_manager_refusal_names_the_renamed_manager(self):
+        self._rename_roles()
+        response = self._revoke(self.applicant, MANAGER, as_user=self.staff)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("at least one Lead applicant", str(response.data))
+
+    def test_frozen_team_refusal_names_the_renamed_call_manager(self):
+        self._rename_roles()
+        self._submit_proposal()
+        response = self._revoke(self.member, MEMBER)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Ask the Programme officer to change it", str(response.data))
 
 
 class WhoManagesManagersTest(ProposalTeamMixin, test.APITestCase):
@@ -528,7 +617,7 @@ class ManagerInvitationTest(ProposalTeamMixin, test.APITestCase):
                     invitation = self._invited_by(inviter)
                     response = self._withdraw(invitation, how, self.applicant)
                     self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-                    self.assertIn(handlers.TEAM_FROZEN_MESSAGE, str(response.data))
+                    self.assertIn(handlers.team_frozen_message(), str(response.data))
                     invitation.refresh_from_db()
                     self.assertEqual(invitation.state, InvitationState.PENDING)
                     self.assertTrue(invitation.inviter_oversees_scope)

@@ -11,6 +11,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import contributions, round_steps, workflow_service
 from waldur_mastermind.proposal.enums import (
@@ -1613,6 +1614,20 @@ class ManualTransitionTest(test.APITestCase):
         self.client.force_authenticate(outsider)
         response = self.client.post(self.advance_url)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_advance_refusal_names_the_renamed_call_manager(self):
+        rename_role(CallRole.MANAGER, "Programme officer")
+        self._complete_manual_step()
+        factories.ReviewFactory(
+            proposal=self.proposal, reviewer=self.fixture.reviewer_1
+        )
+        self.client.force_authenticate(self.fixture.reviewer_1)
+        response = self.client.post(self.advance_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            response.data["detail"],
+            "Only the Programme officer can advance this workflow step.",
+        )
 
     def test_advance_conflicts_when_step_still_active(self):
         # The manual step has not been completed yet — advance must 409.

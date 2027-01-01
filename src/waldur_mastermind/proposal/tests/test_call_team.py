@@ -22,6 +22,7 @@ from waldur_core.core.tests.helpers import present
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
 from waldur_core.permissions.models import Role, UserRole
+from waldur_core.permissions.tests.factories import rename_role
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users.enums import InvitationState
@@ -310,6 +311,19 @@ class RoundScopedTeamTest(RoundTeamBase):
             {"panel_chair": self.user.uuid.hex},
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_seat_refusal_names_the_rounds_own_role(self):
+        rename_role(CallRole.PANEL_MEMBER, "Committee member")
+        rename_role(RoundRole.PANEL_MEMBER, "Cut-off expert")
+        self.client.force_authenticate(self.manager)
+        response = self.client.post(
+            factories.RoundFactory.get_own_url(self.first, "set_panel_chairs"),
+            {"panel_chair": self.user.uuid.hex},
+        )
+        self.assertEqual(
+            response.data["panel_chair"],
+            ["The panel chair must hold the Cut-off expert role on this round."],
+        )
 
     def test_revoking_the_round_role_empties_its_seat(self):
         self.first.add_user(self.user, RoundRole.PANEL_MEMBER)
