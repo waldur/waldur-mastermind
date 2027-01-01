@@ -45,7 +45,7 @@ def evaluate_policies_async(policy_class_path, filters):
         filters: A dict of keyword arguments passed to queryset.filter().
     """
     klass = import_string(policy_class_path)
-    policies = klass.objects.filter(**filters).distinct()
+    policies = utils.policies_of(klass).filter(**filters).distinct()
     if policies.exists():
         logger.info(
             "Evaluating %d %s policies asynchronously (filters=%s)",
@@ -612,7 +612,7 @@ def check_polices():
             continue
 
         utils.evaluate_policies(
-            klass.objects.all(),
+            utils.policies_of(klass),
             reconcile_already_fired=True,
             trigger=structures.EvaluationTriggers.PERIODIC_SWEEP,
         )

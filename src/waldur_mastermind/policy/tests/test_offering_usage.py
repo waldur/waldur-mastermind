@@ -1,4 +1,5 @@
 import datetime
+from unittest import mock
 
 from ddt import data, ddt
 from django.test import override_settings
@@ -8,7 +9,11 @@ from rest_framework import status, test
 from waldur_core.core import utils as core_utils
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.policy.models import OfferingUsagePolicy
+from waldur_mastermind.policy import tasks
+from waldur_mastermind.policy.models import (
+    OfferingUsagePolicy,
+    SlurmPeriodicUsagePolicy,
+)
 from waldur_mastermind.policy.tests import factories, fixtures
 
 
@@ -294,3 +299,106 @@ class OfferingUsagePolicyTriggerTest(test.APITestCase):
         self.client.patch(url, {"period": OfferingUsagePolicy.Periods.TOTAL})
         self.policy.refresh_from_db()
         self.assertEqual(self.policy.has_fired, True)
+
+
+@ddt
+@override_settings(task_always_eager=True)
+class SeveralLimitsTest(test.APITestCase):
+    """The policy fires when any of its limits is exceeded."""
+
+    def setUp(self):
+        self.fixture = fixtures.OfferingUsagePolicyFixture()
+        self.policy = self.fixture.policy
+        self.fixture.customer.organization_groups.add(self.fixture.organization_group)
+        first = self.fixture.component_limit
+        second = factories.OfferingUsageComponentLimitFactory(
+            policy=self.policy,
+            component=marketplace_factories.OfferingComponentFactory(
+                offering=self.fixture.offering, type="storage"
+            ),
+        )
+        self.limits = [first, second]
+
+    def _report(self, limit, excess):
+        marketplace_factories.ComponentUsageFactory(
+            resource=self.fixture.resource,
+            component=limit.component,
+            usage=limit.limit + excess,
+        )
+
+    @data(
+        ((-1, -1), False),
+        ((0, 0), False),
+        ((1, -1), True),
+        ((-1, 1), True),
+        ((1, 1), True),
+    )
+    def test_policy_fires(self, args):
+        excesses, expected = args
+        for limit, excess in zip(self.limits, excesses, strict=True):
+            self._report(limit, excess)
+        self.policy.refresh_from_db()
+        self.assertIs(self.policy.is_triggered(), expected)
+        self.assertIs(self.policy.has_fired, expected)
+
+    def test_policy_without_limits_does_not_fire(self):
+        self.policy.component_limits_set.all().delete()
+        self._report(self.limits[0], 1)
+        self.policy.refresh_from_db()
+        self.assertIs(self.policy.is_triggered(), False)
+        self.assertIs(self.policy.has_fired, False)
+
+
+@ddt
+class SlurmPolicyTest(test.APITestCase):
+    """A SLURM policy compares the usage of each resource with its share. The
+    usage of the whole offering does not make it fire."""
+
+    def setUp(self):
+        self.fixture = fixtures.OfferingUsagePolicyFixture()
+        self.policy = factories.SlurmPeriodicUsagePolicyFactory(
+            scope=self.fixture.offering
+        )
+        self.components = [
+            self.fixture.offering_usage_component,
+            marketplace_factories.OfferingComponentFactory(
+                offering=self.fixture.offering, type="storage"
+            ),
+        ]
+        for component in self.components:
+            factories.OfferingUsageComponentLimitFactory(
+                policy=self.policy, component=component, limit=10
+            )
+
+    def _sweep(self):
+        tasks.check_polices()
+
+    def _usage_reported(self):
+        tasks.evaluate_policies_async(
+            "waldur_mastermind.policy.models.OfferingUsagePolicy",
+            {"scope_id": self.fixture.offering.pk},
+        )
+
+    @data(
+        (0, "_sweep"),
+        (1, "_sweep"),
+        (0, "_usage_reported"),
+        (1, "_usage_reported"),
+    )
+    def test_it_is_not_evaluated_as_an_offering_usage_policy(self, args):
+        exceeded, evaluate = args
+        marketplace_factories.ComponentUsageFactory(
+            resource=self.fixture.resource,
+            component=self.components[exceeded],
+            usage=11,
+        )
+        with (
+            mock.patch.object(
+                SlurmPeriodicUsagePolicy, "is_triggered", return_value=False
+            ),
+            mock.patch.object(tasks.notify_customer_owners, "delay") as notify,
+        ):
+            getattr(self, evaluate)()
+        notify.assert_not_called()
+        self.policy.refresh_from_db()
+        self.assertFalse(self.policy.has_fired)

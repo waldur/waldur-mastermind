@@ -971,8 +971,8 @@ class OfferingUsagePolicy(invoices_models.PeriodMixin, OfferingPolicy):
             )
             if total > component_limit.limit:
                 return True
-            else:
-                return False
+
+        return False
 
 
 class OfferingComponentLimit(TimeStampedModel):
