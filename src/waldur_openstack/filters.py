@@ -22,6 +22,7 @@ from waldur_core.structure.managers import (
     get_connected_customers,
 )
 from waldur_mastermind.marketplace.catalog.models import Offering
+from waldur_openstack import enums
 from waldur_openstack.enums import RbacPolicyDirections
 from waldur_openstack.utils import get_valid_availability_zones, provider_binding_path
 
@@ -109,6 +110,30 @@ class SecurityGroupFilter(TenantFilterSet, structure_filters.BaseResourceFilter)
 class ServerGroupFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
     class Meta(structure_filters.BaseResourceFilter.Meta):
         model = models.ServerGroup
+
+
+class DnsZoneFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
+    class Meta(structure_filters.BaseResourceFilter.Meta):
+        model = models.DnsZone
+
+
+class DnsRecordSetFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
+    zone_uuid = core_filters.RelatedUUIDFilter(
+        view_name="openstack-dns-zone-detail",
+        field_name="zone__uuid",
+        label="DNS zone UUID",
+    )
+    zone = core_filters.URLFilter(
+        view_name="openstack-dns-zone-detail",
+        field_name="zone__uuid",
+        label="DNS zone URL",
+    )
+    record_type = django_filters.ChoiceFilter(
+        choices=enums.DnsRecordTypes.choices, label="Record type"
+    )
+
+    class Meta(structure_filters.BaseResourceFilter.Meta):
+        model = models.DnsRecordSet
 
 
 class FloatingIPFilter(TenantFilterSet, structure_filters.BaseResourceFilter):

@@ -276,6 +276,10 @@ class TenantImportExecutor(core_executors.ActionExecutor):
             core_tasks.BackendMethodTask().si(
                 serialized_tenant, "pull_tenant_instances"
             ),
+            # Last, and not failing the pull: see pull_tenant_dns_zones_safely.
+            core_tasks.BackendMethodTask().si(
+                serialized_tenant, "pull_tenant_dns_zones_safely"
+            ),
         )
 
     @classmethod
@@ -315,6 +319,7 @@ class TenantDeleteExecutor(core_executors.DeleteExecutor):
         cleanup_load_balancers = cls.get_load_balancers_cleanup_tasks(serialized_tenant)
         cleanup_networks = cls.get_networks_cleanup_tasks(serialized_tenant)
         cleanup_instances = cls.get_instances_cleanup_tasks(serialized_tenant)
+        cleanup_dns_zones = cls.get_dns_zones_cleanup_tasks(serialized_tenant)
         cleanup_identities = cls.get_identity_cleanup_tasks(serialized_tenant)
 
         return chain(
@@ -322,6 +327,7 @@ class TenantDeleteExecutor(core_executors.DeleteExecutor):
             + cleanup_load_balancers
             + cleanup_networks
             + cleanup_instances
+            + cleanup_dns_zones
             + cleanup_identities
         )
 
@@ -332,6 +338,18 @@ class TenantDeleteExecutor(core_executors.DeleteExecutor):
                 tenant, serialized_tenant, force=force, **kwargs
             )
         return core_tasks.ErrorStateTransitionTask().s(serialized_tenant)
+
+    @classmethod
+    def get_dns_zones_cleanup_tasks(cls, serialized_tenant):
+        # After the floating IPs: Neutron removes the records it published for
+        # them, which fails once their zone is gone. Before the project: a
+        # zone Designate keeps for a deleted project still holds its name.
+        return [
+            core_tasks.BackendMethodTask().si(
+                serialized_tenant,
+                backend_method="delete_tenant_dns_zones",
+            ),
+        ]
 
     @classmethod
     def get_load_balancers_cleanup_tasks(cls, serialized_tenant):
@@ -609,6 +627,10 @@ class ExistingTenantPullExecutor(core_executors.ActionExecutor):
             ),
             core_tasks.BackendMethodTask().si(
                 serialized_tenant, "pull_tenant_healthmonitors"
+            ),
+            # Last, and not failing the pull: see pull_tenant_dns_zones_safely.
+            core_tasks.BackendMethodTask().si(
+                serialized_tenant, "pull_tenant_dns_zones_safely"
             ),
         )
 
@@ -2214,6 +2236,139 @@ class RouterDeleteExecutor(core_executors.DeleteExecutor):
         )
 
 
+class DnsZoneCreateExecutor(core_executors.CreateExecutor):
+    @classmethod
+    def get_task_signature(cls, zone, serialized_zone, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_zone, "create_dns_zone", state_transition="begin_creating"
+        )
+
+
+class DnsZoneUpdateExecutor(core_executors.UpdateExecutor):
+    @classmethod
+    def get_task_signature(cls, zone, serialized_zone, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_zone, "update_dns_zone", state_transition="begin_updating"
+        )
+
+
+class DnsZoneDeleteExecutor(core_executors.DeleteExecutor):
+    @classmethod
+    def get_task_signature(cls, zone, serialized_zone, **kwargs):
+        if zone.backend_id:
+            return core_tasks.BackendMethodTask().si(
+                serialized_zone, "delete_dns_zone", state_transition="begin_deleting"
+            )
+        return core_tasks.StateTransitionTask().si(
+            serialized_zone, state_transition="begin_deleting"
+        )
+
+
+class DnsZonePullExecutor(core_executors.ActionExecutor):
+    @classmethod
+    def get_task_signature(cls, zone, serialized_zone, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_zone, "pull_dns_zone", state_transition="begin_updating"
+        )
+
+
+class DnsZoneShareExecutor(core_executors.ActionExecutor):
+    """Share the zone, then pull the target tenant's zones so the zone appears
+    there at once rather than at the next periodic pull."""
+
+    @classmethod
+    def get_task_signature(cls, zone, serialized_zone, **kwargs):
+        serialized_target_tenant = kwargs["target_tenant"]
+        return chain(
+            core_tasks.BackendMethodTask().si(
+                serialized_zone,
+                "create_dns_zone_share",
+                state_transition="begin_updating",
+                serialized_target_tenant=serialized_target_tenant,
+            ),
+            core_tasks.BackendMethodTask().si(
+                serialized_target_tenant, "pull_tenant_dns_zones"
+            ),
+        )
+
+
+class DnsZoneUnshareExecutor(core_executors.ActionExecutor):
+    """Stop sharing the zone with a project, then pull the zones of its tenant,
+    when Waldur knows it, so the zone goes from there at once."""
+
+    @classmethod
+    def get_task_signature(cls, zone, serialized_zone, **kwargs):
+        unshare = core_tasks.BackendMethodTask().si(
+            serialized_zone,
+            "delete_dns_zone_share",
+            state_transition="begin_updating",
+            target_project_id=kwargs["target_project_id"],
+        )
+        serialized_target_tenant = kwargs.get("target_tenant")
+        if not serialized_target_tenant:
+            return unshare
+        return chain(
+            unshare,
+            core_tasks.BackendMethodTask().si(
+                serialized_target_tenant, "pull_tenant_dns_zones"
+            ),
+        )
+
+
+class DnsRecordSetCreateExecutor(core_executors.CreateExecutor):
+    @classmethod
+    def get_task_signature(cls, recordset, serialized_recordset, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_recordset,
+            "create_dns_recordset",
+            state_transition="begin_creating",
+        )
+
+
+class DnsRecordSetUpdateExecutor(core_executors.UpdateExecutor):
+    @classmethod
+    def get_task_signature(cls, recordset, serialized_recordset, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_recordset,
+            "update_dns_recordset",
+            state_transition="begin_updating",
+        )
+
+
+class DnsRecordSetDeleteExecutor(core_executors.DeleteExecutor):
+    @classmethod
+    def get_task_signature(cls, recordset, serialized_recordset, **kwargs):
+        if recordset.backend_id:
+            return core_tasks.BackendMethodTask().si(
+                serialized_recordset,
+                "delete_dns_recordset",
+                state_transition="begin_deleting",
+            )
+        return core_tasks.StateTransitionTask().si(
+            serialized_recordset, state_transition="begin_deleting"
+        )
+
+
+class DnsRecordSetPullExecutor(core_executors.ActionExecutor):
+    @classmethod
+    def get_task_signature(cls, recordset, serialized_recordset, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_recordset,
+            "pull_dns_recordset",
+            state_transition="begin_updating",
+        )
+
+
+class TenantPullDnsZonesExecutor(core_executors.ActionExecutor):
+    @classmethod
+    def get_task_signature(cls, tenant, serialized_tenant, **kwargs):
+        return core_tasks.BackendMethodTask().si(
+            serialized_tenant,
+            "pull_tenant_dns_zones",
+            state_transition="begin_updating",
+        )
+
+
 class LoadBalancerCreateExecutor(core_executors.CreateExecutor):
     @classmethod
     def get_task_signature(cls, load_balancer, serialized_load_balancer, **kwargs):
@@ -2514,6 +2669,8 @@ class OpenStackCleanupExecutor(structure_executors.BaseCleanupExecutor):
         (models.Listener, ListenerDeleteExecutor),
         (models.Tenant, TenantDeleteExecutor),
         (models.ServerGroup, ServerGroupDeleteExecutor),
+        (models.DnsRecordSet, DnsRecordSetDeleteExecutor),
+        (models.DnsZone, DnsZoneDeleteExecutor),
         (models.Snapshot, SnapshotDeleteExecutor),
         (models.Backup, BackupDeleteExecutor),
         (models.Instance, InstanceDeleteExecutor),

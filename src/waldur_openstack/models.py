@@ -58,6 +58,8 @@ class Tenant(
     floating_ips: models.Manager["FloatingIP"]
     routers: models.Manager["Router"]
     load_balancers: models.Manager["LoadBalancer"]
+    dns_zones: models.Manager["DnsZone"]
+    dns_recordsets: models.Manager["DnsRecordSet"]
     networks: models.Manager["Network"]
     ports: models.Manager["Port"]
     volume_availability_zones: models.Manager["VolumeAvailabilityZone"]
@@ -820,6 +822,26 @@ class FloatingIP(core_models.RuntimeStateMixin, structure_models.BaseResource):
         null=True,
         help_text=_("OpenStack port this floating IP is associated with"),
     )
+    # Neutron allows dns_name up to 255 characters, dots included, so pulls
+    # must take it; a name set through Waldur is a single label (serializer).
+    dns_name = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=_(
+            "Host label Neutron publishes the address under, in the zone named "
+            "dns_domain. Set when the floating IP is created."
+        ),
+    )
+    dns_domain = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=_(
+            "Designate zone, with its trailing dot, in which Neutron publishes "
+            "dns_name. Set when the floating IP is created."
+        ),
+    )
 
     tracker = FieldTracker()
 
@@ -847,6 +869,8 @@ class FloatingIP(core_models.RuntimeStateMixin, structure_models.BaseResource):
             "backend_network_id",
             "runtime_state",
             "port",
+            "dns_name",
+            "dns_domain",
         )
 
     def increase_backend_quotas_usage(self, validate=False):
@@ -928,6 +952,244 @@ class Router(structure_models.BaseResource):
     @classmethod
     def get_url_name(cls):
         return "openstack-router"
+
+
+class DnsZone(structure_models.BaseResource):
+    """A Designate zone of a tenant. ``name`` is the zone's fully qualified
+    domain name with its trailing dot, as Designate stores it."""
+
+    if TYPE_CHECKING:
+        recordsets: RelatedManager["DnsRecordSet"]
+        shares: RelatedManager["DnsZoneShare"]
+
+    class Meta(structure_models.BaseResource.Meta):
+        unique_together = [["tenant", "backend_id"]]
+        verbose_name = _("DNS zone")
+        verbose_name_plural = _("DNS zones")
+
+    tenant = models.ForeignKey(
+        on_delete=models.CASCADE,
+        to=Tenant,
+        related_name="dns_zones",
+        help_text=_("OpenStack tenant this DNS zone belongs to"),
+    )
+    # Nullable, as the unique constraint allows only one empty ID: a zone has
+    # none until Designate has created it, nor after a failed create.
+    backend_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        help_text=_("DNS zone ID in Designate"),
+    )
+    # A domain name has up to 253 characters and a trailing dot; the base
+    # NameMixin caps at 150.
+    name = models.CharField(_("name"), max_length=255, validators=[validate_name])
+    email = models.EmailField(
+        blank=True,
+        help_text=_("Contact address of the zone, published in its SOA record"),
+    )
+    ttl = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Default time to live of the zone's records, in seconds"),
+    )
+    zone_type = models.CharField(
+        max_length=16,
+        choices=enums.DnsZoneTypes.choices,
+        default=enums.DnsZoneTypes.PRIMARY,
+        help_text=_("PRIMARY zones are served by Designate itself"),
+    )
+    serial = models.BigIntegerField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_("SOA serial, raised by Designate on every change"),
+    )
+    backend_status = models.CharField(
+        max_length=32,
+        blank=True,
+        editable=False,
+        help_text=_("Designate status: ACTIVE, PENDING or ERROR"),
+    )
+    owner_project_id = models.CharField(
+        max_length=255,
+        blank=True,
+        editable=False,
+        help_text=_(
+            "OpenStack project that owns the zone in Designate. Another "
+            "tenant's project for a zone shared with this tenant."
+        ),
+    )
+    is_shared = models.BooleanField(
+        default=False,
+        editable=False,
+        help_text=_("Whether Designate reports the zone shared with other projects"),
+    )
+
+    tracker = FieldTracker()
+
+    @property
+    def is_owned(self) -> bool:
+        """Whether the tenant owns the zone, rather than having it shared with
+        it. Only the owner may change, share or delete the zone."""
+        return not self.owner_project_id or self.owner_project_id == (
+            self.tenant.backend_id
+        )
+
+    def get_backend(self):
+        return self.tenant.get_backend()
+
+    @classmethod
+    def get_url_name(cls):
+        return "openstack-dns-zone"
+
+    @classmethod
+    def get_backend_fields(cls):
+        return super().get_backend_fields() + (
+            "name",
+            "description",
+            "email",
+            "ttl",
+            "zone_type",
+            "serial",
+            "backend_status",
+            "owner_project_id",
+            "is_shared",
+        )
+
+
+class DnsZoneShare(core_models.UuidMixin, TimeStampedModel):
+    """A share of a tenant's zone with another OpenStack project, which may then
+    see the zone and manage recordsets of its own in it."""
+
+    class Meta:
+        unique_together = [["zone", "target_project_id"]]
+        ordering = ["created", "id"]
+        verbose_name = _("DNS zone share")
+        verbose_name_plural = _("DNS zone shares")
+
+    zone = models.ForeignKey(
+        on_delete=models.CASCADE,
+        to=DnsZone,
+        related_name="shares",
+        help_text=_("Shared zone, as its owner tenant has it"),
+    )
+    backend_id = models.CharField(max_length=255, blank=True)
+    target_project_id = models.CharField(
+        max_length=255, help_text=_("OpenStack project the zone is shared with")
+    )
+    target_tenant = models.ForeignKey(
+        on_delete=models.SET_NULL,
+        to=Tenant,
+        related_name="+",
+        null=True,
+        blank=True,
+        help_text=_("Waldur tenant of the target project, when Waldur knows it"),
+    )
+
+    def __str__(self):
+        return f"{self.zone.name} -> {self.target_project_id}"
+
+
+class DnsRecordSet(structure_models.BaseResource):
+    """A Designate recordset: every record of one name and type in a zone.
+
+    ``name`` is the fully qualified name with its trailing dot. Designate
+    creates the zone's SOA and apex NS recordsets and keeps them; they are
+    pulled so the zone reads as Designate serves it, but are read only.
+    """
+
+    class Meta(structure_models.BaseResource.Meta):
+        unique_together = [["zone", "backend_id"]]
+        verbose_name = _("DNS recordset")
+        verbose_name_plural = _("DNS recordsets")
+
+    zone = models.ForeignKey(
+        on_delete=models.CASCADE,
+        to=DnsZone,
+        related_name="recordsets",
+        help_text=_("DNS zone this recordset belongs to"),
+    )
+    # Fully qualified, so as long as a domain name: past NameMixin's 150.
+    name = models.CharField(_("name"), max_length=255, validators=[validate_name])
+    tenant = models.ForeignKey(
+        on_delete=models.CASCADE,
+        to=Tenant,
+        related_name="dns_recordsets",
+        help_text=_("OpenStack tenant of the zone"),
+    )
+    # Nullable, as the unique constraint allows only one empty ID: a recordset has
+    # none until Designate has created it, nor after a failed create.
+    backend_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        help_text=_("DNS recordset ID in Designate"),
+    )
+    record_type = models.CharField(
+        max_length=8,
+        choices=enums.DnsRecordTypes.choices,
+        help_text=_("Record type, such as A, AAAA, CNAME, MX or TXT"),
+    )
+    records = JSONField(
+        default=list,
+        help_text=_("Record data, one entry per record"),
+    )
+    ttl = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Time to live in seconds; empty uses the zone's"),
+    )
+    backend_status = models.CharField(
+        max_length=32,
+        blank=True,
+        editable=False,
+        help_text=_("Designate status: ACTIVE, PENDING or ERROR"),
+    )
+    owner_project_id = models.CharField(
+        max_length=255,
+        blank=True,
+        editable=False,
+        help_text=_("OpenStack project that owns the recordset in Designate"),
+    )
+
+    tracker = FieldTracker()
+
+    @property
+    def is_editable(self) -> bool:
+        """Whether the tenant may change the recordset: not one of Designate's
+        own, and in a zone shared with the tenant only one the tenant made."""
+        if self.is_managed:
+            return False
+        if self.zone.is_owned:
+            return True
+        return self.owner_project_id == self.tenant.backend_id
+
+    @property
+    def is_managed(self) -> bool:
+        """Designate's own SOA and apex NS, which cannot be changed."""
+        return self.record_type == enums.DnsRecordTypes.SOA or (
+            self.record_type == enums.DnsRecordTypes.NS and self.name == self.zone.name
+        )
+
+    def get_backend(self):
+        return self.tenant.get_backend()
+
+    @classmethod
+    def get_url_name(cls):
+        return "openstack-dns-recordset"
+
+    @classmethod
+    def get_backend_fields(cls):
+        return super().get_backend_fields() + (
+            "name",
+            "description",
+            "record_type",
+            "records",
+            "ttl",
+            "backend_status",
+            "owner_project_id",
+        )
 
 
 class LoadBalancer(structure_models.BaseResource):

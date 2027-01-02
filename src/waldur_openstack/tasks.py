@@ -496,6 +496,9 @@ class TenantSubresourcesPullTask(structure_tasks.BackgroundPullTask):
         backend.pull_tenant_healthmonitors(tenant)
         backend.pull_tenant_listeners(tenant)
         backend.pull_tenant_network_rbac_policies(tenant)
+        # Last: a cloud without Designate skips it, and a Designate error does
+        # not cost the pulls above.
+        backend.pull_tenant_dns_zones_safely(tenant)
 
 
 class TenantSubresourcesListPullTask(ManagedTenantListPullTask):

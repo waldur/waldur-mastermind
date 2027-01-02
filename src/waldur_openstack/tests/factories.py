@@ -876,3 +876,64 @@ class NetworkRBACPolicyFactory(
     network = factory.SubFactory(NetworkFactory)
     target_tenant = factory.SubFactory(TenantFactory)
     policy_type = models.NetworkRBACPolicy.NetworkShareType.SHARED
+
+
+class DnsZoneFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.DnsZone]
+):
+    class Meta:
+        model = models.DnsZone
+
+    name = factory.Sequence(lambda n: "zone%s.example.org." % n)
+    email = "hostmaster@example.org"
+    ttl = 3600
+    backend_id = factory.Sequence(lambda n: "dns_zone_%s" % n)
+    backend_status = "ACTIVE"
+    state = CoreStates.OK
+    tenant = factory.SubFactory(TenantFactory)
+    service_settings = factory.SelfAttribute("tenant.service_settings")
+    project = factory.SelfAttribute("tenant.project")
+
+    @classmethod
+    def get_url(cls, zone=None, action=None):
+        if zone is None:
+            zone = DnsZoneFactory()
+        url = "http://testserver" + reverse(
+            "openstack-dns-zone-detail", kwargs={"uuid": zone.uuid.hex}
+        )
+        return url if action is None else url + action + "/"
+
+    @classmethod
+    def get_list_url(cls):
+        return "http://testserver" + reverse("openstack-dns-zone-list")
+
+
+class DnsRecordSetFactory(
+    factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[models.DnsRecordSet]
+):
+    class Meta:
+        model = models.DnsRecordSet
+
+    zone = factory.SubFactory(DnsZoneFactory)
+    name = factory.LazyAttributeSequence(lambda o, n: "host%s.%s" % (n, o.zone.name))
+    record_type = "A"
+    records = factory.LazyFunction(lambda: ["192.0.2.10"])
+    backend_id = factory.Sequence(lambda n: "dns_recordset_%s" % n)
+    backend_status = "ACTIVE"
+    state = CoreStates.OK
+    tenant = factory.SelfAttribute("zone.tenant")
+    service_settings = factory.SelfAttribute("zone.service_settings")
+    project = factory.SelfAttribute("zone.project")
+
+    @classmethod
+    def get_url(cls, recordset=None, action=None):
+        if recordset is None:
+            recordset = DnsRecordSetFactory()
+        url = "http://testserver" + reverse(
+            "openstack-dns-recordset-detail", kwargs={"uuid": recordset.uuid.hex}
+        )
+        return url if action is None else url + action + "/"
+
+    @classmethod
+    def get_list_url(cls):
+        return "http://testserver" + reverse("openstack-dns-recordset-list")

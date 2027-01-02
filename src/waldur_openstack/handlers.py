@@ -31,6 +31,8 @@ TENANT_OBJECTS = (
     (models.SecurityGroup, "tenant"),
     (models.ServerGroup, "tenant"),
     (models.LoadBalancer, "tenant"),
+    (models.DnsZone, "tenant"),
+    (models.DnsRecordSet, "tenant"),
     (models.Pool, "load_balancer__tenant"),
     (models.Listener, "load_balancer__tenant"),
     (models.PoolMember, "pool__load_balancer__tenant"),

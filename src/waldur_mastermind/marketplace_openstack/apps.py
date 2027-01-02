@@ -441,6 +441,8 @@ class MarketplaceOpenStackConfig(AppConfig):
             (openstack_models.Port, "tenant", openstack_models.Tenant),
             (openstack_models.Port, "instance", openstack_models.Instance),
             (openstack_models.LoadBalancer, "tenant", openstack_models.Tenant),
+            (openstack_models.DnsZone, "tenant", openstack_models.Tenant),
+            (openstack_models.DnsRecordSet, "tenant", openstack_models.Tenant),
             (openstack_models.Pool, "load_balancer__tenant", openstack_models.Tenant),
             (
                 openstack_models.Listener,
