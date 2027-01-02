@@ -13,7 +13,6 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
 ]
 dependencies = [
-  "apache-libcloud==3.7.0",
   "celery==5.7.0",
   "django-auth-ldap>=5.2.0,<6.0.0",
   "django-filter==24.3",
@@ -39,7 +38,6 @@ dependencies = [
   "pysaml2==7.4.2",
   "python-cinderclient>=7.0.0,<8.0.0",
   "python-dateutil==2.9.0.post0",
-  "python-digitalocean==1.16.0",
   "python-glanceclient>=4.0.0,<5.0.0",
   "python-keystoneclient>=5.0.0,<6.0.0",
   "python-neutronclient>=11.0.0,<12.0.0",
@@ -143,10 +141,8 @@ waldur_analytics = "waldur_mastermind.analytics.extension:AnalyticsExtension"
 waldur_auth_saml2 = "waldur_auth_saml2.extension:SAML2Extension"
 waldur_auth_social = "waldur_auth_social.extension:AuthSocialExtension"
 waldur_auth_valimo = "waldur_auth_valimo.extension:AuthValimoExtension"
-waldur_aws = "waldur_aws.extension:AWSExtension"
 waldur_billing = "waldur_mastermind.billing.extension:BillingExtension"
 waldur_booking = "waldur_mastermind.booking.extension:BookingExtension"
-waldur_digitalocean = "waldur_digitalocean.extension:DigitalOceanExtension"
 waldur_freeipa = "waldur_freeipa.extension:FreeIPAExtension"
 waldur_infosystem = "waldur_mastermind.infosystem.extension:InfosystemExtension"
 waldur_invoices = "waldur_mastermind.invoices.extension:InvoicesExtension"
@@ -204,9 +200,7 @@ packages = [
   "src/waldur_auth_social",
   "src/waldur_auth_valimo",
   "src/waldur_autoprovisioning",
-  "src/waldur_aws",
   "src/waldur_core",
-  "src/waldur_digitalocean",
   "src/waldur_firecrest",
   "src/waldur_freeipa",
   "src/waldur_hpc",

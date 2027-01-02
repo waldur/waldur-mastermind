@@ -695,10 +695,6 @@ options:
 
 ```
 
-## export_ami_catalog
-
-Export catalog of Amazon images.
-
 ## export_auth_social
 
 Export OIDC auth configuration as YAML format
@@ -904,22 +900,6 @@ options:
 ## helpdesk_stats
 
 Display helpdesk statistics summary.
-
-## import_ami_catalog
-
-Import catalog of Amazon images.
-
-```bash
-
-usage: waldur import_ami_catalog [-y] FILE
-
-positional arguments:
-  FILE       AMI catalog file.
-
-options:
-  -y, --yes  The answer to any question which would be asked will be yes.
-
-```
 
 ## import_auth_social
 

@@ -94,10 +94,6 @@ class ServiceBackend(ABC):
         return int(val * 1024) if val else 0
 
     @staticmethod
-    def tb2mb(val):
-        return int(val * 1024 * 1024) if val else 0
-
-    @staticmethod
     def mb2gb(val):
         return int(val / 1024) if val else 0
 

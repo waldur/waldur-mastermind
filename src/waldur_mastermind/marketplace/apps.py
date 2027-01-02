@@ -102,6 +102,9 @@ class MarketplaceConfig(AppConfig):
             role_scope as resources_role_scope,
         )
         from waldur_mastermind.marketplace.resources import utils as resources_utils
+        from waldur_mastermind.marketplace.retired_plugins import (
+            check_retired_cloud_plugins,
+        )
         from waldur_mastermind.marketplace.s3_browser import (
             serializers as s3_browser_serializers,
         )
@@ -147,6 +150,12 @@ class MarketplaceConfig(AppConfig):
                 sender=models.Offering,
                 dispatch_uid="waldur_core.logging.availability.invalidate_cache_on_commit",
             )
+
+        signals.pre_migrate.connect(
+            check_retired_cloud_plugins,
+            sender=self,
+            dispatch_uid="waldur_mastermind.marketplace.check_retired_cloud_plugins",
+        )
 
         # Pub/sub state-change events: one emitter per model, every transition,
         # any offering type. Consumers (site agents, UI clients) demultiplex on

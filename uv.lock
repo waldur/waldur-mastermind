@@ -124,18 +124,6 @@ wheels = [
 ]
 
 [[package]]
-name = "apache-libcloud"
-version = "3.7.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ee/33/1cc39b29f392154765c9c86446892066275363c6f3cea6a5b1834d9c4301/apache-libcloud-3.7.0.tar.gz", hash = "sha256:148a9e50069654432a7d34997954e91434dd38ebf68832eb9c75d442b3e62fad", size = 2619415, upload-time = "2023-01-08T12:01:56.575Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/40/d8f4e74ace039da8b41f0af90c495f0c62892d387753f2d0b60a1592976d/apache_libcloud-3.7.0-py2.py3-none-any.whl", hash = "sha256:027a9aff2c01db9c8e6f9f94b6eb44b3153d82702c42bfbe7af5624dabf1f950", size = 4169957, upload-time = "2023-01-08T12:01:53.59Z" },
-]
-
-[[package]]
 name = "asgiref"
 version = "3.13.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1300,15 +1288,6 @@ wheels = [
 ]
 
 [[package]]
-name = "jsonpickle"
-version = "4.1.4"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c2/37/95fb728a57b0b17864041daea006bbedd9765e8030755e4ca84ba20ae137/jsonpickle-4.1.4.tar.gz", hash = "sha256:8adf24cca611809b55ff5ed2ace850e1a3e4370dad5d363df71569b8f46c9645", size = 317936, upload-time = "2026-10-15T15:16:53.184Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/25/7fc775e2c25d5484a1333bb2d3d59adf024438dee1ff416675293fb6ea75/jsonpickle-4.1.4-py3-none-any.whl", hash = "sha256:c46024ba4acd8adb9a8b8485d074e141cbfacafe334c2aa982e5b32efabc2f0e", size = 47763, upload-time = "2026-10-15T15:16:51.794Z" },
-]
-
-[[package]]
 name = "jsonpointer"
 version = "3.12"
 source = { registry = "https://pypi.org/simple" }
@@ -2460,19 +2439,6 @@ wheels = [
 ]
 
 [[package]]
-name = "python-digitalocean"
-version = "1.16.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "jsonpickle" },
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/56/c6/48bbb3b11c9c3bf9cb4ff6d7a9d87bceabd77c683158a2b7529dff5fdda1/python-digitalocean-1.16.0.tar.gz", hash = "sha256:23af5af538e7202876a803d3cb7b909bc6db24c1e47653678cf6b21ed09d2794", size = 30506, upload-time = "2020-11-19T20:26:14.363Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/0d/b3/009e4adf8ae80a8bf107a67e7b3c0bddd7f3629988eaab8a98451f10de8f/python_digitalocean-1.16.0-py3-none-any.whl", hash = "sha256:963e33ed0d6443cbd33f10d03e6b746d8f58e21a2cb3b50dfff1692ba42fc591", size = 39744, upload-time = "2020-11-19T20:26:13.32Z" },
-]
-
-[[package]]
 name = "python-freeipa"
 version = "0.2.5"
 source = { registry = "https://pypi.org/simple" }
@@ -3492,7 +3458,6 @@ version = "0.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
-    { name = "apache-libcloud" },
     { name = "asgiref" },
     { name = "atlassian-python-api" },
     { name = "beautifulsoup4" },
@@ -3552,7 +3517,6 @@ dependencies = [
     { name = "pysaml2" },
     { name = "python-cinderclient" },
     { name = "python-dateutil" },
-    { name = "python-digitalocean" },
     { name = "python-freeipa" },
     { name = "python-glanceclient" },
     { name = "python-keycloak" },
@@ -3621,7 +3585,6 @@ tach = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14" },
-    { name = "apache-libcloud", specifier = "==3.7.0" },
     { name = "asgiref", specifier = ">=3.9.1,<4.0.0" },
     { name = "atlassian-python-api", specifier = ">=4.0.7" },
     { name = "beautifulsoup4", specifier = ">=4.12.3,<5.0.0" },
@@ -3681,7 +3644,6 @@ requires-dist = [
     { name = "pysaml2", specifier = "==7.4.2" },
     { name = "python-cinderclient", specifier = ">=7.0.0,<8.0.0" },
     { name = "python-dateutil", specifier = "==2.9.0.post0" },
-    { name = "python-digitalocean", specifier = "==1.16.0" },
     { name = "python-freeipa", specifier = "==0.2.5" },
     { name = "python-glanceclient", specifier = ">=4.0.0,<5.0.0" },
     { name = "python-keycloak", specifier = ">=5.5.0,<6.0.0" },

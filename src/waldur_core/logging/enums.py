@@ -52,8 +52,6 @@ class EventType(StrEnum):
     CUSTOMER_UPDATE_SUCCEEDED = "customer_update_succeeded"
     CUSTOMER_PERMISSION_REVIEW_CREATED = "customer_permission_review_created"
     CUSTOMER_PERMISSION_REVIEW_CLOSED = "customer_permission_review_closed"
-    DROPLET_RESIZE_SCHEDULED = "droplet_resize_scheduled"
-    DROPLET_RESIZE_SUCCEEDED = "droplet_resize_succeeded"
     FREEIPA_PROFILE_CREATED = "freeipa_profile_created"
     FREEIPA_PROFILE_DELETED = "freeipa_profile_deleted"
     FREEIPA_PROFILE_DISABLED = "freeipa_profile_disabled"

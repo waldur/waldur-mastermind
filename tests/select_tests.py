@@ -309,10 +309,8 @@ E2E_AREAS = {
 }
 # Backends no E2E suite exercises: a change confined to them runs none.
 E2E_UNCOVERED = (
-    "src/waldur_aws/",
     "src/waldur_azure/",
     "src/waldur_mastermind/marketplace_azure/",
-    "src/waldur_digitalocean/",
     "src/waldur_rancher/",
     "src/waldur_mastermind/marketplace_rancher/",
     "src/waldur_kubernetes/",
