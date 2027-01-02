@@ -48,7 +48,7 @@ dependencies = [
   "sentry-sdk>=2.8.0,<3.0.0",
   "python-freeipa==0.2.5",
   "django-modeltranslation>=0.19.0,<0.20.0",
-  "django-axes>=8.0.0,<9.0.0",
+  "django-axes>=9.1.1,<10.0.0",
   "django-structlog[celery]>=10.0.0",
   # 3.21 removed health_check.backends.BaseHealthCheckBackend, which the
   # health checks subclass; held until they are ported [#1652].
@@ -99,7 +99,7 @@ dependencies = [
   "starlette>=1.9",
   "uvicorn>=0.54",
   # The WSGI server the image runs (docker/rootfs/usr/local/bin/mastermind).
-  "gunicorn==26.2.0",
+  "gunicorn==27.0.1",
   # Tight on purpose: waldur_mastermind.mcp.oauth overrides DOT's private
   # _load_application, _validate_resource_uris and
   # _check_and_set_request_resource and uses _parse_and_validate_uri and

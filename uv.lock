@@ -604,15 +604,15 @@ wheels = [
 
 [[package]]
 name = "django-axes"
-version = "8.3.1"
+version = "9.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asgiref" },
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f0/b4/00c701a22d46288e3eb1340a1c141f5b4002572ce836a3e8d069f1e1de8a/django_axes-8.3.1.tar.gz", hash = "sha256:d57e923c0ba33cf45275253dd1313c3a3ff04bec686b38d677beb2b3d43c7bcd", size = 254715, upload-time = "2026-02-11T20:19:52.172Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/22/5d/dd6018a76816cba7dfe595aaaf320e46d2444762e1789b46307843131aea/django_axes-9.1.1.tar.gz", hash = "sha256:84085f5eec31e5950ccf936e2544bfeada1b1830f991b0cfc9d98bdfaffdd835", size = 268442, upload-time = "2026-12-20T16:30:00.857Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/f6/777a5df7d5698eeb23c7c496cc268c0181f0489dbc5b5f2b235b30e5d8dd/django_axes-8.3.1-py3-none-any.whl", hash = "sha256:f7887582fd12713064f1602091ff6152752becae5e891a15bf802746cab0f51a", size = 74213, upload-time = "2026-02-11T20:19:48.646Z" },
+    { url = "https://files.pythonhosted.org/packages/11/e5/58d03eb1353ba6a71628e88ae9ae8b098e86daa32c98b7eb60eff0479da3/django_axes-9.1.1-py3-none-any.whl", hash = "sha256:bda42845fddfa55aa58f0b5bba0b9d3aecb229e17fc4bd45e6b8ff5030f2043a", size = 80127, upload-time = "2026-12-20T16:29:59.652Z" },
 ]
 
 [[package]]
@@ -1042,11 +1042,11 @@ wheels = [
 
 [[package]]
 name = "gunicorn"
-version = "26.2.0"
+version = "27.0.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d9/8a/e4ef6ee11701b6cd64702848415ffb69eeff85cb388a3c6c7fe86f22f3f8/gunicorn-26.2.0.tar.gz", hash = "sha256:62b864895d9ebff0b2f9867ba04fe811c93121596540830c9c916d0769668447", size = 787921, upload-time = "2026-08-24T15:05:59.3Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0e/fc/7fd4bbebc1d17394a5c98f0ef565da3341dbb664748d1bebedefead356ee/gunicorn-27.0.1.tar.gz", hash = "sha256:b1514965361c8b7e8107a80aa2a92636878df1ccfac6dd204a676426e04d9e3e", size = 876901, upload-time = "2026-11-12T22:41:11.334Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/85/7522a52e5e2f42faf1a129113ab63e548c42e103e9af395b7bfe65e403e2/gunicorn-26.2.0-py3-none-any.whl", hash = "sha256:bd249d0b3f7972f7432f0a6b6ff3b3ee2d129f70cd1ff6c09a9dd9e29a2b88e3", size = 228389, upload-time = "2026-08-24T15:05:57.67Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/46/19ce73424bc4bcac3f0c104950fa776abdfa4515f25104916a62b63b672a/gunicorn-27.0.1-py3-none-any.whl", hash = "sha256:378b26b9a38adcf4592f28828233c1716acc55e833ea06bf48719782efaa0d10", size = 263696, upload-time = "2026-11-12T22:41:09.798Z" },
 ]
 
 [[package]]
@@ -3594,7 +3594,7 @@ requires-dist = [
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "django", specifier = ">=6.0.11,<6.1" },
     { name = "django-auth-ldap", specifier = ">=5.2.0,<6.0.0" },
-    { name = "django-axes", specifier = ">=8.0.0,<9.0.0" },
+    { name = "django-axes", specifier = ">=9.1.1,<10.0.0" },
     { name = "django-cors-headers", specifier = ">=4.5.0,<5.0.0" },
     { name = "django-filter", specifier = "==24.3" },
     { name = "django-fsm-2", specifier = ">=4.2.4,<5" },
@@ -3609,7 +3609,7 @@ requires-dist = [
     { name = "djangosaml2", specifier = ">=1.11.0,<2.0.0" },
     { name = "docker", specifier = "==7.1.0" },
     { name = "drf-spectacular", specifier = ">=0.28.0,<0.29.0" },
-    { name = "gunicorn", specifier = "==26.2.0" },
+    { name = "gunicorn", specifier = "==27.0.1" },
     { name = "holidays", specifier = ">=0.60" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.28.1,<1" },
