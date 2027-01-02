@@ -48,7 +48,6 @@ rename = [
     "cinderclient:python-cinderclient",
     "corsheaders:django-cors-headers",
     "dateutil:python-dateutil",
-    "digitalocean:python-digitalocean",
     "django_filters:django-filter",
     "django_fsm:django-fsm-2",
     "glanceclient:python-glanceclient",
@@ -57,7 +56,6 @@ rename = [
     "jwt:pyjwt",
     "keycloak:python-keycloak",
     "keystoneclient:python-keystoneclient",
-    "libcloud:apache-libcloud",
     "magic:python-magic",
     "model_utils:django-model-utils",
     "modeltranslation:django-modeltranslation",
@@ -220,21 +218,6 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",
-]
-
-[[modules]]
-path = "waldur_aws"
-layer = "integrations"
-depends_on = [
-    "waldur_core.structure",
-]
-
-[[modules]]
-path = "waldur_digitalocean"
-layer = "integrations"
-depends_on = [
-    "waldur_core.logging",
-    "waldur_core.structure",
 ]
 
 [[modules]]

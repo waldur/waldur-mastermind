@@ -997,7 +997,7 @@ def test_shared_code_and_image_changes_select_all(changed):
         ["src/waldur_openstack/tests/test_instance.py"],
         ["src/waldur_core/structure/tests/test_project.py"],
         ["src/waldur_core/core/locale/et/LC_MESSAGES/django.po"],
-        ["src/waldur_aws/backend.py"],
+        ["src/waldur_azure/backend.py"],
         [".gitlab-ci.yml", "tests/select_tests.py", "docs/guides/x.md"],
         [""],
     ],

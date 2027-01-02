@@ -3563,6 +3563,10 @@ class ServiceSettingsSerializer(
         if self.can_read_credentials(service):
             return options
 
+        # Without the plugin of this type, nothing says which options are secret.
+        if not SupportedServices.has_service_type(service.type):
+            return {}
+
         options_serializer_class = SupportedServices.get_options_serializer(
             service.type
         )

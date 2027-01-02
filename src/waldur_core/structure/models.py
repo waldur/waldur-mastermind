@@ -1799,24 +1799,6 @@ class ServiceProperty(BaseServiceProperty):
         return f"{self.name} | {self.settings}"
 
 
-class GeneralServiceProperty(BaseServiceProperty):
-    """
-    Service property model not connected to specific settings.
-
-    Provides service properties that are independent of specific
-    service settings, with unique backend ID constraint.
-    Used for global or shared service properties.
-    """
-
-    class Meta:
-        abstract = True
-
-    backend_id = models.CharField(max_length=255, unique=True)
-
-    def __str__(self):
-        return self.name
-
-
 class BaseResource(
     core_models.UuidMixin,
     core_models.DescribableMixin,
@@ -1968,7 +1950,6 @@ class VirtualMachine(IPCoordinatesMixin, core_models.RuntimeStateMixin, BaseReso
         Implementation of this method in all derived classes guarantees all virtual machine have the same interface.
         For instance:
          - SaltStack (aws) handles IPs as private and public IP addresses;
-         - DigitalOcean has only 1 external ip called ip_address.
         """
         return []
 
@@ -1979,7 +1960,6 @@ class VirtualMachine(IPCoordinatesMixin, core_models.RuntimeStateMixin, BaseReso
         Implementation of this method in all derived classes guarantees all virtual machine have the same interface.
         For instance:
          - SaltStack (aws) handles IPs as private and public IP addresses;
-         - DigitalOcean does not support internal IP at the moment.
         """
         return []
 

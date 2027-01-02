@@ -387,7 +387,8 @@ class ServiceSettingsAdminForm(ModelForm):
     def clean(self):
         cleaned_data = cast("dict[str, Any]", super().clean())
         service_type = cleaned_data.get("type")
-        if not service_type:
+        # The model's validator reports a type whose plugin is not installed.
+        if not SupportedServices.has_service_type(service_type):
             return
 
         field_info = get_all_services_field_info()
@@ -451,7 +452,13 @@ class ServiceSettingsAdminForm(ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["type"] = ChoiceField(choices=SupportedServices.get_choices())
+        choices = SupportedServices.get_choices()
+        current = self.instance.type
+        # Otherwise the form would preselect another type for settings whose plugin
+        # is not installed, and saving would turn them into that.
+        if current and not SupportedServices.has_service_type(current):
+            choices = [*choices, (current, current)]
+        self.fields["type"] = ChoiceField(choices=choices)
 
 
 class ServiceTypeFilter(SimpleListFilter):
