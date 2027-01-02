@@ -190,7 +190,11 @@ class ImportResourceTest(test.APITestCase):
 
         with self.assertRaises(ValueError):
             plugins.manager.import_resource(
-                offering, None, self.fixture.project, "backend_id"
+                offering,
+                None,
+                self.fixture.project,
+                "backend_id",
+                request=mock.sentinel.request,
             )
 
     def test_plugin_manager_import_resource_defaults_additional_details_to_empty_dict(
@@ -209,7 +213,12 @@ class ImportResourceTest(test.APITestCase):
             )
 
             plugins.manager.import_resource(
-                offering, None, self.fixture.project, "backend_id", None
+                offering,
+                None,
+                self.fixture.project,
+                "backend_id",
+                None,
+                request=mock.sentinel.request,
             )
 
             mock_importer.assert_called_once_with(
@@ -218,6 +227,7 @@ class ImportResourceTest(test.APITestCase):
                 project=self.fixture.project,
                 backend_id="backend_id",
                 additional_details={},
+                request=mock.sentinel.request,
             )
         finally:
             plugins.manager.backends = original_backends

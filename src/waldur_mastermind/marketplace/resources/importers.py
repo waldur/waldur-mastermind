@@ -3,6 +3,7 @@ from collections.abc import Callable
 from django.db import connection, transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
+from rest_framework.request import Request
 
 from waldur_core.core import events as domain_events
 from waldur_core.structure import events as structure_events
@@ -30,12 +31,19 @@ def import_resource(
     project: structure_models.Project,
     backend_id: str,
     additional_details: dict | None = None,
+    *,
+    request: Request,
 ) -> resources_models.Resource:
     """Import a backend resource once, also when two requests arrive together."""
     with transaction.atomic():
         lock_import_of_backend_resource(offering, backend_id)
         return plugins.manager.import_resource(
-            offering, plan, project, backend_id, additional_details
+            offering,
+            plan,
+            project,
+            backend_id,
+            additional_details,
+            request=request,
         )
 
 

@@ -12,7 +12,7 @@ from waldur_openstack import models as openstack_models
 from waldur_openstack.exceptions import OpenStackBackendError
 
 
-def import_tenant(offering, plan, project, backend_id, additional_details):
+def import_tenant(offering, plan, project, backend_id, additional_details, request):
     service_settings = get_offering_scope(offering, structure_models.ServiceSettings)
     ensure_backend_resource_not_imported(
         openstack_models.Tenant.objects.filter(
@@ -29,7 +29,7 @@ def import_tenant(offering, plan, project, backend_id, additional_details):
     )
 
 
-def import_instance(offering, plan, project, backend_id, additional_details):
+def import_instance(offering, plan, project, backend_id, additional_details, request):
     tenant = get_offering_scope(offering, openstack_models.Tenant)
     ensure_backend_resource_not_imported(
         openstack_models.Instance.objects.filter(tenant=tenant, backend_id=backend_id)
@@ -55,7 +55,7 @@ def import_instance(offering, plan, project, backend_id, additional_details):
     )
 
 
-def import_volume(offering, plan, project, backend_id, additional_details):
+def import_volume(offering, plan, project, backend_id, additional_details, request):
     tenant = get_offering_scope(offering, openstack_models.Tenant)
     ensure_backend_resource_not_imported(
         openstack_models.Volume.objects.filter(tenant=tenant, backend_id=backend_id)
