@@ -17,6 +17,7 @@ from django.core.cache import cache
 from django.test import Client, override_settings
 from django.urls import reverse
 from djangosaml2.conf import get_config
+from freezegun import freeze_time
 from rest_framework import status, test
 from saml2 import BINDING_HTTP_POST, BINDING_HTTP_REDIRECT
 from saml2.attribute_converter import ac_factory
@@ -34,6 +35,7 @@ from waldur_core.structure.tests import factories as structure_factories
 XMLSEC_BINARY = shutil.which("xmlsec1")
 KNOWN_IDP = "https://idp.example.com/idp/shibboleth"
 UNKNOWN_IDP = "https://unknown-idp.example.org/idp/shibboleth"
+OTHER_SERVICE = "https://other.example.com/sp"
 
 
 def write_keypair(directory, name):
@@ -122,6 +124,9 @@ class Saml2SignedMessagesTestCase(test.APITestCase):
 
     def idp_config(self, entity_id, key_name):
         key_file, cert_file = self.keys[key_name]
+        other_service = self.sp_metadata.replace(
+            f'entityID="{self.sp_entity_id}"', f'entityID="{OTHER_SERVICE}"'
+        )
         config = IdPConfig()
         config.load(
             {
@@ -147,7 +152,7 @@ class Saml2SignedMessagesTestCase(test.APITestCase):
                         },
                     }
                 },
-                "metadata": {"inline": [self.sp_metadata]},
+                "metadata": {"inline": [self.sp_metadata, other_service]},
                 "key_file": key_file,
                 "cert_file": cert_file,
             }
@@ -165,17 +170,26 @@ class Saml2SignedMessagesTestCase(test.APITestCase):
         return present(re.search(r'\bID="([^"]+)"', authn_request)).group(1)
 
     def signed_response(
-        self, entity_id, key_name, username, sign=True, in_response_to=None
+        self,
+        entity_id,
+        key_name,
+        username,
+        sign=True,
+        in_response_to=None,
+        audience=None,
+        encrypt=False,
     ):
         server = Server(config=self.idp_config(entity_id, key_name))
         response = server.create_authn_response(
             identity={"uid": [username]},
             in_response_to=in_response_to,
             destination=self.acs_url,
-            sp_entity_id=self.sp_entity_id,
+            sp_entity_id=audience or self.sp_entity_id,
             name_id=NameID(format=NAMEID_FORMAT_TRANSIENT, text="opaque-id"),
             sign_assertion=sign,
             sign_response=sign,
+            encrypt_assertion=encrypt,
+            encrypt_cert_assertion=self.encryption_certificate() if encrypt else None,
             userid=username,
             authn={
                 "class_ref": "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
@@ -183,6 +197,11 @@ class Saml2SignedMessagesTestCase(test.APITestCase):
             },
         )
         return base64.b64encode(str(response).encode()).decode()
+
+    def encryption_certificate(self):
+        """The service provider's certificate, as its metadata carries it."""
+        with open(self.keys["service-provider"][1]) as f:
+            return "".join(f.read().splitlines()[1:-1])
 
     def post(self, saml_response):
         return self.client.post(
@@ -230,6 +249,43 @@ class Saml2ResponseSignatureTest(Saml2SignedMessagesTestCase):
         self.assertEqual(response.status_code, status.HTTP_302_FOUND)
         self.assertIn("login_failed", response["Location"])
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def assert_refused(self, saml_response, reason):
+        with self.assertLogs("waldur_auth_saml2.views", "ERROR") as logs:
+            response = self.post(saml_response)
+
+        self.assertIn("login_failed", response["Location"])
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertIn(reason, logs.output[0])
+
+    def test_expired_response_is_rejected(self):
+        now = datetime.datetime.now(datetime.UTC)
+        # Issued for 15 minutes, by an identity provider it is otherwise
+        # accepted from.
+        with freeze_time(now - datetime.timedelta(hours=2)):
+            saml_response = self.signed_response(KNOWN_IDP, "known-idp", "alice")
+
+        self.assert_refused(saml_response, "too old")
+
+    def test_response_meant_for_another_service_is_rejected(self):
+        saml_response = self.signed_response(
+            KNOWN_IDP, "known-idp", "alice", audience=OTHER_SERVICE
+        )
+
+        self.assert_refused(saml_response, "AudienceRestrictions")
+
+    def test_encrypted_assertion_logs_user_in(self):
+        saml_response = self.signed_response(
+            KNOWN_IDP, "known-idp", "alice", encrypt=True
+        )
+        message = base64.b64decode(saml_response).decode()
+        self.assertIn("EncryptedAssertion", message)
+        self.assertNotIn("alice", message)
+
+        response = self.post(saml_response)
+
+        self.assertIn("login_completed", response["Location"])
+        self.assertEqual(self.client.session["_auth_user_id"], str(self.user.pk))
 
     def login_started_in_waldur(self, allow_unsolicited):
         saml_config = copy.deepcopy(settings.SAML_CONFIG)
