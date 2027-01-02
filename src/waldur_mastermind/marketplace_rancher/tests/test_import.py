@@ -1,11 +1,15 @@
 import contextlib
 import threading
+import uuid
 from unittest import TestCase, mock
 
 from django.test import override_settings
 from rest_framework import status, test
 
 from waldur_core.core.tests.concurrency import run_concurrently
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
+from waldur_core.structure.tests.factories import ProjectFactory, UserFactory
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING
 from waldur_mastermind.marketplace.models import Resource
 from waldur_mastermind.marketplace.tests.factories import OfferingFactory, PlanFactory
@@ -278,6 +282,117 @@ class SimultaneousClusterImportTest(ClusterImportMixin, test.APITransactionTestC
         self.assertIn("imported already", str(refused.data))
         cluster = models.Cluster.objects.get(backend_id="backend_id")
         self.assertEqual(Resource.objects.get(offering=self.offering).scope, cluster)
+
+
+class ClusterImportTenantTest(BaseClusterImportTest):
+    def setUp(self):
+        super().setUp()
+        self.mocked_client.get_cluster.return_value = MOCK_CLUSTER
+        self.mocked_client.get_cluster_nodes.return_value = []
+        for permission in (
+            PermissionEnum.LIST_IMPORTABLE_RESOURCES,
+            PermissionEnum.LIST_PROJECTS,
+            PermissionEnum.LIST_RESOURCES,
+        ):
+            CustomerRole.OWNER.add_permission(permission)
+        self.other_tenant = os_factories.TenantFactory()
+
+    def import_cluster(self, user, tenant_uuid):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            OfferingFactory.get_url(self.offering, "import_resource"),
+            {
+                "backend_id": MOCK_CLUSTER["id"],
+                "project": self.fixture.project.uuid.hex,
+                "additional_details": {"tenant_uuid": tenant_uuid},
+            },
+            format="json",
+        )
+
+    def assertImported(self, response, tenant):
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        cluster = models.Cluster.objects.get(backend_id=MOCK_CLUSTER["id"])
+        self.assertEqual(cluster.tenant, tenant)
+
+    def assertRefused(self, response, reason="OpenStack tenant is not found."):
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn(reason, str(response.data))
+        self.assertFalse(
+            models.Cluster.objects.filter(backend_id=MOCK_CLUSTER["id"]).exists()
+        )
+
+    def test_owner_can_name_a_tenant_of_the_organization(self):
+        tenant = self.fixture.tenant
+        self.assertImported(
+            self.import_cluster(self.fixture.owner, tenant.uuid.hex), tenant
+        )
+
+    def test_tenant_the_user_has_no_access_to_is_refused(self):
+        self.assertRefused(
+            self.import_cluster(self.fixture.owner, self.other_tenant.uuid.hex)
+        )
+
+    def test_unknown_tenant_gets_the_same_answer(self):
+        self.assertRefused(self.import_cluster(self.fixture.owner, uuid.uuid4().hex))
+
+    def test_managed_tenant_of_another_organization_is_refused(self):
+        owner = self.fixture.owner
+        self.other_tenant.project.add_user(owner, ProjectRole.ADMIN)
+
+        self.assertRefused(self.import_cluster(owner, self.other_tenant.uuid.hex))
+
+    def create_project_admin(self, **kwargs):
+        """An administrator of the project the cluster is imported into, and
+        a tenant in another project of the organization."""
+        for permission in (
+            PermissionEnum.LIST_IMPORTABLE_RESOURCES,
+            PermissionEnum.LIST_PROJECTS,
+            PermissionEnum.LIST_RESOURCES,
+        ):
+            ProjectRole.ADMIN.add_permission(permission)
+        self.offering.project = self.fixture.project
+        self.offering.save()
+        user = UserFactory(**kwargs)
+        self.fixture.project.add_user(user, ProjectRole.ADMIN)
+        tenant = os_factories.TenantFactory(
+            project=ProjectFactory(customer=self.fixture.customer)
+        )
+        return user, tenant
+
+    def test_member_of_the_project_of_the_tenant_is_refused(self):
+        user, tenant = self.create_project_admin()
+        tenant.project.add_user(user, ProjectRole.MEMBER)
+        self.client.force_authenticate(user)
+        self.assertEqual(
+            self.client.get(os_factories.TenantFactory.get_url(tenant)).status_code,
+            status.HTTP_200_OK,
+        )
+
+        self.assertRefused(self.import_cluster(user, tenant.uuid.hex))
+
+    def test_support_user_who_does_not_manage_the_tenant_is_refused(self):
+        user, tenant = self.create_project_admin(is_support=True)
+
+        self.assertRefused(self.import_cluster(user, tenant.uuid.hex))
+
+    def test_administrator_of_both_projects_can_name_the_tenant(self):
+        user, tenant = self.create_project_admin()
+        tenant.project.add_user(user, ProjectRole.ADMIN)
+
+        self.assertImported(self.import_cluster(user, tenant.uuid.hex), tenant)
+
+    def test_staff_can_name_a_tenant_of_another_organization(self):
+        self.assertImported(
+            self.import_cluster(self.fixture.staff, self.other_tenant.uuid.hex),
+            self.other_tenant,
+        )
+
+    def test_invalid_uuid_is_refused(self):
+        self.assertRefused(
+            self.import_cluster(self.fixture.owner, "not-a-uuid"), "valid UUID"
+        )
 
 
 class ManagedClusterImportResourceTest(BaseClusterImportTest):

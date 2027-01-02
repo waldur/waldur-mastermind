@@ -21,7 +21,6 @@ from waldur_core.structure.models import ServiceSettings
 from waldur_core.structure.registry import get_resource_type
 from waldur_core.structure.utils import update_pulled_fields
 from waldur_mastermind.common.utils import parse_datetime
-from waldur_openstack import models as openstack_models
 from waldur_openstack.models import Instance
 from waldur_rancher.enums import (
     NodeRoles,
@@ -526,11 +525,8 @@ class RancherBackend(ServiceBackend):
                 floating_ip=load_balancer.floating_ips.first(),
             )
 
-    def import_cluster(self, backend_id, project, tenant_uuid=None):
+    def import_cluster(self, backend_id, project, tenant=None):
         backend_cluster = self.client.get_cluster(backend_id)
-        tenant = None
-        if tenant_uuid:
-            tenant = openstack_models.Tenant.objects.filter(uuid=tenant_uuid).first()
 
         if not backend_cluster.get("state", "") == models.Cluster.RuntimeStates.ACTIVE:
             raise RancherException("Cannot import K8s cluster in non-active state.")

@@ -3435,7 +3435,12 @@ class ProviderOfferingResourcesMixin(_ProviderOfferingViewSetHost):
         resource_checks.check_backend_id(backend_id, offering)
 
         marketplace_resource = importers.import_resource(
-            offering, plan, project, backend_id, additional_details
+            offering,
+            plan,
+            project,
+            backend_id,
+            additional_details,
+            request=request,
         )
         resource_serializer = resources_serializers.ResourceSerializer(
             marketplace_resource, context=self.get_serializer_context()

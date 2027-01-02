@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
     from django_stubs_ext import StrOrPromise
     from rest_framework import serializers as drf_serializers
+    from rest_framework.request import Request
 
     from waldur_core.core.executors import BaseExecutor
     from waldur_core.structure.models import Project
@@ -73,6 +74,7 @@ class ResourceImporter(Protocol):
         project: Project,
         backend_id: str,
         additional_details: dict[str, Any],
+        request: Request,
     ) -> Resource: ...
 
 
@@ -442,10 +444,13 @@ class PluginManager:
         return self.get_spec(offering_type).resource_importer is not None
 
     def import_resource(
-        self, offering, plan, project, backend_id, additional_details=None
+        self, offering, plan, project, backend_id, additional_details=None, *, request
     ):
         """
         Imports a backend resource of the offering and returns the marketplace resource.
+
+        ``request`` asked for the import: an importer checks its access to what
+        ``additional_details`` names.
         """
         importer = self.get_spec(offering.type).resource_importer
         if not importer:
@@ -458,6 +463,7 @@ class PluginManager:
             project=project,
             backend_id=backend_id,
             additional_details=additional_details or {},
+            request=request,
         )
 
     def get_pull_resource_executor(
