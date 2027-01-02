@@ -271,7 +271,27 @@ class ErrorPageTests(ApiTestCaseHost):
 
         response = self.send(b"GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n" % path)
 
+        self.assertErrorPage(response, 414)
+
+    def refuse(self, *header_lines):
+        response = self.send(
+            b"\r\n".join((b"POST / HTTP/1.1", b"Host: localhost", *header_lines))
+            + b"\r\n\r\n"
+        )
         self.assertErrorPage(response, 400)
+
+    def test_a_request_whose_length_a_proxy_may_read_differently(self):
+        """Two parsers that disagree on where a request ends let a client
+        smuggle a second one past the proxy."""
+        for headers in (
+            (b"Content-Length: +5",),
+            (b"Content-Length : 5",),
+            (b"Content-Length: 5", b"Content-Length: 6"),
+            (b"Transfer-Encoding: identity", b"Content-Length: 5"),
+            (b"Transfer-Encoding: gzip",),
+        ):
+            with self.subTest(headers=headers):
+                self.refuse(*headers)
 
     def test_a_header_over_the_limit(self):
         value = b"a" * self.cfg.limit_request_field_size
