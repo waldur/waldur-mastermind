@@ -828,16 +828,18 @@ wheels = [
 
 [[package]]
 name = "djangosaml2"
-version = "1.12.0"
+version = "1.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "cryptography" },
     { name = "defusedxml" },
     { name = "django" },
+    { name = "pyopenssl" },
     { name = "pysaml2" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/68/ee/8c0384016c23b80f73f74216b1cfe4a47df11342b91ee9ff3d93c9a84112/djangosaml2-1.12.0.tar.gz", hash = "sha256:41166de18078edb25d42181667bfc2db497c7afd1b8fe854e409d3626ef1938b", size = 57762, upload-time = "2026-02-17T22:53:46.357Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/67/ab/5fe2029a29eea514713104ae7af2d77941f051daabbefcd55f4aae686389/djangosaml2-1.14.0.tar.gz", hash = "sha256:ddcce7d4dbf41e4f285fa4ae22eba2e58088a74a9be03043988dfd185bb8b1b7", size = 35988, upload-time = "2026-12-28T14:14:00.342Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/86/46/b1d300eb971a8a3f53e16b524f51794986208684d3612d637928db120079/djangosaml2-1.12.0-py2.py3-none-any.whl", hash = "sha256:242cbc881a770bc2ac0550e067884a131cb0da9b2055e1ff6f7b07fa5655b903", size = 67565, upload-time = "2026-02-17T22:53:44.73Z" },
+    { url = "https://files.pythonhosted.org/packages/10/2f/0da74a9c8a00af92f475151d8f0ee41fd746af54cce76dddf0d4b8f87efb/djangosaml2-1.14.0-py3-none-any.whl", hash = "sha256:b7c9565e258e14a333a00b794a2025559f4e2b476ad27fe3486efd5131162421", size = 38205, upload-time = "2026-12-28T14:13:59.397Z" },
 ]
 
 [[package]]
@@ -910,11 +912,11 @@ wheels = [
 
 [[package]]
 name = "elementpath"
-version = "5.1.4"
+version = "4.8.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/69/9d/766386c47959bb8b014242af8770c869350884a3c3f7054375576e11f30a/elementpath-5.1.4.tar.gz", hash = "sha256:3c912a9c41311ac5244c038867670d7c0b0fec0e444813608e5b846dbb3428ac", size = 381114, upload-time = "2026-08-08T20:29:22.963Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ac/41/afdd82534c80e9675d1c51dc21d0889b72d023bfe395a2f5a44d751d3a73/elementpath-4.8.0.tar.gz", hash = "sha256:5822a2560d99e2633d95f78694c7ff9646adaa187db520da200a8e9479dc46ae", size = 358528, upload-time = "2025-03-03T20:51:08.397Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/b0/b709cc33ccb0288f41f2d92dfd754d2ccf925cb9277a66effbc132cd004c/elementpath-5.1.4-py3-none-any.whl", hash = "sha256:5ec8d7bb44b16c98414a6a95e20cb150f3cbfc3cac65edc14773288c7a937376", size = 261881, upload-time = "2026-08-08T20:29:20.649Z" },
+    { url = "https://files.pythonhosted.org/packages/45/95/615af832e7f507fe5ce4562b4be1bd2fec080c4ff6da88dcd0c2dbfca582/elementpath-4.8.0-py3-none-any.whl", hash = "sha256:5393191f84969bcf8033b05ec4593ef940e58622ea13cefe60ecefbbf09d58d9", size = 243271, upload-time = "2025-03-03T20:51:03.027Z" },
 ]
 
 [[package]]
@@ -2341,20 +2343,19 @@ wheels = [
 
 [[package]]
 name = "pysaml2"
-version = "7.4.2"
+version = "7.5.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
     { name = "defusedxml" },
     { name = "pyopenssl" },
     { name = "python-dateutil" },
-    { name = "pytz" },
     { name = "requests" },
     { name = "xmlschema" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5f/37/9de86b6c14924373a769d0c38749f536105e2aa74fe217716d0161939333/pysaml2-7.4.2.tar.gz", hash = "sha256:2bc5147b3b2f902a9131bf08240c068becea29994aafb7654a63d7270ac5b63b", size = 341425, upload-time = "2023-06-11T10:13:19.285Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3c/38/3f26d8b6e211dfe95dedb8c0c1072ad7781f1c33176a32b4f11c97268d79/pysaml2-7.5.5.tar.gz", hash = "sha256:bd1c3f3667807de61d70d8e5cf32618719d9dc1b91a6d16a291ef7a1eaa52fff", size = 334463, upload-time = "2026-09-17T16:09:55.004Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/74/26/55f12b750d21fcbce676b645c90c57d9dd29b352ae38905e0b9028454eb1/pysaml2-7.4.2-py3-none-any.whl", hash = "sha256:6616abe0526915cabef6af3a81570bd4c339bedd8db3ab12dcd4fa0612896837", size = 420106, upload-time = "2023-06-11T10:13:11.089Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/1a/a0ec7b91ca71dd2c8baf5f48a1f590040f7e62c115c875e906f506c75f31/pysaml2-7.5.5-py3-none-any.whl", hash = "sha256:c64cfd6c0348c53da1768538733c55ec15b23d1cc0e942564ea546515b45a199", size = 420791, upload-time = "2026-09-17T16:09:53.161Z" },
 ]
 
 [[package]]
@@ -2596,15 +2597,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/95/c6/4036f0b1bbcbd2bb863dbc82bc1b48c304553f070cc067cdeb797268af6c/python_socks-3.2.2.tar.gz", hash = "sha256:307cca18f0b464cdc48341578e521832c4878690a6f87b82dfad7bad7474b78f", size = 42017, upload-time = "2026-11-18T14:27:07.352Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/74/8a/992a5afb92ceec69d29b6b04016e5cad1b119cbe9284b2ffbf42cd4a748d/python_socks-3.2.2-py3-none-any.whl", hash = "sha256:e0d464617bc24fb9511cf668ce67ea87efdcfec19d60ac149ad301065058f443", size = 49613, upload-time = "2026-11-18T14:27:06.069Z" },
-]
-
-[[package]]
-name = "pytz"
-version = "2026.6"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f5/b0/168030b0bfcc334cf09fa3313afdb888d892c8a0027324683d1de0ec277e/pytz-2026.6.tar.gz", hash = "sha256:3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284", size = 318520, upload-time = "2026-10-29T09:05:47.011Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b6/25/564f3fc5b70c1398d706c51f2b1470d0ea0b1b2f96fee67877b6f5bdf3b6/pytz-2026.6-py2.py3-none-any.whl", hash = "sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3", size = 506321, upload-time = "2026-10-29T09:05:45.14Z" },
 ]
 
 [[package]]
@@ -3606,7 +3598,7 @@ requires-dist = [
     { name = "django-reversion", specifier = "==6.1.0" },
     { name = "django-structlog", extras = ["celery"], specifier = ">=10.0.0" },
     { name = "djangorestframework", specifier = ">=3.18.2,<4.0.0" },
-    { name = "djangosaml2", specifier = ">=1.11.0,<2.0.0" },
+    { name = "djangosaml2", specifier = ">=1.14.0,<2.0.0" },
     { name = "docker", specifier = "==7.1.0" },
     { name = "drf-spectacular", specifier = ">=0.28.0,<0.29.0" },
     { name = "gunicorn", specifier = "==27.0.1" },
@@ -3642,7 +3634,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "pyjwt", specifier = ">=2.12.1,<3.0.0" },
     { name = "pypdf", specifier = ">=7.3.1,<8.0.0" },
-    { name = "pysaml2", specifier = "==7.4.2" },
+    { name = "pysaml2", specifier = "==7.5.5" },
     { name = "python-cinderclient", specifier = ">=7.0.0,<8.0.0" },
     { name = "python-dateutil", specifier = "==2.9.0.post0" },
     { name = "python-freeipa", specifier = "==0.2.5" },
@@ -3797,14 +3789,14 @@ wheels = [
 
 [[package]]
 name = "xmlschema"
-version = "4.3.2"
+version = "2.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "elementpath" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/55/f0/2431c2c8f77326757f2e2b1d79226c17b2abfe44a78a41c7d7b944e90732/xmlschema-4.3.2.tar.gz", hash = "sha256:f3b33a21a2b2cdc404ddc3fb599d8bc1dee90b155d547370672e6e684746b8d6", size = 682724, upload-time = "2026-06-30T06:11:50.744Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/af/42e9e773eaa6bc8e8c322f93c75454b0d370979048b250bfef7786ff26ec/xmlschema-2.5.1.tar.gz", hash = "sha256:4f7497de6c8b6dc2c28ad7b9ed6e21d186f4afe248a5bea4f54eedab4da44083", size = 539267, upload-time = "2023-12-19T15:51:57.663Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5c/fb/8be39dc47b0ed9bbc80f384906eed87fa974c9b377a7a430118c3b405550/xmlschema-4.3.2-py3-none-any.whl", hash = "sha256:cf5c970a30f6ebcb3da35260e694704cc0b6794d8ace46125bb2a95e38ed9307", size = 504613, upload-time = "2026-06-30T06:11:47.462Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/2a/c2bc97fd20efe65cfcfc21666d1b0213969133d37ea093761d264d9ed9f8/xmlschema-2.5.1-py3-none-any.whl", hash = "sha256:ec2b2a15c8896c1fcd14dcee34ca30032b99456c3c43ce793fdb9dca2fb4b869", size = 395065, upload-time = "2023-12-19T15:51:53.136Z" },
 ]
 
 [[package]]
