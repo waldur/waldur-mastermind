@@ -235,8 +235,10 @@ class ZammadConnectionSettings(
     webhook_shared_secret: str = setting(
         default="",
         secret=True,
-        help_text="Shared secret expected in the X-Webhook-Secret header of inbound "
-        "Zammad webhook deliveries. If empty, authentication is not "
+        help_text="Secret that proves a webhook delivery comes from Zammad. Enter "
+        "the same value in Zammad as the webhook's HMAC signature token. A "
+        "proxy may send it in the X-Webhook-Secret header instead. "
+        "If empty, authentication is not "
         "enforced and the receiver accepts unauthenticated requests "
         "(legacy behavior).",
     )

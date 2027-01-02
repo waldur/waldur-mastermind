@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import logging
 from datetime import date, datetime
@@ -1652,6 +1653,29 @@ def _webhook_shared_secret_check(request, expected: str, setting_key: str):
     return None
 
 
+def _zammad_signature_is_valid(request, secret: str) -> bool:
+    """
+    Check the signature Zammad makes of the body with the webhook's "HMAC
+    signature token". Zammad cannot send a header of the operator's choice, so
+    this is how it proves that it knows the secret.
+
+    Reads the raw body, so call it before anything touches ``request.data``.
+    """
+    # Older Zammad versions sign with SHA-1 only. Forging an HMAC-SHA1 takes
+    # the secret all the same: the collisions found in SHA-1 do not help.
+    for header, digest in (
+        ("X-Hub-Signature-256", hashlib.sha256),
+        ("X-Hub-Signature", hashlib.sha1),
+    ):
+        received = request.headers.get(header)
+        if received:
+            name = digest().name
+            expected = hmac.new(secret.encode(), request.body, digest).hexdigest()
+            # Bytes, as compare_digest refuses text that is not ASCII.
+            return hmac.compare_digest(received.encode(), f"{name}={expected}".encode())
+    return False
+
+
 def _webhook_shared_secret_access(setting_key: str):
     """What _webhook_shared_secret_check lets through, for the API schema.
 
@@ -1918,16 +1942,26 @@ class ZammadWebHookReceiverView(CheckExtensionMixin, generics.GenericAPIView):
     filter_backends = []
     serializer_class = serializers.ZammadWebHookReceiverSerializer
     pagination_class = None
-    access_declarations = _webhook_shared_secret_access("ZAMMAD_WEBHOOK_SHARED_SECRET")
+    # Checked in post(); change the two together.
+    access_declarations = {
+        "post": [
+            access.custom(
+                "No sign-in. When ZAMMAD_WEBHOOK_SHARED_SECRET is set, the body "
+                "must be signed with it (X-Hub-Signature-256 or X-Hub-Signature, "
+                "as Zammad does), or the X-Webhook-Secret header must match it. "
+                "It is empty by default, and then anyone may call."
+            )
+        ]
+    }
 
     def post(self, request):
-        rejection = _webhook_shared_secret_check(
-            request,
-            ZammadConnectionSettings.load().webhook_shared_secret,
-            "ZAMMAD_WEBHOOK_SHARED_SECRET",
-        )
-        if rejection is not None:
-            return rejection
+        secret = ZammadConnectionSettings.load().webhook_shared_secret
+        if not (secret and _zammad_signature_is_valid(request, secret)):
+            rejection = _webhook_shared_secret_check(
+                request, secret, "ZAMMAD_WEBHOOK_SHARED_SECRET"
+            )
+            if rejection is not None:
+                return rejection
         serializer = self.get_serializer(data=request_object(request))
         serializer.is_valid(raise_exception=True)
         ticket_id = serializer.validated_data["ticket"]["id"]
