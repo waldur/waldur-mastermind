@@ -48,6 +48,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.managers import (
+    filter_queryset_for_user,
     get_connected_customers,
     get_connected_projects,
 )
@@ -80,7 +81,7 @@ from waldur_openstack.utils import (
     volume_type_name_to_quota_name,
 )
 
-from . import models
+from . import enums, models
 from .permissions import can_manage_network_project, can_manage_project
 
 if TYPE_CHECKING:
@@ -796,6 +797,8 @@ class OpenStackFloatingIPSerializer(structure_serializers.BaseResourceActionSeri
             "external_address",
             "port_fixed_ips",
             "router",
+            "dns_name",
+            "dns_domain",
         )
         related_paths = ("tenant",)
         read_only_fields = (
@@ -817,6 +820,31 @@ class OpenStackFloatingIPSerializer(structure_serializers.BaseResourceActionSeri
             **structure_serializers.BaseResourceSerializer.Meta.extra_kwargs,
         )
 
+    def validate_dns_name(self, value):
+        value = (value or "").strip().lower()
+        if value and not _NEUTRON_DNS_LABEL.match(value):
+            raise serializers.ValidationError(
+                _("A DNS name is a single label of letters, digits and hyphens.")
+            )
+        return value
+
+    def validate_dns_domain(self, value):
+        value = (value or "").strip()
+        if not value:
+            return ""
+        value = normalize_fqdn(value, "DNS domain")
+        labels = value[:-1].split(".")
+        if any(not _NEUTRON_DNS_LABEL.match(label) for label in labels) or (
+            len(labels) > 1 and labels[-1].isdigit()
+        ):
+            raise serializers.ValidationError(
+                _(
+                    "A DNS domain has labels of letters, digits and hyphens, "
+                    "and a top-level label that is not all digits."
+                )
+            )
+        return value
+
     def validate(self, attrs):
         # Skip validation on update
         if self.instance:
@@ -825,6 +853,17 @@ class OpenStackFloatingIPSerializer(structure_serializers.BaseResourceActionSeri
         attrs["tenant"] = tenant = self.context["view"].get_object()
         attrs["service_settings"] = tenant.service_settings
         attrs["project"] = tenant.project
+
+        if bool(attrs.get("dns_name")) != bool(attrs.get("dns_domain")):
+            # Neutron stores either alone but publishes nothing: asking for one
+            # without the other is a mistake, not a choice.
+            raise serializers.ValidationError(
+                {
+                    "dns_domain": _(
+                        "Give both dns_name and dns_domain to publish the address."
+                    )
+                }
+            )
 
         router = attrs.get("router")
         if router:
@@ -1433,6 +1472,416 @@ class OpenStackServerGroupSerializer(
         attrs["tenant"] = tenant
         attrs["service_settings"] = tenant.service_settings
         attrs["project"] = tenant.project
+        return super().validate(attrs)
+
+
+_DNS_LABEL = re.compile(r"^(?!-)[a-z0-9_-]{1,63}(?<!-)$")
+# Neutron's dns_name and dns_domain labels: no underscore, unlike record
+# names (_acme-challenge, DKIM, SRV), which Designate accepts.
+_NEUTRON_DNS_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+
+
+def normalize_fqdn(
+    value: str, field_label: str = "name", wildcard: bool = False
+) -> str:
+    """A domain name as Designate stores it: lower case with a trailing dot.
+
+    The dot is added when missing, which is what a user typing
+    ``example.org`` means; Designate itself would refuse the name. With
+    ``wildcard``, the leftmost label may be ``*``, as in ``*.apps.example.org``.
+    """
+    name = (value or "").strip().lower()
+    if name and not name.endswith("."):
+        name += "."
+    labels = name[:-1].split(".") if name else []
+    if wildcard and len(labels) > 1 and labels[0] == "*":
+        labels = labels[1:]
+    if (
+        not labels
+        or len(name) > 254
+        or any(not _DNS_LABEL.match(label) for label in labels)
+    ):
+        raise serializers.ValidationError(
+            _("%(value)s is not a valid %(label)s.")
+            % {"value": value, "label": field_label}
+        )
+    return name
+
+
+def _validate_dns_records(record_type: str, records: list[str]) -> list[str]:
+    if not records:
+        raise serializers.ValidationError(
+            {"records": _("At least one record is required.")}
+        )
+    # A name with a CNAME has no other data (RFC 1034), so Designate refuses
+    # a second target.
+    if record_type == enums.DnsRecordTypes.CNAME and len(records) > 1:
+        raise serializers.ValidationError(
+            {"records": _("A CNAME record has exactly one target.")}
+        )
+    cleaned = []
+    for record in records:
+        record = record.strip()
+        if record_type in (enums.DnsRecordTypes.A, enums.DnsRecordTypes.AAAA):
+            version = 4 if record_type == enums.DnsRecordTypes.A else 6
+            try:
+                valid = ip_address(record).version == version
+            except ValueError:
+                valid = False
+            if not valid:
+                raise serializers.ValidationError(
+                    {
+                        "records": _("%(record)s is not an IPv%(version)s address.")
+                        % {"record": record, "version": version}
+                    }
+                )
+        elif record_type in (
+            enums.DnsRecordTypes.CNAME,
+            enums.DnsRecordTypes.NS,
+            enums.DnsRecordTypes.PTR,
+        ):
+            record = normalize_fqdn(record, "domain name")
+        cleaned.append(record)
+    return cleaned
+
+
+class OpenStackDnsZoneShareSerializer(serializers.ModelSerializer):
+    target_tenant = serializers.HyperlinkedRelatedField(
+        view_name="openstack-tenant-detail",
+        lookup_field="uuid",
+        read_only=True,
+        allow_null=True,
+    )
+    target_tenant_uuid = serializers.UUIDField(
+        source="target_tenant.uuid", read_only=True, allow_null=True
+    )
+    target_tenant_name = serializers.CharField(
+        source="target_tenant.name", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = models.DnsZoneShare
+        fields = (
+            "uuid",
+            "target_project_id",
+            "target_tenant",
+            "target_tenant_uuid",
+            "target_tenant_name",
+            "created",
+        )
+        read_only_fields = fields
+
+
+class DnsZoneShareActionSerializer(serializers.Serializer):
+    target_tenant = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Tenant.objects.all(),
+        help_text=_("UUID of the tenant to share the zone with, on the same cloud"),
+    )
+
+    def validate_target_tenant(self, target_tenant):
+        zone: models.DnsZone = self.context["view"].get_object()
+        user = self.context["request"].user
+        # Sharing names the target tenant: only one the user can see.
+        if not filter_queryset_for_user(
+            models.Tenant.objects.filter(pk=target_tenant.pk), user
+        ).exists():
+            raise serializers.ValidationError(_("Tenant not found."))
+        if target_tenant.service_settings_id != zone.service_settings_id:
+            raise serializers.ValidationError(
+                _("A zone can be shared only with a tenant of the same cloud.")
+            )
+        if target_tenant.pk == zone.tenant_id:
+            raise serializers.ValidationError(_("The zone already belongs to it."))
+        if not target_tenant.backend_id:
+            raise serializers.ValidationError(_("The tenant is not created yet."))
+        return target_tenant
+
+
+class DnsZoneShareCreateSerializer(DnsZoneShareActionSerializer):
+    def validate_target_tenant(self, target_tenant):
+        target_tenant = super().validate_target_tenant(target_tenant)
+        zone: models.DnsZone = self.context["view"].get_object()
+        if zone.shares.filter(target_project_id=target_tenant.backend_id).exists():
+            raise serializers.ValidationError(
+                _("The zone is already shared with this tenant.")
+            )
+        return target_tenant
+
+
+class DnsZoneShareDeleteSerializer(serializers.Serializer):
+    share = serializers.UUIDField(
+        help_text=_(
+            "UUID of the share to remove, from the zone's shares; also a share "
+            "with a project Waldur does not know."
+        )
+    )
+
+    def validate_share(self, value) -> models.DnsZoneShare:
+        zone: models.DnsZone = self.context["view"].get_object()
+        share = zone.shares.filter(uuid=value).select_related("target_tenant").first()
+        if share is None:
+            raise serializers.ValidationError(_("The zone has no such share."))
+        return share
+
+
+class OpenStackDnsZoneSerializer(structure_serializers.BaseResourceActionSerializer):
+    recordset_count = serializers.SerializerMethodField()
+    is_owned = serializers.BooleanField(
+        read_only=True,
+        help_text=_(
+            "Whether the tenant owns the zone. A zone shared with the tenant by "
+            "another project takes recordsets but cannot be changed or deleted."
+        ),
+    )
+    shares = OpenStackDnsZoneShareSerializer(many=True, read_only=True)
+
+    class Meta(structure_serializers.BaseResourceSerializer.Meta):
+        model = models.DnsZone
+        fields = structure_serializers.BaseResourceSerializer.Meta.fields + (
+            "tenant",
+            "tenant_name",
+            "tenant_uuid",
+            "email",
+            "ttl",
+            "zone_type",
+            "serial",
+            "backend_status",
+            "recordset_count",
+            "is_owned",
+            "is_shared",
+            "owner_project_id",
+            "shares",
+        )
+        related_paths = ("tenant",)
+        read_only_fields = (
+            structure_serializers.BaseResourceSerializer.Meta.read_only_fields
+            + (
+                "tenant",
+                "service_settings",
+                "project",
+                "zone_type",
+                "serial",
+                "backend_status",
+                "is_shared",
+                "owner_project_id",
+            )
+        )
+        extra_kwargs = dict(
+            tenant={"lookup_field": "uuid", "view_name": "openstack-tenant-detail"},
+            name={
+                "help_text": _(
+                    "Fully qualified domain name of the zone, such as "
+                    "apps.example.org. The trailing dot is added when missing."
+                )
+            },
+            email={"help_text": _("Contact address, published in the SOA record")},
+            **structure_serializers.BaseResourceSerializer.Meta.extra_kwargs,
+        )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # A zone's name is what Designate knows it by: it cannot be renamed.
+        if self.instance is not None and "name" in fields:
+            fields["name"].read_only = True
+        return fields
+
+    def get_recordset_count(self, zone) -> int:
+        # Annotated by the view's queryset; counted for a zone just created.
+        count = getattr(zone, "recordset_count", None)
+        if count is None:
+            count = zone.recordsets.count() if zone.pk else 0
+        return count
+
+    def validate_name(self, value):
+        return normalize_fqdn(value, "zone name")
+
+    def validate_email(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                _("A primary zone needs a contact email address.")
+            )
+        return value
+
+    def validate_ttl(self, value):
+        # Designate keeps a TTL for every zone and cannot clear it: accepted,
+        # a cleared TTL would be silently ignored.
+        if value is None and self.instance is not None:
+            raise serializers.ValidationError(
+                _("A zone always has a TTL. Give the new value in seconds.")
+            )
+        return value
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            return super().validate(attrs)
+        tenant = self.context["view"].get_object()
+        if not attrs.get("email"):
+            raise serializers.ValidationError(
+                {"email": _("A primary zone needs a contact email address.")}
+            )
+        if tenant.dns_zones.filter(name=attrs["name"]).exists():
+            raise serializers.ValidationError(
+                {"name": _("This tenant already has a zone with this name.")}
+            )
+        attrs["tenant"] = tenant
+        attrs["service_settings"] = tenant.service_settings
+        attrs["project"] = tenant.project
+        return super().validate(attrs)
+
+
+class OpenStackDnsRecordSetSerializer(
+    structure_serializers.BaseResourceActionSerializer
+):
+    zone = serializers.HyperlinkedRelatedField(
+        view_name="openstack-dns-zone-detail",
+        lookup_field="uuid",
+        read_only=True,
+    )
+    zone_name = serializers.ReadOnlyField(source="zone.name")
+    zone_uuid = serializers.ReadOnlyField(source="zone.uuid")
+    records = serializers.ListField(
+        child=serializers.CharField(max_length=4096),
+        allow_empty=False,
+        help_text=_(
+            "Record data, one entry per record: addresses for A and AAAA, "
+            "a name for CNAME, quoted text for TXT."
+        ),
+    )
+    is_managed = serializers.BooleanField(
+        read_only=True,
+        help_text=_("SOA and apex NS recordsets belong to Designate and are read only"),
+    )
+    is_editable = serializers.BooleanField(
+        read_only=True,
+        help_text=_(
+            "Whether the tenant may change the recordset: not Designate's own, "
+            "and in a zone shared with the tenant one the tenant created."
+        ),
+    )
+
+    class Meta(structure_serializers.BaseResourceSerializer.Meta):
+        model = models.DnsRecordSet
+        fields = structure_serializers.BaseResourceSerializer.Meta.fields + (
+            "tenant",
+            "tenant_name",
+            "tenant_uuid",
+            "zone",
+            "zone_name",
+            "zone_uuid",
+            "record_type",
+            "records",
+            "ttl",
+            "backend_status",
+            "is_managed",
+            "is_editable",
+            "owner_project_id",
+        )
+        related_paths = ("tenant",)
+        read_only_fields = (
+            structure_serializers.BaseResourceSerializer.Meta.read_only_fields
+            + (
+                "tenant",
+                "service_settings",
+                "project",
+                "backend_status",
+                "owner_project_id",
+            )
+        )
+        extra_kwargs = dict(
+            tenant={"lookup_field": "uuid", "view_name": "openstack-tenant-detail"},
+            name={
+                "help_text": _(
+                    "Name within the zone: a fully qualified name, a name "
+                    "relative to the zone such as www, or @ for the zone itself."
+                )
+            },
+            **structure_serializers.BaseResourceSerializer.Meta.extra_kwargs,
+        )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # Name and type identify the recordset in Designate; to change them,
+        # create another.
+        if self.instance is not None:
+            for name in ("name", "record_type"):
+                if name in fields:
+                    fields[name].read_only = True
+        return fields
+
+    def _zone(self) -> models.DnsZone:
+        if self.instance is not None:
+            return self.instance.zone
+        return self.context["view"].get_object()
+
+    def validate_name(self, value):
+        zone = self._zone()
+        value = (value or "").strip().lower()
+        if value in ("@", zone.name, zone.name.rstrip(".")):
+            return zone.name
+        # Without a trailing dot a name is relative to the zone, unless it
+        # already ends in the zone's name: www.apps.example.org in the zone
+        # apps.example.org. means that name, not one inside it twice over.
+        if not value.endswith(".") and not value.endswith("." + zone.name[:-1]):
+            value = f"{value}.{zone.name}"
+        name = normalize_fqdn(value, wildcard=True)
+        if not name.endswith("." + zone.name):
+            raise serializers.ValidationError(
+                _("The name must be inside the zone %(zone)s.") % {"zone": zone.name}
+            )
+        return name
+
+    def validate_record_type(self, value):
+        if value == enums.DnsRecordTypes.SOA:
+            raise serializers.ValidationError(
+                _("Designate keeps the zone's SOA record itself.")
+            )
+        return value
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            if not self.instance.is_editable:
+                raise serializers.ValidationError(
+                    _("This recordset cannot be changed by this tenant.")
+                )
+            if "records" in attrs:
+                attrs["records"] = _validate_dns_records(
+                    self.instance.record_type, attrs["records"]
+                )
+            return super().validate(attrs)
+
+        zone = self._zone()
+        record_type = attrs["record_type"]
+        name = attrs["name"]
+        if record_type == enums.DnsRecordTypes.NS and name == zone.name:
+            raise serializers.ValidationError(
+                {"name": _("Designate keeps the zone's apex NS records itself.")}
+            )
+        if record_type == enums.DnsRecordTypes.CNAME and name == zone.name:
+            raise serializers.ValidationError(
+                {"name": _("A CNAME cannot be placed at the zone's apex.")}
+            )
+        attrs["records"] = _validate_dns_records(record_type, attrs["records"])
+        siblings = zone.recordsets.filter(name=name)
+        if siblings.filter(record_type=record_type).exists():
+            raise serializers.ValidationError(
+                {
+                    "name": _(
+                        "The zone already has a %(type)s recordset for this name."
+                    )
+                    % {"type": record_type}
+                }
+            )
+        if (
+            record_type == enums.DnsRecordTypes.CNAME and siblings.exists()
+        ) or siblings.filter(record_type=enums.DnsRecordTypes.CNAME).exists():
+            raise serializers.ValidationError(
+                {"name": _("A CNAME cannot share its name with other records.")}
+            )
+        attrs["zone"] = zone
+        attrs["tenant"] = zone.tenant
+        attrs["service_settings"] = zone.service_settings
+        attrs["project"] = zone.project
         return super().validate(attrs)
 
 

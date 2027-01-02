@@ -64,6 +64,16 @@ def register_in(router):
         r"openstack-routers", views.RouterViewSet, basename="openstack-router"
     )
     router.register(
+        r"openstack-dns-zones",
+        views.DnsZoneViewSet,
+        basename="openstack-dns-zone",
+    )
+    router.register(
+        r"openstack-dns-recordsets",
+        views.DnsRecordSetViewSet,
+        basename="openstack-dns-recordset",
+    )
+    router.register(
         r"openstack-loadbalancers",
         views.LoadBalancerViewSet,
         basename="openstack-loadbalancer",

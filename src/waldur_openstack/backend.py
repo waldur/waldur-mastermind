@@ -54,6 +54,7 @@ from waldur_mastermind.marketplace_openstack import (
     RAM_TYPE,
     STORAGE_TYPE,
 )
+from waldur_openstack.designate import designate_backend_errors, get_designate_client
 from waldur_openstack.enums import VALID_ROUTER_INTERFACE_OWNERS, FederatedUserMatches
 from waldur_openstack.exceptions import (
     OpenStackAuthorizationFailed,
@@ -1238,6 +1239,9 @@ class OpenStackBackend(ServiceBackend):
             backend_id=backend_floating_ip["id"],
             state=CoreStates.OK,
             port=port,
+            # Present only when Neutron has the dns-integration extension.
+            dns_name=backend_floating_ip.get("dns_name") or "",
+            dns_domain=backend_floating_ip.get("dns_domain") or "",
             tenant=tenant,
             service_settings=tenant.service_settings,
             project=tenant.project,
@@ -4456,14 +4460,19 @@ class OpenStackBackend(ServiceBackend):
         session = get_tenant_session(floating_ip.tenant)
         neutron = get_neutron_client(session)
         try:
-            backend_floating_ip = neutron.create_floatingip(
-                {
-                    "floatingip": {
-                        "floating_network_id": external_network_id,
-                        "tenant_id": floating_ip.tenant.backend_id,
-                    }
-                }
-            )["floatingip"]
+            request = {
+                "floating_network_id": external_network_id,
+                "tenant_id": floating_ip.tenant.backend_id,
+            }
+            # Sent only when asked for: Neutron without dns-integration rejects
+            # the attributes, and with it they can be set at creation only.
+            if floating_ip.dns_name:
+                request["dns_name"] = floating_ip.dns_name
+            if floating_ip.dns_domain:
+                request["dns_domain"] = floating_ip.dns_domain
+            backend_floating_ip = neutron.create_floatingip({"floatingip": request})[
+                "floatingip"
+            ]
         except (
             neutron_exceptions.IpAddressGenerationFailureClient,
             neutron_exceptions.ExternalIpAddressExhaustedClient,
@@ -8950,6 +8959,116 @@ class OpenStackBackend(ServiceBackend):
             neutron.delete_router(router.backend_id)
         except neutron_exceptions.NeutronClientException as e:
             raise OpenStackBackendError(e)
+
+    @log_backend_action()
+    def create_dns_zone(self, zone: models.DnsZone):
+        with designate_backend_errors():
+            get_designate_client(zone.tenant).create_zone(zone)
+        logger.info("DNS zone %s has been created in the backend.", zone.name)
+
+    @log_backend_action()
+    def update_dns_zone(self, zone: models.DnsZone):
+        with designate_backend_errors():
+            get_designate_client(zone.tenant).update_zone(zone)
+        logger.info("DNS zone %s has been updated in the backend.", zone.name)
+
+    @log_backend_action()
+    def delete_dns_zone(self, zone: models.DnsZone):
+        if not zone.backend_id:
+            return
+        with designate_backend_errors():
+            get_designate_client(zone.tenant).delete_zone(zone)
+        logger.info("DNS zone %s has been deleted from the backend.", zone.name)
+
+    @log_backend_action()
+    def pull_dns_zone(self, zone: models.DnsZone):
+        if not zone.backend_id:
+            return
+        with designate_backend_errors():
+            get_designate_client(zone.tenant).pull_zone(zone)
+
+    @log_backend_action()
+    def create_dns_zone_share(self, zone: models.DnsZone, serialized_target_tenant):
+        target_tenant: models.Tenant = core_utils.deserialize_instance(
+            serialized_target_tenant
+        )
+        with designate_backend_errors():
+            get_designate_client(zone.tenant).create_share(
+                zone, target_tenant.backend_id
+            )
+        logger.info("DNS zone %s has been shared with %s.", zone.name, target_tenant)
+
+    @log_backend_action()
+    def delete_dns_zone_share(self, zone: models.DnsZone, target_project_id: str):
+        with designate_backend_errors():
+            get_designate_client(zone.tenant).delete_share(zone, target_project_id)
+        logger.info(
+            "DNS zone %s is no longer shared with project %s.",
+            zone.name,
+            target_project_id,
+        )
+
+    @log_backend_action("pull DNS zones for tenant")
+    def pull_tenant_dns_zones(self, tenant: models.Tenant):
+        """Sync the tenant's zones and their recordsets from Designate. A cloud
+        without Designate has nothing to sync."""
+        designate_client = get_designate_client(tenant)
+        if not designate_client.is_available():
+            logger.debug(
+                "Designate is not available for tenant %s, skipping DNS zone sync.",
+                tenant,
+            )
+            return
+        with designate_backend_errors():
+            designate_client.pull_tenant_zones()
+
+    def pull_tenant_dns_zones_safely(self, tenant: models.Tenant):
+        """Pull the zones as part of the tenant's pull. Designate being down
+        must not fail the pull of the tenant's networks, servers and volumes,
+        nor leave the tenant ERRED: the next pull repeats it."""
+        try:
+            self.pull_tenant_dns_zones(tenant)
+        except OpenStackBackendError as e:
+            logger.warning("Unable to pull DNS zones of tenant %s: %s", tenant, e)
+
+    def delete_tenant_dns_zones(self, tenant: models.Tenant):
+        """Delete the tenant's zones from Designate before its project goes.
+
+        Keystone does not cascade to Designate: a zone left behind keeps its
+        name taken for every other project of the cloud.
+        """
+        designate_client = get_designate_client(tenant)
+        if not tenant.dns_zones.exists() and not designate_client.is_available():
+            return
+        with designate_backend_errors():
+            designate_client.delete_tenant_zones()
+
+    @log_backend_action()
+    def create_dns_recordset(self, recordset: models.DnsRecordSet):
+        with designate_backend_errors():
+            get_designate_client(recordset.tenant).create_recordset(recordset)
+        logger.info("DNS recordset %s has been created in the backend.", recordset)
+
+    @log_backend_action()
+    def update_dns_recordset(self, recordset: models.DnsRecordSet):
+        with designate_backend_errors():
+            get_designate_client(recordset.tenant).update_recordset(recordset)
+        logger.info("DNS recordset %s has been updated in the backend.", recordset)
+
+    @log_backend_action()
+    def delete_dns_recordset(self, recordset: models.DnsRecordSet):
+        if not recordset.backend_id:
+            return
+        with designate_backend_errors():
+            get_designate_client(recordset.tenant).delete_recordset(recordset)
+        logger.info("DNS recordset %s has been deleted from the backend.", recordset)
+
+    @log_backend_action()
+    def pull_dns_recordset(self, recordset: models.DnsRecordSet):
+        if not recordset.backend_id:
+            return
+        with designate_backend_errors():
+            get_designate_client(recordset.tenant).pull_recordset(recordset)
 
     @log_backend_action()
     def create_load_balancer(self, load_balancer: models.LoadBalancer):

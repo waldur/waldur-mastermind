@@ -36,6 +36,36 @@ class RbacPolicyDirections(models.TextChoices):
     INBOUND = "inbound", "Inbound"
 
 
+class DnsZoneTypes(models.TextChoices):
+    """A Designate zone's type: Designate serves a PRIMARY zone itself and
+    transfers a SECONDARY one from its masters."""
+
+    PRIMARY = "PRIMARY", "Primary"
+    SECONDARY = "SECONDARY", "Secondary"
+
+
+class DnsRecordTypes(models.TextChoices):
+    """The record types Designate accepts in a recordset."""
+
+    A = "A", "A"
+    AAAA = "AAAA", "AAAA"
+    CAA = "CAA", "CAA"
+    CERT = "CERT", "CERT"
+    CNAME = "CNAME", "CNAME"
+    HTTPS = "HTTPS", "HTTPS"
+    MX = "MX", "MX"
+    NAPTR = "NAPTR", "NAPTR"
+    NS = "NS", "NS"
+    PTR = "PTR", "PTR"
+    SOA = "SOA", "SOA"
+    SPF = "SPF", "SPF"
+    SRV = "SRV", "SRV"
+    SSHFP = "SSHFP", "SSHFP"
+    SVCB = "SVCB", "SVCB"
+    TLSA = "TLSA", "TLSA"
+    TXT = "TXT", "TXT"
+
+
 class LoadBalancerProtocols(models.TextChoices):
     """The listener and pool protocols of Octavia with the OVN provider."""
 

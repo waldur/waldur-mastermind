@@ -60,6 +60,11 @@ class OpenStackPluginOptions(PluginOptions):
         default=False,
         help_text="If True, Octavia LBaaS (load balancers) is intended to be available for tenants from this offering.",
     )
+    dns_enabled: bool = option(
+        default=False,
+        help_text="If True, Designate DNS zones are intended to be available "
+        "for tenants from this offering.",
+    )
     usage_poll_interval_minutes: int = option(
         default=60,
         min_value=15,

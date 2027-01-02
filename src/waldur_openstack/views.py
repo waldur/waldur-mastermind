@@ -48,7 +48,7 @@ from waldur_core.structure.serializers import ConsoleUrlSerializer
 from waldur_mastermind.marketplace_openstack import (
     utils as marketplace_openstack_utils,
 )
-from waldur_openstack import routes, topology
+from waldur_openstack import designate, routes, topology
 from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.enums import PREFIX_BASED_IPV6_MODES
 from waldur_openstack.exceptions import (
@@ -686,6 +686,232 @@ class ServerGroupViewSet(structure_views.ResourceViewSet):
     filterset_class = filters.ServerGroupFilter
     pull_executor = executors.ServerGroupPullExecutor
     delete_executor = executors.ServerGroupDeleteExecutor
+
+
+def recordset_is_editable(recordset: models.DnsRecordSet):
+    if recordset.is_managed:
+        raise core_exceptions.IncorrectStateException(
+            _("This recordset belongs to Designate and cannot be changed.")
+        )
+    if not recordset.is_editable:
+        raise core_exceptions.IncorrectStateException(
+            _(
+                "The zone is shared with this tenant: only recordsets the tenant "
+                "created can be changed."
+            )
+        )
+
+
+def zone_is_owned(zone: models.DnsZone):
+    if not zone.is_owned:
+        raise core_exceptions.IncorrectStateException(
+            _(
+                "The zone is shared with this tenant by another project: only its "
+                "owner can change, share or delete it."
+            )
+        )
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List DNS zones",
+        description="Designate zones of the OpenStack tenants you can see.",
+    ),
+    retrieve=extend_schema(summary="Get DNS zone details"),
+    update=extend_schema(
+        summary="Update DNS zone",
+        description="Change the zone's contact email, default TTL or description.",
+    ),
+    partial_update=extend_schema(summary="Partially update DNS zone"),
+    destroy=extend_schema(
+        summary="Delete DNS zone",
+        description="Delete the zone and all its recordsets from Designate.",
+    ),
+)
+class DnsZoneViewSet(structure_views.ResourceViewSet):
+    # A zone is created under a tenant, through the tenant's create_dns_zone
+    # action; the serializer reads the tenant from that view.
+    disabled_actions = ["create"]
+    queryset = (
+        models.DnsZone.objects.select_related(
+            "service_settings", "project__customer", "tenant"
+        )
+        .prefetch_related("shares__target_tenant")
+        .annotate(recordset_count=Count("recordsets"))
+        .order_by("name")
+    )
+    serializer_class = serializers.OpenStackDnsZoneSerializer
+    filterset_class = filters.DnsZoneFilter
+    update_executor = executors.DnsZoneUpdateExecutor
+    delete_executor = executors.DnsZoneDeleteExecutor
+    pull_executor = executors.DnsZonePullExecutor
+
+    update_validators = partial_update_validators = [
+        core_validators.StateValidator(CoreStates.OK),
+        zone_is_owned,
+    ]
+    destroy_validators = [
+        core_validators.StateValidator(CoreStates.OK, CoreStates.ERRED),
+        zone_is_owned,
+    ]
+
+    # What share checks after validating the request, on top of the zone's
+    # own administrator check. Unshare names the share itself, so it needs
+    # nothing more.
+    access_declarations = {
+        "share": [
+            access.custom(
+                "Staff, or who can see the target tenant, which must be another "
+                "tenant of the zone's cloud."
+            )
+        ],
+    }
+
+    @extend_schema(
+        summary="Share DNS zone",
+        description=(
+            "Share the zone with another tenant of the same cloud. Its project "
+            "may then see the zone and manage recordsets of its own in it."
+        ),
+        request=serializers.DnsZoneShareCreateSerializer,
+        responses={status.HTTP_202_ACCEPTED: StatusSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def share(self, request, uuid=None):
+        zone = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        executors.DnsZoneShareExecutor().execute(
+            zone,
+            target_tenant=core_utils.serialize_instance(
+                serializer.validated_data["target_tenant"]
+            ),
+        )
+        return response.Response(
+            {"status": _("Sharing was scheduled.")}, status=status.HTTP_202_ACCEPTED
+        )
+
+    share_validators = [core_validators.StateValidator(CoreStates.OK), zone_is_owned]
+    share_serializer_class = serializers.DnsZoneShareCreateSerializer
+
+    @extend_schema(
+        summary="Unshare DNS zone",
+        description=(
+            "Stop sharing the zone with a project, given by one of the zone's "
+            "shares. Refused with 409 while that project still has recordsets "
+            "in the zone, as Designate would refuse it."
+        ),
+        request=serializers.DnsZoneShareDeleteSerializer,
+        responses={status.HTTP_202_ACCEPTED: StatusSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def unshare(self, request, uuid=None):
+        zone = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        share: models.DnsZoneShare = serializer.validated_data["share"]
+        # Designate refuses to unshare a zone the project still has records
+        # in, and the zone would be left ERRED. Asked of Designate itself:
+        # Waldur's copy of the records is as old as the last pull.
+        try:
+            has_recordsets = designate.get_designate_client(
+                zone.tenant
+            ).project_has_recordsets(zone, share.target_project_id)
+        except OpenStackBackendError as e:
+            return response.Response(
+                {"detail": _("Unable to check the zone's records: %s") % e},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        if has_recordsets:
+            raise core_exceptions.IncorrectStateException(
+                _(
+                    "The project still has records in this zone. Delete them "
+                    "before unsharing."
+                )
+            )
+        executors.DnsZoneUnshareExecutor().execute(
+            zone,
+            target_project_id=share.target_project_id,
+            target_tenant=core_utils.serialize_instance(share.target_tenant)
+            if share.target_tenant
+            else None,
+        )
+        return response.Response(
+            {"status": _("Unsharing was scheduled.")}, status=status.HTTP_202_ACCEPTED
+        )
+
+    unshare_validators = [core_validators.StateValidator(CoreStates.OK), zone_is_owned]
+    unshare_serializer_class = serializers.DnsZoneShareDeleteSerializer
+
+    @extend_schema(
+        summary="Create DNS recordset",
+        description=(
+            "Create a recordset in the zone. The name may be fully qualified, "
+            "relative to the zone (www), or @ for the zone itself."
+        ),
+        examples=[
+            OpenApiExample(
+                request_only=True,
+                name="openstack-dns-zone-create-recordset",
+                value={
+                    "name": "www",
+                    "record_type": "A",
+                    "records": ["192.0.2.10"],
+                    "ttl": 300,
+                },
+            )
+        ],
+        request=serializers.OpenStackDnsRecordSetSerializer,
+        responses={
+            status.HTTP_201_CREATED: serializers.OpenStackDnsRecordSetSerializer
+        },
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def create_recordset(self, request, uuid=None):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        recordset = serializer.save()
+        executors.DnsRecordSetCreateExecutor().execute(recordset)
+        return response.Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    create_recordset_validators = [core_validators.StateValidator(CoreStates.OK)]
+    create_recordset_serializer_class = serializers.OpenStackDnsRecordSetSerializer
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List DNS recordsets",
+        description="Recordsets of the Designate zones you can see, SOA and NS included.",
+    ),
+    retrieve=extend_schema(summary="Get DNS recordset details"),
+    update=extend_schema(
+        summary="Update DNS recordset",
+        description="Replace the records, TTL or description. Name and type are fixed.",
+    ),
+    partial_update=extend_schema(summary="Partially update DNS recordset"),
+    destroy=extend_schema(summary="Delete DNS recordset"),
+)
+class DnsRecordSetViewSet(structure_views.ResourceViewSet):
+    # A recordset is created under its zone, through the zone's
+    # create_recordset action.
+    disabled_actions = ["create"]
+    queryset = models.DnsRecordSet.objects.select_related(
+        "service_settings", "project__customer", "tenant", "zone__tenant"
+    ).order_by("zone__name", "name", "record_type")
+    serializer_class = serializers.OpenStackDnsRecordSetSerializer
+    filterset_class = filters.DnsRecordSetFilter
+    update_executor = executors.DnsRecordSetUpdateExecutor
+    delete_executor = executors.DnsRecordSetDeleteExecutor
+    pull_executor = executors.DnsRecordSetPullExecutor
+
+    update_validators = partial_update_validators = [
+        core_validators.StateValidator(CoreStates.OK),
+        recordset_is_editable,
+    ]
+    destroy_validators = [
+        core_validators.StateValidator(CoreStates.OK, CoreStates.ERRED),
+        recordset_is_editable,
+    ]
 
 
 @extend_schema_view(
@@ -1386,6 +1612,50 @@ On successful completion the task will synchronize quotas with the backend.
 
     create_server_group_validators = [core_validators.StateValidator(CoreStates.OK)]
     create_server_group_serializer_class = serializers.OpenStackServerGroupSerializer
+
+    @extend_schema(
+        summary="Pull DNS zones",
+        description="Trigger job to pull the tenant's DNS zones and recordsets from Designate",
+        request=None,
+        responses={status.HTTP_202_ACCEPTED: StatusSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def pull_dns_zones(self, request, uuid=None):
+        executors.TenantPullDnsZonesExecutor.execute(self.get_object())
+        return response.Response(
+            {"status": _("DNS zones pull has been scheduled.")},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    pull_dns_zones_validators = [core_validators.StateValidator(CoreStates.OK)]
+
+    @extend_schema(
+        summary="Create DNS zone",
+        description="Create a Designate zone for the tenant.",
+        examples=[
+            OpenApiExample(
+                request_only=True,
+                name="openstack-tenant-create-dns-zone",
+                value={
+                    "name": "apps.example.org.",
+                    "email": "hostmaster@example.org",
+                    "ttl": 3600,
+                },
+            )
+        ],
+        request=serializers.OpenStackDnsZoneSerializer,
+        responses={status.HTTP_201_CREATED: serializers.OpenStackDnsZoneSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def create_dns_zone(self, request, uuid=None):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        zone = serializer.save()
+        executors.DnsZoneCreateExecutor().execute(zone)
+        return response.Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    create_dns_zone_validators = [core_validators.StateValidator(CoreStates.OK)]
+    create_dns_zone_serializer_class = serializers.OpenStackDnsZoneSerializer
 
     @extend_schema(
         summary="Change tenant user password",
